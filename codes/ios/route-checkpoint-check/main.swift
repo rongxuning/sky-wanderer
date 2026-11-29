@@ -1902,6 +1902,96 @@ check(created != nil, "insert returns a progress row")
 check(growing.waypoints.contains(where: { $0.name == "新点" && $0.cutoff == "12:00" }), "insert appends the named checkpoint")
 check(growing.waypoints.count == editable.waypoints.count + 1, "insert adds one waypoint")
 
+// A fact override on an unnamed checkpoint follows the checkpoint when the order changes.
+let unnamedLine = (0..<5).map { GeoPoint(latitude: 0, longitude: Double($0) * 0.01, altitude: Double($0) * 10, timestamp: nil) }
+var unnamed = SavedRoute(
+    id: "reorder-unnamed",
+    name: "无名",
+    points: unnamedLine,
+    kind: .gpx,
+    waypoints: [
+        RouteWaypoint(name: "", latitude: 0, longitude: 0.01, elevation: 10),
+        RouteWaypoint(name: "", latitude: 0, longitude: 0.02, elevation: 20),
+        RouteWaypoint(name: "", latitude: 0, longitude: 0.03, elevation: 30)
+    ]
+)
+let unnamedRows = RouteCheckpoints.progress(waypoints: unnamed.waypoints, points: unnamed.points)
+check(unnamedRows.map(\.name) == ["CP1", "CP2", "CP3"], "unnamed checkpoints are numbered by position \(unnamedRows.map(\.name))")
+RouteFacts.applyWaypoint(
+    &unnamed,
+    progress: unnamedRows[0],
+    name: .clear,
+    cutoff: .set("07:00"),
+    segmentDistance: .clear,
+    segmentAscent: .clear,
+    segmentDescent: .clear,
+    cumulativeDistance: .clear,
+    cumulativeAscent: .clear,
+    cumulativeDescent: .clear
+)
+RouteCheckpoints.applyProgressOrder(&unnamed, orderedIDs: [1, 0, 2])
+let movedRows = RouteCheckpoints.progress(waypoints: unnamed.waypoints, points: unnamed.points)
+check(RouteFacts.displayWaypoint(movedRows[0], route: unnamed).cutoff == nil, "the card that took the first slot does not inherit the override")
+check(RouteFacts.displayWaypoint(movedRows[1], route: unnamed).cutoff == "07:00", "the unnamed override moved with its checkpoint")
+
+// Two checkpoints with the same name keep their own overrides through a swap.
+var twins = SavedRoute(
+    id: "reorder-twins",
+    name: "同名",
+    points: unnamedLine,
+    kind: .gpx,
+    waypoints: [
+        RouteWaypoint(name: "泉", latitude: 0, longitude: 0.01, elevation: 10),
+        RouteWaypoint(name: "泉", latitude: 0, longitude: 0.02, elevation: 20)
+    ]
+)
+let twinRows = RouteCheckpoints.progress(waypoints: twins.waypoints, points: twins.points)
+RouteFacts.applyWaypoint(
+    &twins,
+    progress: twinRows[0],
+    name: .clear,
+    cutoff: .set("08:00"),
+    segmentDistance: .clear,
+    segmentAscent: .clear,
+    segmentDescent: .clear,
+    cumulativeDistance: .clear,
+    cumulativeAscent: .clear,
+    cumulativeDescent: .clear
+)
+RouteFacts.applyWaypoint(
+    &twins,
+    progress: twinRows[1],
+    name: .clear,
+    cutoff: .set("09:00"),
+    segmentDistance: .clear,
+    segmentAscent: .clear,
+    segmentDescent: .clear,
+    cumulativeDistance: .clear,
+    cumulativeAscent: .clear,
+    cumulativeDescent: .clear
+)
+RouteCheckpoints.applyProgressOrder(&twins, orderedIDs: [1, 0])
+let swappedRows = RouteCheckpoints.progress(waypoints: twins.waypoints, points: twins.points)
+check(RouteFacts.displayWaypoint(swappedRows[0], route: twins).cutoff == "09:00", "the second twin's override moved to the first slot")
+check(RouteFacts.displayWaypoint(swappedRows[1], route: twins).cutoff == "08:00", "the first twin's override moved to the second slot")
+
+// On an out-and-back, a new checkpoint is found by identity even when an earlier one sits at the same place.
+let loopLongitudes = [0.0, 0.01, 0.02, 0.01, 0.0]
+var looped = SavedRoute(
+    id: "insert-loop",
+    name: "往返",
+    points: loopLongitudes.enumerated().map { GeoPoint(latitude: 0, longitude: $0.element, altitude: Double($0.offset), timestamp: nil) },
+    kind: .gpx,
+    waypoints: [
+        RouteWaypoint(name: "A", latitude: 0, longitude: 0.02, elevation: 2),
+        RouteWaypoint(name: "B", latitude: 0, longitude: 0.01, elevation: 1)
+    ]
+)
+let loopCreated = RouteCheckpoints.insert(&looped, name: "新点", cutoff: nil)
+check(loopCreated?.name == "新点", "insert returns the new row, not the checkpoint at the same place \(loopCreated?.name ?? "nil")")
+let duplicateName = RouteCheckpoints.insert(&looped, name: "A", cutoff: nil)
+check(duplicateName?.name == "A 2", "a repeated name gets a suffix so overrides stay separate \(duplicateName?.name ?? "nil")")
+
 if failures.isEmpty {
     print("route-checkpoint-check ok")
 } else {

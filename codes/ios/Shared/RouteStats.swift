@@ -865,8 +865,29 @@ enum RouteCheckpoints {
         order: [Int]
     ) {
         let slots = rankedItems.map(\.index)
-        var items = order.map { rankedItems[$0].waypoint }
         var overrides = route.factOverrides
+
+        // Claim each override against the pre-move identity (progress name + coordinates).
+        // Matching happens before any coordinate is rewritten, and one override is never claimed twice.
+        var claimed: [Int: Int] = [:]
+        if let bag = overrides {
+            var taken = Set<Int>()
+            for (position, item) in rankedItems.enumerated() {
+                let sourceName = progressName(item.waypoint.name, number: position + 1)
+                let match = bag.waypoints.indices.first { i in
+                    !taken.contains(i)
+                        && bag.waypoints[i].sourceName == sourceName
+                        && abs(bag.waypoints[i].latitude - item.waypoint.latitude) < 0.0001
+                        && abs(bag.waypoints[i].longitude - item.waypoint.longitude) < 0.0001
+                }
+                if let match {
+                    taken.insert(match)
+                    claimed[position] = match
+                }
+            }
+        }
+
+        var items = order.map { rankedItems[$0].waypoint }
         for index in items.indices {
             let slot = slots[index]
             let point = route.points.indices.contains(slot)
@@ -877,23 +898,17 @@ enum RouteCheckpoints {
                     altitude: items[index].elevation ?? 0,
                     timestamp: nil
                 )
-            let oldLatitude = items[index].latitude
-            let oldLongitude = items[index].longitude
-            let oldName = items[index].name
-            if var bag = overrides {
-                if let overrideIndex = bag.waypoints.indices.first(where: { i in
-                    bag.waypoints[i].sourceName == oldName
-                        && abs(bag.waypoints[i].latitude - oldLatitude) < 0.0001
-                        && abs(bag.waypoints[i].longitude - oldLongitude) < 0.0001
-                }) {
-                    bag.waypoints[overrideIndex].latitude = point.latitude
-                    bag.waypoints[overrideIndex].longitude = point.longitude
-                    overrides = bag
-                }
-            }
             items[index].latitude = point.latitude
             items[index].longitude = point.longitude
             items[index].elevation = point.altitude
+            // The override that belonged to the item now at `index` moves with it. An empty GPX name
+            // is numbered by position, so its source name follows the new position as well.
+            if let match = claimed[order[index]], var bag = overrides {
+                bag.waypoints[match].latitude = point.latitude
+                bag.waypoints[match].longitude = point.longitude
+                bag.waypoints[match].sourceName = progressName(items[index].name, number: index + 1)
+                overrides = bag
+            }
         }
         let invalid = route.waypoints.filter { !isValid($0) }
         route.waypoints = items + invalid
@@ -924,11 +939,11 @@ enum RouteCheckpoints {
         let slot = bestStart + max((bestEnd - bestStart) / 2, 0)
         let point = route.points[min(max(slot, 0), route.points.count - 1)]
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let used = Set(
-            rankedItems.map {
-                $0.waypoint.name.trimmingCharacters(in: .whitespacesAndNewlines)
-            }.filter { !$0.isEmpty }
-        )
+        // Progress names that exist now. A new name never repeats one of them, so an existing
+        // fact override (matched by name plus coordinates) cannot be mistaken for the new point.
+        let used = Set(rankedItems.enumerated().map { position, item in
+            progressName(item.waypoint.name, number: position + 1)
+        })
         var label = trimmed
         if label.isEmpty {
             var number = rankedItems.count + 1
@@ -937,6 +952,12 @@ enum RouteCheckpoints {
                 number += 1
                 label = "CP\(number)"
             }
+        } else if used.contains(label) {
+            var suffix = 2
+            while used.contains("\(trimmed) \(suffix)") {
+                suffix += 1
+            }
+            label = "\(trimmed) \(suffix)"
         }
         let waypoint = RouteWaypoint(
             name: label,
@@ -947,11 +968,13 @@ enum RouteCheckpoints {
         )
         route.waypoints.append(waypoint)
         memo = nil
+        // The new waypoint is the last array entry. Find its row by that offset, not by coordinates,
+        // so a loop or out-and-back with an earlier point at the same place cannot win.
+        let newOffset = route.waypoints.count - 1
+        let after = ranked(route.waypoints, along: route.points)
+        guard let position = after.firstIndex(where: { $0.offset == newOffset }) else { return nil }
         let rows = progress(waypoints: route.waypoints, points: route.points)
-        return rows.first {
-            abs($0.latitude - waypoint.latitude) < 0.0001
-                && abs($0.longitude - waypoint.longitude) < 0.0001
-        } ?? rows.last
+        return rows.indices.contains(position) ? rows[position] : nil
     }
 
     private static func ranked(

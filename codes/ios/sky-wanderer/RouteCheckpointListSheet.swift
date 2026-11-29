@@ -2,6 +2,9 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// Bottom sheet: add row first, then checkpoints with a leading drag handle, then a pinned finish row.
+///
+/// Rows reorder live while a handle is dragged. The new order is written on any drop inside the list,
+/// and again before the sheet closes or hands off to another sheet, so what the list shows is what is saved.
 struct RouteCheckpointListSheet: View {
     @EnvironmentObject private var app: PhoneAppState
     @Environment(\.dismiss) private var dismiss
@@ -18,6 +21,7 @@ struct RouteCheckpointListSheet: View {
             List {
                 Section {
                     Button {
+                        commitPending()
                         onCreate()
                         dismiss()
                     } label: {
@@ -34,17 +38,18 @@ struct RouteCheckpointListSheet: View {
                         checkpointRow(row)
                             .onDrop(
                                 of: [UTType.plainText],
-                                delegate: CheckpointDropRelay(
+                                delegate: CheckpointRowDropRelay(
                                     rowID: row.id,
                                     rows: $rows,
                                     draggingID: $draggingID,
-                                    onCommit: commitOrder
+                                    onCommit: commitPending
                                 )
                             )
                     }
 
                     if let finish = finishTitle {
                         Button {
+                            commitPending()
                             onEdit(.finish)
                             dismiss()
                         } label: {
@@ -64,18 +69,27 @@ struct RouteCheckpointListSheet: View {
                     }
                 }
             }
+            .onDrop(
+                of: [UTType.plainText],
+                delegate: CheckpointListDropRelay(onCommit: commitPending)
+            )
             .navigationTitle("检查点")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("完成") { dismiss() }
+                    Button("完成") {
+                        commitPending()
+                        dismiss()
+                    }
                 }
             }
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
         .onAppear(perform: reload)
+        .onDisappear(perform: commitPending)
         .onChange(of: app.savedRoutes) { _, _ in
+            guard draggingID == nil else { return }
             reload()
         }
     }
@@ -100,6 +114,7 @@ struct RouteCheckpointListSheet: View {
                 .accessibilityLabel("拖拽排序")
 
             Button {
+                commitPending()
                 onEdit(row.target)
                 dismiss()
             } label: {
@@ -114,7 +129,6 @@ struct RouteCheckpointListSheet: View {
             .buttonStyle(.plain)
             .accessibilityHint("编辑此检查点")
         }
-        .opacity(draggingID == row.id ? 0.45 : 1)
     }
 
     private var finishTitle: String? {
@@ -140,9 +154,14 @@ struct RouteCheckpointListSheet: View {
         }
     }
 
-    private func commitOrder(_ orderedIDs: [Int]) {
+    /// Writes the order the list is showing. Row ids are the stored order's indices, so any other
+    /// sequence means a drag moved something. Safe to call repeatedly.
+    private func commitPending() {
+        draggingID = nil
+        let ids = rows.map(\.id)
+        guard ids != ids.sorted() else { return }
         guard var route = app.savedRoutes.first(where: { $0.id == routeID }) else { return }
-        RouteCheckpoints.applyProgressOrder(&route, orderedIDs: orderedIDs)
+        RouteCheckpoints.applyProgressOrder(&route, orderedIDs: ids)
         app.updateRouteWaypoints(
             id: route.id,
             waypoints: route.waypoints,
@@ -158,11 +177,11 @@ private struct CheckpointListRow: Identifiable, Hashable {
     var target: RouteFactEditTarget
 }
 
-private struct CheckpointDropRelay: DropDelegate {
+private struct CheckpointRowDropRelay: DropDelegate {
     var rowID: Int
     @Binding var rows: [CheckpointListRow]
     @Binding var draggingID: Int?
-    var onCommit: ([Int]) -> Void
+    var onCommit: () -> Void
 
     func dropEntered(info: DropInfo) {
         guard let draggingID,
@@ -176,8 +195,21 @@ private struct CheckpointDropRelay: DropDelegate {
     }
 
     func performDrop(info: DropInfo) -> Bool {
-        defer { draggingID = nil }
-        onCommit(rows.map(\.id))
+        onCommit()
+        return true
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: .move)
+    }
+}
+
+/// Catches a drop that lands on the add row, the finish row, or a gap, so the live order is not left unsaved.
+private struct CheckpointListDropRelay: DropDelegate {
+    var onCommit: () -> Void
+
+    func performDrop(info: DropInfo) -> Bool {
+        onCommit()
         return true
     }
 
