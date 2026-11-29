@@ -39,6 +39,9 @@ enum SkyTheme {
         static let chartNeutralMuted = SkyHex.color(0xC6C6C8)
         /// Record-list map track stroke.
         static let recordTrack = SkyHex.color(0x1E7DD6)
+        /// Text on the `recordTrack` detail summary fill.
+        static let onRecordTrack = SwiftUI.Color.white
+        static let onRecordTrackMuted = SwiftUI.Color.white.opacity(0.82)
         /// Same blue as the thumbnail track. List distance text uses `ink`.
         static let recordDistance = SkyHex.color(0x1E7DD6)
         /// Pace lightning on the record list. Deep yellow.

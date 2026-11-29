@@ -2,7 +2,7 @@ import Charts
 import SwiftUI
 import UIKit
 
-/// Record detail. Map fills the leftover first-screen space; the white sheet
+/// Record detail. Map fills the leftover first-screen space; the summary sheet
 /// sits flush with the screen bottom and holds the primary metrics under a
 /// half-raised avatar. Splits and charts sit below the fold; a left tool jumps
 /// to 分段信息. The route paints by pace. Series that were never stored stay
@@ -199,50 +199,60 @@ struct WorkoutDetailView: View {
                     .id(DetailScrollID.splits)
                 paceCard(workout)
             }
-            heartCard(workout)
             if showRouteModules {
+                heartCard(workout)
                 seriesCard(
                     title: "步频（步/分）",
                     points: WorkoutDetailMath.positive(workout.cadenceSeries),
                     average: TrainingSeriesMath.trainingAverage(workout.cadenceSeries),
                     extremeTitle: "最大",
-                    digits: 0
+                    digits: 0,
+                    accent: SkyTheme.Color.Metric.pace
                 )
                 seriesCard(
                     title: "步幅（米/步）",
                     points: WorkoutDetailMath.positive(workout.stride),
                     average: TrainingSeriesMath.spanAverage(workout.stride),
                     extremeTitle: "最大",
-                    digits: 2
+                    digits: 2,
+                    accent: SkyTheme.Color.Metric.pace
                 )
                 seriesCard(
                     title: "功率（瓦）",
                     points: WorkoutDetailMath.positive(workout.power),
                     average: WorkoutDetailMath.mean(workout.power),
                     extremeTitle: "最大",
-                    digits: 0
+                    digits: 0,
+                    accent: SkyTheme.Color.chartTrack
                 )
                 seriesCard(
                     title: "垂直振幅（毫米）",
                     points: WorkoutDetailMath.positive(workout.verticalOscillation),
                     average: WorkoutDetailMath.mean(workout.verticalOscillation),
                     extremeTitle: "最大",
-                    digits: 0
+                    digits: 0,
+                    accent: SkyTheme.Color.chartTrack
                 )
                 seriesCard(
                     title: "触地时间（毫秒）",
                     points: WorkoutDetailMath.positive(workout.groundContact),
                     average: WorkoutDetailMath.mean(workout.groundContact),
                     extremeTitle: "最大",
-                    digits: 0
+                    digits: 0,
+                    accent: SkyTheme.Color.chartTrack
                 )
+                // Last module: white fill continues through the home-indicator band.
                 elevationCard(workout)
+                    .detailModuleBottomBleed(bottomInset)
+            } else {
+                heartCard(workout)
+                    .detailModuleBottomBleed(bottomInset)
             }
         }
         // Full-bleed modules: white cards reach the screen edges; titles pin their
         // leading mark to the left edge. Body content keeps its own horizontal inset.
+        // No trailing grey pad — the last card’s white bleed covers the screen bottom.
         .padding(.top, moduleGap)
-        .padding(.bottom, moduleGap + SkyTheme.Spacing.related + bottomInset)
         .frame(maxWidth: .infinity)
         .background(SkyTheme.Color.grouped)
     }
@@ -387,8 +397,7 @@ struct WorkoutDetailView: View {
         .accessibilityHint(hint)
     }
 
-    /// Equal columns for present metrics. Partial rows share the full width so the
-    /// block stays centered as a whole (no empty trailing slots).
+    /// Always three equal columns so a lone trailing metric (能量) stays in column one.
     private func metricTriple(
         _ leading: DetailMetric,
         _ middle: DetailMetric? = nil,
@@ -398,9 +407,13 @@ struct WorkoutDetailView: View {
             leading
             if let middle {
                 middle
+            } else {
+                Color.clear.frame(maxWidth: .infinity)
             }
             if let trailing {
                 trailing
+            } else {
+                Color.clear.frame(maxWidth: .infinity)
             }
         }
         .frame(maxWidth: .infinity)
@@ -436,7 +449,11 @@ struct WorkoutDetailView: View {
         case .load:
             return DetailMetric(label: "负荷", value: countText(Double(workout.sessionLoad)))
         case .energy:
-            return DetailMetric(label: "能量（千卡）", value: countText(workout.energyKilocalories))
+            return DetailMetric(
+                label: "能量（千卡）",
+                value: countText(workout.energyKilocalories),
+                showsScrollHint: true
+            )
         case .aerobicRecoveryHeartRate:
             return DetailMetric(
                 label: "有氧恢复心率（次/分）",
@@ -456,7 +473,7 @@ struct WorkoutDetailView: View {
         bottomInset: CGFloat
     ) -> some View {
         let avatarLift = DetailHeroMetrics.avatar / 2
-        // White fills through the home-indicator band; last metrics row clears it by metricsGap.
+        // Sheet fills through the home-indicator band; last metrics row clears it by metricsGap.
         let bottomPad = DetailHeroMetrics.metricsGap + bottomInset
         return VStack(alignment: .leading, spacing: SkyTheme.Spacing.related) {
             summaryHeader(workout)
@@ -465,6 +482,8 @@ struct WorkoutDetailView: View {
                     metricRow(row, workout: workout)
                 }
             }
+            // Drop the whole metrics block 4pt below the header.
+            .padding(.top, 4)
             .frame(maxWidth: .infinity)
         }
         // Same horizontal inset on both sides; each metric cell centers its content.
@@ -479,7 +498,7 @@ struct WorkoutDetailView: View {
                 topTrailingRadius: SkyTheme.Radius.sheet,
                 style: .continuous
             )
-            .fill(SkyTheme.Color.background)
+            .fill(SkyTheme.Color.recordTrack)
             .shadow(color: Color.black.opacity(0.08), radius: 12, y: -2)
         }
         .overlay {
@@ -507,19 +526,19 @@ struct WorkoutDetailView: View {
                 HStack(alignment: .firstTextBaseline, spacing: SkyTheme.Spacing.related) {
                     Text(workout.sport.title)
                         .font(SkyTheme.Font.title3)
-                        .foregroundStyle(SkyTheme.Color.ink)
+                        .foregroundStyle(SkyTheme.Color.onRecordTrack)
                         .lineLimit(1)
                     if let badge = originBadge(workout) {
                         Text(badge)
                             .font(SkyTheme.Font.caption)
                             .fontWeight(.semibold)
-                            .foregroundStyle(SkyTheme.Color.primary)
+                            .foregroundStyle(SkyTheme.Color.onRecordTrack)
                             .lineLimit(1)
                     }
                 }
                 Text(Format.dateSpan(from: workout.start, to: workout.end))
                     .font(SkyTheme.Font.footnote)
-                    .foregroundStyle(SkyTheme.Color.secondary)
+                    .foregroundStyle(SkyTheme.Color.onRecordTrackMuted)
                     .lineLimit(2)
                 weatherRow(workout)
             }
@@ -590,7 +609,7 @@ struct WorkoutDetailView: View {
         if let name = accountName {
             Text(name)
                 .font(SkyTheme.Font.caption)
-                .foregroundStyle(SkyTheme.Color.nickname)
+                .foregroundStyle(SkyTheme.Color.onRecordTrackMuted)
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .multilineTextAlignment(.trailing)
@@ -667,7 +686,7 @@ struct WorkoutDetailView: View {
                     .layoutPriority(1)
             }
         }
-        .foregroundStyle(SkyTheme.Color.secondary)
+        .foregroundStyle(SkyTheme.Color.onRecordTrackMuted)
         .frame(maxWidth: .infinity, alignment: .trailing)
         .frame(height: DetailHeroMetrics.placeLine)
         .accessibilityElement(children: .combine)
@@ -713,7 +732,7 @@ struct WorkoutDetailView: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
         }
-        .foregroundStyle(SkyTheme.Color.secondary)
+        .foregroundStyle(SkyTheme.Color.onRecordTrackMuted)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(label) \(text)")
     }
@@ -772,7 +791,7 @@ struct WorkoutDetailView: View {
         let average = workout.averagePaceSecPerKm
         let fastest = WorkoutDetailMath.extreme(points, fastest: true) ?? 0
         return ZoneSeriesCard(
-            title: "配速区间",
+            title: "配速区间（分钟/公里）",
             points: points,
             leadingValue: Format.pace(average),
             leadingRaw: average,
@@ -814,13 +833,17 @@ struct WorkoutDetailView: View {
         points: [SeriesPoint],
         average: Double?,
         extremeTitle: String,
-        digits: Int
+        digits: Int,
+        accent: Color
     ) -> some View {
         DetailChartCard(
             title: title,
             points: points,
-            leading: stat("平均", WorkoutDetailMath.format(average, digits: digits)),
-            trailing: stat(extremeTitle, WorkoutDetailMath.format(WorkoutDetailMath.extreme(points, fastest: false), digits: digits)),
+            leadingValue: WorkoutDetailMath.format(average, digits: digits),
+            leadingLabel: "平均",
+            trailingValue: WorkoutDetailMath.format(WorkoutDetailMath.extreme(points, fastest: false), digits: digits),
+            trailingLabel: extremeTitle,
+            accent: accent,
             kind: .line,
             valueDigits: digits
         )
@@ -834,11 +857,6 @@ struct WorkoutDetailView: View {
         let climbText = hasLine || climb > 0 ? String(Int(climb.rounded())) : "—"
         let peakText = finite.max().map { String(Int($0.rounded())) } ?? "—"
         return ElevationChartCard(points: profile.points, climb: climbText, peak: peakText)
-    }
-
-    private func stat(_ title: String, _ value: String) -> String? {
-        guard value != "—" else { return nil }
-        return "\(title) \(value)"
     }
 
     private var shareSheet: some View {
@@ -939,6 +957,8 @@ struct WorkoutDetailView: View {
 private struct DetailMetric: View {
     var label: String
     var value: String
+    /// Double chevron under 能量, same weight and ink as the figure.
+    var showsScrollHint: Bool = false
 
     private var missing: Bool { value == "—" }
 
@@ -947,7 +967,7 @@ private struct DetailMetric: View {
             Text(value)
                 .font(SkyTheme.Font.title2)
                 .fontWeight(.bold)
-                .foregroundStyle(missing ? SkyTheme.Color.secondary : SkyTheme.Color.starryGray)
+                .foregroundStyle(missing ? SkyTheme.Color.onRecordTrackMuted : SkyTheme.Color.onRecordTrack)
                 .monospacedDigit()
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
@@ -955,10 +975,17 @@ private struct DetailMetric: View {
             Text(label)
                 .font(SkyTheme.Font.caption)
                 .fontWeight(.medium)
-                .foregroundStyle(SkyTheme.Color.secondary)
+                .foregroundStyle(SkyTheme.Color.onRecordTrackMuted)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
                 .multilineTextAlignment(.center)
+            if showsScrollHint {
+                Image(systemName: "chevron.down.2")
+                    .font(SkyTheme.Font.title2)
+                    .fontWeight(.bold)
+                    .foregroundStyle(missing ? SkyTheme.Color.onRecordTrackMuted : SkyTheme.Color.onRecordTrack)
+                    .accessibilityHidden(true)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .center)
         .accessibilityElement(children: .combine)
@@ -1642,8 +1669,12 @@ private struct ElevationChartCard: View {
 private struct DetailChartCard: View {
     var title: String
     var points: [SeriesPoint]
-    var leading: String?
-    var trailing: String?
+    var leadingValue: String
+    var leadingLabel: String
+    var trailingValue: String
+    var trailingLabel: String
+    /// Average / peak and the chart stroke share this fixed metric color.
+    var accent: Color
     var kind: Kind
     var valueDigits: Int = 0
 
@@ -1659,33 +1690,32 @@ private struct DetailChartCard: View {
 
     private var showsChart: Bool { samples.count >= 2 }
 
+    private var showsHeadlines: Bool { leadingValue != "—" || trailingValue != "—" }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             DetailSectionTitle(title: title)
             VStack(alignment: .leading, spacing: 12) {
-                if showsChart {
-                    if leading != nil || trailing != nil {
-                        HStack(spacing: 8) {
-                            Text(leading ?? "")
-                                .frame(maxWidth: .infinity)
-                            Text(trailing ?? "")
-                                .frame(maxWidth: .infinity)
-                        }
-                        .font(SkyTheme.Font.subheadline)
-                        .fontWeight(.semibold)
-                        .foregroundStyle(SkyTheme.Color.ink)
+                if showsHeadlines {
+                    HStack(alignment: .top, spacing: 8) {
+                        MetricHeadline(
+                            value: leadingValue,
+                            label: leadingLabel,
+                            color: accent
+                        )
+                        MetricHeadline(
+                            value: trailingValue,
+                            label: trailingLabel,
+                            color: accent
+                        )
                     }
+                }
+                if showsChart {
                     chart
                         .frame(height: 168)
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel(chartLabel)
                 } else {
-                    if let leading {
-                        Text(leading)
-                            .font(SkyTheme.Font.subheadline)
-                            .fontWeight(.semibold)
-                            .foregroundStyle(SkyTheme.Color.ink)
-                    }
                     Text("这次没有采集到")
                         .font(SkyTheme.Font.subheadline)
                         .foregroundStyle(SkyTheme.Color.secondary)
@@ -1699,7 +1729,7 @@ private struct DetailChartCard: View {
     }
 
     private var chartLabel: String {
-        [title, leading, trailing].compactMap { $0 }.joined(separator: "，")
+        "\(title)，\(leadingLabel) \(leadingValue)，\(trailingLabel) \(trailingValue)"
     }
 
     @ViewBuilder
@@ -1712,7 +1742,7 @@ private struct DetailChartCard: View {
                     yStart: .value("底", domain.lower),
                     yEnd: .value("值", sample.value)
                 )
-                .foregroundStyle(SkyTheme.Color.chartTrack.opacity(0.18))
+                .foregroundStyle(accent.opacity(0.18))
             }
             LineMark(
                 x: .value("秒", sample.second),
@@ -1720,7 +1750,7 @@ private struct DetailChartCard: View {
             )
             .interpolationMethod(.linear)
             .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
-            .foregroundStyle(SkyTheme.Color.chartTrack)
+            .foregroundStyle(accent)
         }
         .chartXScale(domain: xDomain)
         .chartYScale(domain: kind == .pace ? paceScale.domain : (domain.lower...domain.upper))
@@ -2039,6 +2069,13 @@ private extension View {
     func detailCard() -> some View {
         padding(.vertical, SkyTheme.Spacing.cardPadding)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .background(SkyTheme.Color.card)
+    }
+
+    /// Extends the last module’s white fill through the home-indicator inset so
+    /// the grouped grey under the charts stack never shows at the screen bottom.
+    func detailModuleBottomBleed(_ bottomInset: CGFloat) -> some View {
+        padding(.bottom, bottomInset)
             .background(SkyTheme.Color.card)
     }
 }

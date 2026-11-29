@@ -69,7 +69,7 @@ check(
 )
 check(
     DetailPrimaryMetricKind.rows(in: baseWorkout()).map(\.count) == [3, 3, 3, 1],
-    "ten base metrics fill three full rows plus energy"
+    "ten base metrics fill three full rows plus energy in column one"
 )
 
 let recoveryOnly = DetailPrimaryMetricKind.visible(in: baseWorkout(recovery: 118))

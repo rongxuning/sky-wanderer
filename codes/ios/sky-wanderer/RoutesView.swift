@@ -30,6 +30,8 @@ struct RoutesLibraryView: View {
     @State private var searchFocused = false
     @State private var leftToolsExpanded = true
     @ObservedObject private var basemapCenter = SkyBasemapCenter.shared
+    /// Same Dynamic Type size as the sticky month date on the records list.
+    @ScaledMetric(relativeTo: .title3) private var statsSize: CGFloat = 20
     /// Home tab keeps this list and drops the navigation title.
     var embeddedInHome: Bool = false
 
@@ -286,16 +288,16 @@ struct RoutesLibraryView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    /// Sticky counts above the list. Not the records month title.
+    /// Sticky counts above the list. Same type size as the records month title.
     private var routeStatsBar: some View {
         HStack(alignment: .firstTextBaseline, spacing: 16) {
             Text("\(app.importedRoutes.count) 条路线")
-                .font(.system(size: 20, weight: .bold))
+                .font(.system(size: statsSize, weight: .bold))
                 .foregroundStyle(SkyTheme.Color.ink)
                 .lineLimit(1)
                 .truncationMode(.tail)
             Text("\(TrainingRouteDraft.usageCount(in: app.workouts)) 次使用")
-                .font(.system(size: 20, weight: .bold))
+                .font(.system(size: statsSize, weight: .bold))
                 .foregroundStyle(SkyTheme.Color.ink)
                 .lineLimit(1)
                 .truncationMode(.tail)
