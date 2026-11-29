@@ -311,9 +311,10 @@ final class TrackOverlay: NSObject, MKOverlay {
         super.init()
     }
 
-    /// Rewrites a solid stroke’s geometry without removing the overlay from the map.
-    /// `lockedBounds` keeps the MapKit dirty region stable while the tip advances.
-    func updateSolid(points: [GeoPoint], color: UIColor, lockedBounds: MKMapRect? = nil) {
+    /// Rewrites a solid stroke’s geometry and keeps `boundingMapRect` unchanged. MapKit
+    /// reads the bounds only when the overlay is added, so callers must only use this
+    /// when the new points stay inside the current rect.
+    func updateSolid(points: [GeoPoint], color: UIColor) {
         guard isSolid else { return }
         let source = points.filter { $0.latitude.isFinite && $0.longitude.isFinite }
         let built: [ElevationTrackRun]
@@ -322,7 +323,7 @@ final class TrackOverlay: NSObject, MKOverlay {
         } else {
             built = []
         }
-        let assembled = Self.assemble(source: source, built: built, lockedBounds: lockedBounds)
+        let assembled = Self.assemble(source: source, built: built, lockedBounds: boundingMapRect)
         casing = assembled.casing
         runs = assembled.runs
         boundingMapRect = assembled.boundingMapRect

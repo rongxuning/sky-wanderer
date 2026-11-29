@@ -359,7 +359,7 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
             } else {
                 style = .solid(TrackPaint.primary)
             }
-            replace(route, style: style, existing: &routeOverlay, on: map)
+            replace(route, style: style, existing: &routeOverlay, on: map, locksToCourse: true)
         }
         if modeChanged || endpointsDirty {
             appliedShowStart = showStart
@@ -515,18 +515,19 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
         _ points: [GeoPoint],
         style: TrackStyle,
         existing: inout TrackOverlay?,
-        on map: MKMapView
+        on map: MKMapView,
+        locksToCourse: Bool = false
     ) {
         let shown = TrackDatum.displayed(points, mode: mode)
-        let lockedBounds = solidReplayBounds(for: shown)
-        if case .solid(let color) = style, let current = existing, current.isSolid {
+        let lockedBounds = locksToCourse ? courseBounds(containing: shown) : nil
+        if case .solid(let color) = style, let current = existing, current.isSolid,
+           let lockedBounds, current.boundingMapRect == lockedBounds {
             guard shown.count >= 2 else {
                 map.removeOverlay(current)
                 existing = nil
                 return
             }
-            // Grow the same overlay so replay does not flash on every frame.
-            current.updateSolid(points: shown, color: color, lockedBounds: lockedBounds)
+            current.updateSolid(points: shown, color: color)
             if let renderer = map.renderer(for: current) {
                 renderer.setNeedsDisplay()
             } else {
@@ -545,24 +546,16 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
         existing = overlay
     }
 
-    /// Full-course map rect while a solid stroke is still shorter than `fitSource`
-    /// (track replay). Keeps MapKit’s dirty region stable as the tip advances.
-    private func solidReplayBounds(for drawn: [GeoPoint]) -> MKMapRect? {
-        guard !paintsPace, !paintsElevation else { return nil }
-        let course = appliedFitSource.count >= 2 ? appliedFitSource : fitSource
-        guard course.count >= 2, drawn.count >= 2, drawn.count < course.count else { return nil }
-        // Replay prefixes share the course start; skip unrelated solid lines (e.g. planned).
-        let start = drawn[0]
-        let origin = course[0]
-        guard abs(start.latitude - origin.latitude) < 0.000_000_1,
-              abs(start.longitude - origin.longitude) < 0.000_000_1 else { return nil }
-        let displayed = TrackDatum.displayed(course, mode: mode)
-        guard displayed.count >= 2 else { return nil }
+    /// Full-course map rect for track replay, when `drawn` lies inside it. A fixed rect
+    /// lets the solid stroke grow in place: MapKit only reads the bounds on add.
+    private func courseBounds(containing drawn: [GeoPoint]) -> MKMapRect? {
+        let course = TrackDatum.displayed(fitSource, mode: mode)
+        guard course.count >= 2, drawn.count >= 2 else { return nil }
         var minX = Double.greatestFiniteMagnitude
         var minY = Double.greatestFiniteMagnitude
         var maxX = -Double.greatestFiniteMagnitude
         var maxY = -Double.greatestFiniteMagnitude
-        for point in displayed {
+        for point in course {
             let mapPoint = MKMapPoint(point.coordinate)
             minX = min(minX, mapPoint.x)
             maxX = max(maxX, mapPoint.x)
@@ -571,12 +564,14 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
         }
         guard minX <= maxX else { return nil }
         let pad = 512.0
-        return MKMapRect(
+        let rect = MKMapRect(
             x: minX - pad,
             y: minY - pad,
             width: max(maxX - minX, 1) + pad * 2,
             height: max(maxY - minY, 1) + pad * 2
         )
+        let contained = drawn.allSatisfy { rect.contains(MKMapPoint($0.coordinate)) }
+        return contained ? rect : nil
     }
 
     private func replaceEndpoints(on map: MKMapView) {
