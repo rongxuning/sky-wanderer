@@ -29,9 +29,18 @@ on:
   workflow_dispatch:
     inputs:
       upload:
-        description: Upload the exported IPA to TestFlight
+        description: Archive, export, and upload a new IPA to TestFlight
         type: boolean
         default: true
+      encryption_only:
+        description: Skip archive/upload; only set usesNonExemptEncryption=false on an existing build
+        type: boolean
+        default: false
+      build_number:
+        description: CFBundleVersion for encryption_only (required when encryption_only is true)
+        type: string
+        required: false
+        default: ""
 
 # One upload at a time. Do not cancel an upload that is already in progress.
 concurrency:
@@ -66,6 +75,7 @@ jobs:
         run: python3 .github/scripts/testflight_asc.py check-secrets
 
       - name: Select Xcode
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.encryption_only) }}
         run: |
           set -euo pipefail
           developer="$(python3 .github/scripts/testflight_asc.py select-xcode --root /Applications)"
@@ -75,6 +85,7 @@ jobs:
           echo "DEVELOPER_DIR=$developer" >> "$GITHUB_ENV"
 
       - name: Resolve marketing version and build number
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.encryption_only) }}
         run: |
           set -euo pipefail
           marketing="$(python3 .github/scripts/testflight_asc.py print-marketing-version --project codes/ios/sky-wanderer.xcodeproj/project.pbxproj)"
@@ -95,6 +106,7 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Install Apple certificate and provisioning profiles
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.encryption_only) }}
         run: |
           set -euo pipefail
           python3 .github/scripts/testflight_asc.py decode-signing-assets \
@@ -150,6 +162,7 @@ jobs:
           rm -f "$RUNNER_TEMP/ios.mobileprovision" "$RUNNER_TEMP/watch.mobileprovision" "$RUNNER_TEMP/live.mobileprovision"
 
       - name: Write ExportOptions and apply CI-only signing
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.encryption_only) }}
         run: |
           set -euo pipefail
           # ExportOptions method is app-store-connect (local IPA, not an Xcode upload).
@@ -163,6 +176,7 @@ jobs:
             --marketing-version "$MARKETING_VERSION"
 
       - name: Archive
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.encryption_only) }}
         run: |
           set -euo pipefail
           keychain="$RUNNER_TEMP/app-signing.keychain-db"
@@ -184,6 +198,7 @@ jobs:
             "MARKETING_VERSION=$MARKETING_VERSION"
 
       - name: Export IPA
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.encryption_only) }}
         run: |
           set -euo pipefail
           keychain="$RUNNER_TEMP/app-signing.keychain-db"
@@ -196,7 +211,7 @@ jobs:
             -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist"
 
       - name: Upload to TestFlight
-        if: github.event_name != 'workflow_dispatch' || inputs.upload
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.encryption_only) && (github.event_name != 'workflow_dispatch' || inputs.upload) }}
         run: |
           set -euo pipefail
           ipa=""
@@ -239,13 +254,22 @@ jobs:
           write_summary iTMSTransporter
 
       - name: Set usesNonExemptEncryption=false
-        if: success() && (github.event_name != 'workflow_dispatch' || inputs.upload)
-        continue-on-error: true
+        if: ${{ success() && ((github.event_name == 'workflow_dispatch' && inputs.encryption_only) || (github.event_name != 'workflow_dispatch' || inputs.upload)) }}
+        continue-on-error: ${{ !(github.event_name == 'workflow_dispatch' && inputs.encryption_only) }}
         run: |
           set -euo pipefail
+          build="${BUILD_NUMBER:-}"
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" && "${{ inputs.encryption_only }}" == "true" ]]; then
+            build="${{ inputs.build_number }}"
+            if [[ ! "$build" =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
+              echo "encryption_only requires a numeric build_number input."
+              exit 1
+            fi
+            python3 .github/scripts/testflight_asc.py write-api-key
+          fi
           python3 .github/scripts/testflight_asc.py set-encryption \
-            --build-number "$BUILD_NUMBER" \
-            --wait-seconds 180
+            --build-number "$build" \
+            --wait-seconds 600
 
       - name: Remove signing material
         if: always()
