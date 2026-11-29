@@ -379,7 +379,7 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
     }
 
     func mapView(_ mapView: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView? {
-        TrackAnnotationViews.view(for: annotation, on: mapView)
+        TrackAnnotationViews.view(for: annotation, on: mapView, kilometerStyle: kilometerStyle)
     }
 
     func mapViewDidFinishRenderingMap(_ mapView: MKMapView, fullyRendered: Bool) {
@@ -702,7 +702,11 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
 }
 
 enum TrackAnnotationViews {
-    static func view(for annotation: MKAnnotation, on map: MKMapView) -> MKAnnotationView? {
+    static func view(
+        for annotation: MKAnnotation,
+        on map: MKMapView,
+        kilometerStyle: TrackKilometerStyle = .workout
+    ) -> MKAnnotationView? {
         if let mark = annotation as? LiveUserAnnotation {
             let view = map.dequeueReusableAnnotationView(withIdentifier: LiveUserMarkerAnnotationView.reuseID) as? LiveUserMarkerAnnotationView
                 ?? LiveUserMarkerAnnotationView(annotation: mark, reuseIdentifier: LiveUserMarkerAnnotationView.reuseID)
