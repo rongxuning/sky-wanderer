@@ -45,6 +45,33 @@ enum TrainingRouteDraft {
             return total + 1
         }
     }
+
+    /// How the start map paints a selected course: elevation stroke, CP pins, and 起/终 fallback.
+    /// When the GPX has checkpoints, layout already includes synthetic 起点 / 终点 as needed.
+    /// With no checkpoints, the map falls back to the round/square endpoint badges.
+    static func startMapCourse(routeID: String, saved: [SavedRoute], workouts: [WorkoutRecord]) -> StartMapCourse {
+        let planned = planned(routeID: routeID, saved: saved, workouts: workouts)
+        let points = planned.points
+        guard points.count >= 2 else {
+            return StartMapCourse(points: points, checkpoints: [], showsEndpoints: false, paintsElevation: false)
+        }
+        let waypoints = saved.first(where: { $0.id == routeID })?.waypoints ?? []
+        let marks = RouteCheckpoints.layout(waypoints: waypoints, points: points).marks
+        return StartMapCourse(
+            points: points,
+            checkpoints: marks,
+            showsEndpoints: marks.isEmpty,
+            paintsElevation: true
+        )
+    }
+}
+
+/// Start-map overlay for a selected planned route.
+struct StartMapCourse: Equatable {
+    var points: [GeoPoint]
+    var checkpoints: [RouteCheckpointMark]
+    var showsEndpoints: Bool
+    var paintsElevation: Bool
 }
 
 /// Projects the athlete onto a planned route and builds that route's elevation profile.

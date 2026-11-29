@@ -34,6 +34,8 @@ struct SkyTrackMap: UIViewRepresentable {
     var kilometers: [KilometerMarker] = []
     /// Record detail uses `.route` so discs match the route-detail page.
     var kilometerStyle: TrackKilometerStyle = .workout
+    /// Start-map selected course. Same pins as the route-detail map.
+    var checkpoints: [RouteCheckpointMark] = []
     var showsUser: Bool = false
     var userCoordinate: CLLocationCoordinate2D? = nil
     /// Start map. Degrees clockwise from true north for the signal fan.
@@ -48,6 +50,8 @@ struct SkyTrackMap: UIViewRepresentable {
     var showsEndpoints: Bool = false
     /// Workout detail paints the route by pace. Other screens keep the solid primary stroke.
     var paintsPace: Bool = false
+    /// Start-map selected course. Elevation gradient like the route-detail map.
+    var paintsElevation: Bool = false
     var basemapMode: SkyBasemapMode
     var bottomInset: CGFloat = 0
     var obscuredTopFraction: Double = 0
@@ -117,6 +121,7 @@ struct SkyTrackMap: UIViewRepresentable {
         coordinator.userAvatar = userAvatar
         coordinator.showsEndpoints = showsEndpoints
         coordinator.paintsPace = paintsPace
+        coordinator.paintsElevation = paintsElevation
         coordinator.kilometerStyle = kilometerStyle
         coordinator.obscuredTopFraction = obscuredTopFraction
         coordinator.obscuredBottomFraction = obscuredBottomFraction
@@ -151,6 +156,7 @@ struct SkyTrackMap: UIViewRepresentable {
             planned: planned,
             teammates: teammates,
             kilometers: kilometers,
+            checkpoints: checkpoints,
             vertices: vertices,
             map: map
         )
@@ -216,6 +222,7 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
     var userAvatar: UIImage?
     var showsEndpoints = false
     var paintsPace = false
+    var paintsElevation = false
     var kilometerStyle: TrackKilometerStyle = .workout
     var obscuredTopFraction = 0.0
     var obscuredBottomFraction = 0.0
@@ -235,6 +242,7 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
     private var endpointAnnotations: [EndpointAnnotation] = []
     private var teammateAnnotations: [TeammateAnnotation] = []
     private var kilometerAnnotations: [TrackKilometerAnnotation] = []
+    private var checkpointAnnotations: [CheckpointAnnotation] = []
     private var vertexAnnotations: [VertexAnnotation] = []
     private var liveUserAnnotation: LiveUserAnnotation?
     private var startUserAnnotation: StartLocationAnnotation?
@@ -243,10 +251,12 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
     private var appliedPlanned: [GeoPoint] = []
     private var appliedTeammates: [TeammateLive] = []
     private var appliedKilometers: [KilometerMarker] = []
+    private var appliedCheckpoints: [RouteCheckpointMark] = []
     private var appliedKilometerStyle: TrackKilometerStyle = .workout
     private var appliedVertices: [TrackVertex] = []
     private var appliedEndpoints = false
     private var appliedPaintsPace = false
+    private var appliedPaintsElevation = false
     private var framedUser = false
     private var didFit = false
     private var lastFitToken = -1
@@ -281,6 +291,7 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
         planned: [GeoPoint],
         teammates: [TeammateLive],
         kilometers: [KilometerMarker],
+        checkpoints: [RouteCheckpointMark],
         vertices: [TrackVertex],
         map: MKMapView
     ) {
@@ -289,16 +300,26 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
         let plannedDirty = planned != appliedPlanned
         let endpointsDirty = appliedEndpoints != showsEndpoints
         let paceDirty = appliedPaintsPace != paintsPace
+        let elevationDirty = appliedPaintsElevation != paintsElevation
+        let checkpointsDirty = checkpoints != appliedCheckpoints
         if modeChanged {
             appliedMode = mode
             didFit = false
             tiles = SkyBasemapInstaller.attach(to: map, mode: mode, removing: tiles)
         }
-        if modeChanged || routeDirty || endpointsDirty || paceDirty {
+        if modeChanged || routeDirty || endpointsDirty || paceDirty || elevationDirty {
             appliedRoute = route
             appliedEndpoints = showsEndpoints
             appliedPaintsPace = paintsPace
-            let style: TrackStyle = paintsPace ? .pace : .solid(TrackPaint.primary)
+            appliedPaintsElevation = paintsElevation
+            let style: TrackStyle
+            if paintsPace {
+                style = .pace
+            } else if paintsElevation {
+                style = .elevation
+            } else {
+                style = .solid(TrackPaint.primary)
+            }
             replace(route, style: style, existing: &routeOverlay, on: map)
             replaceEndpoints(route, on: map)
         }
@@ -309,6 +330,10 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
         if modeChanged || teammates != appliedTeammates {
             appliedTeammates = teammates
             replaceTeammates(teammates, on: map)
+        }
+        if modeChanged || checkpointsDirty {
+            appliedCheckpoints = checkpoints
+            replaceCheckpoints(checkpoints, on: map)
         }
         if modeChanged || vertices != appliedVertices {
             appliedVertices = vertices
@@ -347,7 +372,7 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
             return
         }
         guard !holdCamera else { return }
-        let followContent = refitsOnChange && (routeDirty || plannedDirty)
+        let followContent = refitsOnChange && (routeDirty || plannedDirty || checkpointsDirty)
         if modeChanged || tokenChanged || firstUser || followContent || !didFit {
             fit(on: map)
         }
@@ -462,6 +487,23 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
             notes.append(EndpointAnnotation(coordinate: displayed(last.coordinate), square: true))
         }
         endpointAnnotations = notes
+        map.addAnnotations(notes)
+    }
+
+    private func replaceCheckpoints(_ marks: [RouteCheckpointMark], on map: MKMapView) {
+        if !checkpointAnnotations.isEmpty {
+            map.removeAnnotations(checkpointAnnotations)
+            checkpointAnnotations = []
+        }
+        let notes = marks.compactMap { mark -> CheckpointAnnotation? in
+            guard mark.latitude.isFinite, mark.longitude.isFinite else { return nil }
+            let stored = CLLocationCoordinate2D(latitude: mark.latitude, longitude: mark.longitude)
+            return CheckpointAnnotation(
+                name: mark.name,
+                coordinate: displayed(stored)
+            )
+        }
+        checkpointAnnotations = notes
         map.addAnnotations(notes)
     }
 
@@ -712,6 +754,7 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
         var coordinates = TrackDatum.displayed(appliedRoute, mode: mode).map(\.coordinate)
         coordinates += TrackDatum.displayed(appliedPlanned, mode: mode).map(\.coordinate)
         coordinates += appliedTeammates.map { displayed($0.coordinate) }
+        coordinates += checkpointAnnotations.map(\.coordinate)
         if showsUser, let userCoordinate, !coordinates.isEmpty {
             coordinates.append(displayed(userCoordinate))
         }
@@ -769,6 +812,13 @@ enum TrackAnnotationViews {
                 ?? EndpointMarkerView(annotation: mark, reuseIdentifier: EndpointMarkerView.reuseID)
             view.annotation = mark
             view.apply(square: mark.square)
+            return view
+        }
+        if let mark = annotation as? CheckpointAnnotation {
+            let view = map.dequeueReusableAnnotationView(withIdentifier: CheckpointMarkerView.reuseID) as? CheckpointMarkerView
+                ?? CheckpointMarkerView(annotation: mark, reuseIdentifier: CheckpointMarkerView.reuseID)
+            view.annotation = mark
+            view.apply(name: mark.title ?? "")
             return view
         }
         if let mark = annotation as? TeammateAnnotation {
