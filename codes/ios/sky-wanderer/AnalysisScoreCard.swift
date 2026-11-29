@@ -46,7 +46,7 @@ struct AnalysisBoard: View {
                     AnalysisScoreCardView(model: scoreModel)
                     AnalysisTrendsCard(model: scoreModel)
                 }
-                .padding(.top, moduleGap)
+                .padding(.top, CGFloat(RecordListCardLayout.firstCardGap))
                 .padding(.bottom, SkyTheme.Spacing.section)
                 .frame(maxWidth: .infinity)
             }

@@ -337,7 +337,7 @@ check(analysisTitleSlot == 20, "analysis date slot is 20pt inside the 40pt bar")
 check(RecordListCardLayout.filterChipGap == 8, "legacy chip gap stays 8pt for routes math")
 check(RecordListCardLayout.filterChipPaddingH == 12, "legacy chip horizontal padding is 12pt")
 check(RecordListCardLayout.filterChipPaddingV == 7, "legacy chip vertical padding is 7pt")
-check(RecordListCardLayout.firstCardGap == 10, "first card sits 10pt below the header")
+check(RecordListCardLayout.firstCardGap == 4, "first card sits 4pt below the header")
 check(RecordListCardLayout.monthSectionTop == 12, "in-list month top inset is half of section")
 check(RecordListCardLayout.monthSectionBottom == 8, "in-list month bottom inset matches the related gap")
 check(
