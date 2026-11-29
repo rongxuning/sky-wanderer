@@ -1178,7 +1178,9 @@ struct RouteDetailView: View {
         app.renameRoute(id: routeID, name: trimmed)
     }
 
-    /// Glass card over the map. Data and elevation share one fixed body height so the map inset stays put.
+    /// Bottom sheet over the map — same chrome as the record-detail first-screen summary:
+    /// full-bleed white, top-only sheet radius, flush through the home indicator.
+    /// Data and elevation share one fixed body height so the map inset stays put.
     private func floatingChrome(_ route: SavedRoute, bottomInset: CGFloat) -> some View {
         Group {
             if showsChart {
@@ -1190,10 +1192,21 @@ struct RouteDetailView: View {
             }
         }
         .frame(height: RouteDetailChrome.cardBodyHeight, alignment: .topLeading)
+        .padding(.horizontal, SkyTheme.Spacing.screenInset)
+        .padding(.top, SkyTheme.Spacing.related)
+        .padding(.bottom, SkyTheme.Spacing.related + bottomInset)
         .frame(maxWidth: .infinity, alignment: .topLeading)
-        .routeGlassCard()
-        .padding(.horizontal, 12)
-        .padding(.bottom, bottomInset + 8)
+        .background {
+            UnevenRoundedRectangle(
+                topLeadingRadius: SkyTheme.Radius.sheet,
+                bottomLeadingRadius: 0,
+                bottomTrailingRadius: 0,
+                topTrailingRadius: SkyTheme.Radius.sheet,
+                style: .continuous
+            )
+            .fill(SkyTheme.Color.background)
+            .shadow(color: Color.black.opacity(0.08), radius: 12, y: -2)
+        }
         .background {
             GeometryReader { geo in
                 Color.clear.preference(key: RouteChromeHeightKey.self, value: geo.size.height)
@@ -1240,7 +1253,6 @@ struct RouteDetailView: View {
             // Fixed slot so single-page and multi-page cards share the same body height.
             .frame(height: 14)
         }
-        .padding(10)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
@@ -1680,7 +1692,7 @@ private struct RouteTitleIconButton: UIViewRepresentable {
 
 /// Shared sizes for the route-detail map chrome.
 private enum RouteDetailChrome {
-    /// Fixed glass-card body. Tall enough for totals + page dots; elevation fills the same slot.
+    /// Fixed sheet body. Tall enough for totals + page dots; elevation fills the same slot.
     static let cardBodyHeight: CGFloat = 210
 }
 
@@ -1697,17 +1709,6 @@ private struct RouteTitleHeightKey: PreferenceKey {
 
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
         value = max(value, nextValue())
-    }
-}
-
-private extension View {
-    /// Translucent card over the map. Not a solid white or pale-blue panel.
-    func routeGlassCard() -> some View {
-        let shape = RoundedRectangle(cornerRadius: SkyTheme.Radius.card, style: .continuous)
-        return background(.thinMaterial, in: shape)
-            .clipShape(shape)
-            .overlay { shape.strokeBorder(Color.white.opacity(0.55), lineWidth: 0.6) }
-            .shadow(color: Color.black.opacity(0.18), radius: 16, y: 8)
     }
 }
 
@@ -1769,13 +1770,11 @@ private struct ElevationProfileChart: View {
                     .accessibilityLabel(accessibilityText)
             }
         }
-        // Title, Y labels, and the plot all sit 10pt inside the glass card.
-        .padding(10)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     /// Y labels stay pinned on the leading edge. The curve and distance ticks scroll under long routes.
-    /// Canvas height fills the leftover space inside the fixed glass card.
+    /// Canvas height fills the leftover space inside the fixed sheet body.
     private func scrollableProfile(low: Double, high: Double) -> some View {
         GeometryReader { outer in
             let axisHeight = Self.axisSpacing + distanceAxisHeight
