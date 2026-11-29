@@ -80,11 +80,15 @@ struct WorkoutDetailView: View {
                                     proxy.scrollTo(DetailScrollID.top, anchor: .top)
                                 }
                             },
-                            onReplay: {
-                                withAnimation(.easeInOut(duration: 0.35)) {
-                                    proxy.scrollTo(DetailScrollID.top, anchor: .top)
+                            onReplayToggle: {
+                                if replayProgress != nil {
+                                    stopTrackReplay(resetProgress: true)
+                                } else {
+                                    withAnimation(.easeInOut(duration: 0.35)) {
+                                        proxy.scrollTo(DetailScrollID.top, anchor: .top)
+                                    }
+                                    startTrackReplay(for: workout)
                                 }
-                                startTrackReplay(for: workout)
                             }
                         )
                     }
@@ -363,7 +367,7 @@ struct WorkoutDetailView: View {
         in geo: GeometryProxy,
         onSegments: @escaping () -> Void,
         onFitTrack: @escaping () -> Void,
-        onReplay: @escaping () -> Void
+        onReplayToggle: @escaping () -> Void
     ) -> some View {
         let route = app.routePoints(for: workout)
         let diameter = CGFloat(StartMapChrome.toolDiameter)
@@ -371,6 +375,7 @@ struct WorkoutDetailView: View {
         let showSegments = workout.sport.detailShowsRouteModules
         let showFit = route.count >= 2
         let showReplay = route.count >= 2
+        let replaying = replayProgress != nil
         let count = 1 + (showSegments ? 1 : 0) + (showFit ? 1 : 0) + (showReplay ? 1 : 0)
         let columnHeight = CGFloat(count) * diameter + CGFloat(max(0, count - 1)) * gap
         let floor = topInset + SkyTheme.Spacing.related + SkyTheme.Spacing.touchMin
@@ -406,10 +411,10 @@ struct WorkoutDetailView: View {
                 }
                 if showReplay {
                     detailToolButton(
-                        system: "play.fill",
-                        label: "轨迹回放",
-                        hint: "从头回放轨迹与公里点",
-                        action: onReplay
+                        system: replaying ? "stop.fill" : "play.fill",
+                        label: replaying ? "停止回放" : "轨迹回放",
+                        hint: replaying ? "停止并恢复完整轨迹" : "从头回放轨迹与公里点",
+                        action: onReplayToggle
                     )
                 }
             }
