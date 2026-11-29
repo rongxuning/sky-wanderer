@@ -151,17 +151,29 @@ struct WorkoutDetailView: View {
         topInset: CGFloat,
         bottomInset: CGFloat
     ) -> some View {
-        let mapHeight = firstScreenMapHeight(viewportHeight: viewportHeight, topInset: topInset)
-        return VStack(spacing: 0) {
-            mapHeader(workout, height: mapHeight, topInset: topInset)
-                .padding(.top, -topInset)
-                .id(DetailScrollID.top)
-            recordColumn(
+        let sheet = summaryHeight > 1 ? summaryHeight : DetailHeroMetrics.summaryFallback
+        let body = max(DetailHeroMetrics.mapFloor, viewportHeight - sheet)
+        let coveredBottom = viewportHeight - (body - SkyTheme.Radius.sheet)
+        return ZStack(alignment: .top) {
+            mapHeader(
                 workout,
-                showsCharts: true,
-                overlapsMap: true,
-                bottomInset: bottomInset
+                height: viewportHeight + topInset,
+                topInset: topInset,
+                coveredBottom: coveredBottom
             )
+            .padding(.top, -topInset)
+            .id(DetailScrollID.top)
+            VStack(spacing: 0) {
+                Color.clear
+                    .frame(height: body)
+                    .allowsHitTesting(false)
+                recordColumn(
+                    workout,
+                    showsCharts: true,
+                    overlapsMap: true,
+                    bottomInset: bottomInset
+                )
+            }
         }
     }
 
@@ -257,8 +269,13 @@ struct WorkoutDetailView: View {
         .background(SkyTheme.Color.grouped)
     }
 
-    private func mapHeader(_ workout: WorkoutRecord, height: CGFloat, topInset: CGFloat) -> some View {
-        let band = obscuredMapBand(height: height, topInset: topInset)
+    private func mapHeader(
+        _ workout: WorkoutRecord,
+        height: CGFloat,
+        topInset: CGFloat,
+        coveredBottom: CGFloat
+    ) -> some View {
+        let band = obscuredMapBand(height: height, topInset: topInset, coveredBottom: coveredBottom)
         let route = app.routePoints(for: workout)
         return ZStack(alignment: .top) {
             SkyTrackMap(
@@ -268,11 +285,11 @@ struct WorkoutDetailView: View {
                 showsEndpoints: route.count >= 2,
                 paintsPace: true,
                 basemapMode: basemap.mode,
-                bottomInset: SkyTheme.Radius.sheet,
+                bottomInset: coveredBottom,
                 obscuredTopFraction: band.top,
                 obscuredBottomFraction: band.bottom,
                 fitToken: fitToken,
-                creditBottomInset: SkyTheme.Radius.sheet
+                creditBottomInset: coveredBottom
             )
             .frame(maxWidth: .infinity)
             .frame(height: height)
@@ -285,17 +302,21 @@ struct WorkoutDetailView: View {
                     .padding(.vertical, 8)
                     .background(SkyTheme.Color.card.opacity(0.94), in: Capsule())
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                    .padding(.bottom, SkyTheme.Radius.sheet + 12)
+                    .padding(.bottom, coveredBottom + 12)
             }
         }
     }
 
     /// Clear band for the detail camera. Top is the back button’s bottom edge.
-    /// Bottom is the summary card overlap plus the avatar half that sits on the map.
-    private func obscuredMapBand(height: CGFloat, topInset: CGFloat) -> (top: Double, bottom: Double) {
+    /// Bottom is the summary card that covers the map plus the avatar half that sits above it.
+    private func obscuredMapBand(
+        height: CGFloat,
+        topInset: CGFloat,
+        coveredBottom: CGFloat
+    ) -> (top: Double, bottom: Double) {
         guard height > 1 else { return (0, 0) }
         let toolbarBottom = topInset + SkyTheme.Spacing.related + SkyTheme.Spacing.touchMin
-        let bottomBand = SkyTheme.Radius.sheet + DetailHeroMetrics.avatar / 2
+        let bottomBand = coveredBottom + DetailHeroMetrics.avatar / 2
         return (
             max(0, Double(toolbarBottom / height)),
             max(0, Double(bottomBand / height))
