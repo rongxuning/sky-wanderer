@@ -253,6 +253,8 @@ struct WorkoutDetailView: View {
         return ZStack(alignment: .top) {
             SkyTrackMap(
                 route: route,
+                kilometers: RouteKilometers.markers(along: route),
+                kilometerStyle: .route,
                 showsEndpoints: route.count >= 2,
                 paintsPace: true,
                 basemapMode: basemap.mode,
