@@ -206,35 +206,40 @@ struct WorkoutDetailView: View {
                     points: WorkoutDetailMath.positive(workout.cadenceSeries),
                     average: TrainingSeriesMath.trainingAverage(workout.cadenceSeries),
                     extremeTitle: "最大",
-                    digits: 0
+                    digits: 0,
+                    accent: SkyTheme.Color.Metric.pace
                 )
                 seriesCard(
                     title: "步幅（米/步）",
                     points: WorkoutDetailMath.positive(workout.stride),
                     average: TrainingSeriesMath.spanAverage(workout.stride),
                     extremeTitle: "最大",
-                    digits: 2
+                    digits: 2,
+                    accent: SkyTheme.Color.Metric.pace
                 )
                 seriesCard(
                     title: "功率（瓦）",
                     points: WorkoutDetailMath.positive(workout.power),
                     average: WorkoutDetailMath.mean(workout.power),
                     extremeTitle: "最大",
-                    digits: 0
+                    digits: 0,
+                    accent: SkyTheme.Color.chartTrack
                 )
                 seriesCard(
                     title: "垂直振幅（毫米）",
                     points: WorkoutDetailMath.positive(workout.verticalOscillation),
                     average: WorkoutDetailMath.mean(workout.verticalOscillation),
                     extremeTitle: "最大",
-                    digits: 0
+                    digits: 0,
+                    accent: SkyTheme.Color.chartTrack
                 )
                 seriesCard(
                     title: "触地时间（毫秒）",
                     points: WorkoutDetailMath.positive(workout.groundContact),
                     average: WorkoutDetailMath.mean(workout.groundContact),
                     extremeTitle: "最大",
-                    digits: 0
+                    digits: 0,
+                    accent: SkyTheme.Color.chartTrack
                 )
                 elevationCard(workout)
             }
@@ -814,13 +819,17 @@ struct WorkoutDetailView: View {
         points: [SeriesPoint],
         average: Double?,
         extremeTitle: String,
-        digits: Int
+        digits: Int,
+        accent: Color
     ) -> some View {
         DetailChartCard(
             title: title,
             points: points,
-            leading: stat("平均", WorkoutDetailMath.format(average, digits: digits)),
-            trailing: stat(extremeTitle, WorkoutDetailMath.format(WorkoutDetailMath.extreme(points, fastest: false), digits: digits)),
+            leadingValue: WorkoutDetailMath.format(average, digits: digits),
+            leadingLabel: "平均",
+            trailingValue: WorkoutDetailMath.format(WorkoutDetailMath.extreme(points, fastest: false), digits: digits),
+            trailingLabel: extremeTitle,
+            accent: accent,
             kind: .line,
             valueDigits: digits
         )
@@ -834,11 +843,6 @@ struct WorkoutDetailView: View {
         let climbText = hasLine || climb > 0 ? String(Int(climb.rounded())) : "—"
         let peakText = finite.max().map { String(Int($0.rounded())) } ?? "—"
         return ElevationChartCard(points: profile.points, climb: climbText, peak: peakText)
-    }
-
-    private func stat(_ title: String, _ value: String) -> String? {
-        guard value != "—" else { return nil }
-        return "\(title) \(value)"
     }
 
     private var shareSheet: some View {
@@ -1642,8 +1646,12 @@ private struct ElevationChartCard: View {
 private struct DetailChartCard: View {
     var title: String
     var points: [SeriesPoint]
-    var leading: String?
-    var trailing: String?
+    var leadingValue: String
+    var leadingLabel: String
+    var trailingValue: String
+    var trailingLabel: String
+    /// Average / peak and the chart stroke share this fixed metric color.
+    var accent: Color
     var kind: Kind
     var valueDigits: Int = 0
 
@@ -1659,33 +1667,32 @@ private struct DetailChartCard: View {
 
     private var showsChart: Bool { samples.count >= 2 }
 
+    private var showsHeadlines: Bool { leadingValue != "—" || trailingValue != "—" }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             DetailSectionTitle(title: title)
             VStack(alignment: .leading, spacing: 12) {
-                if showsChart {
-                    if leading != nil || trailing != nil {
-                        HStack(spacing: 8) {
-                            Text(leading ?? "")
-                                .frame(maxWidth: .infinity)
-                            Text(trailing ?? "")
-                                .frame(maxWidth: .infinity)
-                        }
-                        .font(SkyTheme.Font.subheadline)
-                        .fontWeight(.semibold)
-                        .foregroundStyle(SkyTheme.Color.ink)
+                if showsHeadlines {
+                    HStack(alignment: .top, spacing: 8) {
+                        MetricHeadline(
+                            value: leadingValue,
+                            label: leadingLabel,
+                            color: accent
+                        )
+                        MetricHeadline(
+                            value: trailingValue,
+                            label: trailingLabel,
+                            color: accent
+                        )
                     }
+                }
+                if showsChart {
                     chart
                         .frame(height: 168)
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel(chartLabel)
                 } else {
-                    if let leading {
-                        Text(leading)
-                            .font(SkyTheme.Font.subheadline)
-                            .fontWeight(.semibold)
-                            .foregroundStyle(SkyTheme.Color.ink)
-                    }
                     Text("这次没有采集到")
                         .font(SkyTheme.Font.subheadline)
                         .foregroundStyle(SkyTheme.Color.secondary)
@@ -1699,7 +1706,7 @@ private struct DetailChartCard: View {
     }
 
     private var chartLabel: String {
-        [title, leading, trailing].compactMap { $0 }.joined(separator: "，")
+        "\(title)，\(leadingLabel) \(leadingValue)，\(trailingLabel) \(trailingValue)"
     }
 
     @ViewBuilder
@@ -1712,7 +1719,7 @@ private struct DetailChartCard: View {
                     yStart: .value("底", domain.lower),
                     yEnd: .value("值", sample.value)
                 )
-                .foregroundStyle(SkyTheme.Color.chartTrack.opacity(0.18))
+                .foregroundStyle(accent.opacity(0.18))
             }
             LineMark(
                 x: .value("秒", sample.second),
@@ -1720,7 +1727,7 @@ private struct DetailChartCard: View {
             )
             .interpolationMethod(.linear)
             .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
-            .foregroundStyle(SkyTheme.Color.chartTrack)
+            .foregroundStyle(accent)
         }
         .chartXScale(domain: xDomain)
         .chartYScale(domain: kind == .pace ? paceScale.domain : (domain.lower...domain.upper))
