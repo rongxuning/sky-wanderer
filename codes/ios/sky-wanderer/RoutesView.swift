@@ -62,6 +62,18 @@ struct RoutesLibraryView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // Tap or drag the list / empty area to fold search; tools sit in a later overlay so they still receive hits.
+            .simultaneousGesture(TapGesture().onEnded {
+                guard searchExpanded else { return }
+                closeSearch()
+            })
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 8)
+                    .onChanged { _ in
+                        guard searchExpanded else { return }
+                        closeSearch()
+                    }
+            )
             .overlay(alignment: .topLeading) {
                 leftToolsChrome(in: geo)
             }
@@ -101,6 +113,12 @@ struct RoutesLibraryView: View {
             } else {
                 dismissSearchKeyboard()
                 searchQuery = ""
+            }
+        }
+        // Keyboard resigned (Return, scroll-dismiss, or a tap that only unfocused the field) also folds search.
+        .onChange(of: searchFocused) { _, focused in
+            if !focused, searchExpanded {
+                closeSearch()
             }
         }
         .onChange(of: isActive) { _, active in
@@ -166,10 +184,11 @@ struct RoutesLibraryView: View {
                         label: searchExpanded ? "关闭搜索" : "搜索路线"
                     ) {
                         if searchExpanded {
-                            dismissSearchKeyboard()
-                        }
-                        withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
-                            searchExpanded.toggle()
+                            closeSearch()
+                        } else {
+                            withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+                                searchExpanded = true
+                            }
                         }
                     }
                     searchField(width: fieldWidth)
@@ -178,7 +197,7 @@ struct RoutesLibraryView: View {
                         .opacity(searchExpanded ? 1 : 0)
                         .allowsHitTesting(searchExpanded)
                     if searchExpanded {
-                        Button(action: dismissSearchKeyboard) {
+                        Button(action: closeSearch) {
                             Text("X")
                                 .font(.system(size: 17, weight: .bold, design: .rounded))
                                 .foregroundStyle(SkyTheme.Color.onPrimary)
@@ -188,7 +207,7 @@ struct RoutesLibraryView: View {
                         }
                         .buttonStyle(.plain)
                         .contentShape(Circle())
-                        .accessibilityLabel("收起键盘")
+                        .accessibilityLabel("关闭搜索")
                     }
                 }
                 if !searchExpanded {
@@ -352,8 +371,16 @@ struct RoutesLibraryView: View {
             .padding(.bottom, SkyTheme.Spacing.screenInset)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .scrollDismissesKeyboard(.interactively)
+        .scrollDismissesKeyboard(.immediately)
         .skyCollapseLeftTools(expanded: $leftToolsExpanded)
+    }
+
+    /// Folds the search field, clears the query, and resigns the keyboard.
+    private func closeSearch() {
+        guard searchExpanded else { return }
+        withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+            searchExpanded = false
+        }
     }
 
     private func delete(_ route: SavedRoute) {
