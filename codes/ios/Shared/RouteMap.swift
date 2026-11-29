@@ -359,19 +359,41 @@ enum GeoFit {
 final class LocationPermission: NSObject, ObservableObject, CLLocationManagerDelegate {
     private let manager = CLLocationManager()
     @Published var coordinate: CLLocationCoordinate2D?
+    /// Degrees clockwise from true north. `nil` until the compass has a fix.
+    @Published var headingDegrees: Double?
+    /// Horizontal accuracy in meters. Lower is stronger GPS signal for the start puck.
+    @Published var horizontalAccuracyMeters: Double?
 
     override init() {
         super.init()
         manager.delegate = self
-        manager.desiredAccuracy = kCLLocationAccuracyNearestTenMeters
+        manager.desiredAccuracy = kCLLocationAccuracyBest
+        manager.headingFilter = 2
     }
 
     func request() {
         manager.requestWhenInUseAuthorization()
         manager.startUpdatingLocation()
+        if CLLocationManager.headingAvailable() {
+            manager.startUpdatingHeading()
+        }
     }
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        coordinate = locations.last?.coordinate
+        guard let location = locations.last else { return }
+        coordinate = location.coordinate
+        if location.horizontalAccuracy >= 0 {
+            horizontalAccuracyMeters = location.horizontalAccuracy
+        }
+    }
+
+    func locationManager(_ manager: CLLocationManager, didUpdateHeading newHeading: CLHeading) {
+        let degrees = newHeading.trueHeading >= 0 ? newHeading.trueHeading : newHeading.magneticHeading
+        guard degrees >= 0 else { return }
+        headingDegrees = degrees
+    }
+
+    func locationManagerShouldDisplayHeadingCalibration(_ manager: CLLocationManager) -> Bool {
+        true
     }
 }
