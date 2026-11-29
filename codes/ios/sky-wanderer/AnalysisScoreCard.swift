@@ -336,10 +336,20 @@ private struct AnalysisYearSummariesModule: View {
                                     : length * Self.peekRatio
                             }
                     }
+                    if summaries.count > 1 {
+                        // Lets the oldest card reach the same leading snap as the others.
+                        Color.clear
+                            .frame(height: 0)
+                            .containerRelativeFrame(.horizontal) { length, _ in
+                                max(length * (1 - Self.peekRatio) - Self.cardGap, 0)
+                            }
+                            .accessibilityHidden(true)
+                    }
                 }
                 .scrollTargetLayout()
             }
             .scrollIndicators(.hidden)
+            .scrollEdgeEffectHidden(true, for: .horizontal)
             .scrollTargetBehavior(.viewAligned)
             .accessibilityElement(children: .contain)
         }
