@@ -44,15 +44,24 @@ enum DetailPrimaryMetricKind: String, CaseIterable, Equatable, Hashable {
 
     /// Card title: `10.01 公里` or `1109 千卡`, or 「—」 when that value is missing.
     static func summaryTitle(for workout: WorkoutRecord) -> String {
+        if let parts = summaryTitleParts(for: workout) {
+            return "\(parts.value) \(parts.unit)"
+        }
+        return "—"
+    }
+
+    /// Value and unit for the summary-card title, so the number can be styled alone.
+    /// Nil when the promoted metric is missing (title shows 「—」).
+    static func summaryTitleParts(for workout: WorkoutRecord) -> (value: String, unit: String)? {
         switch titleMetric(for: workout.sport) {
         case .energy:
-            guard workout.energyKilocalories > 0 else { return "—" }
-            return "\(Int(workout.energyKilocalories.rounded())) 千卡"
+            guard workout.energyKilocalories > 0 else { return nil }
+            return ("\(Int(workout.energyKilocalories.rounded()))", "千卡")
         case .distance:
-            guard workout.distanceMeters > 1 else { return "—" }
-            return "\(Format.kilometers(workout.distanceMeters)) 公里"
+            guard workout.distanceMeters > 1 else { return nil }
+            return (Format.kilometers(workout.distanceMeters), "公里")
         default:
-            return workout.sport.title
+            return nil
         }
     }
 

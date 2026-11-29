@@ -460,7 +460,7 @@ struct WorkoutDetailView: View {
         bottomInset: CGFloat
     ) -> some View {
         let avatarLift = DetailHeroMetrics.avatar / 2
-        // Sheet fills through the home-indicator band; trim 10pt of leftover plate under the chevron.
+        // Sheet fills through the home-indicator band; trim leftover plate under the chevron.
         let bottomPad = max(0, DetailHeroMetrics.metricsGap + bottomInset - DetailHeroMetrics.bottomPadTrim)
         let dividerPad = (DetailHeroMetrics.headerToMetricsGap - DetailHeroMetrics.summaryDividerHeight) / 2
         // Header → white hairline → metrics → card-centered scroll chevron.
@@ -521,19 +521,12 @@ struct WorkoutDetailView: View {
     /// Hero metric / time / weather on the left. The row is bottom-aligned to the same line
     /// as the place row in `profileOverlay`, so both blocks share one bottom edge.
     /// Title shows distance (or energy for strength / mixed) instead of the sport name.
+    /// The figure is title3 + 8pt in map-track blue (`primary`); the unit stays title3 white.
     private func summaryHeader(_ workout: WorkoutRecord) -> some View {
         HStack(alignment: .bottom, spacing: 12) {
             VStack(alignment: .leading, spacing: DetailHeroMetrics.headerRowSpacing) {
                 HStack(alignment: .firstTextBaseline, spacing: SkyTheme.Spacing.related) {
-                    Text(DetailPrimaryMetricKind.summaryTitle(for: workout))
-                        .font(SkyTheme.Font.title3)
-                        .fontWeight(.bold)
-                        .foregroundStyle(SkyTheme.Color.onRecordTrack)
-                        .monospacedDigit()
-                        .lineLimit(1)
-                        .accessibilityLabel(
-                            "\(workout.sport.title)，\(DetailPrimaryMetricKind.summaryTitle(for: workout))"
-                        )
+                    summaryTitleLabel(workout)
                     if let badge = originBadge(workout) {
                         Text(badge)
                             .font(SkyTheme.Font.caption)
@@ -554,6 +547,37 @@ struct WorkoutDetailView: View {
                 .frame(width: DetailHeroMetrics.trailingColumn)
         }
         .frame(height: DetailHeroMetrics.headerHeight, alignment: .bottom)
+    }
+
+    /// Distance / energy figure: number is title (28) track blue; unit is title3 white.
+    @ViewBuilder
+    private func summaryTitleLabel(_ workout: WorkoutRecord) -> some View {
+        let title = DetailPrimaryMetricKind.summaryTitle(for: workout)
+        Group {
+            if let parts = DetailPrimaryMetricKind.summaryTitleParts(for: workout) {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text(parts.value)
+                        .font(SkyTheme.Font.title)
+                        .fontWeight(.bold)
+                        .foregroundStyle(SkyTheme.Color.primary)
+                        .monospacedDigit()
+                        .lineLimit(1)
+                    Text(parts.unit)
+                        .font(SkyTheme.Font.title3)
+                        .fontWeight(.bold)
+                        .foregroundStyle(SkyTheme.Color.onRecordTrack)
+                        .lineLimit(1)
+                }
+            } else {
+                Text(title)
+                    .font(SkyTheme.Font.title3)
+                    .fontWeight(.bold)
+                    .foregroundStyle(SkyTheme.Color.onRecordTrack)
+                    .monospacedDigit()
+                    .lineLimit(1)
+            }
+        }
+        .accessibilityLabel("\(workout.sport.title)，\(title)")
     }
 
     /// Avatar / name / place trail the card. Right inset matches the left text’s
@@ -598,7 +622,8 @@ struct WorkoutDetailView: View {
         /// White hairline centered in `headerToMetricsGap`.
         static let summaryDividerHeight: CGFloat = 1
         /// Trim leftover plate under the scroll chevron (above the home indicator).
-        static let bottomPadTrim: CGFloat = 10
+        /// Was 10; −8pt more so the arrow sits closer to the card bottom.
+        static let bottomPadTrim: CGFloat = 18
         static let nameLine: CGFloat = 16
         static let placeLine: CGFloat = 18
         /// Full trailing stack from the avatar’s top through the place row.
