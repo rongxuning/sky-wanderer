@@ -13,14 +13,18 @@ struct AnalysisBoard: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: SkyTheme.Spacing.section) {
+        // Same module gap as record-detail charts (`section / 2`).
+        let moduleGap = SkyTheme.Spacing.section / 2
+        return ScrollView {
+            VStack(spacing: moduleGap) {
                 statsCard(snapshot.stats)
                 AnalysisScoreCardView(model: snapshot.score)
             }
-            .padding(.horizontal, SkyTheme.Spacing.screenInset)
-            .padding(.top, SkyTheme.Spacing.related)
+            // Full-bleed modules: white cards reach the screen edges; body content
+            // keeps its own inset via `analysisCardSurface`.
+            .padding(.top, moduleGap)
             .padding(.bottom, SkyTheme.Spacing.section)
+            .frame(maxWidth: .infinity)
         }
         .scrollIndicators(.hidden)
         .background(SkyTheme.Color.grouped)
@@ -381,17 +385,11 @@ struct AnalysisTrendChart: View {
 }
 
 private extension View {
+    /// Full-bleed white module, matching record-detail `detailCard`: no side margin
+    /// or rounded frame. Content keeps `cardPadding` so text clears the screen edge.
     func analysisCardSurface() -> some View {
         padding(SkyTheme.Spacing.cardPadding)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                SkyTheme.Color.card,
-                in: RoundedRectangle(cornerRadius: SkyTheme.Radius.card, style: .continuous)
-            )
-            .shadow(
-                color: SkyTheme.Shadow.card.color.opacity(SkyTheme.Shadow.card.opacity),
-                radius: SkyTheme.Shadow.card.radius,
-                y: SkyTheme.Shadow.card.y
-            )
+            .background(SkyTheme.Color.card)
     }
 }
