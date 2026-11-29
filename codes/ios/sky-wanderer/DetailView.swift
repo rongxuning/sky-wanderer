@@ -461,7 +461,7 @@ struct WorkoutDetailView: View {
         return VStack(alignment: .leading, spacing: SkyTheme.Spacing.related) {
             summaryHeader(workout)
             VStack(spacing: DetailHeroMetrics.metricsGap) {
-                ForEach(DetailPrimaryMetricKind.rows(in: workout), id: \.self) { row in
+                ForEach(DetailPrimaryMetricKind.rows(in: workout, climbMeters: displayedClimbMeters(workout)), id: \.self) { row in
                     metricRow(row, workout: workout)
                 }
             }
@@ -760,6 +760,11 @@ struct WorkoutDetailView: View {
         let meters = WorkoutDetailMath.displayedClimb(workout, profile: profile)
         guard profile.points.count >= 2 || meters > 0 else { return "—" }
         return String(Int(meters.rounded()))
+    }
+
+    /// Same climb the 爬升 cell shows, so the grid filter and the cell agree.
+    private func displayedClimbMeters(_ workout: WorkoutRecord) -> Double {
+        WorkoutDetailMath.displayedClimb(workout, profile: WorkoutDetailMath.elevationProfile(workout))
     }
 
     private func paceCard(_ workout: WorkoutRecord) -> some View {

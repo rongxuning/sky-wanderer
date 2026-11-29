@@ -126,6 +126,15 @@ check(
     "strength keeps time, heart rate, and energy when present"
 )
 
+let strengthProfileClimb = DetailPrimaryMetricKind.visible(
+    in: baseWorkout(sport: .functionalStrength, distanceMeters: 0, elevationGainMeters: 0, averageCadence: 0),
+    climbMeters: 12
+)
+check(
+    strengthProfileClimb.contains(.climb),
+    "strength keeps climb when the displayed climb comes from the elevation profile"
+)
+
 let hiitEmpty = DetailPrimaryMetricKind.visible(
     in: baseWorkout(
         sport: .hiit,

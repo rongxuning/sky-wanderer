@@ -36,8 +36,10 @@ enum DetailPrimaryMetricKind: String, CaseIterable, Equatable, Hashable {
 
     /// Kinds that appear for this workout. Optional fitness numbers drop out when ≤ 0.
     /// Strength / mixed training also hide any metric that would render as 「—」.
-    static func visible(in workout: WorkoutRecord) -> [DetailPrimaryMetricKind] {
+    /// `climbMeters` is the climb the summary sheet actually displays; nil falls back to the stored gain.
+    static func visible(in workout: WorkoutRecord, climbMeters: Double? = nil) -> [DetailPrimaryMetricKind] {
         let omitEmpty = !workout.sport.detailShowsRouteModules
+        let climb = climbMeters ?? workout.elevationGainMeters
         return displayOrder.filter { kind in
             switch kind {
             case .aerobicRecoveryHeartRate:
@@ -46,14 +48,14 @@ enum DetailPrimaryMetricKind: String, CaseIterable, Equatable, Hashable {
                 return workout.vo2Max > 0
             default:
                 guard omitEmpty else { return true }
-                return hasStoredValue(kind, in: workout)
+                return hasStoredValue(kind, in: workout, climbMeters: climb)
             }
         }
     }
 
     /// Chunks visible kinds into rows of up to three for the detail grid.
-    static func rows(in workout: WorkoutRecord) -> [[DetailPrimaryMetricKind]] {
-        let items = visible(in: workout)
+    static func rows(in workout: WorkoutRecord, climbMeters: Double? = nil) -> [[DetailPrimaryMetricKind]] {
+        let items = visible(in: workout, climbMeters: climbMeters)
         var rows: [[DetailPrimaryMetricKind]] = []
         var index = 0
         while index < items.count {
@@ -65,7 +67,11 @@ enum DetailPrimaryMetricKind: String, CaseIterable, Equatable, Hashable {
     }
 
     /// Same emptiness rules the detail sheet uses for 「—」 cells.
-    private static func hasStoredValue(_ kind: DetailPrimaryMetricKind, in workout: WorkoutRecord) -> Bool {
+    private static func hasStoredValue(
+        _ kind: DetailPrimaryMetricKind,
+        in workout: WorkoutRecord,
+        climbMeters: Double
+    ) -> Bool {
         switch kind {
         case .trainingTime, .elapsedTime:
             return true
@@ -78,7 +84,7 @@ enum DetailPrimaryMetricKind: String, CaseIterable, Equatable, Hashable {
         case .cadence:
             return Format.integer(workout.resolvedAverageCadence) != "—"
         case .climb:
-            return workout.elevationGainMeters > 0
+            return climbMeters > 0
         case .stride:
             return workout.averageStrideMeters > 0
         case .load:
