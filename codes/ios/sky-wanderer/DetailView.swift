@@ -56,7 +56,7 @@ struct WorkoutDetailView: View {
                         dismiss()
                     }
                     .padding(.leading, SkyTheme.Spacing.screenInset)
-                    .padding(.top, top + SkyTheme.Spacing.related)
+                    .padding(.top, SkyTheme.Spacing.related)
                     .zIndex(3)
                 }
                 .overlay(alignment: .topLeading) {
