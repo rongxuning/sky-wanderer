@@ -147,13 +147,9 @@ struct RoutesLibraryView: View {
             screenHeight: ChromeLength(geo.size.height),
             keyboardTop: keyboardTopInView(in: geo).map { ChromeLength($0) }
         ))
-        let columnHeight = searchExpanded
-            ? diameter
-            : diameter * 2 + gap
         let showExpanded = leftToolsExpanded || searchExpanded
         return SkyCollapsibleLeftTools(
             expanded: showExpanded,
-            railHeight: columnHeight,
             onExpand: {
                 withAnimation(.easeInOut(duration: 0.22)) {
                     leftToolsExpanded = true

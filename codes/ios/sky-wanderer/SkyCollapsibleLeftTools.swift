@@ -2,9 +2,9 @@ import SwiftUI
 
 /// Left-edge tool chrome that starts expanded, collapses to a 5pt vertical rail
 /// after the host page scrolls, and expands again on a tap of that rail.
+/// Collapsed height is the shared detail-page standard (`StartMapChrome.collapsedRailHeight`).
 struct SkyCollapsibleLeftTools<Content: View>: View {
     var expanded: Bool
-    var railHeight: CGFloat
     var onExpand: () -> Void
     @ViewBuilder var content: () -> Content
 
@@ -14,7 +14,7 @@ struct SkyCollapsibleLeftTools<Content: View>: View {
                 content()
             } else {
                 let railWidth = CGFloat(StartMapChrome.collapsedRailWidth)
-                let drawnHeight = railHeight * CGFloat(StartMapChrome.collapsedRailHeightFactor)
+                let drawnHeight = CGFloat(StartMapChrome.collapsedRailHeight)
                 let hitWidth = CGFloat(StartMapChrome.collapsedRailHitWidth)
                 let hitHeight = max(drawnHeight, CGFloat(StartMapChrome.toolDiameter))
                 Button(action: onExpand) {

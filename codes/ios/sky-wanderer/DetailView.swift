@@ -329,7 +329,6 @@ struct WorkoutDetailView: View {
         let midY = top + columnHeight / 2
         return SkyCollapsibleLeftTools(
             expanded: leftToolsExpanded,
-            railHeight: columnHeight,
             onExpand: {
                 withAnimation(.easeInOut(duration: 0.22)) {
                     leftToolsExpanded = true

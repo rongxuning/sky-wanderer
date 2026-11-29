@@ -146,7 +146,6 @@ struct RecordFeedView: View {
             : CGFloat(StartMapChrome.collapsedRailCenterX)
         return SkyCollapsibleLeftTools(
             expanded: showExpanded,
-            railHeight: CGFloat(StartMapChrome.toolDiameter),
             onExpand: {
                 withAnimation(.easeInOut(duration: 0.22)) {
                     leftToolsExpanded = true
