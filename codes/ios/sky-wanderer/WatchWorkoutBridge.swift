@@ -7,9 +7,14 @@ import WatchConnectivity
 /// The phone keeps its own GPS and pedometer when the watch is absent or silent.
 @MainActor
 enum WatchWorkoutBridge {
+    /// Fire-and-forget from GO so the watch enters workout mode while the phone navigates.
+    static func kickoffTraining(for sport: SportKind) {
+        WatchMirrorGate.shared.kickoff(sport)
+    }
+
     static func mirroredSession(for sport: SportKind) async -> HKWorkoutSession? {
         guard await WatchLink.shared.canLaunchWatchApp() else { return nil }
-        return await WatchMirrorGate.shared.request(sport)
+        return await WatchMirrorGate.shared.awaitMirror(sport)
     }
 }
 
@@ -188,13 +193,40 @@ final class WatchMirrorGate {
     private var accept = false
     /// Bumped on every request so a previous wait cannot clear the next one.
     private var generation = 0
+    /// Shared in-flight launch so GO kickoff and LiveSession await the same mirror.
+    private var inFlight: Task<HKWorkoutSession?, Never>?
+    private var inFlightSport: SportKind?
     /// Watch unlock / Health prompt often needs more than a few seconds.
     private static let mirrorWaitNanoseconds: UInt64 = 20_000_000_000
     /// After the initial wait gives up, LiveSession can still adopt a late mirror
     /// instead of ending the watch workout that just arrived.
     var onLateMirror: ((HKWorkoutSession) -> Void)?
 
-    func request(_ sport: SportKind) async -> HKWorkoutSession? {
+    /// Starts `startWatchApp` immediately without waiting for the mirrored session.
+    func kickoff(_ sport: SportKind) {
+        Task { _ = await awaitMirror(sport) }
+    }
+
+    /// Reuses an in-flight GO kickoff when the sport matches; otherwise starts a new launch.
+    func awaitMirror(_ sport: SportKind) async -> HKWorkoutSession? {
+        if let inFlight, inFlightSport == sport {
+            return await inFlight.value
+        }
+        let task = Task { @MainActor in
+            defer {
+                if self.inFlightSport == sport {
+                    self.inFlight = nil
+                    self.inFlightSport = nil
+                }
+            }
+            return await self.request(sport)
+        }
+        inFlight = task
+        inFlightSport = sport
+        return await task.value
+    }
+
+    private func request(_ sport: SportKind) async -> HKWorkoutSession? {
         generation += 1
         let token = generation
         accept = true

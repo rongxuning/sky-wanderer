@@ -692,9 +692,14 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
         let hasLine = appliedRoute.count >= 2 || appliedPlanned.count >= 2 || !appliedTeammates.isEmpty
         if hasLine {
             // Refit so the region includes the puck; a prior route-only fit can leave it off-screen.
+            // Live follow mode must stay on the runner, not zoom out to the whole course.
             framedUser = true
             guard map.bounds.width > 40, map.bounds.height > 40, !holdCamera else { return false }
-            fit(on: map)
+            if followsUser {
+                centerUser(on: map, animated: false, forceDefaultSpan: true)
+            } else {
+                fit(on: map)
+            }
             return true
         }
         guard map.bounds.width > 40, map.bounds.height > 40 else { return false }

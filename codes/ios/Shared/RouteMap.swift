@@ -373,6 +373,15 @@ final class LocationPermission: NSObject, ObservableObject, CLLocationManagerDel
 
     func request() {
         manager.requestWhenInUseAuthorization()
+        #if os(iOS)
+        if manager.authorizationStatus == .authorizedWhenInUse
+            || manager.authorizationStatus == .authorizedAlways,
+           manager.accuracyAuthorization != .fullAccuracy {
+            manager.requestTemporaryFullAccuracyAuthorization(
+                withPurposeKey: "FullAccuracy"
+            ) { _ in }
+        }
+        #endif
         manager.startUpdatingLocation()
         if CLLocationManager.headingAvailable() {
             manager.startUpdatingHeading()
