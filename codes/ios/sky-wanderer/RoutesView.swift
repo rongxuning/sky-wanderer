@@ -903,19 +903,12 @@ struct RouteDetailView: View {
     @State private var zoomArmed = false
     @State private var multiplier = 1.0
     @State private var zoomDragBase: Double?
-    @State private var showsChart = false
-    @State private var factPage: Int? = 0
     @State private var showsKilometerMarkers = false
-    @State private var editingTitle = false
-    @State private var titleDraft = ""
     @State private var editTarget: RouteFactEditTarget?
-    /// Height of the floating card, including the home-indicator padding, so the map legal inset matches.
-    @State private var chromeHeight: CGFloat = 252
-    /// Title bar height from the top of the map. 1× starts below it.
-    @State private var titleHeight: CGFloat = 0
-    /// UIKit's latest title string. A class so keystrokes do not re-render the field and move the caret.
-    @State private var titleBuffer = RouteTitleBuffer()
-    @FocusState private var titleFocused: Bool
+    @State private var summaryHeight: CGFloat = 0
+    @State private var leftToolsExpanded = true
+    @State private var pickingSegment = false
+    @State private var topInset: CGFloat = 0
 
     private var route: SavedRoute? {
         app.importedRoutes.first { $0.id == routeID }
@@ -923,287 +916,211 @@ struct RouteDetailView: View {
 
     var body: some View {
         GeometryReader { geo in
-            // The reader sits in the safe area. Add the insets back so the split is a fraction of the full screen.
             let top = geo.safeAreaInsets.top
             let bottom = geo.safeAreaInsets.bottom
-            let screenHeight = geo.size.height + top + bottom
-            Group {
-                if let route {
-                    detail(route, screenHeight: screenHeight, topInset: top, bottomInset: bottom)
-                } else {
-                    missing
+            let screenHeight = geo.size.height + bottom
+            ScrollViewReader { proxy in
+                ScrollView {
+                    if let route {
+                        detail(
+                            route,
+                            viewportHeight: screenHeight,
+                            topInset: top,
+                            bottomInset: bottom
+                        )
+                    } else {
+                        missing(viewportHeight: screenHeight)
+                    }
+                }
+                .scrollIndicators(.hidden)
+                .ignoresSafeArea(.container, edges: .bottom)
+                .skyCollapseLeftTools(expanded: $leftToolsExpanded)
+                .background(SkyTheme.Color.grouped)
+                .overlay(alignment: .topLeading) {
+                    backButton
+                        .padding(.leading, SkyTheme.Spacing.screenInset)
+                        .padding(.top, SkyTheme.Spacing.related)
+                        .zIndex(3)
+                }
+                .overlay(alignment: .topLeading) {
+                    if let route {
+                        toolColumn(
+                            route,
+                            in: geo,
+                            onSegments: {
+                                withAnimation(.easeInOut(duration: 0.35)) {
+                                    proxy.scrollTo(RouteDetailScrollID.segments, anchor: .top)
+                                }
+                            }
+                        )
+                    }
                 }
             }
-            .frame(width: geo.size.width, height: screenHeight, alignment: .top)
-            .padding(.top, -top)
-            .padding(.bottom, -bottom)
+            .onAppear { topInset = top }
+            .onChange(of: top) { _, inset in
+                topInset = inset
+            }
         }
-        .ignoresSafeArea(.keyboard)
-        .navigationBarHidden(true)
+        .background(SkyTheme.Color.grouped)
         .toolbar(.hidden, for: .navigationBar)
-    }
-
-    private func detail(_ route: SavedRoute, screenHeight: CGFloat, topInset: CGFloat, bottomInset: CGFloat) -> some View {
-        let layout = RouteCheckpoints.layout(waypoints: route.waypoints, points: route.points)
-        let marks = layout.marks.map { mark in
-            var copy = mark
-            copy.name = RouteFacts.markName(mark, route: route)
-            return copy
-        }
-        let shown = RouteCheckpointLayout(marks: marks, segments: layout.segments)
-        return ZStack(alignment: .bottom) {
-            mapColumn(
-                route,
-                layout: shown,
-                topInset: topInset,
-                titleHeight: titleHeight,
-                legalBottomInset: chromeHeight
-            )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            floatingChrome(route, bottomInset: bottomInset)
-        }
-        .frame(maxWidth: .infinity, maxHeight: screenHeight, alignment: .top)
-        .background(Color(uiColor: SkyBasemapInstaller.backdrop))
-        .onChange(of: route.id) { _, _ in
-            factPage = 0
+        .navigationBarBackButtonHidden(true)
+        .ignoresSafeArea(.keyboard)
+        .onChange(of: routeID) { _, _ in
             multiplier = 1
             zoomArmed = false
             zoomDragBase = nil
+            leftToolsExpanded = true
         }
         .onChange(of: basemap.mode) { _, _ in
             multiplier = 1
             zoomArmed = false
             zoomDragBase = nil
         }
-        .onChange(of: editingTitle) { _, editing in
-            guard editing else { return }
-            Task { @MainActor in
-                if editingTitle { titleFocused = true }
-            }
-        }
-        .onChange(of: titleFocused) { _, focused in
-            // A tap beside the field often only resigns it. The button action never runs.
-            // Commit on the next turn, after textDidEndEditing has filled the buffer.
-            guard !focused else { return }
-            Task { @MainActor in
-                guard editingTitle else { return }
-                commitTitle()
-            }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: UITextField.textDidChangeNotification)) { note in
-            guard editingTitle, let field = note.object as? UITextField else { return }
-            titleBuffer.text = RouteTitleField.shownText(in: field)
-        }
-        .onReceive(NotificationCenter.default.publisher(for: UITextField.textDidEndEditingNotification)) { note in
-            guard editingTitle, let field = note.object as? UITextField else { return }
-            titleBuffer.text = RouteTitleField.shownText(in: field)
-        }
-        .onDisappear { commitTitle() }
-        .onPreferenceChange(RouteChromeHeightKey.self) { height in
-            guard height > 1, abs(height - chromeHeight) > 0.5 else { return }
-            chromeHeight = height
-        }
-        .onPreferenceChange(RouteTitleHeightKey.self) { height in
-            guard height > 1, abs(height - titleHeight) > 0.5 else { return }
-            titleHeight = height
-        }
         .sheet(item: $editTarget) { target in
             RouteFactEditSheet(routeID: routeID, target: target)
         }
+        .confirmationDialog("编辑分段", isPresented: $pickingSegment, titleVisibility: .visible) {
+            if let route {
+                ForEach(segmentCards(route), id: \.dialogID) { card in
+                    Button(segmentDialogTitle(card, route: route)) {
+                        openEditor(card)
+                    }
+                }
+            }
+            Button("取消", role: .cancel) {}
+        }
     }
 
-    private func mapColumn(
+    private var backButton: some View {
+        Button {
+            dismiss()
+        } label: {
+            Image(systemName: "chevron.left")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(SkyTheme.Color.ink)
+                .frame(width: SkyTheme.Spacing.touchMin, height: SkyTheme.Spacing.touchMin)
+                .background(SkyTheme.Color.card, in: Circle())
+                .shadow(color: Color.black.opacity(0.12), radius: 8, y: 2)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("返回")
+    }
+
+    private func detail(
+        _ route: SavedRoute,
+        viewportHeight: CGFloat,
+        topInset: CGFloat,
+        bottomInset: CGFloat
+    ) -> some View {
+        let mapHeight = firstScreenMapHeight(viewportHeight: viewportHeight, topInset: topInset)
+        let layout = displayedLayout(route)
+        return VStack(spacing: 0) {
+            mapHeader(
+                route,
+                layout: layout,
+                height: mapHeight,
+                topInset: topInset
+            )
+            .padding(.top, -topInset)
+            .id(RouteDetailScrollID.top)
+            summarySheet(route, overlapsMap: true, bottomInset: bottomInset)
+            modules(route, bottomInset: bottomInset)
+        }
+    }
+
+    private func firstScreenMapHeight(viewportHeight: CGFloat, topInset: CGFloat) -> CGFloat {
+        let sheet = summaryHeight > 1 ? summaryHeight : RouteDetailChrome.summaryFallback
+        let body = max(RouteDetailChrome.mapFloor, viewportHeight - sheet)
+        return body + topInset
+    }
+
+    private func displayedLayout(_ route: SavedRoute) -> RouteCheckpointLayout {
+        let layout = RouteCheckpoints.layout(waypoints: route.waypoints, points: route.points)
+        let marks = layout.marks.map { mark in
+            var copy = mark
+            copy.name = RouteFacts.markName(mark, route: route)
+            return copy
+        }
+        return RouteCheckpointLayout(marks: marks, segments: layout.segments)
+    }
+
+    private func mapHeader(
         _ route: SavedRoute,
         layout: RouteCheckpointLayout,
-        topInset: CGFloat,
-        titleHeight: CGFloat,
-        legalBottomInset: CGFloat
+        height: CGFloat,
+        topInset: CGFloat
     ) -> some View {
-        let markerCount = RouteKilometers.markers(along: route.points).count
-        // Measured title height includes the status bar. Until that arrives, leave room
-        // for the back row and the gaps so the first camera is already 1×.
-        let bandTop = titleHeight > 1 ? titleHeight : topInset + 56
-        return GeometryReader { geo in
-            ZStack {
-                OfflineRouteMap(
-                    routeID: route.id,
-                    points: route.points,
-                    checkpoints: layout.marks,
-                    showsKilometerMarkers: showsKilometerMarkers,
-                    zoomMultiplier: multiplier,
-                    zoomArmed: zoomArmed,
-                    basemapMode: basemap.mode,
-                    topContentInset: bandTop,
-                    legalBottomInset: legalBottomInset,
-                    onZoomChanged: { value in
-                        guard !zoomArmed else { return }
-                        multiplier = value
-                    },
-                    onZoomDrag: { phase in
-                        handleZoomDrag(phase)
-                    }
-                )
-                .clipped()
+        let bandTop = topInset + SkyTheme.Spacing.related + SkyTheme.Spacing.touchMin
+        return OfflineRouteMap(
+            routeID: route.id,
+            points: route.points,
+            checkpoints: layout.marks,
+            showsKilometerMarkers: showsKilometerMarkers,
+            zoomMultiplier: multiplier,
+            zoomArmed: zoomArmed,
+            basemapMode: basemap.mode,
+            topContentInset: bandTop,
+            legalBottomInset: SkyTheme.Radius.sheet,
+            onZoomChanged: { value in
+                guard !zoomArmed else { return }
+                multiplier = value
+            },
+            onZoomDrag: { phase in
+                handleZoomDrag(phase)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .overlay(alignment: .top) {
-                titleBar(route, topInset: topInset)
-            }
-            // Same left, mid-screen dock as the training start tools.
-            .overlay(alignment: .topLeading) {
-                toolColumn(markerCount: markerCount)
-                    .padding(.leading, CGFloat(StartMapChrome.toolLeading))
-                    .padding(.top, toolColumnTop(
-                        screenHeight: geo.size.height,
-                        topBand: bandTop,
-                        legalBottomInset: legalBottomInset,
-                        markerCount: markerCount
-                    ))
-            }
-        }
+        )
+        .frame(maxWidth: .infinity)
+        .frame(height: height)
+        .clipped()
     }
 
-    /// Centers the tool stack in the map band between the title and the bottom card.
-    private func toolColumnTop(
-        screenHeight: CGFloat,
-        topBand: CGFloat,
-        legalBottomInset: CGFloat,
-        markerCount: Int
-    ) -> CGFloat {
-        let count = ChromeLength(3)
-        var columnHeight =
-            count * StartMapChrome.toolDiameter + (count - 1) * StartMapChrome.toolGap
-        if zoomArmed {
-            columnHeight += 128 + StartMapChrome.toolGap
-        }
-        if showsKilometerMarkers, markerCount == 0 {
-            columnHeight += 22 + StartMapChrome.toolGap
-        }
-        let visibleTop = ChromeLength(topBand)
-        let visibleBottom = ChromeLength(screenHeight - legalBottomInset)
-        let centered = (visibleTop + visibleBottom - columnHeight) / 2
-        return CGFloat(max(visibleTop, centered))
-    }
-
-    private func titleBar(_ route: SavedRoute, topInset: CGFloat) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if editingTitle {
-                titleCapsule(route)
-            } else {
-                HStack(spacing: 0) {
-                    titleCapsule(route)
-                    Spacer(minLength: 0)
-                }
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.top, topInset + 8)
-        .background {
-            GeometryReader { geo in
-                Color.clear.preference(key: RouteTitleHeightKey.self, value: geo.size.height)
-            }
-        }
-    }
-
-    /// System text field: the caret, delete, and the copy / paste / cut menu stay the platform ones.
-    private func titleCapsule(_ route: SavedRoute) -> some View {
-        HStack(spacing: 4) {
-            RouteTitleIconButton(
-                systemName: "chevron.left",
-                pointSize: 17,
-                tint: Color.omniInk,
-                accessibilityLabel: "返回"
-            ) {
-                commitTitle()
-                dismiss()
-            }
-            .frame(width: 36, height: 40)
-            if editingTitle {
-                TextField(
-                    "路线名称",
-                    text: $titleDraft,
-                    prompt: Text("路线名称").foregroundStyle(Color.omniMuted)
-                )
-                .focused($titleFocused)
-                .submitLabel(.done)
-                .onSubmit(commitTitle)
-                .textFieldStyle(.plain)
-                .font(.system(size: 18, weight: .bold, design: .rounded))
-                .foregroundStyle(Color.omniInk)
-                .tint(SkyTheme.Color.primary)
-                .lineLimit(1)
-                .frame(minWidth: 140, maxWidth: .infinity, alignment: .leading)
-                .accessibilityLabel("路线名称")
-            } else {
+    private func summarySheet(
+        _ route: SavedRoute,
+        overlapsMap: Bool,
+        bottomInset: CGFloat
+    ) -> some View {
+        let totals = RouteFacts.displayTotals(route)
+        // Same first-screen pattern as record detail: dark fill reaches the home indicator.
+        let bottomPad = max(SkyTheme.Spacing.related, bottomInset - 20)
+        return VStack(alignment: .leading, spacing: SkyTheme.Spacing.related) {
+            HStack(alignment: .top, spacing: 12) {
                 Text(route.name)
-                    .font(.system(size: 18, weight: .bold, design: .rounded))
-                    .foregroundStyle(Color.omniInk)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .layoutPriority(-1)
-            }
-            RouteTitleIconButton(
-                systemName: editingTitle ? "square.and.arrow.down" : "pencil",
-                pointSize: 15,
-                tint: editingTitle ? SkyTheme.Color.primary : Color.omniInk,
-                accessibilityLabel: editingTitle ? "保存" : "编辑路线名称"
-            ) {
-                if editingTitle {
-                    commitTitle()
-                } else {
-                    beginTitleEdit(route)
+                    .font(SkyTheme.Font.title3)
+                    .fontWeight(.bold)
+                    .foregroundStyle(SkyTheme.Color.onRecordTrack)
+                    .lineLimit(2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityAddTraits(.isHeader)
+                editModuleButton(label: "编辑总数据", light: true) {
+                    editTarget = .totals
                 }
             }
-            .frame(width: 36, height: 40)
-            .layoutPriority(1)
-        }
-        .padding(.leading, 6)
-        .padding(.trailing, 6)
-        .background(Color.white.opacity(0.92), in: Capsule())
-    }
-
-    private func beginTitleEdit(_ route: SavedRoute) {
-        titleDraft = route.name
-        titleBuffer.text = route.name
-        editingTitle = true
-    }
-
-    /// Done and save both commit. A cleared field keeps the previous title.
-    ///
-    /// The save control used to read `titleDraft` and then remove the field in the same turn.
-    /// UIKit writes that binding when editing ends, which is after a neighbor's action — and a
-    /// SwiftUI button beside a focused field often never receives the tap. `renameRoute` then
-    /// sees the old name and does not write. Read the live field, or the last text UIKit posted,
-    /// before leaving edit mode.
-    private func commitTitle() {
-        guard editingTitle else { return }
-        let typed = RouteTitleField.liveText() ?? titleBuffer.text ?? titleDraft
-        let trimmed = typed.trimmingCharacters(in: .whitespacesAndNewlines)
-        editingTitle = false
-        titleFocused = false
-        guard !trimmed.isEmpty else { return }
-        titleDraft = trimmed
-        app.renameRoute(id: routeID, name: trimmed)
-    }
-
-    /// Bottom sheet over the map — same chrome as the record-detail first-screen summary:
-    /// full-bleed white, top-only sheet radius, flush through the home indicator.
-    /// Data and elevation share one fixed body height so the map inset stays put.
-    private func floatingChrome(_ route: SavedRoute, bottomInset: CGFloat) -> some View {
-        Group {
-            if showsChart {
-                ElevationProfileChart(route: route)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            } else {
-                routeFactPager(route)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            summaryMetric("导入时间", importTime(route), SkyTheme.Color.onRecordTrack)
+            HStack(alignment: .top, spacing: 10) {
+                summaryMetric("距离", routeKilometers(totals.distanceMeters), SkyTheme.Color.primary)
+                summaryMetric("爬升", routeMeters(totals.ascentMeters), SkyTheme.Color.success)
             }
+            HStack(alignment: .top, spacing: 10) {
+                summaryMetric("下降", routeMeters(totals.descentMeters), SkyTheme.Color.success)
+                summaryMetric(
+                    "最高海拔",
+                    totals.maxElevationMeters.map(routeMeters) ?? "—",
+                    SkyTheme.Color.success
+                )
+            }
+            summaryMetric("创建人", route.creatorLabel, SkyTheme.Color.onRecordTrack)
+            Image(systemName: "chevron.down.2")
+                .font(SkyTheme.Font.title2)
+                .fontWeight(.bold)
+                .foregroundStyle(SkyTheme.Color.onRecordTrack)
+                .frame(maxWidth: .infinity)
+                .padding(.top, 2)
+                .accessibilityHidden(true)
         }
-        .frame(height: RouteDetailChrome.cardBodyHeight, alignment: .topLeading)
         .padding(.horizontal, SkyTheme.Spacing.screenInset)
-        .padding(.top, SkyTheme.Spacing.related)
-        .padding(.bottom, SkyTheme.Spacing.related + bottomInset)
-        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .padding(.top, SkyTheme.Spacing.cardPadding)
+        .padding(.bottom, bottomPad)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background {
             UnevenRoundedRectangle(
                 topLeadingRadius: SkyTheme.Radius.sheet,
@@ -1212,74 +1129,133 @@ struct RouteDetailView: View {
                 topTrailingRadius: SkyTheme.Radius.sheet,
                 style: .continuous
             )
-            .fill(SkyTheme.Color.background)
+            .fill(SkyTheme.Color.detailSummary)
             .shadow(color: Color.black.opacity(0.08), radius: 12, y: -2)
         }
+        .padding(.top, overlapsMap ? -(SkyTheme.Radius.sheet) : 0)
         .background {
-            GeometryReader { geo in
-                Color.clear.preference(key: RouteChromeHeightKey.self, value: geo.size.height)
+            if overlapsMap {
+                GeometryReader { geo in
+                    Color.clear.preference(key: RouteSummaryHeightKey.self, value: geo.size.height)
+                }
             }
         }
-    }
-
-    private func factPages(_ route: SavedRoute) -> [RouteFactPage] {
-        RouteFacts.cards(for: route).enumerated().map { offset, card in
-            RouteFactPage(id: offset, card: card)
+        .onPreferenceChange(RouteSummaryHeightKey.self) { height in
+            guard overlapsMap, abs(height - summaryHeight) > 0.5 else { return }
+            summaryHeight = height
         }
     }
 
-    /// Totals, then one card per real waypoint, then 终点 when the last waypoint is short of the track end.
-    private func routeFactPager(_ route: SavedRoute) -> some View {
-        let pages = factPages(route)
-        let showsIndicator = pages.count > 1
-        return VStack(alignment: .leading, spacing: 6) {
-            ScrollView(.horizontal) {
-                LazyHStack(alignment: .top, spacing: 0) {
-                    ForEach(pages) { page in
-                        factCard(page, route: route)
-                            .containerRelativeFrame(.horizontal)
-                            .id(page.id)
+    private func modules(_ route: SavedRoute, bottomInset: CGFloat) -> some View {
+        let gap = SkyTheme.Spacing.section / 2
+        return VStack(spacing: gap) {
+            segmentsModule(route)
+                .id(RouteDetailScrollID.segments)
+            elevationModule(route)
+                .routeDetailModuleBottomBleed(bottomInset)
+        }
+        .padding(.top, gap)
+        .frame(maxWidth: .infinity)
+        .background(SkyTheme.Color.grouped)
+    }
+
+    private func segmentsModule(_ route: SavedRoute) -> some View {
+        let cards = segmentCards(route)
+        return VStack(alignment: .leading, spacing: 12) {
+            RouteDetailSectionTitle(
+                title: "分段信息",
+                trailing: cards.isEmpty ? nil : "检查点"
+            ) {
+                editModuleButton(label: "编辑分段信息", light: false) {
+                    openSegmentEditor(cards)
+                }
+            }
+            if cards.isEmpty {
+                Text("这条路线没有分段点")
+                    .font(SkyTheme.Font.subheadline)
+                    .foregroundStyle(SkyTheme.Color.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, SkyTheme.Spacing.cardPadding)
+                    .padding(.vertical, SkyTheme.Spacing.related)
+            } else {
+                VStack(alignment: .leading, spacing: 16) {
+                    ForEach(Array(cards.enumerated()), id: \.offset) { index, card in
+                        if index > 0 {
+                            Rectangle()
+                                .fill(SkyTheme.Color.separator.opacity(0.45))
+                                .frame(height: 1)
+                                .padding(.horizontal, SkyTheme.Spacing.cardPadding)
+                        }
+                        segmentBlock(card, route: route)
                     }
                 }
-                .scrollTargetLayout()
             }
-            .scrollTargetBehavior(.paging)
-            .scrollPosition(id: $factPage, anchor: .leading)
-            .scrollIndicators(.hidden)
-            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-            .contentMargins(.horizontal, 0, for: .scrollContent)
-            .scrollEdgeEffectHidden(true, for: .horizontal)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .accessibilityHint(showsIndicator ? "左右滑动查看各点" : "")
-            Group {
-                if showsIndicator {
-                    factPageIndicator(count: pages.count)
-                } else {
-                    Color.clear
-                }
-            }
-            // Fixed slot so single-page and multi-page cards share the same body height.
-            .frame(height: 14)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .routeDetailCard()
     }
 
-    private func factCard(_ page: RouteFactPage, route: SavedRoute) -> some View {
-        ViewThatFits(in: .vertical) {
-            factStack(page, route: route, title: 16, label: 12, value: 15, spacing: 3)
-            factStack(page, route: route, title: 13, label: 11, value: 13, spacing: 1)
+    private func elevationModule(_ route: SavedRoute) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            RouteDetailSectionTitle(title: "海拔信息")
+            ElevationProfileChart(route: route)
+                .frame(height: RouteDetailChrome.elevationChartHeight)
+                .padding(.horizontal, SkyTheme.Spacing.cardPadding)
         }
-        .padding(.horizontal, 2)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .routeDetailCard()
+    }
+
+    private func segmentBlock(_ card: RouteDetailCard, route: SavedRoute) -> some View {
+        Group {
+            switch card {
+            case .totals:
+                EmptyView()
+            case .waypoint(let progress):
+                let shown = RouteFacts.displayWaypoint(progress, route: route)
+                checkpointFacts(
+                    shown,
+                    timeText: RouteFacts.timeLabel(for: progress, cutoff: shown.cutoff),
+                    title: 16,
+                    label: 12,
+                    value: 15,
+                    spacing: 4
+                )
+            case .finish(let finish):
+                let shown = RouteFacts.displayFinish(finish, route: route)
+                checkpointFacts(
+                    shown,
+                    timeText: RouteFacts.cutoffLabel(shown.cutoff),
+                    title: 16,
+                    label: 12,
+                    value: 15,
+                    spacing: 4
+                )
+            }
+        }
+        .padding(.horizontal, SkyTheme.Spacing.cardPadding)
         .contentShape(Rectangle())
-        .simultaneousGesture(TapGesture().onEnded { openEditor(page) })
+        .onTapGesture { openEditor(card) }
         .accessibilityAddTraits(.isButton)
-        .accessibilityAction(.default) { openEditor(page) }
-        .accessibilityHint("编辑这张卡片")
+        .accessibilityHint("编辑这段信息")
     }
 
-    private func openEditor(_ page: RouteFactPage) {
-        switch page.card {
+    private func segmentCards(_ route: SavedRoute) -> [RouteDetailCard] {
+        RouteFacts.cards(for: route).filter { card in
+            if case .totals = card { return false }
+            return true
+        }
+    }
+
+    private func openSegmentEditor(_ cards: [RouteDetailCard]) {
+        guard !cards.isEmpty else { return }
+        if cards.count == 1 {
+            openEditor(cards[0])
+        } else {
+            pickingSegment = true
+        }
+    }
+
+    private func openEditor(_ card: RouteDetailCard) {
+        switch card {
         case .totals:
             editTarget = .totals
         case .waypoint(let progress):
@@ -1289,60 +1265,49 @@ struct RouteDetailView: View {
         }
     }
 
-    private func factStack(
-        _ page: RouteFactPage,
-        route: SavedRoute,
-        title: CGFloat,
-        label: CGFloat,
-        value: CGFloat,
-        spacing: CGFloat
-    ) -> some View {
-        VStack(alignment: .leading, spacing: spacing) {
-            switch page.card {
-            case .totals:
-                let totals = RouteFacts.displayTotals(route)
-                factMetric("导入时间", importTime(route), SkyTheme.Color.ink, label: label, valueSize: value)
-                HStack(alignment: .top, spacing: 10) {
-                    factMetric("距离", routeKilometers(totals.distanceMeters), SkyTheme.Color.Metric.distance, label: label, valueSize: value)
-                    factMetric("爬升", routeMeters(totals.ascentMeters), SkyTheme.Color.Metric.elevation, label: label, valueSize: value)
-                }
-                HStack(alignment: .top, spacing: 10) {
-                    factMetric("下降", routeMeters(totals.descentMeters), SkyTheme.Color.Metric.elevation, label: label, valueSize: value)
-                    factMetric(
-                        "最高海拔",
-                        totals.maxElevationMeters.map(routeMeters) ?? "—",
-                        SkyTheme.Color.Metric.elevation,
-                        label: label,
-                        valueSize: value
-                    )
-                }
-                factMetric("创建人", route.creatorLabel, SkyTheme.Color.ink, label: label, valueSize: value)
-            case .waypoint(let progress):
-                let shown = RouteFacts.displayWaypoint(progress, route: route)
-                checkpointFacts(
-                    shown,
-                    timeText: RouteFacts.timeLabel(for: progress, cutoff: shown.cutoff),
-                    title: title,
-                    label: label,
-                    value: value,
-                    spacing: spacing
-                )
-            case .finish(let finish):
-                let shown = RouteFacts.displayFinish(finish, route: route)
-                checkpointFacts(
-                    shown,
-                    timeText: RouteFacts.cutoffLabel(shown.cutoff),
-                    title: title,
-                    label: label,
-                    value: value,
-                    spacing: spacing
-                )
-            }
+    private func segmentDialogTitle(_ card: RouteDetailCard, route: SavedRoute) -> String {
+        switch card {
+        case .totals:
+            return "总数据"
+        case .waypoint(let progress):
+            return RouteFacts.displayWaypoint(progress, route: route).name
+        case .finish:
+            return "终点"
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// Shared body of a waypoint card and the finish card. The title is the display name; 终点 does not rename.
+    private func editModuleButton(label: String, light: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: "pencil")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(light ? SkyTheme.Color.onRecordTrack : SkyTheme.Color.ink)
+                .frame(width: 36, height: 36)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+
+    private func summaryMetric(_ title: String, _ value: String, _ valueColor: Color) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(SkyTheme.Font.caption)
+                .fontWeight(.medium)
+                .foregroundStyle(SkyTheme.Color.onRecordTrackMuted)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+            Text(value)
+                .font(SkyTheme.Font.subheadline)
+                .fontWeight(.bold)
+                .foregroundStyle(valueColor)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+
+    /// Shared body of a waypoint card and the finish card.
     private func checkpointFacts(
         _ shown: RouteFacts.Waypoint,
         timeText: String,
@@ -1383,30 +1348,6 @@ struct RouteDetailView: View {
         }
     }
 
-    private func factPageIndicator(count: Int) -> some View {
-        let current = min(max(factPage ?? 0, 0), count - 1)
-        return Group {
-            if count > 12 {
-                Text("\(current + 1)/\(count)")
-                    .font(.system(size: 11, weight: .semibold, design: .rounded))
-                    .monospacedDigit()
-                    .foregroundStyle(SkyTheme.Color.secondary)
-            } else {
-                HStack(spacing: 5) {
-                    ForEach(0..<count, id: \.self) { index in
-                        Circle()
-                            .fill(index == current ? SkyTheme.Color.primary : SkyTheme.Color.tertiary)
-                            .frame(width: 6, height: 6)
-                    }
-                }
-            }
-        }
-        .frame(maxWidth: .infinity)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("第 \(current + 1) 页，共 \(count) 页")
-    }
-
-    /// Label above the figure. The number and its unit share one color and one weight.
     private func factMetric(
         _ title: String,
         _ value: String,
@@ -1430,13 +1371,10 @@ struct RouteDetailView: View {
         .accessibilityElement(children: .combine)
     }
 
-    /// Word joiner keeps the digits and × on one line. The armed label may draw wider than the tool column.
     private var zoomScaleText: String {
         String(format: "%.1f", multiplier) + "\u{2060}×"
     }
 
-    /// Vertical drag handle shown only while the magnifier is armed. Same scale math as the map drag.
-    /// The column matches `StartMapChrome.toolDiameter`. The label sizes to the text so × stays on one line.
     private var zoomScaleLine: some View {
         let diameter = CGFloat(StartMapChrome.toolDiameter)
         return ZStack {
@@ -1486,50 +1424,82 @@ struct RouteDetailView: View {
             }
     }
 
-    private func toolColumn(markerCount: Int) -> some View {
-        VStack(spacing: CGFloat(StartMapChrome.toolGap)) {
-            if zoomArmed {
-                zoomScaleLine
+    private func toolColumn(
+        _ route: SavedRoute,
+        in geo: GeometryProxy,
+        onSegments: @escaping () -> Void
+    ) -> some View {
+        let markerCount = RouteKilometers.markers(along: route.points).count
+        let diameter = CGFloat(StartMapChrome.toolDiameter)
+        let gap = CGFloat(StartMapChrome.toolGap)
+        let extraZoom: CGFloat = zoomArmed ? 128 + gap : 0
+        let extraHint: CGFloat = (showsKilometerMarkers && markerCount == 0) ? 22 + gap : 0
+        let columnHeight =
+            CGFloat(3) * diameter + CGFloat(2) * gap + extraZoom + extraHint
+        let floor = topInset + SkyTheme.Spacing.related + SkyTheme.Spacing.touchMin
+        let screenBottom = geo.size.height + geo.safeAreaInsets.bottom
+        let cardTop = screenBottom - (summaryHeight > 1 ? summaryHeight : RouteDetailChrome.summaryFallback)
+        let idealTop = geo.size.height / 2 - columnHeight / 2
+        let top = max(floor, min(idealTop, cardTop - columnHeight - SkyTheme.Spacing.related))
+        let midY = top + columnHeight / 2
+        return SkyCollapsibleLeftTools(
+            expanded: leftToolsExpanded,
+            onExpand: {
+                withAnimation(.easeInOut(duration: 0.22)) {
+                    leftToolsExpanded = true
+                }
             }
-            if showsKilometerMarkers, markerCount == 0 {
-                Text("不足 1 公里，没有路程点")
-                    .font(.system(size: 11, weight: .semibold, design: .rounded))
-                    .foregroundStyle(SkyTheme.Color.onStarryGray)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(SkyTheme.Color.starryGray.opacity(0.94), in: Capsule())
-                    .fixedSize(horizontal: true, vertical: false)
+        ) {
+            VStack(spacing: gap) {
+                if zoomArmed {
+                    zoomScaleLine
+                }
+                if showsKilometerMarkers, markerCount == 0 {
+                    Text("不足 1 公里，没有路程点")
+                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .foregroundStyle(SkyTheme.Color.onStarryGray)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(SkyTheme.Color.starryGray.opacity(0.94), in: Capsule())
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+                toolButton(
+                    system: "plus.magnifyingglass",
+                    label: "缩放",
+                    hint: zoomArmed ? "再点一次结束滑动" : "点按后上下滑动调整比例",
+                    active: zoomArmed,
+                    title: zoomArmed ? nil : zoomScaleText
+                ) {
+                    zoomDragBase = nil
+                    zoomArmed.toggle()
+                }
+                .accessibilityValue(String(format: "%.1f倍", multiplier))
+                toolButton(
+                    system: "list.number",
+                    label: "分段信息",
+                    hint: "查看检查点分段",
+                    active: false
+                ) {
+                    onSegments()
+                }
+                toolButton(
+                    system: showsKilometerMarkers ? "smallcircle.filled.circle.fill" : "smallcircle.filled.circle",
+                    label: "路程点",
+                    hint: "沿路线显示每公里的标记",
+                    active: showsKilometerMarkers
+                ) {
+                    showsKilometerMarkers.toggle()
+                }
+                .accessibilityValue(kilometerValue(markerCount))
             }
-            toolButton(
-                system: "plus.magnifyingglass",
-                label: "缩放",
-                hint: zoomArmed ? "再点一次结束滑动" : "点按后上下滑动调整比例",
-                active: zoomArmed,
-                title: zoomArmed ? nil : zoomScaleText
-            ) {
-                zoomDragBase = nil
-                zoomArmed.toggle()
-            }
-            .accessibilityValue(String(format: "%.1f倍", multiplier))
-            toolButton(
-                system: "chart.xyaxis.line",
-                label: "海拔分析",
-                hint: "在轨迹数据和海拔剖面之间切换",
-                active: showsChart
-            ) {
-                showsChart.toggle()
-            }
-            .accessibilityValue(showsChart ? "海拔" : "轨迹数据")
-            toolButton(
-                system: showsKilometerMarkers ? "smallcircle.filled.circle.fill" : "smallcircle.filled.circle",
-                label: "路程点",
-                hint: "沿路线显示每公里的标记",
-                active: showsKilometerMarkers
-            ) {
-                showsKilometerMarkers.toggle()
-            }
-            .accessibilityValue(kilometerValue(markerCount))
         }
+        .position(
+            x: leftToolsExpanded
+                ? CGFloat(StartMapChrome.toolLeading) + diameter / 2
+                : CGFloat(StartMapChrome.collapsedRailCenterX),
+            y: midY
+        )
+        .zIndex(2)
     }
 
     private func kilometerValue(_ markerCount: Int) -> String {
@@ -1589,122 +1559,32 @@ struct RouteDetailView: View {
         }
     }
 
-    private var missing: some View {
+    private func missing(viewportHeight: CGFloat) -> some View {
         VStack(spacing: 12) {
             Text("这条路线不在了")
-                .font(.system(size: 17, weight: .semibold, design: .rounded))
+                .font(SkyTheme.Font.headline)
+                .foregroundStyle(SkyTheme.Color.secondary)
             Button("返回") { dismiss() }
-                .font(.system(size: 16, weight: .bold, design: .rounded))
+                .font(SkyTheme.Font.body)
+                .fontWeight(.bold)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(CanvasBackground())
+        .frame(maxWidth: .infinity)
+        .frame(height: viewportHeight)
     }
 }
 
-/// Last title UIKit reported. Held by reference so writing it does not rebuild the text field.
-private final class RouteTitleBuffer {
-    var text: String?
+private enum RouteDetailScrollID {
+    static let top = "route-detail-top"
+    static let segments = "route-detail-segments"
 }
 
-/// Reads the system text field that is actually editing. The SwiftUI binding can lag that field.
-private enum RouteTitleField {
-    static func shownText(in field: UITextField) -> String {
-        let raw = field.text ?? ""
-        guard let marked = field.markedTextRange else { return raw }
-        let start = field.offset(from: field.beginningOfDocument, to: marked.start)
-        let end = field.offset(from: field.beginningOfDocument, to: marked.end)
-        let ns = raw as NSString
-        guard start >= 0, end >= start, end <= ns.length else { return raw }
-        return ns.replacingCharacters(in: NSRange(location: start, length: end - start), with: "")
-    }
-
-    static func liveText() -> String? {
-        guard let field = firstField() else { return nil }
-        return shownText(in: field)
-    }
-
-    private static func firstField() -> UITextField? {
-        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        for scene in scenes {
-            let windows = scene.windows
-            var ordered: [UIWindow] = []
-            ordered.append(contentsOf: windows.filter(\.isKeyWindow))
-            ordered.append(contentsOf: windows.filter { !$0.isKeyWindow })
-            for window in ordered {
-                guard let hit = window.firstResponderView() else { continue }
-                var view: UIView? = hit
-                while let current = view {
-                    if let field = current as? UITextField { return field }
-                    view = current.superview
-                }
-            }
-        }
-        return nil
-    }
-}
-
-private extension UIView {
-    func firstResponderView() -> UIView? {
-        if isFirstResponder { return self }
-        for child in subviews {
-            if let found = child.firstResponderView() { return found }
-        }
-        return nil
-    }
-}
-
-/// UIKit button. A SwiftUI button next to a focused text field often only resigns the keyboard.
-private struct RouteTitleIconButton: UIViewRepresentable {
-    var systemName: String
-    var pointSize: CGFloat
-    var tint: Color
-    var accessibilityLabel: String
-    var action: () -> Void
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(action: action)
-    }
-
-    func makeUIView(context: Context) -> UIButton {
-        let button = UIButton(type: .system)
-        button.addTarget(context.coordinator, action: #selector(Coordinator.tap), for: .touchUpInside)
-        button.backgroundColor = .clear
-        return button
-    }
-
-    func updateUIView(_ button: UIButton, context: Context) {
-        context.coordinator.action = action
-        let symbol = UIImage.SymbolConfiguration(pointSize: pointSize, weight: .semibold)
-        let image = UIImage(systemName: systemName, withConfiguration: symbol)
-        var config = UIButton.Configuration.plain()
-        config.image = image
-        config.baseForegroundColor = UIColor(tint)
-        config.background.backgroundColor = .clear
-        config.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0)
-        button.configuration = config
-        button.removeTarget(nil, action: nil, for: .touchUpInside)
-        button.addTarget(context.coordinator, action: #selector(Coordinator.tap), for: .touchUpInside)
-        button.accessibilityLabel = accessibilityLabel
-    }
-
-    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UIButton, context: Context) -> CGSize? {
-        CGSize(width: 36, height: 40)
-    }
-
-    final class Coordinator: NSObject {
-        var action: () -> Void
-        init(action: @escaping () -> Void) { self.action = action }
-        @objc func tap() { action() }
-    }
-}
-
-/// Shared sizes for the route-detail map chrome.
 private enum RouteDetailChrome {
-    /// Fixed sheet body. Tall enough for totals + page dots; elevation fills the same slot.
-    static let cardBodyHeight: CGFloat = 210
+    static let mapFloor: CGFloat = 240
+    static let summaryFallback: CGFloat = 280
+    static let elevationChartHeight: CGFloat = 200
 }
 
-private struct RouteChromeHeightKey: PreferenceKey {
+private struct RouteSummaryHeightKey: PreferenceKey {
     static var defaultValue: CGFloat = 0
 
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
@@ -1712,17 +1592,74 @@ private struct RouteChromeHeightKey: PreferenceKey {
     }
 }
 
-private struct RouteTitleHeightKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
+private struct RouteDetailSectionTitle<Accessory: View>: View {
+    var title: String
+    var trailing: String? = nil
+    @ViewBuilder var accessory: () -> Accessory
 
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = max(value, nextValue())
+    init(
+        title: String,
+        trailing: String? = nil,
+        @ViewBuilder accessory: @escaping () -> Accessory
+    ) {
+        self.title = title
+        self.trailing = trailing
+        self.accessory = accessory
+    }
+
+    var body: some View {
+        HStack(spacing: SkyTheme.Spacing.related) {
+            RoundedRectangle(cornerRadius: 2, style: .continuous)
+                .fill(SkyTheme.Color.primary)
+                .frame(width: 4, height: 16)
+            Text(title)
+                .font(SkyTheme.Font.title3)
+                .foregroundStyle(SkyTheme.Color.ink)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            Spacer(minLength: 8)
+            if let trailing {
+                Text(trailing)
+                    .font(SkyTheme.Font.caption)
+                    .foregroundStyle(SkyTheme.Color.secondary)
+            }
+            accessory()
+                .padding(.trailing, SkyTheme.Spacing.cardPadding)
+        }
+        .accessibilityAddTraits(.isHeader)
     }
 }
 
-private struct RouteFactPage: Identifiable {
-    var id: Int
-    var card: RouteDetailCard
+extension RouteDetailSectionTitle where Accessory == EmptyView {
+    init(title: String, trailing: String? = nil) {
+        self.init(title: title, trailing: trailing) { EmptyView() }
+    }
+}
+
+private extension View {
+    func routeDetailCard() -> some View {
+        padding(.vertical, SkyTheme.Spacing.cardPadding)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(SkyTheme.Color.card)
+    }
+
+    func routeDetailModuleBottomBleed(_ bottomInset: CGFloat) -> some View {
+        padding(.bottom, bottomInset)
+            .background(SkyTheme.Color.card)
+    }
+}
+
+private extension RouteDetailCard {
+    var dialogID: String {
+        switch self {
+        case .totals:
+            return "totals"
+        case .waypoint(let progress):
+            return "waypoint-\(progress.id)"
+        case .finish:
+            return "finish"
+        }
+    }
 }
 
 private struct PlotWidthKey: PreferenceKey {
@@ -1749,7 +1686,6 @@ private struct ElevationProfileChart: View {
     }
 
     private var samples: [RouteAltitudeSample] {
-        // Every stored point, so the profile uses the same altitudes as the colored track.
         RouteStats.altitudeProfile(points, limit: max(points.count, 2))
     }
 
@@ -1762,14 +1698,11 @@ private struct ElevationProfileChart: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("海拔")
-                .font(.system(size: 16, weight: .bold, design: .rounded))
-                .foregroundStyle(Color.omniInk)
+        Group {
             if samples.count < 2 || bounds == nil {
                 Text("点数不够，画不出曲线")
-                    .font(.system(size: 14, weight: .semibold, design: .rounded))
-                    .foregroundStyle(Color.omniMuted)
+                    .font(SkyTheme.Font.subheadline)
+                    .foregroundStyle(SkyTheme.Color.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             } else if let bounds {
                 scrollableProfile(low: bounds.low, high: bounds.high)
@@ -1781,8 +1714,6 @@ private struct ElevationProfileChart: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    /// Y labels stay pinned on the leading edge. The curve and distance ticks scroll under long routes.
-    /// Canvas height fills the leftover space inside the fixed sheet body.
     private func scrollableProfile(low: Double, high: Double) -> some View {
         GeometryReader { outer in
             let axisHeight = Self.axisSpacing + distanceAxisHeight
@@ -1822,10 +1753,9 @@ private struct ElevationProfileChart: View {
             Text(meterText(low))
         }
         .font(.system(size: 10, weight: .semibold, design: .rounded))
-        .foregroundStyle(Color.omniMuted)
+        .foregroundStyle(SkyTheme.Color.secondary)
     }
 
-    /// Ticks, checkpoint kilometers, and 0 / total share one text row so labels never wrap under each other.
     private var distanceAxis: some View {
         Canvas { context, size in
             let placed = placedLabels(plotWidth: size.width)
@@ -1836,14 +1766,13 @@ private struct ElevationProfileChart: View {
                 var tick = Path()
                 tick.move(to: CGPoint(x: tickX, y: 0))
                 tick.addLine(to: CGPoint(x: tickX, y: 5))
-                context.stroke(tick, with: .color(Color.omniMuted), style: StrokeStyle(lineWidth: 1))
+                context.stroke(tick, with: .color(SkyTheme.Color.secondary), style: StrokeStyle(lineWidth: 1))
             }
-            let zero = Text("0").font(font).foregroundStyle(Color.omniMuted)
+            let zero = Text("0").font(font).foregroundStyle(SkyTheme.Color.secondary)
             context.draw(context.resolve(zero), at: CGPoint(x: 0, y: textY), anchor: .leading)
-            // Keep `Text` (not ModifiedContent) so GraphicsContext.resolve can type-check.
             let total = Text("\(distanceLabel) 公里")
                 .font(font)
-                .foregroundStyle(Color.omniMuted)
+                .foregroundStyle(SkyTheme.Color.secondary)
             context.draw(
                 context.resolve(total),
                 at: CGPoint(x: size.width, y: textY),
@@ -1852,9 +1781,8 @@ private struct ElevationProfileChart: View {
             for item in placed {
                 let label = Text(item.name)
                     .font(font)
-                    .foregroundStyle(Color.omniMuted)
+                    .foregroundStyle(SkyTheme.Color.secondary)
                 let center = axisX(item.labelFraction, width: size.width)
-                // Always the same baseline as 0 / total, even when the placer used another lane.
                 context.draw(
                     context.resolve(label),
                     at: CGPoint(x: center, y: textY),
@@ -1873,7 +1801,6 @@ private struct ElevationProfileChart: View {
         ))
     }
 
-    /// Tick stubs plus one text row. Reserved even without ticks so the 0 / total labels are never clipped.
     private var distanceAxisHeight: CGFloat {
         Self.tickBandHeight + Self.axisTextRowHeight
     }
@@ -1886,14 +1813,11 @@ private struct ElevationProfileChart: View {
         )
     }
 
-    /// Same inset the curve uses, so a tick lands on that waypoint's distance.
     private func axisX(_ fraction: Double, width: CGFloat) -> CGFloat {
         let inner = max(width - 2, 1)
         return 1 + CGFloat(min(1, max(0, fraction))) * inner
     }
 
-    /// 10pt semibold rounded. Digits are narrower than a full em, so measuring the
-    /// kilometer string keeps a single row until two numbers would actually touch.
     private static func estimatedLabelWidth(_ label: String) -> Double {
         let system = UIFont.systemFont(ofSize: 10, weight: .semibold)
         let descriptor = system.fontDescriptor.withDesign(.rounded) ?? system.fontDescriptor
@@ -1902,8 +1826,6 @@ private struct ElevationProfileChart: View {
         return max(ceil(measured) + 1, 8)
     }
 
-    /// The canvas height is this route's altitude range, so a vertical green→yellow→red
-    /// gradient is the same scale the map uses for each point.
     private func draw(context: GraphicsContext, size: CGSize, low: Double, high: Double) {
         let rect = CGRect(x: 1, y: 3, width: max(size.width - 2, 1), height: max(size.height - 6, 1))
         let span = high - low
