@@ -300,7 +300,7 @@ struct WorkoutDetailView: View {
     /// Top to bottom: 分享 → 分段 → 回到轨迹. The column’s vertical midpoint
     /// aligns with the screen horizontal midline. It moves up only when the
     /// summary card would otherwise be covered; the back button is a floor.
-    /// After the page scrolls, the column collapses to a 4pt leading rail.
+    /// After the page scrolls, the column collapses to a 5pt leading rail.
     private func detailToolColumn(
         _ workout: WorkoutRecord,
         in geo: GeometryProxy,
@@ -346,7 +346,7 @@ struct WorkoutDetailView: View {
         .position(
             x: leftToolsExpanded
                 ? CGFloat(StartMapChrome.toolLeading) + diameter / 2
-                : CGFloat(StartMapChrome.collapsedRailWidth) / 2,
+                : CGFloat(StartMapChrome.collapsedRailCenterX),
             y: midY
         )
         .zIndex(2)
@@ -375,7 +375,8 @@ struct WorkoutDetailView: View {
         .accessibilityHint(hint)
     }
 
-    /// Three equal columns. Missing trailing cells stay clear so the row still spans full width.
+    /// Equal columns for present metrics. Partial rows share the full width so the
+    /// block stays centered as a whole (no empty trailing slots).
     private func metricTriple(
         _ leading: DetailMetric,
         _ middle: DetailMetric? = nil,
@@ -385,13 +386,9 @@ struct WorkoutDetailView: View {
             leading
             if let middle {
                 middle
-            } else {
-                Color.clear.frame(maxWidth: .infinity)
             }
             if let trailing {
                 trailing
-            } else {
-                Color.clear.frame(maxWidth: .infinity)
             }
         }
         .frame(maxWidth: .infinity)
@@ -458,10 +455,10 @@ struct WorkoutDetailView: View {
             }
             .frame(maxWidth: .infinity)
         }
-        // Same horizontal inset on both sides so the metrics block is centered as one unit.
+        // Same horizontal inset on both sides; each metric cell centers its content.
         .padding(.horizontal, SkyTheme.Spacing.screenInset)
         .padding(.bottom, bottomPad)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .center)
         .background {
             UnevenRoundedRectangle(
                 topLeadingRadius: SkyTheme.Radius.sheet,
@@ -927,8 +924,9 @@ struct WorkoutDetailView: View {
     }
 }
 
-/// Figure above the label. Units live in the caption inside Chinese parentheses.
+/// Value above the label. Units live in the caption inside Chinese parentheses.
 /// Font is title3 + 2pt (title2). An em dash stays secondary.
+/// Content is centered in each equal column so the metrics block reads as one unit.
 private struct DetailMetric: View {
     var label: String
     var value: String
@@ -936,7 +934,7 @@ private struct DetailMetric: View {
     private var missing: Bool { value == "—" }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .center, spacing: 2) {
             Text(value)
                 .font(SkyTheme.Font.title2)
                 .fontWeight(.bold)
@@ -944,14 +942,16 @@ private struct DetailMetric: View {
                 .monospacedDigit()
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
+                .multilineTextAlignment(.center)
             Text(label)
                 .font(SkyTheme.Font.caption)
                 .fontWeight(.medium)
                 .foregroundStyle(SkyTheme.Color.secondary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
+                .multilineTextAlignment(.center)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .center)
         .accessibilityElement(children: .combine)
     }
 }

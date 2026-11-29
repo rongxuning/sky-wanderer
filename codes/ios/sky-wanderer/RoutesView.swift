@@ -136,7 +136,7 @@ struct RoutesLibraryView: View {
 
     /// Search above import. Import top edge stays on the screen midline.
     /// Searching hides import and docks the field 12pt above the keyboard.
-    /// After the list scrolls, the column collapses to a 4pt leading rail.
+    /// After the list scrolls, the column collapses to a 5pt leading rail.
     private func leftToolsChrome(in geo: GeometryProxy) -> some View {
         let diameter = CGFloat(StartMapChrome.toolDiameter)
         let gap = CGFloat(StartMapChrome.toolGap)

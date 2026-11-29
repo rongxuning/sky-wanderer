@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Left-edge tool chrome that starts expanded, collapses to a 4pt vertical rail
+/// Left-edge tool chrome that starts expanded, collapses to a 5pt vertical rail
 /// after the host page scrolls, and expands again on a tap of that rail.
 struct SkyCollapsibleLeftTools<Content: View>: View {
     var expanded: Bool
@@ -13,14 +13,21 @@ struct SkyCollapsibleLeftTools<Content: View>: View {
             if expanded {
                 content()
             } else {
+                let railWidth = CGFloat(StartMapChrome.collapsedRailWidth)
+                let drawnHeight = railHeight * CGFloat(StartMapChrome.collapsedRailHeightFactor)
+                let hitWidth = CGFloat(StartMapChrome.collapsedRailHitWidth)
+                let hitHeight = max(drawnHeight, CGFloat(StartMapChrome.toolDiameter))
                 Button(action: onExpand) {
-                    Capsule(style: .continuous)
-                        .fill(SkyTheme.Color.starryGray)
-                        .frame(
-                            width: CGFloat(StartMapChrome.collapsedRailWidth),
-                            height: max(railHeight, CGFloat(StartMapChrome.toolDiameter))
-                        )
-                        .shadow(color: Color.black.opacity(0.12), radius: 4, y: 1)
+                    ZStack(alignment: .leading) {
+                        Color.clear
+                            .frame(width: hitWidth, height: hitHeight)
+                        Capsule(style: .continuous)
+                            .fill(SkyTheme.Color.starryGray)
+                            .frame(width: railWidth, height: drawnHeight)
+                            .shadow(color: Color.black.opacity(0.12), radius: 4, y: 1)
+                    }
+                    .frame(width: hitWidth, height: hitHeight, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("展开工具栏")

@@ -22,9 +22,16 @@ enum StartMapChrome {
     static let toolLeading: ChromeLength = 16
     static let toolCount = 4
     /// Collapsed left-tool grip on 训练详情 / 记录列表 / 路线列表.
-    static let collapsedRailWidth: ChromeLength = 4
+    static let collapsedRailWidth: ChromeLength = 5
+    /// Drawn height is this fraction of the expanded tool column height.
+    static let collapsedRailHeightFactor: ChromeLength = 0.5
+    /// Tappable strip wider than the drawn rail so the grip stays easy to hit.
+    static let collapsedRailHitWidth: ChromeLength = 28
     /// Scroll past this offset collapses the left tools into the rail.
     static let collapseScrollThreshold: ChromeLength = 8
+
+    /// Horizontal center for `.position` when the left tools are collapsed.
+    static var collapsedRailCenterX: ChromeLength { collapsedRailHitWidth / 2 }
 
     /// `SkyGlassTabBar` pads 2pt above and below a 44pt item. Dynamic Type can
     /// grow the item; the start button then uses the measured pill top.
