@@ -933,6 +933,7 @@ struct RouteDetailView: View {
                     }
                 }
                 .scrollIndicators(.hidden)
+                .scrollDisabled(zoomArmed)
                 .ignoresSafeArea(.container, edges: .bottom)
                 .skyCollapseLeftTools(expanded: $leftToolsExpanded)
                 .background(SkyTheme.Color.grouped)
@@ -964,6 +965,11 @@ struct RouteDetailView: View {
         .background(SkyTheme.Color.grouped)
         .toolbar(.hidden, for: .navigationBar)
         .navigationBarBackButtonHidden(true)
+        .background {
+            InteractivePopGestureEnabler()
+                .frame(width: 0, height: 0)
+                .allowsHitTesting(false)
+        }
         .ignoresSafeArea(.keyboard)
         .onChange(of: routeID) { _, _ in
             multiplier = 1
