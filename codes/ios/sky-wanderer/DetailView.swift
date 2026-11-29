@@ -1264,6 +1264,24 @@ private struct DetailSplitsCard: View {
     }
 }
 
+/// Shared X-axis for detail-page line charts. Labels sit under their grid lines
+/// (`centered: false` + top anchor), not in the gaps between ticks.
+private enum DetailChartTimeAxis {
+    static func marks(desiredCount: Int) -> some AxisContent {
+        AxisMarks(values: .automatic(desiredCount: desiredCount)) { value in
+            AxisGridLine(stroke: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                .foregroundStyle(SkyTheme.Color.separator.opacity(0.55))
+            AxisValueLabel(centered: false, anchor: .top, collisionResolution: .truncate) {
+                if let second = value.as(Double.self) {
+                    Text(Format.clock(max(0, second)))
+                        .font(SkyTheme.Font.caption)
+                        .foregroundStyle(SkyTheme.Color.secondary)
+                }
+            }
+        }
+    }
+}
+
 private struct ZoneSeriesCard: View {
     var title: String
     var points: [SeriesPoint]
@@ -1422,16 +1440,7 @@ private struct ZoneSeriesCard: View {
     }
 
     private var timeAxis: some AxisContent {
-        AxisMarks(values: .automatic(desiredCount: 3)) { value in
-            AxisGridLine().foregroundStyle(SkyTheme.Color.separator.opacity(0.55))
-            AxisValueLabel {
-                if let second = value.as(Double.self) {
-                    Text(Format.clock(max(0, second)))
-                        .font(SkyTheme.Font.caption)
-                        .foregroundStyle(SkyTheme.Color.secondary)
-                }
-            }
-        }
+        DetailChartTimeAxis.marks(desiredCount: 3)
     }
 
     private var valueAxis: some AxisContent {
@@ -1477,24 +1486,29 @@ private struct ZoneShareRow: View {
                     .fill(mark.opacity(0.35))
                     .frame(width: width, height: geo.size.height)
                 HStack(spacing: 8) {
-                    Text(name)
-                        .font(SkyTheme.Font.caption)
-                        .fontWeight(.semibold)
-                        .foregroundStyle(label)
-                        .lineLimit(1)
-                    Text(range)
-                        .font(SkyTheme.Font.caption)
-                        .foregroundStyle(SkyTheme.Color.secondary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
-                    Spacer(minLength: 4)
+                    HStack(spacing: 8) {
+                        Text(name)
+                            .font(SkyTheme.Font.caption)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(label)
+                            .lineLimit(1)
+                        Text(range)
+                            .font(SkyTheme.Font.caption)
+                            .foregroundStyle(SkyTheme.Color.secondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                        Spacer(minLength: 0)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    // Absolute time starts at mid-bar (shared column across rows), left-aligned.
                     Text(shareText)
                         .font(SkyTheme.Font.caption)
-                        .fontWeight(.semibold)
-                        .foregroundStyle(SkyTheme.Color.ink)
+                        .foregroundStyle(SkyTheme.Color.secondary)
                         .monospacedDigit()
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .padding(.horizontal, 8)
             }
@@ -1599,16 +1613,7 @@ private struct ElevationChartCard: View {
     }
 
     private var timeAxis: some AxisContent {
-        AxisMarks(values: .automatic(desiredCount: 3)) { value in
-            AxisGridLine().foregroundStyle(SkyTheme.Color.separator.opacity(0.55))
-            AxisValueLabel {
-                if let second = value.as(Double.self) {
-                    Text(Format.clock(max(0, second)))
-                        .font(SkyTheme.Font.caption)
-                        .foregroundStyle(SkyTheme.Color.secondary)
-                }
-            }
-        }
+        DetailChartTimeAxis.marks(desiredCount: 3)
     }
 
     private var valueAxis: some AxisContent {
@@ -1738,16 +1743,7 @@ private struct DetailChartCard: View {
     }
 
     private var xAxis: some AxisContent {
-        AxisMarks(values: .automatic(desiredCount: 4)) { value in
-            AxisGridLine().foregroundStyle(SkyTheme.Color.separator.opacity(0.7))
-            AxisValueLabel {
-                if let second = value.as(Double.self) {
-                    Text(Format.clock(max(0, second)))
-                        .font(SkyTheme.Font.caption)
-                        .foregroundStyle(SkyTheme.Color.secondary)
-                }
-            }
-        }
+        DetailChartTimeAxis.marks(desiredCount: 4)
     }
 
     private var yAxis: some AxisContent {
