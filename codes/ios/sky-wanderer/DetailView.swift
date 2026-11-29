@@ -1532,11 +1532,17 @@ private struct ZoneShareRow: View {
                         .minimumScaleFactor(0.7)
                     Spacer(minLength: 0)
                     // Percent pins to the trailing edge; absolute time sits 2pt to its left.
+                    // Percent column is sized to "100%" so absolute times share one left edge across rows.
                     HStack(spacing: 2) {
                         Text(Format.hms(seconds))
                             .foregroundStyle(SkyTheme.Color.secondary)
-                        Text(percentText)
-                            .foregroundStyle(SkyTheme.Color.ink)
+                        ZStack(alignment: .trailing) {
+                            Text("100%")
+                                .hidden()
+                                .accessibilityHidden(true)
+                            Text(percentText)
+                        }
+                        .foregroundStyle(SkyTheme.Color.ink)
                     }
                     .font(SkyTheme.Font.caption)
                     .monospacedDigit()
