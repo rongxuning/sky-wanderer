@@ -20,6 +20,8 @@ enum TrainRoute: Hashable {
     case team
     case live
     case layout
+    /// Training route picker → hand-drawn course. Drawing tools still TBD.
+    case createRoute
 }
 
 enum RecordRoute: Hashable {

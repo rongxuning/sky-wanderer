@@ -41,6 +41,8 @@ struct StartMapView: View {
     @State private var companionToolsVisible = true
     @State private var rouletteTransitionTask: Task<Void, Never>?
     @State private var pickingRoute = false
+    /// Set while the route sheet is up; push create-route after the sheet finishes dismissing.
+    @State private var pendingCreateRoute = false
     @State private var launching = false
     /// Locate pins the camera on the user until a pan/pinch or a new route selection.
     @State private var followUser = false
@@ -170,8 +172,14 @@ struct StartMapView: View {
             cancelArming()
             followUser = false
         }
-        .sheet(isPresented: $pickingRoute) {
-            TrainingRoutePicker()
+        .sheet(isPresented: $pickingRoute, onDismiss: {
+            guard pendingCreateRoute else { return }
+            pendingCreateRoute = false
+            path.append(TrainRoute.createRoute)
+        }) {
+            TrainingRoutePicker {
+                pendingCreateRoute = true
+            }
         }
     }
 
@@ -411,52 +419,182 @@ struct TrainingRoutePicker: View {
     @EnvironmentObject private var app: PhoneAppState
     @EnvironmentObject private var draft: WorkoutDraft
     @Environment(\.dismiss) private var dismiss
+    /// Dismisses the sheet, then opens the create-route map (tab bar hides with the push).
+    var onCreateRoute: () -> Void = {}
 
     private var plannedID: String {
         draft.plannedRoute(saved: app.savedRoutes, workouts: app.workouts).id
     }
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                LazyVStack(spacing: SkyTheme.Spacing.related) {
+        ScrollView {
+            LazyVStack(spacing: SkyTheme.Spacing.related) {
+                HStack(spacing: SkyTheme.Spacing.related) {
                     Button {
                         draft.selectFreeRun()
                         dismiss()
                     } label: {
-                        FreeRunSummaryCard(selected: plannedID == PlannedRoute.free.id)
+                        TrainingRouteChoiceCard(
+                            title: "自由跑",
+                            subtitle: "无固定路线",
+                            selected: plannedID == PlannedRoute.free.id
+                        )
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel(
+                        plannedID == PlannedRoute.free.id
+                            ? "自由跑，无固定路线，已用于训练"
+                            : "自由跑，无固定路线"
+                    )
 
-                    if app.importedRoutes.isEmpty {
-                        Text("还没有导入的路线")
-                            .font(SkyTheme.Font.footnote)
-                            .foregroundStyle(SkyTheme.Color.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.top, SkyTheme.Spacing.related)
-                    } else {
-                        ForEach(app.importedRoutes) { route in
-                            Button {
-                                draft.select(route: route)
-                                dismiss()
-                            } label: {
-                                RouteSummaryCard(route: route, selected: draft.routeID == route.id)
-                            }
-                            .buttonStyle(.plain)
+                    Button {
+                        onCreateRoute()
+                        dismiss()
+                    } label: {
+                        TrainingRouteChoiceCard(
+                            title: "创建路线",
+                            subtitle: "支持手绘路线",
+                            selected: false
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("创建路线，支持手绘路线")
+                }
+
+                if app.importedRoutes.isEmpty {
+                    Text("还没有导入的路线")
+                        .font(SkyTheme.Font.footnote)
+                        .foregroundStyle(SkyTheme.Color.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.top, SkyTheme.Spacing.related)
+                } else {
+                    ForEach(app.importedRoutes) { route in
+                        Button {
+                            draft.select(route: route)
+                            dismiss()
+                        } label: {
+                            RouteSummaryCard(route: route, selected: draft.routeID == route.id)
                         }
+                        .buttonStyle(.plain)
                     }
                 }
-                .padding(.horizontal, SkyTheme.Spacing.screenInset)
-                .padding(.vertical, SkyTheme.Spacing.screenInset)
             }
-            .background(SkyTheme.Color.grouped)
-            .navigationTitle("路线")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(SkyTheme.Color.grouped, for: .navigationBar)
+            .padding(.horizontal, SkyTheme.Spacing.screenInset)
+            .padding(.top, SkyTheme.Spacing.related)
+            .padding(.bottom, SkyTheme.Spacing.screenInset)
         }
+        .background(SkyTheme.Color.grouped)
         .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
         .presentationBackground(SkyTheme.Color.grouped)
         .tint(SkyTheme.Color.primary)
+    }
+}
+
+/// Half-width action tile on the training route sheet (自由跑 / 创建路线).
+struct TrainingRouteChoiceCard: View {
+    var title: String
+    var subtitle: String
+    var selected: Bool
+
+    private var cardShape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: SkyTheme.Radius.card, style: .continuous)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: RouteCardLayout.rowSpacing) {
+            Text(title)
+                .font(SkyTheme.Font.headline)
+                .fontWeight(.bold)
+                .foregroundStyle(SkyTheme.Color.ink)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Text(subtitle)
+                .font(SkyTheme.Font.footnote)
+                .foregroundStyle(SkyTheme.Color.secondary)
+                .lineLimit(2)
+                .truncationMode(.tail)
+        }
+        .padding(.horizontal, RouteCardLayout.horizontalInset)
+        .padding(.vertical, RouteCardLayout.verticalInset)
+        .frame(maxWidth: .infinity, minHeight: 72, alignment: .leading)
+        .background(SkyTheme.Color.card, in: cardShape)
+        .overlay {
+            if selected {
+                cardShape.strokeBorder(SkyTheme.Color.primary, lineWidth: 1.5)
+            }
+        }
+        .shadow(
+            color: SkyTheme.Shadow.card.color.opacity(SkyTheme.Shadow.card.opacity),
+            radius: SkyTheme.Shadow.card.radius,
+            y: SkyTheme.Shadow.card.y
+        )
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isButton)
+    }
+}
+
+/// Training → 创建路线. Full-bleed map, back only; drawing tools TBD.
+struct CreateRouteMapView: View {
+    @Binding var path: NavigationPath
+    @EnvironmentObject private var draft: WorkoutDraft
+    @ObservedObject private var basemap = SkyBasemapCenter.shared
+    @StateObject private var location = LocationPermission()
+
+    /// Live fix when ready; otherwise the training map's last point so the first
+    /// frame is not MapKit's default continent region.
+    private var userCoordinate: CLLocationCoordinate2D? {
+        location.coordinate ?? draft.origin.coordinate
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .topLeading) {
+                SkyTrackMap(
+                    route: [],
+                    showsUser: true,
+                    userCoordinate: userCoordinate,
+                    userHeadingDegrees: location.headingDegrees,
+                    userAccuracyMeters: location.horizontalAccuracyMeters,
+                    basemapMode: basemap.mode,
+                    creditPlacement: .topCenter,
+                    suspendRefitAfterGesture: true
+                )
+                .ignoresSafeArea()
+
+                Button {
+                    if !path.isEmpty {
+                        path.removeLast()
+                    }
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(SkyTheme.Color.ink)
+                        .frame(width: SkyTheme.Spacing.touchMin, height: SkyTheme.Spacing.touchMin)
+                        .background(.ultraThinMaterial, in: Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("返回")
+                .padding(.leading, SkyTheme.Spacing.related)
+                .padding(.top, geo.safeAreaInsets.top)
+            }
+        }
+        .ignoresSafeArea()
+        .navigationBarHidden(true)
+        .toolbar(.hidden, for: .navigationBar)
+        .onAppear {
+            location.request()
+        }
+        .onChange(of: location.coordinate?.latitude) { _, _ in
+            if let coordinate = location.coordinate {
+                draft.origin = GeoPoint(
+                    latitude: coordinate.latitude,
+                    longitude: coordinate.longitude,
+                    altitude: 0,
+                    timestamp: nil
+                )
+            }
+        }
     }
 }
 
