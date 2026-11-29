@@ -12,6 +12,8 @@ struct RouteMap: View {
     /// Live workout puck. When set with `showsUser`, replaces the system blue dot.
     var liveUserMarker: Bool = false
     var userCourseDegrees: Double? = nil
+    /// Horizontal accuracy in meters for the live puck signal fan.
+    var userAccuracyMeters: Double? = nil
     var userName: String = ""
     #if canImport(UIKit)
     var userAvatar: UIImage? = nil
@@ -64,12 +66,14 @@ struct RouteMap: View {
                         name: userName,
                         image: userAvatar,
                         courseDegrees: userCourseDegrees,
+                        accuracyMeters: userAccuracyMeters,
                         diameter: 26
                     )
                     #else
                     LiveUserMarker(
                         name: userName,
                         courseDegrees: userCourseDegrees,
+                        accuracyMeters: userAccuracyMeters,
                         diameter: 26
                     )
                     #endif

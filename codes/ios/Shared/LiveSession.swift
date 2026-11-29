@@ -1093,6 +1093,7 @@ final class LiveSession: ObservableObject {
             paused: paused,
             userFix: userFix,
             courseDegrees: courseDegrees,
+            accuracyMeters: accuracyMeters,
             route: recordedRoute.isEmpty ? route : recordedRoute,
             kilometers: kilometerMarks
         ))

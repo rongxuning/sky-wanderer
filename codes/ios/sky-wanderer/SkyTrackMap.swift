@@ -1157,10 +1157,11 @@ final class LiveUserMarkerAnnotationView: MKAnnotationView {
         disc.clipsToBounds = true
         disc.layer.borderColor = UIColor.white.cgColor
         disc.layer.borderWidth = 2
-        disc.layer.shadowColor = UIColor.black.cgColor
-        disc.layer.shadowOpacity = 0.28
-        disc.layer.shadowRadius = 3
-        disc.layer.shadowOffset = CGSize(width: 0, height: 1)
+        // Shadow on the annotation view — `disc.clipsToBounds` would mask it.
+        layer.shadowColor = UIColor.black.cgColor
+        layer.shadowOpacity = 0.28
+        layer.shadowRadius = 3
+        layer.shadowOffset = CGSize(width: 0, height: 1)
         initial.font = .systemFont(ofSize: 12, weight: .bold)
         initial.textColor = .white
         initial.textAlignment = .center

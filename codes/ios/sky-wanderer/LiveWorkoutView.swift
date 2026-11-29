@@ -302,8 +302,32 @@ private struct LiveDataSheet: View {
                 )
                 LiveMetricCell(title: "当前步频", value: Format.integer(session.cadence), unit: "步/分")
             }
+            HStack(alignment: .top, spacing: 8) {
+                LiveMetricCell(title: "平均配速", value: Format.pace(averagePaceSecPerKm), unit: "每公里")
+                LiveMetricCell(
+                    title: "平均心率",
+                    value: Format.integer(averageHeartRate),
+                    unit: "次/分",
+                    heart: true
+                )
+                LiveMetricCell(title: "平均步频", value: Format.integer(averageCadence), unit: "步/分")
+            }
         }
         .padding(.bottom, 4)
+    }
+
+    /// Same formula as `WorkoutRecord.averagePaceSecPerKm`: moving time ÷ kilometres.
+    private var averagePaceSecPerKm: Double {
+        guard session.distanceMeters > 1, session.elapsed > 0 else { return 0 }
+        return session.elapsed / (session.distanceMeters / 1000)
+    }
+
+    private var averageHeartRate: Double {
+        TrainingSeriesMath.displayAverage(stored: 0, points: session.heartSeries)
+    }
+
+    private var averageCadence: Double {
+        TrainingSeriesMath.displayAverage(stored: 0, points: session.cadenceSeries)
     }
 
     private var detailScroll: some View {
