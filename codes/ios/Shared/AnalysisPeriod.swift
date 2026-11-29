@@ -1,0 +1,224 @@
+import Foundation
+
+/// Shanghai gregorian calendar with Monday as the first weekday (表头周一).
+enum AnalysisPeriodCalendar {
+    static var shanghai: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.locale = Locale(identifier: "zh_CN")
+        calendar.timeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current
+        calendar.firstWeekday = 2
+        return calendar
+    }
+}
+
+/// First-row date copy above 周/月/年/总.
+enum AnalysisPeriodTitle {
+    /// Week: `yyyy年M月d日 ~ d日` (same month) or expands the end when the week crosses months.
+    /// Month: `yyyy年M月`. Year: `yyyy年`. Total: `yyyy年M月d日 ~ 至今` from the earliest workout.
+    static func make(
+        window: StatsWindow,
+        anchor: Date,
+        earliestWorkout: Date?,
+        now: Date = Date(),
+        calendar: Calendar = AnalysisPeriodCalendar.shanghai
+    ) -> String {
+        switch window {
+        case .week:
+            return weekTitle(anchor: anchor, calendar: calendar)
+        case .month:
+            return monthTitle(anchor: anchor, calendar: calendar)
+        case .year:
+            return yearTitle(anchor: anchor, calendar: calendar)
+        case .all:
+            return allTitle(earliestWorkout: earliestWorkout, now: now, calendar: calendar)
+        }
+    }
+
+    private static func weekTitle(anchor: Date, calendar: Calendar) -> String {
+        let days = AnalysisCalendarLayout.weekDates(anchor: anchor, calendar: calendar)
+        guard let start = days.first, let end = days.last else { return "" }
+        let startParts = calendar.dateComponents([.year, .month, .day], from: start)
+        let endParts = calendar.dateComponents([.year, .month, .day], from: end)
+        guard let sy = startParts.year, let sm = startParts.month, let sd = startParts.day,
+              let ey = endParts.year, let em = endParts.month, let ed = endParts.day
+        else { return "" }
+        if sy == ey, sm == em {
+            return "\(sy)年\(sm)月\(sd)日 ~ \(ed)日"
+        }
+        if sy == ey {
+            return "\(sy)年\(sm)月\(sd)日 ~ \(em)月\(ed)日"
+        }
+        return "\(sy)年\(sm)月\(sd)日 ~ \(ey)年\(em)月\(ed)日"
+    }
+
+    private static func monthTitle(anchor: Date, calendar: Calendar) -> String {
+        let parts = calendar.dateComponents([.year, .month], from: anchor)
+        guard let year = parts.year, let month = parts.month else { return "" }
+        return "\(year)年\(month)月"
+    }
+
+    private static func yearTitle(anchor: Date, calendar: Calendar) -> String {
+        let year = calendar.component(.year, from: anchor)
+        return "\(year)年"
+    }
+
+    private static func allTitle(earliestWorkout: Date?, now: Date, calendar: Calendar) -> String {
+        guard let earliest = earliestWorkout else {
+            let parts = calendar.dateComponents([.year, .month, .day], from: now)
+            guard let y = parts.year, let m = parts.month, let d = parts.day else { return "至今" }
+            return "\(y)年\(m)月\(d)日 ~ 至今"
+        }
+        let parts = calendar.dateComponents([.year, .month, .day], from: earliest)
+        guard let y = parts.year, let m = parts.month, let d = parts.day else { return "至今" }
+        return "\(y)年\(m)月\(d)日 ~ 至今"
+    }
+}
+
+struct AnalysisCalendarDay: Identifiable, Equatable {
+    var date: Date
+    var dayNumber: Int
+    /// False for padding cells outside the selected month.
+    var inPeriod: Bool
+    var hasTraining: Bool
+
+    var id: TimeInterval { date.timeIntervalSince1970 }
+}
+
+enum AnalysisCalendarLayout {
+    static let weekdayTitles = ["一", "二", "三", "四", "五", "六", "日"]
+
+    static func weekDates(anchor: Date, calendar: Calendar = AnalysisPeriodCalendar.shanghai) -> [Date] {
+        let start = startOfWeek(containing: anchor, calendar: calendar)
+        return (0..<7).compactMap { calendar.date(byAdding: .day, value: $0, to: start) }
+    }
+
+    static func weekDays(
+        anchor: Date,
+        trainingDays: Set<DateComponents>,
+        calendar: Calendar = AnalysisPeriodCalendar.shanghai
+    ) -> [AnalysisCalendarDay] {
+        weekDates(anchor: anchor, calendar: calendar).map { date in
+            let day = calendar.component(.day, from: date)
+            return AnalysisCalendarDay(
+                date: date,
+                dayNumber: day,
+                inPeriod: true,
+                hasTraining: trainingDays.contains(dayKey(date, calendar: calendar))
+            )
+        }
+    }
+
+    /// Full month grid, Monday-aligned, including leading/trailing padding days.
+    static func monthDays(
+        anchor: Date,
+        trainingDays: Set<DateComponents>,
+        calendar: Calendar = AnalysisPeriodCalendar.shanghai
+    ) -> [AnalysisCalendarDay] {
+        guard let monthStart = calendar.date(from: calendar.dateComponents([.year, .month], from: anchor)),
+              let dayRange = calendar.range(of: .day, in: .month, for: monthStart)
+        else { return [] }
+        let gridStart = startOfWeek(containing: monthStart, calendar: calendar)
+        let monthEnd = calendar.date(byAdding: .day, value: dayRange.count - 1, to: monthStart) ?? monthStart
+        let gridEndWeek = startOfWeek(containing: monthEnd, calendar: calendar)
+        let gridEnd = calendar.date(byAdding: .day, value: 6, to: gridEndWeek) ?? monthEnd
+        var days: [AnalysisCalendarDay] = []
+        var cursor = gridStart
+        while cursor <= gridEnd {
+            let inMonth = calendar.isDate(cursor, equalTo: monthStart, toGranularity: .month)
+            days.append(
+                AnalysisCalendarDay(
+                    date: cursor,
+                    dayNumber: calendar.component(.day, from: cursor),
+                    inPeriod: inMonth,
+                    hasTraining: inMonth && trainingDays.contains(dayKey(cursor, calendar: calendar))
+                )
+            )
+            guard let next = calendar.date(byAdding: .day, value: 1, to: cursor) else { break }
+            cursor = next
+        }
+        return days
+    }
+
+    /// Twelve months. `trainingMonths` should already be filtered to `anchor`'s year.
+    static func yearMonths(
+        anchor: Date,
+        trainingMonths: Set<Int>,
+        calendar: Calendar = AnalysisPeriodCalendar.shanghai
+    ) -> [(month: Int, hasTraining: Bool)] {
+        // `anchor` / `calendar` document the year scope at the call site.
+        _ = (anchor, calendar)
+        return (1...12).map { month in
+            (month: month, hasTraining: trainingMonths.contains(month))
+        }
+    }
+
+    static func trainingDayKeys(
+        workouts: [WorkoutRecord],
+        calendar: Calendar = AnalysisPeriodCalendar.shanghai
+    ) -> Set<DateComponents> {
+        Set(workouts.map { dayKey($0.start, calendar: calendar) })
+    }
+
+    static func trainingMonths(
+        workouts: [WorkoutRecord],
+        year: Int,
+        calendar: Calendar = AnalysisPeriodCalendar.shanghai
+    ) -> Set<Int> {
+        var months = Set<Int>()
+        for workout in workouts {
+            let parts = calendar.dateComponents([.year, .month], from: workout.start)
+            if parts.year == year, let month = parts.month {
+                months.insert(month)
+            }
+        }
+        return months
+    }
+
+    static func startOfWeek(containing date: Date, calendar: Calendar) -> Date {
+        let weekday = calendar.component(.weekday, from: date)
+        // Gregorian: Sunday = 1 … Saturday = 7. firstWeekday = 2 (Monday).
+        let daysFromMonday = (weekday + 5) % 7
+        let start = calendar.startOfDay(for: date)
+        return calendar.date(byAdding: .day, value: -daysFromMonday, to: start) ?? start
+    }
+
+    static func dayKey(_ date: Date, calendar: Calendar) -> DateComponents {
+        calendar.dateComponents([.year, .month, .day], from: date)
+    }
+}
+
+struct AnalysisYearSummary: Identifiable, Equatable {
+    var year: Int
+    var distanceMeters: Double
+    var durationSeconds: TimeInterval
+    var energyKilocalories: Double
+
+    var id: Int { year }
+}
+
+enum AnalysisYearSummaries {
+    /// Newest year first. One card per calendar year that has at least one workout.
+    static func make(
+        workouts: [WorkoutRecord],
+        calendar: Calendar = AnalysisPeriodCalendar.shanghai
+    ) -> [AnalysisYearSummary] {
+        var buckets: [Int: (distance: Double, duration: TimeInterval, energy: Double)] = [:]
+        for workout in workouts {
+            let year = calendar.component(.year, from: workout.start)
+            var bucket = buckets[year] ?? (0, 0, 0)
+            bucket.distance += workout.distanceMeters
+            bucket.duration += workout.trainingDuration
+            bucket.energy += workout.energyKilocalories
+            buckets[year] = bucket
+        }
+        return buckets.keys.sorted(by: >).map { year in
+            let bucket = buckets[year]!
+            return AnalysisYearSummary(
+                year: year,
+                distanceMeters: bucket.distance,
+                durationSeconds: bucket.duration,
+                energyKilocalories: bucket.energy
+            )
+        }
+    }
+}

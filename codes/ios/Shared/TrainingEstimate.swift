@@ -77,9 +77,11 @@ enum RecordStats {
     /// 总负荷 = 各次负荷之和。
     /// 训练评分 = 有心率记录的时长加权强度（心率 / 180，上限 100）。还没有单独的评分字段。
     static func make(workouts: [WorkoutRecord], window: StatsWindow, now: Date = Date()) -> TrainingStats {
+        // Monday-first week, same as the analysis calendar header.
         var calendar = Calendar(identifier: .gregorian)
         calendar.locale = Locale(identifier: "zh_CN")
         calendar.timeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current
+        calendar.firstWeekday = 2
         let matched = workouts.filter { workout in
             switch window {
             case .week:
