@@ -182,7 +182,9 @@ struct WorkoutDetailView: View {
 
     private func charts(_ workout: WorkoutRecord, bottomInset: CGFloat = 0) -> some View {
         let showRouteModules = workout.sport.detailShowsRouteModules
-        return VStack(spacing: SkyTheme.Spacing.section) {
+        // Half of `SkyTheme.Spacing.section` (24 → 12) between detail modules.
+        let moduleGap = SkyTheme.Spacing.section / 2
+        return VStack(spacing: moduleGap) {
             if showRouteModules {
                 DetailSplitsCard(workout: workout)
                     .id(DetailScrollID.splits)
@@ -230,8 +232,8 @@ struct WorkoutDetailView: View {
         }
         // Full-bleed modules: white cards reach the screen edges; titles pin their
         // leading mark to the left edge. Body content keeps its own horizontal inset.
-        .padding(.top, SkyTheme.Spacing.section)
-        .padding(.bottom, SkyTheme.Spacing.section + SkyTheme.Spacing.related + bottomInset)
+        .padding(.top, moduleGap)
+        .padding(.bottom, moduleGap + SkyTheme.Spacing.related + bottomInset)
         .frame(maxWidth: .infinity)
         .background(SkyTheme.Color.grouped)
     }
