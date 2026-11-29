@@ -91,6 +91,18 @@ enum SportKind: String, Codable, Hashable, CaseIterable, Identifiable {
         }
     }
 
+    /// Detail page shows splits, pace zones, cadence / stride / power / form
+    /// charts, and climb. Strength and mixed training hide those modules and
+    /// also drop empty primary metrics (distance, pace, and the rest).
+    var detailShowsRouteModules: Bool {
+        switch self {
+        case .outdoorRunning, .indoorRunning, .trailRunning, .outdoorWalking, .hiking, .other:
+            return true
+        case .functionalStrength, .hiit:
+            return false
+        }
+    }
+
     /// Strength and mixed training map a start fix on the left plate. With a
     /// fix they draw that pin on a neighborhood map (not a track). Without a
     /// fix they use the same `RecordEmptyMark` plate as other sports.

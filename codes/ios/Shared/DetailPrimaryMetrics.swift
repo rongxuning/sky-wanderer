@@ -3,6 +3,7 @@ import Foundation
 /// Primary metrics on the workout detail summary card.
 /// Order matches the three-column grid: 训练时间 → … → 能量 → 有氧恢复心率 → 最大摄氧量.
 /// Recovery HR and VO2 Max stay out of the grid when their stored values are missing.
+/// Strength and mixed training also drop empty cells (distance, pace, and the rest).
 enum DetailPrimaryMetricKind: String, CaseIterable, Equatable, Hashable {
     case trainingTime
     case elapsedTime
@@ -34,15 +35,18 @@ enum DetailPrimaryMetricKind: String, CaseIterable, Equatable, Hashable {
     ]
 
     /// Kinds that appear for this workout. Optional fitness numbers drop out when ≤ 0.
+    /// Strength / mixed training also hide any metric that would render as 「—」.
     static func visible(in workout: WorkoutRecord) -> [DetailPrimaryMetricKind] {
-        displayOrder.filter { kind in
+        let omitEmpty = !workout.sport.detailShowsRouteModules
+        return displayOrder.filter { kind in
             switch kind {
             case .aerobicRecoveryHeartRate:
                 return workout.aerobicRecoveryHeartRate > 0
             case .vo2Max:
                 return workout.vo2Max > 0
             default:
-                return true
+                guard omitEmpty else { return true }
+                return hasStoredValue(kind, in: workout)
             }
         }
     }
@@ -58,5 +62,33 @@ enum DetailPrimaryMetricKind: String, CaseIterable, Equatable, Hashable {
             index = end
         }
         return rows
+    }
+
+    /// Same emptiness rules the detail sheet uses for 「—」 cells.
+    private static func hasStoredValue(_ kind: DetailPrimaryMetricKind, in workout: WorkoutRecord) -> Bool {
+        switch kind {
+        case .trainingTime, .elapsedTime:
+            return true
+        case .distance:
+            return workout.distanceMeters > 1
+        case .pace:
+            return Format.pace(workout.averagePaceSecPerKm) != "—"
+        case .heartRate:
+            return Format.integer(workout.resolvedAverageHeartRate) != "—"
+        case .cadence:
+            return Format.integer(workout.resolvedAverageCadence) != "—"
+        case .climb:
+            return workout.elevationGainMeters > 0
+        case .stride:
+            return workout.averageStrideMeters > 0
+        case .load:
+            return workout.sessionLoad > 0
+        case .energy:
+            return workout.energyKilocalories > 0
+        case .aerobicRecoveryHeartRate:
+            return workout.aerobicRecoveryHeartRate > 0
+        case .vo2Max:
+            return workout.vo2Max > 0
+        }
     }
 }

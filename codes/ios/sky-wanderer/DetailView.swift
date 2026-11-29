@@ -181,47 +181,52 @@ struct WorkoutDetailView: View {
     }
 
     private func charts(_ workout: WorkoutRecord, bottomInset: CGFloat = 0) -> some View {
-        VStack(spacing: SkyTheme.Spacing.section) {
-            DetailSplitsCard(workout: workout)
-                .id(DetailScrollID.splits)
-            paceCard(workout)
+        let showRouteModules = workout.sport.detailShowsRouteModules
+        return VStack(spacing: SkyTheme.Spacing.section) {
+            if showRouteModules {
+                DetailSplitsCard(workout: workout)
+                    .id(DetailScrollID.splits)
+                paceCard(workout)
+            }
             heartCard(workout)
-            seriesCard(
-                title: "步频（步/分）",
-                points: WorkoutDetailMath.positive(workout.cadenceSeries),
-                average: TrainingSeriesMath.trainingAverage(workout.cadenceSeries),
-                extremeTitle: "最大",
-                digits: 0
-            )
-            seriesCard(
-                title: "步幅（米/步）",
-                points: WorkoutDetailMath.positive(workout.stride),
-                average: TrainingSeriesMath.spanAverage(workout.stride),
-                extremeTitle: "最大",
-                digits: 2
-            )
-            seriesCard(
-                title: "功率（瓦）",
-                points: WorkoutDetailMath.positive(workout.power),
-                average: WorkoutDetailMath.mean(workout.power),
-                extremeTitle: "最大",
-                digits: 0
-            )
-            seriesCard(
-                title: "垂直振幅（毫米）",
-                points: WorkoutDetailMath.positive(workout.verticalOscillation),
-                average: WorkoutDetailMath.mean(workout.verticalOscillation),
-                extremeTitle: "最大",
-                digits: 0
-            )
-            seriesCard(
-                title: "触地时间（毫秒）",
-                points: WorkoutDetailMath.positive(workout.groundContact),
-                average: WorkoutDetailMath.mean(workout.groundContact),
-                extremeTitle: "最大",
-                digits: 0
-            )
-            elevationCard(workout)
+            if showRouteModules {
+                seriesCard(
+                    title: "步频（步/分）",
+                    points: WorkoutDetailMath.positive(workout.cadenceSeries),
+                    average: TrainingSeriesMath.trainingAverage(workout.cadenceSeries),
+                    extremeTitle: "最大",
+                    digits: 0
+                )
+                seriesCard(
+                    title: "步幅（米/步）",
+                    points: WorkoutDetailMath.positive(workout.stride),
+                    average: TrainingSeriesMath.spanAverage(workout.stride),
+                    extremeTitle: "最大",
+                    digits: 2
+                )
+                seriesCard(
+                    title: "功率（瓦）",
+                    points: WorkoutDetailMath.positive(workout.power),
+                    average: WorkoutDetailMath.mean(workout.power),
+                    extremeTitle: "最大",
+                    digits: 0
+                )
+                seriesCard(
+                    title: "垂直振幅（毫米）",
+                    points: WorkoutDetailMath.positive(workout.verticalOscillation),
+                    average: WorkoutDetailMath.mean(workout.verticalOscillation),
+                    extremeTitle: "最大",
+                    digits: 0
+                )
+                seriesCard(
+                    title: "触地时间（毫秒）",
+                    points: WorkoutDetailMath.positive(workout.groundContact),
+                    average: WorkoutDetailMath.mean(workout.groundContact),
+                    extremeTitle: "最大",
+                    digits: 0
+                )
+                elevationCard(workout)
+            }
         }
         // Full-bleed modules: white cards reach the screen edges; titles pin their
         // leading mark to the left edge. Body content keeps its own horizontal inset.
@@ -310,8 +315,10 @@ struct WorkoutDetailView: View {
         let route = app.routePoints(for: workout)
         let diameter = CGFloat(StartMapChrome.toolDiameter)
         let gap = CGFloat(StartMapChrome.toolGap)
-        let count = route.count >= 2 ? 3 : 2
-        let columnHeight = CGFloat(count) * diameter + CGFloat(count - 1) * gap
+        let showSegments = workout.sport.detailShowsRouteModules
+        let showFit = route.count >= 2
+        let count = 1 + (showSegments ? 1 : 0) + (showFit ? 1 : 0)
+        let columnHeight = CGFloat(count) * diameter + CGFloat(max(0, count - 1)) * gap
         let floor = topInset + SkyTheme.Spacing.related + SkyTheme.Spacing.touchMin
         let screenBottom = geo.size.height + geo.safeAreaInsets.bottom
         let cardTop = screenBottom - (summaryHeight > 1 ? summaryHeight : DetailHeroMetrics.summaryFallback)
@@ -332,8 +339,10 @@ struct WorkoutDetailView: View {
                     showShare = true
                 }
                 .disabled(exporting)
-                detailToolButton(system: "list.number", label: "分段信息", hint: "查看每公里分段", action: onSegments)
-                if route.count >= 2 {
+                if showSegments {
+                    detailToolButton(system: "list.number", label: "分段信息", hint: "查看每公里分段", action: onSegments)
+                }
+                if showFit {
                     detailToolButton(
                         system: "location.viewfinder",
                         label: "回到轨迹",

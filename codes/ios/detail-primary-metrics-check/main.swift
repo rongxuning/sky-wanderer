@@ -2,7 +2,7 @@ import Foundation
 
 // swiftc -swift-version 5 codes/ios/Shared/Models.swift \
 //   codes/ios/Shared/TrainingEstimate.swift codes/ios/Shared/ZoneDwell.swift \
-//   codes/ios/Shared/DetailPrimaryMetrics.swift \
+//   codes/ios/Shared/Formatting.swift codes/ios/Shared/DetailPrimaryMetrics.swift \
 //   codes/ios/detail-primary-metrics-check/main.swift \
 //   -o /tmp/detail-primary-metrics-check && /tmp/detail-primary-metrics-check
 
@@ -15,20 +15,26 @@ func check(_ condition: @autoclosure () -> Bool, _ message: String) {
 }
 
 func baseWorkout(
+    sport: SportKind = .outdoorRunning,
     recovery: Double = 0,
-    vo2: Double = 0
+    vo2: Double = 0,
+    distanceMeters: Double = 10_000,
+    elevationGainMeters: Double = 40,
+    averageHeartRate: Double = 150,
+    averageCadence: Double = 170,
+    energyKilocalories: Double = 600
 ) -> WorkoutRecord {
     let start = Date(timeIntervalSince1970: 1_800_000_000)
     return WorkoutRecord(
         id: UUID(),
-        sport: .outdoorRunning,
+        sport: sport,
         start: start,
         end: start.addingTimeInterval(3600),
-        distanceMeters: 10_000,
-        energyKilocalories: 600,
-        averageHeartRate: 150,
-        averageCadence: 170,
-        elevationGainMeters: 40,
+        distanceMeters: distanceMeters,
+        energyKilocalories: energyKilocalories,
+        averageHeartRate: averageHeartRate,
+        averageCadence: averageCadence,
+        elevationGainMeters: elevationGainMeters,
         route: [],
         splits: [],
         heartRate: [],
@@ -88,6 +94,51 @@ check(
 check(
     DetailPrimaryMetricKind.rows(in: baseWorkout(recovery: 118, vo2: 46.5)).map(\.count) == [3, 3, 3, 3],
     "twelve metrics fill four complete rows"
+)
+
+check(SportKind.outdoorRunning.detailShowsRouteModules, "running keeps route modules")
+check(SportKind.functionalStrength.detailShowsRouteModules == false, "strength hides route modules")
+check(SportKind.hiit.detailShowsRouteModules == false, "mixed training hides route modules")
+
+let strengthEmpty = DetailPrimaryMetricKind.visible(
+    in: baseWorkout(
+        sport: .functionalStrength,
+        distanceMeters: 0,
+        elevationGainMeters: 0,
+        averageHeartRate: 133,
+        averageCadence: 0,
+        energyKilocalories: 595
+    )
+)
+check(
+    !strengthEmpty.contains(.distance)
+        && !strengthEmpty.contains(.pace)
+        && !strengthEmpty.contains(.cadence)
+        && !strengthEmpty.contains(.climb)
+        && !strengthEmpty.contains(.stride),
+    "strength drops empty distance / pace / cadence / climb / stride"
+)
+check(
+    strengthEmpty.contains(.trainingTime)
+        && strengthEmpty.contains(.elapsedTime)
+        && strengthEmpty.contains(.heartRate)
+        && strengthEmpty.contains(.energy),
+    "strength keeps time, heart rate, and energy when present"
+)
+
+let hiitEmpty = DetailPrimaryMetricKind.visible(
+    in: baseWorkout(
+        sport: .hiit,
+        distanceMeters: 0,
+        elevationGainMeters: 0,
+        averageHeartRate: 0,
+        averageCadence: 0,
+        energyKilocalories: 0
+    )
+)
+check(
+    hiitEmpty == [.trainingTime, .elapsedTime],
+    "mixed training with no optional data keeps only the two clocks"
 )
 
 if failures.isEmpty {
