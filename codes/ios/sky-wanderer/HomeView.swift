@@ -281,6 +281,8 @@ private enum SkyDestinations {
             LiveWorkoutView()
         case .layout:
             LayoutEditor()
+        case .createRoute:
+            CreateRouteMapView(path: path)
         }
     }
 
