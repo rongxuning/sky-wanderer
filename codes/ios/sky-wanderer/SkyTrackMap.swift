@@ -48,6 +48,14 @@ struct SkyTrackMap: UIViewRepresentable {
     var userName: String = ""
     var userAvatar: UIImage? = nil
     var showsEndpoints: Bool = false
+    /// When set, overrides `showsEndpoints` for the 起 pin alone.
+    var showsStartEndpoint: Bool? = nil
+    /// When set, overrides `showsEndpoints` for the 终 pin alone.
+    var showsEndEndpoint: Bool? = nil
+    /// Pins use these points when non-empty so a progressive draw can keep full-route 起/终.
+    var endpointSource: [GeoPoint] = []
+    /// When non-empty, the camera fits this path instead of the drawn `route` (track replay).
+    var fitSource: [GeoPoint] = []
     /// Workout detail paints the route by pace. Other screens keep the solid primary stroke.
     var paintsPace: Bool = false
     /// Start-map selected course. Elevation gradient like the route-detail map.
@@ -122,6 +130,10 @@ struct SkyTrackMap: UIViewRepresentable {
         coordinator.userName = userName
         coordinator.userAvatar = userAvatar
         coordinator.showsEndpoints = showsEndpoints
+        coordinator.showsStartEndpoint = showsStartEndpoint
+        coordinator.showsEndEndpoint = showsEndEndpoint
+        coordinator.endpointSource = endpointSource
+        coordinator.fitSource = fitSource
         coordinator.paintsPace = paintsPace
         coordinator.paintsElevation = paintsElevation
         coordinator.kilometerStyle = kilometerStyle
@@ -224,6 +236,10 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
     var userName = ""
     var userAvatar: UIImage?
     var showsEndpoints = false
+    var showsStartEndpoint: Bool?
+    var showsEndEndpoint: Bool?
+    var endpointSource: [GeoPoint] = []
+    var fitSource: [GeoPoint] = []
     var paintsPace = false
     var paintsElevation = false
     var kilometerStyle: TrackKilometerStyle = .workout
@@ -258,9 +274,15 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
     private var appliedCheckpoints: [RouteCheckpointMark] = []
     private var appliedKilometerStyle: TrackKilometerStyle = .workout
     private var appliedVertices: [TrackVertex] = []
-    private var appliedEndpoints = false
+    private var appliedShowStart = false
+    private var appliedShowEnd = false
+    private var appliedEndpointSource: [GeoPoint] = []
+    private var appliedFitSource: [GeoPoint] = []
     private var appliedPaintsPace = false
     private var appliedPaintsElevation = false
+
+    private var resolvedShowStart: Bool { showsStartEndpoint ?? showsEndpoints }
+    private var resolvedShowEnd: Bool { showsEndEndpoint ?? showsEndpoints }
     private var framedUser = false
     private var didFit = false
     private var lastFitToken = -1
@@ -305,7 +327,14 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
         let modeChanged = appliedMode != mode
         let routeDirty = route != appliedRoute
         let plannedDirty = planned != appliedPlanned
-        let endpointsDirty = appliedEndpoints != showsEndpoints
+        let showStart = resolvedShowStart
+        let showEnd = resolvedShowEnd
+        let resolvedEndpointSource = endpointSource.isEmpty ? route : endpointSource
+        let endpointsDirty =
+            appliedShowStart != showStart
+            || appliedShowEnd != showEnd
+            || appliedEndpointSource != resolvedEndpointSource
+        let fitSourceDirty = appliedFitSource != fitSource
         let paceDirty = appliedPaintsPace != paintsPace
         let elevationDirty = appliedPaintsElevation != paintsElevation
         let checkpointsDirty = checkpoints != appliedCheckpoints
@@ -314,9 +343,8 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
             didFit = false
             tiles = SkyBasemapInstaller.attach(to: map, mode: mode, removing: tiles)
         }
-        if modeChanged || routeDirty || endpointsDirty || paceDirty || elevationDirty {
+        if modeChanged || routeDirty || paceDirty || elevationDirty {
             appliedRoute = route
-            appliedEndpoints = showsEndpoints
             appliedPaintsPace = paintsPace
             appliedPaintsElevation = paintsElevation
             let style: TrackStyle
@@ -328,7 +356,12 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
                 style = .solid(TrackPaint.primary)
             }
             replace(route, style: style, existing: &routeOverlay, on: map)
-            replaceEndpoints(route, on: map)
+        }
+        if modeChanged || endpointsDirty {
+            appliedShowStart = showStart
+            appliedShowEnd = showEnd
+            appliedEndpointSource = resolvedEndpointSource
+            replaceEndpoints(on: map)
         }
         if modeChanged || plannedDirty {
             appliedPlanned = planned
@@ -345,6 +378,9 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
         if modeChanged || vertices != appliedVertices {
             appliedVertices = vertices
             replaceVertices(vertices, on: map)
+        }
+        if fitSourceDirty {
+            appliedFitSource = fitSource
         }
         let styleChanged = appliedKilometerStyle != kilometerStyle
         if modeChanged || styleChanged || kilometers != appliedKilometers {
@@ -386,7 +422,7 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
             return
         }
         guard !holdCamera else { return }
-        let followContent = refitsOnChange && (routeDirty || plannedDirty || checkpointsDirty)
+        let followContent = refitsOnChange && (routeDirty || plannedDirty || checkpointsDirty || fitSourceDirty)
         if modeChanged || tokenChanged || followContent || !didFit {
             fit(on: map)
         }
@@ -489,17 +525,23 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
         existing = overlay
     }
 
-    private func replaceEndpoints(_ points: [GeoPoint], on map: MKMapView) {
+    private func replaceEndpoints(on map: MKMapView) {
         if !endpointAnnotations.isEmpty {
             map.removeAnnotations(endpointAnnotations)
             endpointAnnotations = []
         }
-        guard showsEndpoints, let first = points.first else { return }
-        let start = displayed(first.coordinate)
-        var notes = [EndpointAnnotation(coordinate: start, square: false)]
-        if points.count >= 2, let last = points.last {
+        let source = appliedEndpointSource
+        let showStart = appliedShowStart
+        let showEnd = appliedShowEnd
+        guard showStart || showEnd, let first = source.first else { return }
+        var notes: [EndpointAnnotation] = []
+        if showStart {
+            notes.append(EndpointAnnotation(coordinate: displayed(first.coordinate), square: false))
+        }
+        if showEnd, source.count >= 2, let last = source.last {
             notes.append(EndpointAnnotation(coordinate: displayed(last.coordinate), square: true))
         }
+        guard !notes.isEmpty else { return }
         endpointAnnotations = notes
         map.addAnnotations(notes)
     }
@@ -667,7 +709,7 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
 
     private func fit(on map: MKMapView) {
         guard map.bounds.width > 40, map.bounds.height > 40 else { return }
-        let hasLine = appliedRoute.count >= 2 || appliedPlanned.count >= 2 || !appliedTeammates.isEmpty
+        let hasLine = hasFramableLine
         if showsUser, !hasLine {
             // Custom start/live pucks keep `showsUserLocation` off, so `.follow`
             // never zooms. Always frame with an explicit street-level region.
@@ -687,13 +729,20 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
         releaseCameraAdjust()
     }
 
+    /// A full course to frame. `fitSource` covers track replay, where the drawn route is still partial.
+    private var hasFramableLine: Bool {
+        appliedRoute.count >= 2
+            || appliedFitSource.count >= 2
+            || appliedPlanned.count >= 2
+            || !appliedTeammates.isEmpty
+    }
+
     /// One-shot street-level frame when the first user fix arrives on a free map.
     /// Returns true when this call owns the camera update for this sync/layout pass.
     @discardableResult
     private func frameFirstUserIfNeeded(on map: MKMapView) -> Bool {
         guard showsUser, userCoordinate != nil, !framedUser else { return false }
-        let hasLine = appliedRoute.count >= 2 || appliedPlanned.count >= 2 || !appliedTeammates.isEmpty
-        if hasLine {
+        if hasFramableLine {
             // Refit so the region includes the puck; a prior route-only fit can leave it off-screen.
             // Live follow mode must stay on the runner, not zoom out to the whole course.
             framedUser = true
@@ -796,7 +845,8 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
     }
 
     private func camera(on map: MKMapView) -> MKCoordinateRegion? {
-        var coordinates = TrackDatum.displayed(appliedRoute, mode: mode).map(\.coordinate)
+        let fitRoute = appliedFitSource.count >= 2 ? appliedFitSource : appliedRoute
+        var coordinates = TrackDatum.displayed(fitRoute, mode: mode).map(\.coordinate)
         coordinates += TrackDatum.displayed(appliedPlanned, mode: mode).map(\.coordinate)
         coordinates += appliedTeammates.map { displayed($0.coordinate) }
         coordinates += checkpointAnnotations.map(\.coordinate)
@@ -1205,11 +1255,13 @@ final class LiveUserMarkerAnnotationView: MKAnnotationView {
         let accuracyChanged = !valuesNearlyEqual(appliedAccuracy, accuracyMeters)
         appliedCourse = courseDegrees
         appliedAccuracy = accuracyMeters
+        // Track replay omits accuracy so the GPS fan stays off; live workout always passes one.
+        fan.isHidden = accuracyMeters == nil
         if courseChanged {
             let radians = CGFloat((courseDegrees ?? 0) * .pi / 180)
             fan.setAffineTransform(CGAffineTransform(rotationAngle: radians))
         }
-        if accuracyChanged {
+        if accuracyChanged, accuracyMeters != nil {
             fan.strokeColor = LocationSignalPaint.color(accuracyMeters: accuracyMeters).cgColor
         }
         accessibilityLabel = "当前位置"

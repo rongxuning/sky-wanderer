@@ -44,12 +44,12 @@ enum StartMapChrome {
     }
     /// Collapsed left-tool grip on 训练详情 / 记录列表 / 路线列表.
     static let collapsedRailWidth: ChromeLength = 5
-    /// Detail’s standard collapsed column: 分享 / 分段 / 回到轨迹 (three tools).
-    static let collapsedRailToolCount = 3
+    /// Detail’s standard collapsed column: 分享 / 分段 / 回到轨迹 / 轨迹回放 (four tools).
+    static let collapsedRailToolCount = 4
     /// Drawn height is this fraction of the standard detail column height.
     static let collapsedRailHeightFactor: ChromeLength = 0.5
     /// Shared collapsed-rail height for every page that supports collapse.
-    /// `(3 × 44 + 2 × 8) × 0.5 = 74`.
+    /// `(4 × 44 + 3 × 8) × 0.5 = 100`.
     static var collapsedRailHeight: ChromeLength {
         let tools = ChromeLength(collapsedRailToolCount)
         let column = tools * toolDiameter + (tools - 1) * toolGap
