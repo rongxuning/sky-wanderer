@@ -114,8 +114,7 @@ struct RouteCheckpointListSheet: View {
                 .accessibilityLabel("拖拽排序")
 
             Button {
-                commitPending()
-                onEdit(row.target)
+                onEdit(editTargetAfterCommit(for: row))
                 dismiss()
             } label: {
                 Text(row.title)
@@ -146,12 +145,18 @@ struct RouteCheckpointListSheet: View {
         }
         rows = RouteCheckpoints.progress(waypoints: route.waypoints, points: route.points).map { progress in
             let shown = RouteFacts.displayWaypoint(progress, route: route)
-            return CheckpointListRow(
-                id: progress.id,
-                title: shown.name,
-                target: .waypoint(progress.id)
-            )
+            return CheckpointListRow(id: progress.id, title: shown.name)
         }
+    }
+
+    /// Committing a drag renumbers checkpoints by track position, so a row's id before the commit can name
+    /// a different checkpoint afterwards. The row's list position is its id after the commit.
+    private func editTargetAfterCommit(for row: CheckpointListRow) -> RouteFactEditTarget {
+        guard let position = rows.firstIndex(where: { $0.id == row.id }) else {
+            return .waypoint(row.id)
+        }
+        commitPending()
+        return .waypoint(position)
     }
 
     /// Writes the order the list is showing. Row ids are the stored order's indices, so any other
@@ -174,7 +179,6 @@ struct RouteCheckpointListSheet: View {
 private struct CheckpointListRow: Identifiable, Hashable {
     var id: Int
     var title: String
-    var target: RouteFactEditTarget
 }
 
 private struct CheckpointRowDropRelay: DropDelegate {
