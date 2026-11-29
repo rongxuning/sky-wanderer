@@ -482,8 +482,8 @@ struct TrainingRoutePicker: View {
                     }
                 }
             }
-            .padding(.horizontal, SkyTheme.Spacing.screenInset)
-            .padding(.top, SkyTheme.Spacing.related)
+            .padding(.horizontal, SkyTheme.Spacing.screenInset - 4)
+            .padding(.top, SkyTheme.Spacing.related + 4)
             .padding(.bottom, SkyTheme.Spacing.screenInset)
         }
         .background(SkyTheme.Color.grouped)
