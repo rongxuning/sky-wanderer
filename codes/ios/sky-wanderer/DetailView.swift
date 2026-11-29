@@ -199,8 +199,8 @@ struct WorkoutDetailView: View {
                     .id(DetailScrollID.splits)
                 paceCard(workout)
             }
-            heartCard(workout)
             if showRouteModules {
+                heartCard(workout)
                 seriesCard(
                     title: "步频（步/分）",
                     points: WorkoutDetailMath.positive(workout.cadenceSeries),
@@ -241,13 +241,18 @@ struct WorkoutDetailView: View {
                     digits: 0,
                     accent: SkyTheme.Color.chartTrack
                 )
+                // Last module: white fill continues through the home-indicator band.
                 elevationCard(workout)
+                    .detailModuleBottomBleed(bottomInset)
+            } else {
+                heartCard(workout)
+                    .detailModuleBottomBleed(bottomInset)
             }
         }
         // Full-bleed modules: white cards reach the screen edges; titles pin their
         // leading mark to the left edge. Body content keeps its own horizontal inset.
+        // No trailing grey pad — the last card’s white bleed covers the screen bottom.
         .padding(.top, moduleGap)
-        .padding(.bottom, moduleGap + SkyTheme.Spacing.related + bottomInset)
         .frame(maxWidth: .infinity)
         .background(SkyTheme.Color.grouped)
     }
@@ -2064,6 +2069,13 @@ private extension View {
     func detailCard() -> some View {
         padding(.vertical, SkyTheme.Spacing.cardPadding)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .background(SkyTheme.Color.card)
+    }
+
+    /// Extends the last module’s white fill through the home-indicator inset so
+    /// the grouped grey under the charts stack never shows at the screen bottom.
+    func detailModuleBottomBleed(_ bottomInset: CGFloat) -> some View {
+        padding(.bottom, bottomInset)
             .background(SkyTheme.Color.card)
     }
 }
