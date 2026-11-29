@@ -51,6 +51,15 @@ struct WorkoutDetailView: View {
                 .skyCollapseLeftTools(expanded: $leftToolsExpanded)
                 .background(SkyTheme.Color.grouped)
                 .overlay(alignment: .topLeading) {
+                    // Fixed above the scroll view so it stays put while the map scrolls away.
+                    mapButton(system: "chevron.left", label: "返回") {
+                        dismiss()
+                    }
+                    .padding(.leading, SkyTheme.Spacing.screenInset)
+                    .padding(.top, top + SkyTheme.Spacing.related)
+                    .zIndex(3)
+                }
+                .overlay(alignment: .topLeading) {
                     if let workout {
                         detailToolColumn(
                             workout,
@@ -181,52 +190,59 @@ struct WorkoutDetailView: View {
     }
 
     private func charts(_ workout: WorkoutRecord, bottomInset: CGFloat = 0) -> some View {
-        VStack(spacing: SkyTheme.Spacing.section) {
-            DetailSplitsCard(workout: workout)
-                .id(DetailScrollID.splits)
-            paceCard(workout)
+        let showRouteModules = workout.sport.detailShowsRouteModules
+        // Half of `SkyTheme.Spacing.section` (24 → 12) between detail modules.
+        let moduleGap = SkyTheme.Spacing.section / 2
+        return VStack(spacing: moduleGap) {
+            if showRouteModules {
+                DetailSplitsCard(workout: workout)
+                    .id(DetailScrollID.splits)
+                paceCard(workout)
+            }
             heartCard(workout)
-            seriesCard(
-                title: "步频（步/分）",
-                points: WorkoutDetailMath.positive(workout.cadenceSeries),
-                average: TrainingSeriesMath.trainingAverage(workout.cadenceSeries),
-                extremeTitle: "最大",
-                digits: 0
-            )
-            seriesCard(
-                title: "步幅（米/步）",
-                points: WorkoutDetailMath.positive(workout.stride),
-                average: TrainingSeriesMath.spanAverage(workout.stride),
-                extremeTitle: "最大",
-                digits: 2
-            )
-            seriesCard(
-                title: "功率（瓦）",
-                points: WorkoutDetailMath.positive(workout.power),
-                average: WorkoutDetailMath.mean(workout.power),
-                extremeTitle: "最大",
-                digits: 0
-            )
-            seriesCard(
-                title: "垂直振幅（毫米）",
-                points: WorkoutDetailMath.positive(workout.verticalOscillation),
-                average: WorkoutDetailMath.mean(workout.verticalOscillation),
-                extremeTitle: "最大",
-                digits: 0
-            )
-            seriesCard(
-                title: "触地时间（毫秒）",
-                points: WorkoutDetailMath.positive(workout.groundContact),
-                average: WorkoutDetailMath.mean(workout.groundContact),
-                extremeTitle: "最大",
-                digits: 0
-            )
-            elevationCard(workout)
+            if showRouteModules {
+                seriesCard(
+                    title: "步频（步/分）",
+                    points: WorkoutDetailMath.positive(workout.cadenceSeries),
+                    average: TrainingSeriesMath.trainingAverage(workout.cadenceSeries),
+                    extremeTitle: "最大",
+                    digits: 0
+                )
+                seriesCard(
+                    title: "步幅（米/步）",
+                    points: WorkoutDetailMath.positive(workout.stride),
+                    average: TrainingSeriesMath.spanAverage(workout.stride),
+                    extremeTitle: "最大",
+                    digits: 2
+                )
+                seriesCard(
+                    title: "功率（瓦）",
+                    points: WorkoutDetailMath.positive(workout.power),
+                    average: WorkoutDetailMath.mean(workout.power),
+                    extremeTitle: "最大",
+                    digits: 0
+                )
+                seriesCard(
+                    title: "垂直振幅（毫米）",
+                    points: WorkoutDetailMath.positive(workout.verticalOscillation),
+                    average: WorkoutDetailMath.mean(workout.verticalOscillation),
+                    extremeTitle: "最大",
+                    digits: 0
+                )
+                seriesCard(
+                    title: "触地时间（毫秒）",
+                    points: WorkoutDetailMath.positive(workout.groundContact),
+                    average: WorkoutDetailMath.mean(workout.groundContact),
+                    extremeTitle: "最大",
+                    digits: 0
+                )
+                elevationCard(workout)
+            }
         }
         // Full-bleed modules: white cards reach the screen edges; titles pin their
         // leading mark to the left edge. Body content keeps its own horizontal inset.
-        .padding(.top, SkyTheme.Spacing.section)
-        .padding(.bottom, SkyTheme.Spacing.section + SkyTheme.Spacing.related + bottomInset)
+        .padding(.top, moduleGap)
+        .padding(.bottom, moduleGap + SkyTheme.Spacing.related + bottomInset)
         .frame(maxWidth: .infinity)
         .background(SkyTheme.Color.grouped)
     }
@@ -237,6 +253,8 @@ struct WorkoutDetailView: View {
         return ZStack(alignment: .top) {
             SkyTrackMap(
                 route: route,
+                kilometers: RouteKilometers.markers(along: route),
+                kilometerStyle: .route,
                 showsEndpoints: route.count >= 2,
                 paintsPace: true,
                 basemapMode: basemap.mode,
@@ -259,15 +277,6 @@ struct WorkoutDetailView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                     .padding(.bottom, SkyTheme.Radius.sheet + 12)
             }
-
-            HStack {
-                mapButton(system: "chevron.left", label: "返回") {
-                    dismiss()
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, SkyTheme.Spacing.screenInset)
-            .padding(.top, topInset + SkyTheme.Spacing.related)
         }
     }
 
@@ -300,7 +309,7 @@ struct WorkoutDetailView: View {
     /// Top to bottom: 分享 → 分段 → 回到轨迹. The column’s vertical midpoint
     /// aligns with the screen horizontal midline. It moves up only when the
     /// summary card would otherwise be covered; the back button is a floor.
-    /// After the page scrolls, the column collapses to a 4pt leading rail.
+    /// After the page scrolls, the column collapses to a 5pt leading rail.
     private func detailToolColumn(
         _ workout: WorkoutRecord,
         in geo: GeometryProxy,
@@ -310,8 +319,10 @@ struct WorkoutDetailView: View {
         let route = app.routePoints(for: workout)
         let diameter = CGFloat(StartMapChrome.toolDiameter)
         let gap = CGFloat(StartMapChrome.toolGap)
-        let count = route.count >= 2 ? 3 : 2
-        let columnHeight = CGFloat(count) * diameter + CGFloat(count - 1) * gap
+        let showSegments = workout.sport.detailShowsRouteModules
+        let showFit = route.count >= 2
+        let count = 1 + (showSegments ? 1 : 0) + (showFit ? 1 : 0)
+        let columnHeight = CGFloat(count) * diameter + CGFloat(max(0, count - 1)) * gap
         let floor = topInset + SkyTheme.Spacing.related + SkyTheme.Spacing.touchMin
         let screenBottom = geo.size.height + geo.safeAreaInsets.bottom
         let cardTop = screenBottom - (summaryHeight > 1 ? summaryHeight : DetailHeroMetrics.summaryFallback)
@@ -320,7 +331,6 @@ struct WorkoutDetailView: View {
         let midY = top + columnHeight / 2
         return SkyCollapsibleLeftTools(
             expanded: leftToolsExpanded,
-            railHeight: columnHeight,
             onExpand: {
                 withAnimation(.easeInOut(duration: 0.22)) {
                     leftToolsExpanded = true
@@ -332,8 +342,10 @@ struct WorkoutDetailView: View {
                     showShare = true
                 }
                 .disabled(exporting)
-                detailToolButton(system: "list.number", label: "分段信息", hint: "查看每公里分段", action: onSegments)
-                if route.count >= 2 {
+                if showSegments {
+                    detailToolButton(system: "list.number", label: "分段信息", hint: "查看每公里分段", action: onSegments)
+                }
+                if showFit {
                     detailToolButton(
                         system: "location.viewfinder",
                         label: "回到轨迹",
@@ -346,7 +358,7 @@ struct WorkoutDetailView: View {
         .position(
             x: leftToolsExpanded
                 ? CGFloat(StartMapChrome.toolLeading) + diameter / 2
-                : CGFloat(StartMapChrome.collapsedRailWidth) / 2,
+                : CGFloat(StartMapChrome.collapsedRailCenterX),
             y: midY
         )
         .zIndex(2)
@@ -375,7 +387,8 @@ struct WorkoutDetailView: View {
         .accessibilityHint(hint)
     }
 
-    /// Three equal columns. Missing trailing cells stay clear so the row still spans full width.
+    /// Equal columns for present metrics. Partial rows share the full width so the
+    /// block stays centered as a whole (no empty trailing slots).
     private func metricTriple(
         _ leading: DetailMetric,
         _ middle: DetailMetric? = nil,
@@ -385,13 +398,9 @@ struct WorkoutDetailView: View {
             leading
             if let middle {
                 middle
-            } else {
-                Color.clear.frame(maxWidth: .infinity)
             }
             if let trailing {
                 trailing
-            } else {
-                Color.clear.frame(maxWidth: .infinity)
             }
         }
         .frame(maxWidth: .infinity)
@@ -458,10 +467,10 @@ struct WorkoutDetailView: View {
             }
             .frame(maxWidth: .infinity)
         }
-        // Same horizontal inset on both sides so the metrics block is centered as one unit.
+        // Same horizontal inset on both sides; each metric cell centers its content.
         .padding(.horizontal, SkyTheme.Spacing.screenInset)
         .padding(.bottom, bottomPad)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .center)
         .background {
             UnevenRoundedRectangle(
                 topLeadingRadius: SkyTheme.Radius.sheet,
@@ -908,14 +917,6 @@ struct WorkoutDetailView: View {
 
     private func missing(viewportHeight: CGFloat) -> some View {
         VStack(spacing: 0) {
-            HStack {
-                mapButton(system: "chevron.left", label: "返回") {
-                    dismiss()
-                }
-                Spacer()
-            }
-            .padding(.horizontal, SkyTheme.Spacing.screenInset)
-            .padding(.top, SkyTheme.Spacing.related)
             Spacer()
             Text("找不到这次训练")
                 .font(SkyTheme.Font.headline)
@@ -927,8 +928,9 @@ struct WorkoutDetailView: View {
     }
 }
 
-/// Figure above the label. Units live in the caption inside Chinese parentheses.
+/// Value above the label. Units live in the caption inside Chinese parentheses.
 /// Font is title3 + 2pt (title2). An em dash stays secondary.
+/// Content is centered in each equal column so the metrics block reads as one unit.
 private struct DetailMetric: View {
     var label: String
     var value: String
@@ -936,7 +938,7 @@ private struct DetailMetric: View {
     private var missing: Bool { value == "—" }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .center, spacing: 2) {
             Text(value)
                 .font(SkyTheme.Font.title2)
                 .fontWeight(.bold)
@@ -944,14 +946,16 @@ private struct DetailMetric: View {
                 .monospacedDigit()
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
+                .multilineTextAlignment(.center)
             Text(label)
                 .font(SkyTheme.Font.caption)
                 .fontWeight(.medium)
                 .foregroundStyle(SkyTheme.Color.secondary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
+                .multilineTextAlignment(.center)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .center)
         .accessibilityElement(children: .combine)
     }
 }
@@ -1264,6 +1268,24 @@ private struct DetailSplitsCard: View {
     }
 }
 
+/// Shared X-axis for detail-page line charts. Labels sit under their grid lines
+/// (`centered: false` + top anchor), not in the gaps between ticks.
+private enum DetailChartTimeAxis {
+    static func marks(desiredCount: Int) -> some AxisContent {
+        AxisMarks(values: .automatic(desiredCount: desiredCount)) { value in
+            AxisGridLine(stroke: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                .foregroundStyle(SkyTheme.Color.separator.opacity(0.55))
+            AxisValueLabel(centered: false, anchor: .top, collisionResolution: .truncate) {
+                if let second = value.as(Double.self) {
+                    Text(Format.clock(max(0, second)))
+                        .font(SkyTheme.Font.caption)
+                        .foregroundStyle(SkyTheme.Color.secondary)
+                }
+            }
+        }
+    }
+}
+
 private struct ZoneSeriesCard: View {
     var title: String
     var points: [SeriesPoint]
@@ -1422,16 +1444,7 @@ private struct ZoneSeriesCard: View {
     }
 
     private var timeAxis: some AxisContent {
-        AxisMarks(values: .automatic(desiredCount: 3)) { value in
-            AxisGridLine().foregroundStyle(SkyTheme.Color.separator.opacity(0.55))
-            AxisValueLabel {
-                if let second = value.as(Double.self) {
-                    Text(Format.clock(max(0, second)))
-                        .font(SkyTheme.Font.caption)
-                        .foregroundStyle(SkyTheme.Color.secondary)
-                }
-            }
-        }
+        DetailChartTimeAxis.marks(desiredCount: 3)
     }
 
     private var valueAxis: some AxisContent {
@@ -1477,24 +1490,29 @@ private struct ZoneShareRow: View {
                     .fill(mark.opacity(0.35))
                     .frame(width: width, height: geo.size.height)
                 HStack(spacing: 8) {
-                    Text(name)
-                        .font(SkyTheme.Font.caption)
-                        .fontWeight(.semibold)
-                        .foregroundStyle(label)
-                        .lineLimit(1)
-                    Text(range)
-                        .font(SkyTheme.Font.caption)
-                        .foregroundStyle(SkyTheme.Color.secondary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
-                    Spacer(minLength: 4)
+                    HStack(spacing: 8) {
+                        Text(name)
+                            .font(SkyTheme.Font.caption)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(label)
+                            .lineLimit(1)
+                        Text(range)
+                            .font(SkyTheme.Font.caption)
+                            .foregroundStyle(SkyTheme.Color.secondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                        Spacer(minLength: 0)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    // Absolute time starts at mid-bar (shared column across rows), left-aligned.
                     Text(shareText)
                         .font(SkyTheme.Font.caption)
-                        .fontWeight(.semibold)
-                        .foregroundStyle(SkyTheme.Color.ink)
+                        .foregroundStyle(SkyTheme.Color.secondary)
                         .monospacedDigit()
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .padding(.horizontal, 8)
             }
@@ -1599,16 +1617,7 @@ private struct ElevationChartCard: View {
     }
 
     private var timeAxis: some AxisContent {
-        AxisMarks(values: .automatic(desiredCount: 3)) { value in
-            AxisGridLine().foregroundStyle(SkyTheme.Color.separator.opacity(0.55))
-            AxisValueLabel {
-                if let second = value.as(Double.self) {
-                    Text(Format.clock(max(0, second)))
-                        .font(SkyTheme.Font.caption)
-                        .foregroundStyle(SkyTheme.Color.secondary)
-                }
-            }
-        }
+        DetailChartTimeAxis.marks(desiredCount: 3)
     }
 
     private var valueAxis: some AxisContent {
@@ -1738,16 +1747,7 @@ private struct DetailChartCard: View {
     }
 
     private var xAxis: some AxisContent {
-        AxisMarks(values: .automatic(desiredCount: 4)) { value in
-            AxisGridLine().foregroundStyle(SkyTheme.Color.separator.opacity(0.7))
-            AxisValueLabel {
-                if let second = value.as(Double.self) {
-                    Text(Format.clock(max(0, second)))
-                        .font(SkyTheme.Font.caption)
-                        .foregroundStyle(SkyTheme.Color.secondary)
-                }
-            }
-        }
+        DetailChartTimeAxis.marks(desiredCount: 4)
     }
 
     private var yAxis: some AxisContent {

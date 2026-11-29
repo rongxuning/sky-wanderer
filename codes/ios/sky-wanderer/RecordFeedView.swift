@@ -133,7 +133,7 @@ struct RecordFeedView: View {
     private func filterToolChrome(in geo: GeometryProxy) -> some View {
         // Docked: center on the screen horizontal midline. Flight ends at
         // screen center so the roulette arc midline matches. After scroll,
-        // the docked tool collapses to a 4pt leading rail until tapped open.
+        // the docked tool collapses to a 5pt leading rail until tapped open.
         let point = StartMapChrome.filterToolPosition(
             progress: ChromeLength(filterToolFlight),
             screenWidth: ChromeLength(geo.size.width),
@@ -143,10 +143,9 @@ struct RecordFeedView: View {
         let showExpanded = leftToolsExpanded || flying || showSportRoulette
         let x = showExpanded
             ? CGFloat(point.x)
-            : CGFloat(StartMapChrome.collapsedRailWidth) / 2
+            : CGFloat(StartMapChrome.collapsedRailCenterX)
         return SkyCollapsibleLeftTools(
             expanded: showExpanded,
-            railHeight: CGFloat(StartMapChrome.toolDiameter),
             onExpand: {
                 withAnimation(.easeInOut(duration: 0.22)) {
                     leftToolsExpanded = true

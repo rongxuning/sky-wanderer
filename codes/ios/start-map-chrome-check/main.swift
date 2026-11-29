@@ -34,7 +34,12 @@ near(
 near(StartMapChrome.toolLeading, 16, "column sits 16pt from the leading edge")
 near(StartMapChrome.toolDiameter, 44, "each map button is a 44pt target")
 near(StartMapChrome.toolGap, 8, "buttons are 8pt apart")
-near(StartMapChrome.collapsedRailWidth, 4, "collapsed left tools are a 4pt rail")
+near(StartMapChrome.collapsedRailWidth, 5, "collapsed left tools are a 5pt rail")
+check(StartMapChrome.collapsedRailToolCount == 3, "standard rail matches the three-tool detail column")
+near(StartMapChrome.collapsedRailHeightFactor, 0.5, "collapsed rail height is half the standard column")
+near(StartMapChrome.collapsedRailHeight, 74, "standard collapsed rail is (3×44 + 2×8) × 0.5")
+near(StartMapChrome.collapsedRailHitWidth, 28, "collapsed rail hit strip is wider than the drawn rail")
+near(StartMapChrome.collapsedRailCenterX, 14, "collapsed rail centers on half the hit strip")
 near(StartMapChrome.collapseScrollThreshold, 8, "tools collapse after 8pt of scroll")
 check(StartMapChrome.toolCount == 4, "one vertical column of four buttons")
 

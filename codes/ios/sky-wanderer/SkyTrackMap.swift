@@ -16,14 +16,24 @@ struct TrackVertex: Equatable, Identifiable {
     var label: String
 }
 
+/// How kilometer discs look and cull on `SkyTrackMap`.
+enum TrackKilometerStyle: Equatable {
+    /// Live workout: black disc, newest-first when discs collide.
+    case workout
+    /// Route / record detail: white disc with primary border, lifted, same cull as `OfflineRouteMap`.
+    case route
+}
+
 /// Phone map for start, live, record detail, and the route library.
 /// The track is `TrackOverlay`. Tiles are Tianditu, or the system map after fallback.
 struct SkyTrackMap: UIViewRepresentable {
     var route: [GeoPoint]
     var planned: [GeoPoint] = []
     var teammates: [TeammateLive] = []
-    /// Live workout. One black disc per finished kilometer.
+    /// Live workout / record detail. One disc per finished kilometer.
     var kilometers: [KilometerMarker] = []
+    /// Record detail uses `.route` so discs match the route-detail page.
+    var kilometerStyle: TrackKilometerStyle = .workout
     var showsUser: Bool = false
     var userCoordinate: CLLocationCoordinate2D? = nil
     /// Live workout. Custom avatar + heading tip instead of the system blue dot.
@@ -101,6 +111,7 @@ struct SkyTrackMap: UIViewRepresentable {
         coordinator.userAvatar = userAvatar
         coordinator.showsEndpoints = showsEndpoints
         coordinator.paintsPace = paintsPace
+        coordinator.kilometerStyle = kilometerStyle
         coordinator.obscuredTopFraction = obscuredTopFraction
         coordinator.obscuredBottomFraction = obscuredBottomFraction
         coordinator.fitToken = fitToken
@@ -195,6 +206,7 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
     var userAvatar: UIImage?
     var showsEndpoints = false
     var paintsPace = false
+    var kilometerStyle: TrackKilometerStyle = .workout
     var obscuredTopFraction = 0.0
     var obscuredBottomFraction = 0.0
     var fitToken = 0
@@ -220,6 +232,7 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
     private var appliedPlanned: [GeoPoint] = []
     private var appliedTeammates: [TeammateLive] = []
     private var appliedKilometers: [KilometerMarker] = []
+    private var appliedKilometerStyle: TrackKilometerStyle = .workout
     private var appliedVertices: [TrackVertex] = []
     private var appliedEndpoints = false
     private var appliedPaintsPace = false
@@ -290,10 +303,12 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
             appliedVertices = vertices
             replaceVertices(vertices, on: map)
         }
-        if modeChanged || kilometers != appliedKilometers {
+        let styleChanged = appliedKilometerStyle != kilometerStyle
+        if modeChanged || styleChanged || kilometers != appliedKilometers {
             appliedKilometers = kilometers
-            if modeChanged, !kilometerAnnotations.isEmpty {
-                // The other datum moves every disc. Rebuild them from the stored points.
+            appliedKilometerStyle = kilometerStyle
+            if (modeChanged || styleChanged), !kilometerAnnotations.isEmpty {
+                // Datum or badge style moved every disc. Rebuild from the stored points.
                 map.removeAnnotations(kilometerAnnotations)
                 kilometerAnnotations = []
             }
@@ -501,14 +516,27 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
 
     private func visibleKilometers(on map: MKMapView) -> [KilometerMarker] {
         guard !appliedKilometers.isEmpty, map.bounds.width > 40, map.bounds.height > 40 else { return [] }
-        let discs = appliedKilometers.map { marker in
-            let point = map.convert(displayed(marker), toPointTo: map)
-            return RouteKilometerLabels.trackDisc(
-                kilometer: marker.kilometer,
-                at: (x: Double(point.x), y: Double(point.y))
-            )
+        let numbers: Set<Int>
+        switch kilometerStyle {
+        case .workout:
+            let discs = appliedKilometers.map { marker in
+                let point = map.convert(displayed(marker), toPointTo: map)
+                return RouteKilometerLabels.trackDisc(
+                    kilometer: marker.kilometer,
+                    at: (x: Double(point.x), y: Double(point.y))
+                )
+            }
+            numbers = Set(RouteKilometerLabels.newestFirst(discs: discs))
+        case .route:
+            let discs = appliedKilometers.map { marker in
+                let point = map.convert(displayed(marker), toPointTo: map)
+                return RouteKilometerLabels.disc(
+                    kilometer: marker.kilometer,
+                    at: (x: Double(point.x), y: Double(point.y))
+                )
+            }
+            numbers = Set(RouteKilometerLabels.visible(discs: discs, avoiding: []))
         }
-        let numbers = Set(RouteKilometerLabels.newestFirst(discs: discs))
         return appliedKilometers.filter { numbers.contains($0.kilometer) }
     }
 
@@ -700,7 +728,7 @@ enum TrackAnnotationViews {
             let view = map.dequeueReusableAnnotationView(withIdentifier: TrackKilometerMarkerView.reuseID) as? TrackKilometerMarkerView
                 ?? TrackKilometerMarkerView(annotation: mark, reuseIdentifier: TrackKilometerMarkerView.reuseID)
             view.annotation = mark
-            view.apply(kilometer: mark.marker.kilometer)
+            view.apply(kilometer: mark.marker.kilometer, style: kilometerStyle)
             return view
         }
         if let mark = annotation as? VertexAnnotation {
@@ -952,7 +980,8 @@ final class TrackKilometerAnnotation: NSObject, MKAnnotation {
     }
 }
 
-/// Black disc with the kilometer number in white, centered on the point where that kilometer ended.
+/// Kilometer disc. `.workout` is a black badge on the point; `.route` matches
+/// `KilometerMarkerView` on the route-detail map (white, primary border, lifted).
 final class TrackKilometerMarkerView: MKAnnotationView {
     static let reuseID = "track-kilometer"
 
@@ -961,19 +990,21 @@ final class TrackKilometerMarkerView: MKAnnotationView {
     override init(annotation: MKAnnotation?, reuseIdentifier: String?) {
         super.init(annotation: annotation, reuseIdentifier: reuseIdentifier)
         badge.font = .systemFont(ofSize: 12, weight: .bold)
-        badge.textColor = .white
         badge.textAlignment = .center
-        badge.backgroundColor = .black
         badge.clipsToBounds = true
+        badge.isUserInteractionEnabled = false
         addSubview(badge)
         layer.shadowColor = UIColor.black.cgColor
         layer.shadowOpacity = 0.22
-        layer.shadowRadius = 2
+        layer.shadowRadius = 1.5
         layer.shadowOffset = CGSize(width: 0, height: 1)
+        layer.masksToBounds = false
         canShowCallout = false
         isEnabled = false
+        isUserInteractionEnabled = false
         collisionMode = .none
         displayPriority = .required
+        backgroundColor = .clear
         // Below the user dot and teammates, which arrive at the same point.
         zPriority = .min
     }
@@ -982,13 +1013,28 @@ final class TrackKilometerMarkerView: MKAnnotationView {
         nil
     }
 
-    func apply(kilometer: Int) {
+    func apply(kilometer: Int, style: TrackKilometerStyle) {
         let side = CGFloat(RouteKilometerLabels.discSide(for: kilometer))
         badge.text = String(kilometer)
         badge.frame = CGRect(x: 0, y: 0, width: side, height: side)
         badge.layer.cornerRadius = side / 2
+        switch style {
+        case .workout:
+            badge.textColor = .white
+            badge.backgroundColor = .black
+            badge.layer.borderWidth = 0
+            centerOffset = .zero
+            zPriority = .min
+        case .route:
+            badge.textColor = UIColor(red: 28 / 255, green: 28 / 255, blue: 30 / 255, alpha: 1)
+            badge.backgroundColor = .white
+            badge.layer.borderColor = UIColor(red: 0x1E / 255, green: 0x88 / 255, blue: 0xFE / 255, alpha: 1).cgColor
+            badge.layer.borderWidth = 1.5
+            // Disc sits above the coordinate, same lift as the route-detail map.
+            centerOffset = CGPoint(x: 0, y: -CGFloat(RouteKilometerLabels.discLift(for: kilometer)))
+            zPriority = .defaultUnselected
+        }
         bounds = badge.bounds
-        centerOffset = .zero
         isAccessibilityElement = true
         accessibilityLabel = "第 \(kilometer) 公里"
     }
