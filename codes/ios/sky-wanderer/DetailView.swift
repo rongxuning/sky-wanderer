@@ -278,7 +278,8 @@ struct WorkoutDetailView: View {
 
     /// Starry-gray circular tools (same language as the records-list filter).
     /// Top to bottom: 分享 → 分段 → 回到轨迹. The column’s vertical midpoint
-    /// aligns with the screen horizontal midline; the back button is a floor.
+    /// aligns with the screen horizontal midline. It moves up only when the
+    /// summary card would otherwise be covered; the back button is a floor.
     private func detailToolColumn(
         _ workout: WorkoutRecord,
         in geo: GeometryProxy,
@@ -291,8 +292,9 @@ struct WorkoutDetailView: View {
         let count = route.count >= 2 ? 3 : 2
         let columnHeight = CGFloat(count) * diameter + CGFloat(count - 1) * gap
         let floor = topInset + SkyTheme.Spacing.related + SkyTheme.Spacing.touchMin
+        let cardTop = geo.size.height - (summaryHeight > 1 ? summaryHeight : DetailHeroMetrics.summaryFallback)
         let idealTop = geo.size.height / 2 - columnHeight / 2
-        let top = max(floor, idealTop)
+        let top = max(floor, min(idealTop, cardTop - columnHeight - SkyTheme.Spacing.related))
         return VStack(spacing: gap) {
             detailToolButton(system: "square.and.arrow.up", label: "分享", hint: "导出训练图片") {
                 showShare = true
