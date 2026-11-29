@@ -272,7 +272,9 @@ let yearCards = AnalysisYearSummaries.make(
     ],
     calendar: periodCalendar
 )
-check(yearCards.map(\.year) == [2026, 2025], "year cards newest first \(yearCards.map(\.year))")
+// Horizontal 总 row: leftmost is 本年度 (newest), then older years to the right.
+check(yearCards.map(\.year) == [2026, 2025], "year cards newest-first for horizontal row \(yearCards.map(\.year))")
+check(yearCards[0].year == 2026, "leftmost year card is 本年度")
 check(yearCards[0].distanceMeters == 5_000, "2026 distance")
 check(yearCards[1].distanceMeters == 10_000, "2025 distance")
 check(yearCards[1].energyKilocalories == 120, "2025 energy from the sample workout")

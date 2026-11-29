@@ -309,23 +309,39 @@ private struct AnalysisYearMonthsModule: View {
     }
 }
 
-/// Total mode: one full-bleed row card per year — 年份 / 总距离 / 总时间 / 总消耗.
+/// Total mode: year cards in one horizontal row — 本年度 leftmost, older years
+/// to the right (newest → oldest). Swipe sideways when there is more than one.
 private struct AnalysisYearSummariesModule: View {
     var summaries: [AnalysisYearSummary]
 
+    /// Leave a sliver of the next card so the row reads as scrollable.
+    private static let peekRatio: CGFloat = 0.88
+    private static let cardGap = SkyTheme.Spacing.section / 2
+
     var body: some View {
-        VStack(spacing: SkyTheme.Spacing.section / 2) {
-            if summaries.isEmpty {
-                Text("还没有训练记录")
-                    .font(SkyTheme.Font.subheadline)
-                    .foregroundStyle(SkyTheme.Color.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .analysisCardSurface()
-            } else {
-                ForEach(summaries) { summary in
-                    yearCard(summary)
+        if summaries.isEmpty {
+            Text("还没有训练记录")
+                .font(SkyTheme.Font.subheadline)
+                .foregroundStyle(SkyTheme.Color.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .analysisCardSurface()
+        } else {
+            ScrollView(.horizontal) {
+                HStack(spacing: Self.cardGap) {
+                    ForEach(summaries) { summary in
+                        yearCard(summary)
+                            .containerRelativeFrame(.horizontal) { length, _ in
+                                summaries.count == 1
+                                    ? length
+                                    : length * Self.peekRatio
+                            }
+                    }
                 }
+                .scrollTargetLayout()
             }
+            .scrollIndicators(.hidden)
+            .scrollTargetBehavior(.viewAligned)
+            .accessibilityElement(children: .contain)
         }
     }
 
@@ -338,6 +354,9 @@ private struct AnalysisYearSummariesModule: View {
         }
         .analysisCardSurface()
         .accessibilityElement(children: .combine)
+        .accessibilityLabel(
+            "\(summary.year)年，总距离 \(distanceText(summary.distanceMeters))，总时间 \(Format.duration(summary.durationSeconds))，总消耗 \(energyText(summary.energyKilocalories))"
+        )
     }
 
     private func yearMetric(_ value: String, _ label: String) -> some View {
