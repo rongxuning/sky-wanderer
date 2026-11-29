@@ -1495,29 +1495,28 @@ private struct ZoneShareRow: View {
                     .fill(mark.opacity(0.35))
                     .frame(width: width, height: geo.size.height)
                 HStack(spacing: 8) {
-                    HStack(spacing: 8) {
-                        Text(name)
-                            .font(SkyTheme.Font.caption)
-                            .fontWeight(.semibold)
-                            .foregroundStyle(label)
-                            .lineLimit(1)
-                        Text(range)
-                            .font(SkyTheme.Font.caption)
-                            .foregroundStyle(SkyTheme.Color.secondary)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.7)
-                        Spacer(minLength: 0)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                    // Absolute time starts at mid-bar (shared column across rows), left-aligned.
-                    Text(shareText)
+                    Text(name)
+                        .font(SkyTheme.Font.caption)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(label)
+                        .lineLimit(1)
+                    Text(range)
                         .font(SkyTheme.Font.caption)
                         .foregroundStyle(SkyTheme.Color.secondary)
-                        .monospacedDigit()
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Spacer(minLength: 0)
+                    // Percent pins to the trailing edge; absolute time sits 2pt to its left.
+                    HStack(spacing: 2) {
+                        Text(Format.hms(seconds))
+                            .foregroundStyle(SkyTheme.Color.secondary)
+                        Text(percentText)
+                            .foregroundStyle(SkyTheme.Color.ink)
+                    }
+                    .font(SkyTheme.Font.caption)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
                 }
                 .padding(.horizontal, 8)
             }
@@ -1526,9 +1525,8 @@ private struct ZoneShareRow: View {
         .accessibilityElement(children: .combine)
     }
 
-    /// Absolute dwell time, then the percent of the series.
-    private var shareText: String {
-        "\(Format.hms(seconds)) \(Int((fraction * 100).rounded()))%"
+    private var percentText: String {
+        "\(Int((fraction * 100).rounded()))%"
     }
 }
 
