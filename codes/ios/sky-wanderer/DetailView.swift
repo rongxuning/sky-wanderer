@@ -51,6 +51,15 @@ struct WorkoutDetailView: View {
                 .skyCollapseLeftTools(expanded: $leftToolsExpanded)
                 .background(SkyTheme.Color.grouped)
                 .overlay(alignment: .topLeading) {
+                    // Fixed above the scroll view so it stays put while the map scrolls away.
+                    mapButton(system: "chevron.left", label: "返回") {
+                        dismiss()
+                    }
+                    .padding(.leading, SkyTheme.Spacing.screenInset)
+                    .padding(.top, top + SkyTheme.Spacing.related)
+                    .zIndex(3)
+                }
+                .overlay(alignment: .topLeading) {
                     if let workout {
                         detailToolColumn(
                             workout,
@@ -266,15 +275,6 @@ struct WorkoutDetailView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                     .padding(.bottom, SkyTheme.Radius.sheet + 12)
             }
-
-            HStack {
-                mapButton(system: "chevron.left", label: "返回") {
-                    dismiss()
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, SkyTheme.Spacing.screenInset)
-            .padding(.top, topInset + SkyTheme.Spacing.related)
         }
     }
 
@@ -915,14 +915,6 @@ struct WorkoutDetailView: View {
 
     private func missing(viewportHeight: CGFloat) -> some View {
         VStack(spacing: 0) {
-            HStack {
-                mapButton(system: "chevron.left", label: "返回") {
-                    dismiss()
-                }
-                Spacer()
-            }
-            .padding(.horizontal, SkyTheme.Spacing.screenInset)
-            .padding(.top, SkyTheme.Spacing.related)
             Spacer()
             Text("找不到这次训练")
                 .font(SkyTheme.Font.headline)
