@@ -5,8 +5,9 @@ import UIKit
 /// Record detail. Map fills the leftover first-screen space; the summary sheet
 /// sits flush with the screen bottom. The card title is distance (or energy for
 /// strength / mixed training); the remaining primary metrics sit under a
-/// half-raised avatar. Splits and charts sit below the fold; a left tool jumps
-/// to 分段信息. The route paints by pace. Series that were never stored stay
+/// half-raised avatar. Splits and charts sit below the fold; left tools jump to
+/// 分段信息, re-fit the track, or replay the route from the start. The route
+/// paints by pace (solid while replaying). Series that were never stored stay
 /// empty instead of drawing stand-in data.
 struct WorkoutDetailView: View {
     @EnvironmentObject private var app: PhoneAppState
@@ -23,6 +24,9 @@ struct WorkoutDetailView: View {
     @State private var summaryHeight: CGFloat = 0
     @State private var showsCoordinates = false
     @State private var leftToolsExpanded = true
+    /// Nil when idle. 0…1 while the track is replaying.
+    @State private var replayProgress: Double? = nil
+    @State private var replayTask: Task<Void, Never>? = nil
 
     private var workout: WorkoutRecord? {
         app.workouts.first { $0.id == workoutID }
@@ -75,6 +79,12 @@ struct WorkoutDetailView: View {
                                 withAnimation(.easeInOut(duration: 0.35)) {
                                     proxy.scrollTo(DetailScrollID.top, anchor: .top)
                                 }
+                            },
+                            onReplay: {
+                                withAnimation(.easeInOut(duration: 0.35)) {
+                                    proxy.scrollTo(DetailScrollID.top, anchor: .top)
+                                }
+                                startTrackReplay(for: workout)
                             }
                         )
                     }
@@ -100,7 +110,11 @@ struct WorkoutDetailView: View {
         .task(id: workoutID) {
             showsCoordinates = false
             leftToolsExpanded = true
+            stopTrackReplay(resetProgress: true)
             await loadContextIfNeeded()
+        }
+        .onDisappear {
+            stopTrackReplay(resetProgress: true)
         }
         .sheet(isPresented: $showShare) {
             shareSheet
@@ -261,19 +275,42 @@ struct WorkoutDetailView: View {
     private func mapHeader(_ workout: WorkoutRecord, height: CGFloat, topInset: CGFloat) -> some View {
         let band = obscuredMapBand(height: height, topInset: topInset)
         let route = app.routePoints(for: workout)
+        let allKilometers = RouteKilometers.markers(along: route)
+        let replaying = replayProgress != nil
+        let frame = replaying
+            ? TrackReplay.frame(route: route, progress: replayProgress ?? 0)
+            : nil
+        let drawnRoute = frame?.drawnRoute ?? route
+        let kilometers = frame.map {
+            TrackReplay.revealedKilometers(allKilometers, traveledMeters: $0.traveledMeters)
+        } ?? allKilometers
+        let showStart = frame?.showsStart ?? (route.count >= 2)
+        let showEnd = frame?.showsEnd ?? (route.count >= 2)
+        let cursor = frame?.cursor
         return ZStack(alignment: .top) {
             SkyTrackMap(
-                route: route,
-                kilometers: RouteKilometers.markers(along: route),
+                route: drawnRoute,
+                kilometers: kilometers,
                 kilometerStyle: .route,
-                showsEndpoints: route.count >= 2,
-                paintsPace: true,
+                showsUser: cursor != nil,
+                userCoordinate: cursor?.coordinate,
+                liveUserMarker: cursor != nil,
+                userCourseDegrees: frame?.courseDegrees,
+                userName: app.account?.name ?? "",
+                userAvatar: app.accountAvatar,
+                showsEndpoints: false,
+                showsStartEndpoint: showStart,
+                showsEndEndpoint: showEnd,
+                endpointSource: route,
+                fitSource: route,
+                paintsPace: !replaying,
                 basemapMode: basemap.mode,
                 bottomInset: SkyTheme.Radius.sheet,
                 obscuredTopFraction: band.top,
                 obscuredBottomFraction: band.bottom,
                 fitToken: fitToken,
-                creditBottomInset: SkyTheme.Radius.sheet
+                creditBottomInset: SkyTheme.Radius.sheet,
+                refitsOnChange: !replaying
             )
             .frame(maxWidth: .infinity)
             .frame(height: height)
@@ -317,27 +354,30 @@ struct WorkoutDetailView: View {
     }
 
     /// Starry-gray circular tools (same language as the records-list filter).
-    /// Top to bottom: 分享 → 分段 → 回到轨迹. The column’s vertical midpoint
-    /// aligns with the screen horizontal midline. It moves up only when the
-    /// summary card would otherwise be covered; the back button is a floor.
+    /// Top to bottom: 分享 → 分段 → 回到轨迹 → 轨迹回放. The column’s vertical
+    /// midpoint aligns with the screen horizontal midline. It moves up only when
+    /// the summary card would otherwise be covered; the back button is a floor.
     /// After the page scrolls, the column collapses to a 5pt leading rail.
     private func detailToolColumn(
         _ workout: WorkoutRecord,
         in geo: GeometryProxy,
         onSegments: @escaping () -> Void,
-        onFitTrack: @escaping () -> Void
+        onFitTrack: @escaping () -> Void,
+        onReplay: @escaping () -> Void
     ) -> some View {
         let route = app.routePoints(for: workout)
         let diameter = CGFloat(StartMapChrome.toolDiameter)
         let gap = CGFloat(StartMapChrome.toolGap)
         let showSegments = workout.sport.detailShowsRouteModules
         let showFit = route.count >= 2
-        let count = 1 + (showSegments ? 1 : 0) + (showFit ? 1 : 0)
+        let showReplay = route.count >= 2
+        let count = 1 + (showSegments ? 1 : 0) + (showFit ? 1 : 0) + (showReplay ? 1 : 0)
         let columnHeight = CGFloat(count) * diameter + CGFloat(max(0, count - 1)) * gap
         let floor = topInset + SkyTheme.Spacing.related + SkyTheme.Spacing.touchMin
         let screenBottom = geo.size.height + geo.safeAreaInsets.bottom
         let cardTop = screenBottom - (summaryHeight > 1 ? summaryHeight : DetailHeroMetrics.summaryFallback)
         let idealTop = geo.size.height / 2 - columnHeight / 2
+        // Keep at least `related` (8pt) between the tool column and the summary card.
         let top = max(floor, min(idealTop, cardTop - columnHeight - SkyTheme.Spacing.related))
         let midY = top + columnHeight / 2
         return SkyCollapsibleLeftTools(
@@ -364,6 +404,14 @@ struct WorkoutDetailView: View {
                         action: onFitTrack
                     )
                 }
+                if showReplay {
+                    detailToolButton(
+                        system: "play.fill",
+                        label: "轨迹回放",
+                        hint: "从头回放轨迹与公里点",
+                        action: onReplay
+                    )
+                }
             }
         }
         .position(
@@ -373,6 +421,42 @@ struct WorkoutDetailView: View {
             y: midY
         )
         .zIndex(2)
+    }
+
+    private func startTrackReplay(for workout: WorkoutRecord) {
+        let route = app.routePoints(for: workout)
+        guard route.count >= 2 else { return }
+        stopTrackReplay(resetProgress: false)
+        withAnimation(.easeInOut(duration: 0.35)) {
+            fitToken += 1
+        }
+        let duration = TrackReplay.durationSeconds(distanceMeters: RouteStats.distance(route))
+        replayProgress = 0
+        replayTask = Task { @MainActor in
+            let started = Date()
+            while !Task.isCancelled {
+                let elapsed = Date().timeIntervalSince(started)
+                let progress = min(1, elapsed / duration)
+                replayProgress = progress
+                if progress >= 1 {
+                    try? await Task.sleep(nanoseconds: 450_000_000)
+                    if !Task.isCancelled {
+                        replayProgress = nil
+                        replayTask = nil
+                    }
+                    return
+                }
+                try? await Task.sleep(nanoseconds: 32_000_000)
+            }
+        }
+    }
+
+    private func stopTrackReplay(resetProgress: Bool) {
+        replayTask?.cancel()
+        replayTask = nil
+        if resetProgress {
+            replayProgress = nil
+        }
     }
 
     private func detailToolButton(
@@ -549,7 +633,7 @@ struct WorkoutDetailView: View {
         .frame(height: DetailHeroMetrics.headerHeight, alignment: .bottom)
     }
 
-    /// Distance / energy figure: number is title (28) track blue; unit is title3 white.
+    /// Distance / energy figure: number is 32pt track blue; unit is title3 white.
     @ViewBuilder
     private func summaryTitleLabel(_ workout: WorkoutRecord) -> some View {
         let title = DetailPrimaryMetricKind.summaryTitle(for: workout)
@@ -557,8 +641,7 @@ struct WorkoutDetailView: View {
             if let parts = DetailPrimaryMetricKind.summaryTitleParts(for: workout) {
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
                     Text(parts.value)
-                        .font(SkyTheme.Font.title)
-                        .fontWeight(.bold)
+                        .font(.system(size: DetailHeroMetrics.titleValueSize, weight: .bold))
                         .foregroundStyle(SkyTheme.Color.primary)
                         .monospacedDigit()
                         .lineLimit(1)
@@ -613,17 +696,19 @@ struct WorkoutDetailView: View {
         static let avatar: CGFloat = 60
         static let trailingColumn: CGFloat = 108
         static let headerRowSpacing: CGFloat = 6
-        /// Inter-row gap in the primary metrics grid.
-        static let metricsGap: CGFloat = 4
-        /// Metrics → scroll-hint gap (compact vs `SkyTheme.Spacing.related` 8).
-        static let sheetStackGap: CGFloat = 4
-        /// Weather / place row → metrics. Was `sheetStackGap` (4); +50%.
-        static let headerToMetricsGap: CGFloat = 6
+        /// Summary title figure (公里 / 千卡 number).
+        static let titleValueSize: CGFloat = 32
+        /// Inter-row gap in the primary metrics grid. Raised so the card reads taller.
+        static let metricsGap: CGFloat = 8
+        /// Metrics → scroll-hint gap.
+        static let sheetStackGap: CGFloat = 8
+        /// Weather / place row → metrics.
+        static let headerToMetricsGap: CGFloat = 10
         /// White hairline centered in `headerToMetricsGap`.
         static let summaryDividerHeight: CGFloat = 1
         /// Trim leftover plate under the scroll chevron (above the home indicator).
-        /// Was 10; −8pt more so the arrow sits closer to the card bottom.
-        static let bottomPadTrim: CGFloat = 18
+        /// With `metricsGap` 8: was effectively `bottomInset − 14`; −6pt → `bottomInset − 20`.
+        static let bottomPadTrim: CGFloat = 28
         static let nameLine: CGFloat = 16
         static let placeLine: CGFloat = 18
         /// Full trailing stack from the avatar’s top through the place row.
@@ -636,7 +721,7 @@ struct WorkoutDetailView: View {
         }
         static let mapFloor: CGFloat = 240
         /// Three-column metrics (3 rows after title promotion) plus header, scroll hint, and pad.
-        static let summaryFallback: CGFloat = 280
+        static let summaryFallback: CGFloat = 300
     }
 
     private enum DetailScrollID {
