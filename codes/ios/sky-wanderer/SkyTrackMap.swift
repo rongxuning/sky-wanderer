@@ -1157,7 +1157,7 @@ final class LiveUserMarkerAnnotationView: MKAnnotationView {
         disc.clipsToBounds = true
         disc.layer.borderColor = UIColor.white.cgColor
         disc.layer.borderWidth = 2
-        // Shadow on the annotation view — `disc.clipsToBounds` would mask it.
+        // Shadow path is the disc only so the signal fan does not cast a shadow.
         layer.shadowColor = UIColor.black.cgColor
         layer.shadowOpacity = 0.28
         layer.shadowRadius = 3
@@ -1225,6 +1225,7 @@ final class LiveUserMarkerAnnotationView: MKAnnotationView {
         initial.clipsToBounds = true
         fan.bounds = CGRect(x: 0, y: 0, width: side, height: side)
         fan.position = CGPoint(x: side / 2, y: side / 2)
+        layer.shadowPath = UIBezierPath(ovalIn: disc.frame).cgPath
     }
 
     /// Same three-arc fan as the start puck, just outside the avatar disc.

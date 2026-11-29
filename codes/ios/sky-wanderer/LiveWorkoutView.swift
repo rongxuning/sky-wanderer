@@ -93,7 +93,8 @@ private struct LiveBody: View {
         GeometryReader { geo in
             let total = geo.size.height
             let hasPlan = session.plannedRoute.count >= 2
-            let collapsed = total / 3
+            // Taller than 1/3 so the average metrics row fits with pause/end.
+            let collapsed = LiveSheetMetrics.collapsedHeight(total: total)
             let strip = hasPlan ? stripHeight : 0
             let covered = collapsed + strip
             let fraction = min(0.72, Double(covered / max(total, 1)))
@@ -198,8 +199,8 @@ private struct LiveDataSheet: View {
     var reduceMotion: Bool
 
     private var sheetHeight: CGFloat {
-        let collapsed = totalHeight / 3
-        let expandedHeight = totalHeight * 2 / 3
+        let collapsed = LiveSheetMetrics.collapsedHeight(total: totalHeight)
+        let expandedHeight = LiveSheetMetrics.expandedHeight(total: totalHeight)
         let base = expanded ? expandedHeight : collapsed
         return min(max(base - dragTranslation, collapsed), expandedHeight)
     }
@@ -243,7 +244,7 @@ private struct LiveDataSheet: View {
     }
 
     private var sheetHeader: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 6) {
             Capsule()
                 .fill(SkyTheme.Color.onRecordTrackMuted)
                 .frame(width: 36, height: 5)
@@ -390,12 +391,12 @@ private struct LiveDataSheet: View {
                 }
             }
             .onEnded { value in
-                let collapsed = totalHeight / 3
-                let expandedHeight = totalHeight * 2 / 3
+                let collapsed = LiveSheetMetrics.collapsedHeight(total: totalHeight)
+                let expandedHeight = LiveSheetMetrics.expandedHeight(total: totalHeight)
                 let base = expanded ? expandedHeight : collapsed
                 let predicted = min(max(base - value.predictedEndTranslation.height, collapsed), expandedHeight)
                 withAnimation(snap) {
-                    expanded = predicted > totalHeight / 2
+                    expanded = predicted > (collapsed + expandedHeight) / 2
                     dragTranslation = 0
                 }
             }
@@ -641,6 +642,12 @@ private struct LiveDataSheet: View {
     }
 }
 
+private enum LiveSheetMetrics {
+    /// Fits time/distance + current + average rows with pause/end on common phones.
+    static func collapsedHeight(total: CGFloat) -> CGFloat { total * 0.4 }
+    static func expandedHeight(total: CGFloat) -> CGFloat { total * 2 / 3 }
+}
+
 private struct LiveMetricCell: View {
     var title: String
     var value: String
@@ -648,7 +655,7 @@ private struct LiveMetricCell: View {
     var heart: Bool = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 1) {
             HStack(spacing: 3) {
                 if heart {
                     Image(systemName: "heart.fill")
@@ -663,7 +670,8 @@ private struct LiveMetricCell: View {
                     .minimumScaleFactor(0.7)
             }
             Text(value)
-                .font(SkyTheme.Font.title2)
+                .font(SkyTheme.Font.title3)
+                .fontWeight(.bold)
                 .monospacedDigit()
                 .foregroundStyle(SkyTheme.Color.primary)
                 .lineLimit(1)
