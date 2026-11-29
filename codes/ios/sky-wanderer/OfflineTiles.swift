@@ -61,6 +61,8 @@ struct OfflineRouteMap: UIViewRepresentable {
     var basemapMode: SkyBasemapMode
     /// Bottom of the title bar. 1× fits the route below this and above the card.
     var topContentInset: CGFloat = 0
+    /// Clears the left tool column so the 1× track sits to its right.
+    var leadingContentInset: CGFloat = 0
     /// Clears the floating card, and is the bottom of the 1× band.
     var legalBottomInset: CGFloat = 0
     var onZoomChanged: (Double) -> Void
@@ -101,6 +103,7 @@ struct OfflineRouteMap: UIViewRepresentable {
         let wasArmed = coordinator.zoomArmed
         coordinator.zoomArmed = zoomArmed
         coordinator.topInset = max(0, topContentInset)
+        coordinator.leadingInset = max(0, leadingContentInset)
         coordinator.bottomInset = max(0, legalBottomInset)
         let modeChanged = coordinator.mode != basemapMode
         if modeChanged {
@@ -168,6 +171,7 @@ final class OfflineRouteMapCoordinator: NSObject, MKMapViewDelegate {
     var appliedMultiplier = 1.0
     var showsKilometers = false
     var topInset: CGFloat = 0
+    var leadingInset: CGFloat = 0
     var bottomInset: CGFloat = 0
 
     /// Camera region at 1×: the whole route inside the band, aspect-fit to the view.
@@ -191,6 +195,7 @@ final class OfflineRouteMapCoordinator: NSObject, MKMapViewDelegate {
         var width: CGFloat
         var height: CGFloat
         var top: CGFloat
+        var leading: CGFloat
         var bottom: CGFloat
         var mode: SkyBasemapMode
     }
@@ -421,11 +426,13 @@ final class OfflineRouteMapCoordinator: NSObject, MKMapViewDelegate {
         let padX = max(track.size.width * ((RouteBandFit.contentSpanScale - 1) / 2), 1)
         let padY = max(track.size.height * ((RouteBandFit.contentSpanScale - 1) / 2), 1)
         track = track.insetBy(dx: -padX, dy: -padY)
+        // Left clears the tool column; keep a matching trailing air so 1× reads smaller.
+        let leading = max(max(leadingInset, 0), 16)
         let edge = UIEdgeInsets(
             top: max(topInset, 0) + 8,
-            left: 16,
+            left: leading,
             bottom: max(bottomInset, 0) + 8,
-            right: 16
+            right: max(16, leading * 0.35)
         )
         applyingCamera = true
         map.setVisibleMapRect(track, edgePadding: edge, animated: false)
@@ -442,6 +449,7 @@ final class OfflineRouteMapCoordinator: NSObject, MKMapViewDelegate {
             width: map.bounds.width,
             height: map.bounds.height,
             top: topInset,
+            leading: leadingInset,
             bottom: bottomInset,
             mode: mode
         )
@@ -495,7 +503,7 @@ final class OfflineRouteMapCoordinator: NSObject, MKMapViewDelegate {
         return rect
     }
 
-    /// Pan so the track bbox center sits in the middle of the title↔card band.
+    /// Pan so the track bbox center sits in the middle of the chrome-cleared band.
     private func recenterTrackInBand(_ track: MKMapRect, on map: MKMapView, edge: UIEdgeInsets) {
         let topLeft = MKMapPoint(x: track.minX, y: track.minY).coordinate
         let bottomRight = MKMapPoint(x: track.maxX, y: track.maxY).coordinate
@@ -506,7 +514,12 @@ final class OfflineRouteMapCoordinator: NSObject, MKMapViewDelegate {
         let mid = CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2)
         let bandTop = edge.top
         let bandBottom = map.bounds.height - edge.bottom
-        let target = CGPoint(x: map.bounds.midX, y: (bandTop + bandBottom) / 2)
+        let bandLeading = edge.left
+        let bandTrailing = map.bounds.width - edge.right
+        let target = CGPoint(
+            x: (bandLeading + bandTrailing) / 2,
+            y: (bandTop + bandBottom) / 2
+        )
         let dx = mid.x - target.x
         let dy = mid.y - target.y
         guard abs(dx) > 0.5 || abs(dy) > 0.5 else { return }
@@ -523,6 +536,7 @@ final class OfflineRouteMapCoordinator: NSObject, MKMapViewDelegate {
             && abs(fittedInputs.width - map.bounds.width) < 0.5
             && abs(fittedInputs.height - map.bounds.height) < 0.5
             && abs(fittedInputs.top - topInset) < 0.5
+            && abs(fittedInputs.leading - leadingInset) < 0.5
             && abs(fittedInputs.bottom - bottomInset) < 0.5
             && fittedInputs.mode == mode
     }

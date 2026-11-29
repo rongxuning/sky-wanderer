@@ -1057,6 +1057,11 @@ struct RouteDetailView: View {
         topInset: CGFloat
     ) -> some View {
         let bandTop = topInset + SkyTheme.Spacing.related + SkyTheme.Spacing.touchMin
+        // Clear the left tool column (leading + diameter) plus a small gap.
+        let toolClearance =
+            CGFloat(StartMapChrome.toolLeading)
+            + CGFloat(StartMapChrome.toolDiameter)
+            + SkyTheme.Spacing.related
         return OfflineRouteMap(
             routeID: route.id,
             points: route.points,
@@ -1066,6 +1071,7 @@ struct RouteDetailView: View {
             zoomArmed: zoomArmed,
             basemapMode: basemap.mode,
             topContentInset: bandTop,
+            leadingContentInset: toolClearance,
             legalBottomInset: SkyTheme.Radius.sheet,
             onZoomChanged: { value in
                 guard !zoomArmed else { return }
@@ -1089,7 +1095,7 @@ struct RouteDetailView: View {
         // Same first-screen pattern as record detail: dark fill reaches the home indicator.
         let bottomPad = max(SkyTheme.Spacing.related, bottomInset - 20)
         return VStack(alignment: .leading, spacing: SkyTheme.Spacing.related) {
-            HStack(alignment: .top, spacing: 12) {
+            HStack(alignment: .bottom, spacing: 12) {
                 Text(route.name)
                     .font(SkyTheme.Font.title3)
                     .fontWeight(.bold)
@@ -1097,7 +1103,7 @@ struct RouteDetailView: View {
                     .lineLimit(2)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityAddTraits(.isHeader)
-                editModuleButton(label: "编辑总数据", light: true) {
+                editModuleButton(label: "编辑总数据", light: true, iconAlignment: .bottom) {
                     editTarget = .totals
                 }
             }
@@ -1107,12 +1113,12 @@ struct RouteDetailView: View {
                 summaryMetric("爬升", routeMeters(totals.ascentMeters), SkyTheme.Color.success)
             }
             HStack(alignment: .top, spacing: 10) {
-                summaryMetric("下降", routeMeters(totals.descentMeters), SkyTheme.Color.success)
                 summaryMetric(
                     "最高海拔",
                     totals.maxElevationMeters.map(routeMeters) ?? "—",
                     SkyTheme.Color.success
                 )
+                summaryMetric("下降", routeMeters(totals.descentMeters), SkyTheme.Color.success)
             }
             summaryMetric("创建人", route.creatorLabel, SkyTheme.Color.onRecordTrack)
             Image(systemName: "chevron.down.2")
@@ -1282,12 +1288,17 @@ struct RouteDetailView: View {
         }
     }
 
-    private func editModuleButton(label: String, light: Bool, action: @escaping () -> Void) -> some View {
+    private func editModuleButton(
+        label: String,
+        light: Bool,
+        iconAlignment: Alignment = .center,
+        action: @escaping () -> Void
+    ) -> some View {
         Button(action: action) {
             Image(systemName: "pencil")
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(light ? SkyTheme.Color.onRecordTrack : SkyTheme.Color.ink)
-                .frame(width: 36, height: 36)
+                .frame(width: 36, height: 36, alignment: iconAlignment)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
