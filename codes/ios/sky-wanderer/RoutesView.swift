@@ -1211,11 +1211,17 @@ struct RouteDetailView: View {
     }
 
     private func elevationModule(_ route: SavedRoute) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+        // Y-axis numbers share the title text's leading edge (card pad + accent + gap).
+        let titleTextLeading =
+            SkyTheme.Spacing.cardPadding
+            + 4
+            + SkyTheme.Spacing.related
+        return VStack(alignment: .leading, spacing: 12) {
             RouteDetailSectionTitle(title: "海拔信息")
             ElevationProfileChart(route: route)
                 .frame(height: RouteDetailChrome.elevationChartHeight)
-                .padding(.horizontal, SkyTheme.Spacing.cardPadding)
+                .padding(.leading, titleTextLeading)
+                .padding(.trailing, SkyTheme.Spacing.cardPadding)
         }
         .routeDetailCard()
     }
@@ -1629,6 +1635,7 @@ private struct RouteDetailSectionTitle<Accessory: View>: View {
             accessory()
                 .padding(.trailing, SkyTheme.Spacing.cardPadding)
         }
+        .padding(.leading, SkyTheme.Spacing.cardPadding)
         .accessibilityAddTraits(.isHeader)
     }
 }
@@ -1710,7 +1717,7 @@ private struct ElevationProfileChart: View {
             let canvasHeight = max(64, outer.size.height - axisHeight)
             HStack(alignment: .top, spacing: 4) {
                 yAxis(low: low, high: high)
-                    .frame(width: Self.yAxisWidth, height: canvasHeight, alignment: .trailing)
+                    .frame(width: Self.yAxisWidth, height: canvasHeight, alignment: .leading)
                 GeometryReader { geo in
                     let contentWidth = plotContentWidth(viewport: geo.size.width)
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -1735,7 +1742,7 @@ private struct ElevationProfileChart: View {
     }
 
     private func yAxis(low: Double, high: Double) -> some View {
-        VStack(alignment: .trailing) {
+        VStack(alignment: .leading) {
             Text(meterText(high))
             Spacer(minLength: 0)
             Text(meterText((low + high) / 2))
@@ -1744,6 +1751,7 @@ private struct ElevationProfileChart: View {
         }
         .font(.system(size: 10, weight: .semibold, design: .rounded))
         .foregroundStyle(SkyTheme.Color.secondary)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var distanceAxis: some View {
