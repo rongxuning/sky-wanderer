@@ -1544,26 +1544,37 @@ near(RouteFacts.displayFinish(decodedComputed!, route: decodedFinish).cumulative
 near(RouteFacts.displayFinish(decodedComputed!, route: decodedFinish).segmentDistanceMeters, decodedComputed!.segmentDistanceMeters, 0.01, "a missing finish segment stays computed")
 check(RouteFacts.displayFinish(decodedComputed!, route: decodedFinish).name == "终点", "decoded finish title")
 
-let axisRoute = midRoute
-let axisMarks = ElevationProfileAxis.marks(for: axisRoute)
-let axisKilometers = [midRows[0].distanceMeters, midRows[1].distanceMeters].map(Format.kilometers)
-check(axisMarks.map(\.name) == axisKilometers, "axis labels are cumulative kilometers \(axisMarks.map(\.name))")
-check(axisMarks.map(\.id) == ["w0", "w1"], "axis keeps the two intermediate waypoints in track order \(axisMarks.map(\.id))")
-check(axisMarks.allSatisfy { $0.id != "finish" }, "the finish tick is omitted because it repeats the route total")
-check(axisMarks.allSatisfy { !$0.name.contains("公里") && $0.name != "泉水" && $0.name != "CP2" && $0.name != "终点" }, "axis text is the number only \(axisMarks.map(\.name))")
-near(axisMarks[0].distanceMeters, midRows[0].distanceMeters, 0.01, "first tick sits on CP1")
-near(axisMarks[1].distanceMeters, midRows[1].distanceMeters, 0.01, "second tick sits on CP2")
-for mark in axisMarks {
-    let span = max(wholeDistance, 0.000001)
-    near(mark.fraction * span, mark.distanceMeters, 0.02, "tick fraction matches \(mark.name)")
-    check(mark.name == Format.kilometers(mark.distanceMeters), "tick text uses Format.kilometers")
-}
-let endedMarks = ElevationProfileAxis.marks(for: endedRoute)
-check(endedMarks.map(\.name) == [Format.kilometers(endedRows[0].distanceMeters)], "the ending waypoint is omitted when its kilometers match the total \(endedMarks.map(\.name))")
-check(endedMarks.allSatisfy { $0.id != "finish" }, "the ending waypoint is not the synthetic finish tick")
-near(endedMarks[0].distanceMeters, endedRows[0].distanceMeters, 0.01, "the earlier tick keeps its own distance")
-check(ElevationProfileAxis.marks(for: bareRoute).isEmpty, "no waypoints means no axis ticks")
-check(ElevationProfileAxis.marks(for: startOnly).isEmpty, "a start waypoint and the finish both repeat 0 and the total")
+let shortTicks = ElevationProfileAxis.marks(for: midRoute)
+check(shortTicks.map(\.id) == ["0", "finish"], "a short route only marks the start and finish \(shortTicks.map(\.id))")
+check(shortTicks.first?.name == "0", "the first tick is 0")
+check(shortTicks.last?.name == Format.kilometers(wholeDistance), "the finish tick uses Format.kilometers \(shortTicks.last?.name ?? "")")
+near(shortTicks.last?.fraction ?? -1, 1, 0.000001, "the finish tick sits at the end")
+
+let longTicks = ElevationProfileAxis.distanceTicks(totalMeters: 33_500)
+check(
+    longTicks.map(\.name) == ["0", "5", "10", "15", "20", "25", "30", Format.kilometers(33_500)],
+    "long routes mark every 5 km plus the finish \(longTicks.map(\.name))"
+)
+check(longTicks.map(\.id).contains("finish"), "the finish tick is always present")
+near(longTicks[1].distanceMeters, 5000, 0.001, "the first step is 5 km")
+check(
+    ElevationProfileAxis.distanceTicks(totalMeters: 5200).map(\.name) == ["0", Format.kilometers(5200)],
+    "a tick within 500 m of the finish is dropped \(ElevationProfileAxis.distanceTicks(totalMeters: 5200).map(\.name))"
+)
+check(ElevationProfileAxis.distanceTicks(totalMeters: 0).isEmpty, "no ticks without distance")
+check(ElevationProfileAxis.marks(for: bareRoute).map(\.id) == ["0", "finish"], "no waypoints still marks 0 and the finish")
+
+let axisCheckpoints = ElevationProfileAxis.checkpoints(for: midRoute)
+check(axisCheckpoints.map(\.name) == ["CP1", "CP2", "终点"], "checkpoint callouts follow the segment cards \(axisCheckpoints.map(\.name))")
+near(axisCheckpoints[0].distanceMeters, midRows[0].distanceMeters, 0.01, "CP1 cumulative matches the card")
+near(axisCheckpoints[0].nextDistanceMeters ?? -1, midRows[1].distanceMeters - midRows[0].distanceMeters, 0.01, "CP1 next distance reaches CP2")
+near(axisCheckpoints[1].nextDistanceMeters ?? -1, wholeDistance - midRows[1].distanceMeters, 0.01, "CP2 next distance reaches the finish")
+check(axisCheckpoints.last?.nextDistanceMeters == nil, "the finish has no next station")
+check(ElevationProfileAxis.checkpoints(for: bareRoute).isEmpty, "no waypoints means no checkpoint callouts")
+
+let endedCheckpoints = ElevationProfileAxis.checkpoints(for: endedRoute)
+check(endedCheckpoints.map(\.name) == ["CP1", "终点站"], "an ending waypoint is a normal callout \(endedCheckpoints.map(\.name))")
+check(endedCheckpoints.last?.nextDistanceMeters == nil, "the last real waypoint has no next station when it is the end")
 
 // Equirectangular meters at the equator: longitude degrees = meters / 111_320.
 func axisLongitude(_ meters: Double) -> Double { meters / 111_320 }
@@ -1590,12 +1601,12 @@ check(Format.kilometers(edgeRows[1].distanceMeters) == "0.00", "four meters stil
 check(Format.kilometers(edgeRows[2].distanceMeters) == "0.02", "twenty meters formats as 0.02")
 check(Format.kilometers(edgeRows[3].distanceMeters) == "0.50", "five hundred meters formats as 0.50")
 check(Format.kilometers(edgeRows[4].distanceMeters) == Format.kilometers(edgeTotal), "four meters short of the end formats as the total")
-let edgeMarks = ElevationProfileAxis.marks(for: edgeRoute)
-check(edgeMarks.map(\.name) == ["0.02", "0.50"], "only intermediate kilometers are drawn \(edgeMarks.map(\.name))")
-check(edgeMarks.map(\.id) == ["w2", "w3"], "endpoint collisions drop the tick as well as the label \(edgeMarks.map(\.id))")
-check(edgeMarks.allSatisfy { !$0.name.contains("起点") && !$0.name.contains("几乎") && !$0.name.contains("中间") }, "edge ticks do not use waypoint names")
-near(edgeMarks[0].distanceMeters, edgeRows[2].distanceMeters, 0.01, "the 0.02 tick stays on its waypoint")
-near(edgeMarks[1].distanceMeters, edgeRows[3].distanceMeters, 0.01, "the 0.50 tick stays on its waypoint")
+let edgeTicks = ElevationProfileAxis.marks(for: edgeRoute)
+check(edgeTicks.map(\.id) == ["0", "finish"], "a 1 km route has no 5 km tick \(edgeTicks.map(\.id))")
+check(edgeTicks.last?.name == Format.kilometers(edgeTotal), "the short finish tick uses Format.kilometers")
+let edgeCheckpoints = ElevationProfileAxis.checkpoints(for: edgeRoute)
+check(edgeCheckpoints.count == 5, "every snapped waypoint becomes a callout")
+check(edgeCheckpoints.map(\.name).contains("中间"), "callouts keep waypoint names")
 
 let sparseMarks = [
     ElevationAxisMark(id: "a", name: "甲", distanceMeters: 20, fraction: 0.2),
