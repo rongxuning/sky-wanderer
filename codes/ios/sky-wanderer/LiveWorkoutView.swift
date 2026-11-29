@@ -220,12 +220,8 @@ private struct LiveDataSheet: View {
                     .allowsHitTesting(expanded)
                     .accessibilityHidden(!expanded)
                 if !expanded {
-                    Text("上滑查看分段和曲线")
-                        .font(SkyTheme.Font.caption)
-                        .foregroundStyle(SkyTheme.Color.onRecordTrackMuted)
-                        .lineLimit(1)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-                        .padding(.bottom, 4)
+                    Color.clear
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .contentShape(Rectangle())
                         .gesture(drag)
                         .accessibilityHidden(true)
