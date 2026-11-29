@@ -329,10 +329,11 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
         let plannedDirty = planned != appliedPlanned
         let showStart = resolvedShowStart
         let showEnd = resolvedShowEnd
+        let resolvedEndpointSource = endpointSource.isEmpty ? route : endpointSource
         let endpointsDirty =
             appliedShowStart != showStart
             || appliedShowEnd != showEnd
-            || appliedEndpointSource != endpointSource
+            || appliedEndpointSource != resolvedEndpointSource
         let fitSourceDirty = appliedFitSource != fitSource
         let paceDirty = appliedPaintsPace != paintsPace
         let elevationDirty = appliedPaintsElevation != paintsElevation
@@ -356,11 +357,11 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
             }
             replace(route, style: style, existing: &routeOverlay, on: map)
         }
-        if modeChanged || routeDirty || endpointsDirty {
+        if modeChanged || endpointsDirty {
             appliedShowStart = showStart
             appliedShowEnd = showEnd
-            appliedEndpointSource = endpointSource
-            replaceEndpoints(route, on: map)
+            appliedEndpointSource = resolvedEndpointSource
+            replaceEndpoints(on: map)
         }
         if modeChanged || plannedDirty {
             appliedPlanned = planned
@@ -524,14 +525,14 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
         existing = overlay
     }
 
-    private func replaceEndpoints(_ points: [GeoPoint], on map: MKMapView) {
+    private func replaceEndpoints(on map: MKMapView) {
         if !endpointAnnotations.isEmpty {
             map.removeAnnotations(endpointAnnotations)
             endpointAnnotations = []
         }
-        let source = endpointSource.count >= 1 ? endpointSource : points
-        let showStart = resolvedShowStart
-        let showEnd = resolvedShowEnd
+        let source = appliedEndpointSource
+        let showStart = appliedShowStart
+        let showEnd = appliedShowEnd
         guard showStart || showEnd, let first = source.first else { return }
         var notes: [EndpointAnnotation] = []
         if showStart {
@@ -708,7 +709,7 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
 
     private func fit(on map: MKMapView) {
         guard map.bounds.width > 40, map.bounds.height > 40 else { return }
-        let hasLine = appliedRoute.count >= 2 || appliedPlanned.count >= 2 || !appliedTeammates.isEmpty
+        let hasLine = hasFramableLine
         if showsUser, !hasLine {
             // Custom start/live pucks keep `showsUserLocation` off, so `.follow`
             // never zooms. Always frame with an explicit street-level region.
@@ -728,13 +729,20 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
         releaseCameraAdjust()
     }
 
+    /// A full course to frame. `fitSource` covers track replay, where the drawn route is still partial.
+    private var hasFramableLine: Bool {
+        appliedRoute.count >= 2
+            || appliedFitSource.count >= 2
+            || appliedPlanned.count >= 2
+            || !appliedTeammates.isEmpty
+    }
+
     /// One-shot street-level frame when the first user fix arrives on a free map.
     /// Returns true when this call owns the camera update for this sync/layout pass.
     @discardableResult
     private func frameFirstUserIfNeeded(on map: MKMapView) -> Bool {
         guard showsUser, userCoordinate != nil, !framedUser else { return false }
-        let hasLine = appliedRoute.count >= 2 || appliedPlanned.count >= 2 || !appliedTeammates.isEmpty
-        if hasLine {
+        if hasFramableLine {
             // Refit so the region includes the puck; a prior route-only fit can leave it off-screen.
             // Live follow mode must stay on the runner, not zoom out to the whole course.
             framedUser = true
