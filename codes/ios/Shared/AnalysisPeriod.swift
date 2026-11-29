@@ -11,6 +11,28 @@ enum AnalysisPeriodCalendar {
     }
 }
 
+/// Builds a `periodAnchor` for drill-down: 总 → 年, 年 → 月.
+enum AnalysisPeriodAnchor {
+    /// First day of `year` in Shanghai (year mode / year stats follow this year).
+    static func year(
+        _ year: Int,
+        calendar: Calendar = AnalysisPeriodCalendar.shanghai
+    ) -> Date {
+        calendar.date(from: DateComponents(year: year, month: 1, day: 1))
+            ?? Date()
+    }
+
+    /// First day of `year`/`month` in Shanghai (month mode / month stats follow this month).
+    static func month(
+        year: Int,
+        month: Int,
+        calendar: Calendar = AnalysisPeriodCalendar.shanghai
+    ) -> Date {
+        calendar.date(from: DateComponents(year: year, month: month, day: 1))
+            ?? Date()
+    }
+}
+
 /// First-row date copy above 周/月/年/总.
 enum AnalysisPeriodTitle {
     /// Week: `yyyy年M月d日 ~ d日` (same month) or expands the end when the week crosses months.

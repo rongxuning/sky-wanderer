@@ -146,11 +146,20 @@ struct AnalysisBoard: View {
                         workouts: app.workouts,
                         year: AnalysisPeriodCalendar.shanghai.component(.year, from: periodAnchor)
                     )
-                )
+                ),
+                onSelectMonth: { month in
+                    let year = AnalysisPeriodCalendar.shanghai.component(.year, from: periodAnchor)
+                    periodAnchor = AnalysisPeriodAnchor.month(year: year, month: month)
+                    window = .month
+                }
             )
         case .all:
             AnalysisYearSummariesModule(
-                summaries: AnalysisYearSummaries.make(workouts: app.workouts)
+                summaries: AnalysisYearSummaries.make(workouts: app.workouts),
+                onSelectYear: { year in
+                    periodAnchor = AnalysisPeriodAnchor.year(year)
+                    window = .year
+                }
             )
         }
     }
@@ -289,9 +298,10 @@ private struct AnalysisCalendarModule: View {
     }
 }
 
-/// Year mode: twelve months; months with workouts use primary.
+/// Year mode: twelve months; months with workouts use primary. Tap opens 月 for that month.
 private struct AnalysisYearMonthsModule: View {
     var months: [(month: Int, hasTraining: Bool)]
+    var onSelectMonth: (Int) -> Void
 
     private let columns = Array(
         repeating: GridItem(.flexible(), spacing: 8),
@@ -301,20 +311,27 @@ private struct AnalysisYearMonthsModule: View {
     var body: some View {
         LazyVGrid(columns: columns, spacing: 12) {
             ForEach(months, id: \.month) { item in
-                Text("\(item.month)月")
-                    .font(SkyTheme.Font.subheadline)
-                    .fontWeight(item.hasTraining ? .semibold : .regular)
-                    .foregroundStyle(item.hasTraining ? SkyTheme.Color.primary : SkyTheme.Color.ink)
-                    .frame(maxWidth: .infinity, minHeight: 44)
-                    .background {
-                        if item.hasTraining {
-                            RoundedRectangle(cornerRadius: SkyTheme.Radius.chip, style: .continuous)
-                                .fill(SkyTheme.Color.primary.opacity(0.12))
+                Button {
+                    onSelectMonth(item.month)
+                } label: {
+                    Text("\(item.month)月")
+                        .font(SkyTheme.Font.subheadline)
+                        .fontWeight(item.hasTraining ? .semibold : .regular)
+                        .foregroundStyle(item.hasTraining ? SkyTheme.Color.primary : SkyTheme.Color.ink)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .background {
+                            if item.hasTraining {
+                                RoundedRectangle(cornerRadius: SkyTheme.Radius.chip, style: .continuous)
+                                    .fill(SkyTheme.Color.primary.opacity(0.12))
+                            }
                         }
-                    }
-                    .accessibilityLabel(
-                        item.hasTraining ? "\(item.month)月，有训练" : "\(item.month)月"
-                    )
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(
+                    item.hasTraining ? "\(item.month)月，有训练" : "\(item.month)月"
+                )
+                .accessibilityHint("打开月视图")
             }
         }
         .analysisCardSurface()
@@ -323,8 +340,10 @@ private struct AnalysisYearMonthsModule: View {
 
 /// Total mode: year cards in one horizontal row — 本年度 leftmost, older years
 /// to the right (newest → oldest). Swipe sideways when there is more than one.
+/// Tap opens 年 for that year.
 private struct AnalysisYearSummariesModule: View {
     var summaries: [AnalysisYearSummary]
+    var onSelectYear: (Int) -> Void
 
     /// Leave a sliver of the next card so the row reads as scrollable.
     private static let peekRatio: CGFloat = 0.88
@@ -341,12 +360,18 @@ private struct AnalysisYearSummariesModule: View {
             ScrollView(.horizontal) {
                 HStack(spacing: Self.cardGap) {
                     ForEach(summaries) { summary in
-                        yearCard(summary)
-                            .containerRelativeFrame(.horizontal) { length, _ in
-                                summaries.count == 1
-                                    ? length
-                                    : length * Self.peekRatio
-                            }
+                        Button {
+                            onSelectYear(summary.year)
+                        } label: {
+                            yearCard(summary)
+                        }
+                        .buttonStyle(.plain)
+                        .containerRelativeFrame(.horizontal) { length, _ in
+                            summaries.count == 1
+                                ? length
+                                : length * Self.peekRatio
+                        }
+                        .accessibilityHint("打开年视图")
                     }
                     if summaries.count > 1 {
                         // Lets the oldest card reach the same leading snap as the others.
@@ -375,6 +400,7 @@ private struct AnalysisYearSummariesModule: View {
             yearMetric(energyText(summary.energyKilocalories), "总消耗")
         }
         .analysisCardSurface()
+        .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityLabel(
             "\(summary.year)年，总距离 \(distanceText(summary.distanceMeters))，总时间 \(Format.duration(summary.durationSeconds))，总消耗 \(energyText(summary.energyKilocalories))"
