@@ -772,7 +772,7 @@ struct WorkoutDetailView: View {
         let average = workout.averagePaceSecPerKm
         let fastest = WorkoutDetailMath.extreme(points, fastest: true) ?? 0
         return ZoneSeriesCard(
-            title: "配速区间",
+            title: "配速区间（分钟/公里）",
             points: points,
             leadingValue: Format.pace(average),
             leadingRaw: average,
