@@ -34,6 +34,8 @@ near(
 near(StartMapChrome.toolLeading, 16, "column sits 16pt from the leading edge")
 near(StartMapChrome.toolDiameter, 44, "each map button is a 44pt target")
 near(StartMapChrome.toolGap, 8, "buttons are 8pt apart")
+near(StartMapChrome.collapsedRailWidth, 4, "collapsed left tools are a 4pt rail")
+near(StartMapChrome.collapseScrollThreshold, 8, "tools collapse after 8pt of scroll")
 check(StartMapChrome.toolCount == 4, "one vertical column of four buttons")
 
 check(

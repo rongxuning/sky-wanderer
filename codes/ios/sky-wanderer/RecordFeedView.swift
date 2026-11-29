@@ -19,6 +19,7 @@ struct RecordFeedView: View {
     @State private var showSportRoulette = false
     @State private var filterToolFlight: CGFloat = 0
     @State private var rouletteTransitionTask: Task<Void, Never>?
+    @State private var leftToolsExpanded = true
     @ObservedObject private var basemapCenter = SkyBasemapCenter.shared
 
     init(
@@ -104,6 +105,8 @@ struct RecordFeedView: View {
         .onChange(of: isActive) { _, active in
             if !active {
                 closeSportRoulette(animated: false)
+            } else {
+                leftToolsExpanded = true
             }
             publishPeripheralChrome()
         }
@@ -129,36 +132,52 @@ struct RecordFeedView: View {
 
     private func filterToolChrome(in geo: GeometryProxy) -> some View {
         // Docked: center on the screen horizontal midline. Flight ends at
-        // screen center so the roulette arc midline matches.
+        // screen center so the roulette arc midline matches. After scroll,
+        // the docked tool collapses to a 4pt leading rail until tapped open.
         let point = StartMapChrome.filterToolPosition(
             progress: ChromeLength(filterToolFlight),
             screenWidth: ChromeLength(geo.size.width),
             screenHeight: ChromeLength(geo.size.height)
         )
-        return Button {
-            if showSportRoulette || filterToolFlight > 0.01 {
-                closeSportRoulette(animated: true)
-            } else {
-                openSportRoulette()
+        let flying = filterToolFlight > 0.01
+        let showExpanded = leftToolsExpanded || flying || showSportRoulette
+        let x = showExpanded
+            ? CGFloat(point.x)
+            : CGFloat(StartMapChrome.collapsedRailWidth) / 2
+        return SkyCollapsibleLeftTools(
+            expanded: showExpanded,
+            railHeight: CGFloat(StartMapChrome.toolDiameter),
+            onExpand: {
+                withAnimation(.easeInOut(duration: 0.22)) {
+                    leftToolsExpanded = true
+                }
             }
-        } label: {
-            Image(systemName: filterSymbol)
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(SkyTheme.Color.onStarryGray)
-                .frame(
-                    width: CGFloat(StartMapChrome.toolDiameter),
-                    height: CGFloat(StartMapChrome.toolDiameter)
-                )
-                .background(SkyTheme.Color.starryGray, in: Circle())
-                .shadow(color: Color.black.opacity(0.12), radius: 8, y: 2)
+        ) {
+            Button {
+                if showSportRoulette || filterToolFlight > 0.01 {
+                    closeSportRoulette(animated: true)
+                } else {
+                    openSportRoulette()
+                }
+            } label: {
+                Image(systemName: filterSymbol)
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(SkyTheme.Color.onStarryGray)
+                    .frame(
+                        width: CGFloat(StartMapChrome.toolDiameter),
+                        height: CGFloat(StartMapChrome.toolDiameter)
+                    )
+                    .background(SkyTheme.Color.starryGray, in: Circle())
+                    .shadow(color: Color.black.opacity(0.12), radius: 8, y: 2)
+            }
+            .buttonStyle(.plain)
+            .contentShape(Circle())
+            .accessibilityLabel(filterAccessibilityLabel)
+            .accessibilityHint("筛选运动类型")
+            .scaleEffect(1 + CGFloat(SportRouletteGeometry.centerScale - 1) * filterToolFlight)
+            .opacity(showSportRoulette ? 0 : 1)
         }
-        .buttonStyle(.plain)
-        .contentShape(Circle())
-        .accessibilityLabel(filterAccessibilityLabel)
-        .accessibilityHint("筛选运动类型")
-        .scaleEffect(1 + CGFloat(SportRouletteGeometry.centerScale - 1) * filterToolFlight)
-        .opacity(showSportRoulette ? 0 : 1)
-        .position(x: CGFloat(point.x), y: CGFloat(point.y))
+        .position(x: x, y: CGFloat(point.y))
         .zIndex(2)
     }
 
@@ -336,6 +355,7 @@ struct RecordFeedView: View {
         // iOS 26 SDK: scrollEdgeEffectHidden(_:for:). Hides the top blur so a card cannot fade out above the list.
         .scrollEdgeEffectHidden(true, for: .top)
         .contentMargins(.top, 0, for: .scrollContent)
+        .skyCollapseLeftTools(expanded: $leftToolsExpanded)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(SkyTheme.Color.grouped)
         .onChange(of: app.workouts.map(\.id)) { _, ids in

@@ -495,6 +495,12 @@ struct WorkoutRecord: Codable, Hashable, Identifiable {
     /// Saved-route id selected for this training. Nil for free run, Health imports,
     /// older phone files, or when the draft pointed at a past workout track.
     var plannedRouteID: String? = nil
+    /// Absolute heart rate about one minute after the workout ended, beats/min.
+    /// `0` means unknown; the detail grid omits this cell when missing.
+    var aerobicRecoveryHeartRate: Double = 0
+    /// Estimated VO2 max near this workout, mL/(kg·min).
+    /// `0` means unknown; the detail grid omits this cell when missing.
+    var vo2Max: Double = 0
 
     /// Wall-clock span from `start` to `end`, including any pauses.
     var elapsedDuration: TimeInterval { end.timeIntervalSince(start) }
@@ -736,6 +742,7 @@ extension WorkoutRecord {
         case stride, elevation, groundContact, power, verticalOscillation
         case origin, healthKitUUID, trainingDurationSeconds, conditions, startPlace
         case distanceProgress, pauseIntervals, lapMarks, motivationLine, plannedRouteID
+        case aerobicRecoveryHeartRate, vo2Max
     }
 
     init(from decoder: Decoder) throws {
@@ -781,6 +788,8 @@ extension WorkoutRecord {
         } else {
             plannedRouteID = nil
         }
+        aerobicRecoveryHeartRate = try container.decodeIfPresent(Double.self, forKey: .aerobicRecoveryHeartRate) ?? 0
+        vo2Max = try container.decodeIfPresent(Double.self, forKey: .vo2Max) ?? 0
     }
 
     func encode(to encoder: Encoder) throws {
@@ -816,6 +825,8 @@ extension WorkoutRecord {
         try container.encode(lapMarks, forKey: .lapMarks)
         try container.encodeIfPresent(motivationLine, forKey: .motivationLine)
         try container.encodeIfPresent(plannedRouteID, forKey: .plannedRouteID)
+        try container.encode(aerobicRecoveryHeartRate, forKey: .aerobicRecoveryHeartRate)
+        try container.encode(vo2Max, forKey: .vo2Max)
     }
 }
 

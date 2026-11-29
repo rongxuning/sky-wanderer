@@ -21,6 +21,7 @@ struct WorkoutDetailView: View {
     @State private var topInset: CGFloat = 0
     @State private var summaryHeight: CGFloat = 0
     @State private var showsCoordinates = false
+    @State private var leftToolsExpanded = true
 
     private var workout: WorkoutRecord? {
         app.workouts.first { $0.id == workoutID }
@@ -47,6 +48,7 @@ struct WorkoutDetailView: View {
                 }
                 .scrollIndicators(.hidden)
                 .ignoresSafeArea(.container, edges: .bottom)
+                .skyCollapseLeftTools(expanded: $leftToolsExpanded)
                 .background(SkyTheme.Color.grouped)
                 .overlay(alignment: .topLeading) {
                     if let workout {
@@ -87,6 +89,7 @@ struct WorkoutDetailView: View {
         .navigationBarBackButtonHidden(true)
         .task(id: workoutID) {
             showsCoordinates = false
+            leftToolsExpanded = true
             await loadContextIfNeeded()
         }
         .sheet(isPresented: $showShare) {
@@ -296,6 +299,7 @@ struct WorkoutDetailView: View {
     /// Top to bottom: 分享 → 分段 → 回到轨迹. The column’s vertical midpoint
     /// aligns with the screen horizontal midline. It moves up only when the
     /// summary card would otherwise be covered; the back button is a floor.
+    /// After the page scrolls, the column collapses to a 4pt leading rail.
     private func detailToolColumn(
         _ workout: WorkoutRecord,
         in geo: GeometryProxy,
@@ -312,24 +316,37 @@ struct WorkoutDetailView: View {
         let cardTop = screenBottom - (summaryHeight > 1 ? summaryHeight : DetailHeroMetrics.summaryFallback)
         let idealTop = geo.size.height / 2 - columnHeight / 2
         let top = max(floor, min(idealTop, cardTop - columnHeight - SkyTheme.Spacing.related))
-        return VStack(spacing: gap) {
-            detailToolButton(system: "square.and.arrow.up", label: "分享", hint: "导出训练图片") {
-                showShare = true
+        let midY = top + columnHeight / 2
+        return SkyCollapsibleLeftTools(
+            expanded: leftToolsExpanded,
+            railHeight: columnHeight,
+            onExpand: {
+                withAnimation(.easeInOut(duration: 0.22)) {
+                    leftToolsExpanded = true
+                }
             }
-            .disabled(exporting)
-            detailToolButton(system: "list.number", label: "分段信息", hint: "查看每公里分段", action: onSegments)
-            if route.count >= 2 {
-                detailToolButton(
-                    system: "location.viewfinder",
-                    label: "回到轨迹",
-                    hint: "重新框住整条轨迹并回到顶部",
-                    action: onFitTrack
-                )
+        ) {
+            VStack(spacing: gap) {
+                detailToolButton(system: "square.and.arrow.up", label: "分享", hint: "导出训练图片") {
+                    showShare = true
+                }
+                .disabled(exporting)
+                detailToolButton(system: "list.number", label: "分段信息", hint: "查看每公里分段", action: onSegments)
+                if route.count >= 2 {
+                    detailToolButton(
+                        system: "location.viewfinder",
+                        label: "回到轨迹",
+                        hint: "重新框住整条轨迹并回到顶部",
+                        action: onFitTrack
+                    )
+                }
             }
         }
         .position(
-            x: CGFloat(StartMapChrome.toolLeading) + diameter / 2,
-            y: top + columnHeight / 2
+            x: leftToolsExpanded
+                ? CGFloat(StartMapChrome.toolLeading) + diameter / 2
+                : CGFloat(StartMapChrome.collapsedRailWidth) / 2,
+            y: midY
         )
         .zIndex(2)
     }
@@ -379,6 +396,50 @@ struct WorkoutDetailView: View {
         .frame(maxWidth: .infinity)
     }
 
+    private func metricRow(_ kinds: [DetailPrimaryMetricKind], workout: WorkoutRecord) -> some View {
+        let cells = kinds.map { detailMetric(for: $0, workout: workout) }
+        return metricTriple(
+            cells[0],
+            cells.count > 1 ? cells[1] : nil,
+            cells.count > 2 ? cells[2] : nil
+        )
+    }
+
+    private func detailMetric(for kind: DetailPrimaryMetricKind, workout: WorkoutRecord) -> DetailMetric {
+        switch kind {
+        case .trainingTime:
+            return DetailMetric(label: "训练时间", value: Format.clock(workout.trainingDuration))
+        case .elapsedTime:
+            return DetailMetric(label: "经过时间", value: Format.clock(workout.elapsedDuration))
+        case .distance:
+            return DetailMetric(label: "距离（公里）", value: distanceText(workout))
+        case .pace:
+            return DetailMetric(label: "配速（/公里）", value: Format.pace(workout.averagePaceSecPerKm))
+        case .heartRate:
+            return DetailMetric(label: "心率（次/分）", value: Format.integer(workout.resolvedAverageHeartRate))
+        case .cadence:
+            return DetailMetric(label: "步频（步/分）", value: Format.integer(workout.resolvedAverageCadence))
+        case .climb:
+            return DetailMetric(label: "爬升（米）", value: climbText(workout))
+        case .stride:
+            return DetailMetric(label: "步幅（米）", value: strideText(workout.averageStrideMeters))
+        case .load:
+            return DetailMetric(label: "负荷", value: countText(Double(workout.sessionLoad)))
+        case .energy:
+            return DetailMetric(label: "能量（千卡）", value: countText(workout.energyKilocalories))
+        case .aerobicRecoveryHeartRate:
+            return DetailMetric(
+                label: "有氧恢复心率（次/分）",
+                value: Format.integer(workout.aerobicRecoveryHeartRate)
+            )
+        case .vo2Max:
+            return DetailMetric(
+                label: "最大摄氧量（毫升/公斤/分）",
+                value: Format.number(workout.vo2Max, digits: 1)
+            )
+        }
+    }
+
     private func summarySheet(
         _ workout: WorkoutRecord,
         overlapsMap: Bool,
@@ -390,24 +451,9 @@ struct WorkoutDetailView: View {
         return VStack(alignment: .leading, spacing: SkyTheme.Spacing.related) {
             summaryHeader(workout)
             VStack(spacing: DetailHeroMetrics.metricsGap) {
-                metricTriple(
-                    DetailMetric(label: "训练时间", value: Format.clock(workout.trainingDuration)),
-                    DetailMetric(label: "经过时间", value: Format.clock(workout.elapsedDuration)),
-                    DetailMetric(label: "距离（公里）", value: distanceText(workout))
-                )
-                metricTriple(
-                    DetailMetric(label: "配速（/公里）", value: Format.pace(workout.averagePaceSecPerKm)),
-                    DetailMetric(label: "心率（次/分）", value: Format.integer(workout.resolvedAverageHeartRate)),
-                    DetailMetric(label: "步频（步/分）", value: Format.integer(workout.resolvedAverageCadence))
-                )
-                metricTriple(
-                    DetailMetric(label: "爬升（米）", value: climbText(workout)),
-                    DetailMetric(label: "步幅（米）", value: strideText(workout.averageStrideMeters)),
-                    DetailMetric(label: "负荷", value: countText(Double(workout.sessionLoad)))
-                )
-                metricTriple(
-                    DetailMetric(label: "能量（千卡）", value: countText(workout.energyKilocalories))
-                )
+                ForEach(DetailPrimaryMetricKind.rows(in: workout), id: \.self) { row in
+                    metricRow(row, workout: workout)
+                }
             }
             .frame(maxWidth: .infinity)
         }

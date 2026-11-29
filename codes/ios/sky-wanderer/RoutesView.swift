@@ -28,6 +28,7 @@ struct RoutesLibraryView: View {
     /// Drives the UIKit search field’s first responder. Not `@FocusState` —
     /// clipping the field to zero width leaves the system keyboard up otherwise.
     @State private var searchFocused = false
+    @State private var leftToolsExpanded = true
     @ObservedObject private var basemapCenter = SkyBasemapCenter.shared
     /// Home tab keeps this list and drops the navigation title.
     var embeddedInHome: Bool = false
@@ -107,6 +108,8 @@ struct RoutesLibraryView: View {
                 }
             } else if !active {
                 dismissSearchKeyboard()
+            } else {
+                leftToolsExpanded = true
             }
             publishPeripheralChrome()
         }
@@ -133,6 +136,7 @@ struct RoutesLibraryView: View {
 
     /// Search above import. Import top edge stays on the screen midline.
     /// Searching hides import and docks the field 12pt above the keyboard.
+    /// After the list scrolls, the column collapses to a 4pt leading rail.
     private func leftToolsChrome(in geo: GeometryProxy) -> some View {
         let diameter = CGFloat(StartMapChrome.toolDiameter)
         let gap = CGFloat(StartMapChrome.toolGap)
@@ -143,32 +147,46 @@ struct RoutesLibraryView: View {
             screenHeight: ChromeLength(geo.size.height),
             keyboardTop: keyboardTopInView(in: geo).map { ChromeLength($0) }
         ))
-        return VStack(alignment: .leading, spacing: gap) {
-            HStack(spacing: gap) {
-                toolCircleButton(
-                    systemName: "magnifyingglass",
-                    label: searchExpanded ? "关闭搜索" : "搜索路线"
-                ) {
-                    if searchExpanded {
-                        dismissSearchKeyboard()
-                    }
-                    withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
-                        searchExpanded.toggle()
-                    }
+        let columnHeight = searchExpanded
+            ? diameter
+            : diameter * 2 + gap
+        let showExpanded = leftToolsExpanded || searchExpanded
+        return SkyCollapsibleLeftTools(
+            expanded: showExpanded,
+            railHeight: columnHeight,
+            onExpand: {
+                withAnimation(.easeInOut(duration: 0.22)) {
+                    leftToolsExpanded = true
                 }
-                searchField(width: fieldWidth)
-                    .frame(width: searchExpanded ? fieldWidth : 0, alignment: .leading)
-                    .clipped()
-                    .opacity(searchExpanded ? 1 : 0)
-                    .allowsHitTesting(searchExpanded)
             }
-            if !searchExpanded {
-                toolCircleButton(imageName: "RouteImport", label: "导入 GPX") {
-                    importing = true
+        ) {
+            VStack(alignment: .leading, spacing: gap) {
+                HStack(spacing: gap) {
+                    toolCircleButton(
+                        systemName: "magnifyingglass",
+                        label: searchExpanded ? "关闭搜索" : "搜索路线"
+                    ) {
+                        if searchExpanded {
+                            dismissSearchKeyboard()
+                        }
+                        withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+                            searchExpanded.toggle()
+                        }
+                    }
+                    searchField(width: fieldWidth)
+                        .frame(width: searchExpanded ? fieldWidth : 0, alignment: .leading)
+                        .clipped()
+                        .opacity(searchExpanded ? 1 : 0)
+                        .allowsHitTesting(searchExpanded)
+                }
+                if !searchExpanded {
+                    toolCircleButton(imageName: "RouteImport", label: "导入 GPX") {
+                        importing = true
+                    }
                 }
             }
         }
-        .padding(.leading, leading)
+        .padding(.leading, showExpanded ? leading : 0)
         .padding(.top, top)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .zIndex(2)
@@ -324,6 +342,7 @@ struct RoutesLibraryView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .scrollDismissesKeyboard(.interactively)
+        .skyCollapseLeftTools(expanded: $leftToolsExpanded)
     }
 
     private func delete(_ route: SavedRoute) {
