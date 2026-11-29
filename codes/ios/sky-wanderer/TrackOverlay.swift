@@ -244,20 +244,23 @@ final class TrackOverlay: NSObject, MKOverlay {
         var bounds: MKMapRect
     }
 
-    let casing: [MKMapPoint]
-    let runs: [Run]
+    private(set) var casing: [MKMapPoint]
+    private(set) var runs: [Run]
     let innerWidth: CGFloat
     let casingWidth: CGFloat
-    let boundingMapRect: MKMapRect
-    let coordinate: CLLocationCoordinate2D
+    private(set) var boundingMapRect: MKMapRect
+    private(set) var coordinate: CLLocationCoordinate2D
+    /// Solid strokes can grow in place during track replay without remove/add flicker.
+    let isSolid: Bool
 
-    init(points: [GeoPoint], style: TrackStyle) {
+    init(points: [GeoPoint], style: TrackStyle, lockedBounds: MKMapRect? = nil) {
         let source = points.filter { $0.latitude.isFinite && $0.longitude.isFinite }
         var built: [ElevationTrackRun]
         switch style {
         case .solid(let color):
             innerWidth = TrackPaint.solidInnerPoints
             casingWidth = TrackPaint.casingPoints
+            isSolid = true
             if source.count >= 2 {
                 built = [ElevationTrackRun(coordinates: source.map(\.coordinate), color: color)]
             } else {
@@ -266,6 +269,7 @@ final class TrackOverlay: NSObject, MKOverlay {
         case .recordList:
             innerWidth = TrackPaint.recordListInnerPoints
             casingWidth = TrackPaint.recordListCasingPoints
+            isSolid = false
             if source.count >= 2 {
                 built = [ElevationTrackRun(coordinates: source.map(\.coordinate), color: TrackPaint.recordList)]
             } else {
@@ -274,6 +278,7 @@ final class TrackOverlay: NSObject, MKOverlay {
         case .elevation:
             innerWidth = TrackPaint.elevationInnerPoints
             casingWidth = TrackPaint.casingPoints
+            isSolid = false
             built = ElevationTrack.make(points: source)
             if built.isEmpty, source.count >= 2 {
                 let rgb = ElevationRGB.mid
@@ -287,6 +292,7 @@ final class TrackOverlay: NSObject, MKOverlay {
         case .pace:
             innerWidth = TrackPaint.paceInnerPoints
             casingWidth = TrackPaint.casingPoints
+            isSolid = false
             built = PaceTrack.make(points: source)
             if built.isEmpty, source.count >= 2 {
                 built = [
@@ -297,7 +303,38 @@ final class TrackOverlay: NSObject, MKOverlay {
                 ]
             }
         }
-        casing = source.map { MKMapPoint($0.coordinate) }
+        let assembled = Self.assemble(source: source, built: built, lockedBounds: lockedBounds)
+        casing = assembled.casing
+        runs = assembled.runs
+        boundingMapRect = assembled.boundingMapRect
+        coordinate = assembled.coordinate
+        super.init()
+    }
+
+    /// Rewrites a solid stroke’s geometry without removing the overlay from the map.
+    /// `lockedBounds` keeps the MapKit dirty region stable while the tip advances.
+    func updateSolid(points: [GeoPoint], color: UIColor, lockedBounds: MKMapRect? = nil) {
+        guard isSolid else { return }
+        let source = points.filter { $0.latitude.isFinite && $0.longitude.isFinite }
+        let built: [ElevationTrackRun]
+        if source.count >= 2 {
+            built = [ElevationTrackRun(coordinates: source.map(\.coordinate), color: color)]
+        } else {
+            built = []
+        }
+        let assembled = Self.assemble(source: source, built: built, lockedBounds: lockedBounds)
+        casing = assembled.casing
+        runs = assembled.runs
+        boundingMapRect = assembled.boundingMapRect
+        coordinate = assembled.coordinate
+    }
+
+    private static func assemble(
+        source: [GeoPoint],
+        built: [ElevationTrackRun],
+        lockedBounds: MKMapRect?
+    ) -> (casing: [MKMapPoint], runs: [Run], boundingMapRect: MKMapRect, coordinate: CLLocationCoordinate2D) {
+        let casing = source.map { MKMapPoint($0.coordinate) }
         var runs: [Run] = []
         var minX = Double.greatestFiniteMagnitude
         var minY = Double.greatestFiniteMagnitude
@@ -332,7 +369,10 @@ final class TrackOverlay: NSObject, MKOverlay {
                 )
             )
         }
-        self.runs = runs
+        if let lockedBounds, lockedBounds.size.width > 1, lockedBounds.size.height > 1 {
+            let mid = MKMapPoint(x: lockedBounds.midX, y: lockedBounds.midY)
+            return (casing, runs, lockedBounds, mid.coordinate)
+        }
         if minX <= maxX, casing.count >= 2 {
             let pad = 512.0
             let rect = MKMapRect(
@@ -341,13 +381,10 @@ final class TrackOverlay: NSObject, MKOverlay {
                 width: max(maxX - minX, 1) + pad * 2,
                 height: max(maxY - minY, 1) + pad * 2
             )
-            boundingMapRect = rect
-            coordinate = MKMapPoint(x: rect.midX, y: rect.midY).coordinate
-        } else {
-            boundingMapRect = .world
-            coordinate = source.first?.coordinate ?? CLLocationCoordinate2D()
+            return (casing, runs, rect, MKMapPoint(x: rect.midX, y: rect.midY).coordinate)
         }
-        super.init()
+        let fallback = source.first?.coordinate ?? CLLocationCoordinate2D()
+        return (casing, runs, .world, fallback)
     }
 }
 

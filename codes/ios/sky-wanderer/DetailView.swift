@@ -439,6 +439,8 @@ struct WorkoutDetailView: View {
         replayProgress = 0
         replayTask = Task { @MainActor in
             let started = Date()
+            // ~60 fps so the solid stroke tip advances continuously.
+            let frameNanos: UInt64 = 16_000_000
             while !Task.isCancelled {
                 let elapsed = Date().timeIntervalSince(started)
                 let progress = min(1, elapsed / duration)
@@ -451,7 +453,7 @@ struct WorkoutDetailView: View {
                     }
                     return
                 }
-                try? await Task.sleep(nanoseconds: 32_000_000)
+                try? await Task.sleep(nanoseconds: frameNanos)
             }
         }
     }
@@ -590,7 +592,7 @@ struct WorkoutDetailView: View {
             .fill(SkyTheme.Color.detailSummary)
             .shadow(color: Color.black.opacity(0.08), radius: 12, y: -2)
         }
-        .overlay {
+        .overlay(alignment: .topTrailing) {
             profileOverlay(workout)
         }
         .padding(.top, overlapsMap ? -(SkyTheme.Radius.sheet) : avatarLift)
@@ -607,13 +609,15 @@ struct WorkoutDetailView: View {
         }
     }
 
-    /// Hero metric / time / weather on the left. The row is bottom-aligned to the same line
-    /// as the place row in `profileOverlay`, so both blocks share one bottom edge.
+    /// Hero metric / time / weather on the left. Weather shares a bottom edge with the
+    /// place row in `profileOverlay`. Above the white hairline: equal pad from the card
+    /// top to the title and from the title to the date; date→weather is 2pt tighter.
     /// Title shows distance (or energy for strength / mixed) instead of the sport name.
     /// The figure is title3 + 8pt in map-track blue (`primary`); the unit stays title3 white.
     private func summaryHeader(_ workout: WorkoutRecord) -> some View {
         HStack(alignment: .bottom, spacing: 12) {
-            VStack(alignment: .leading, spacing: DetailHeroMetrics.headerRowSpacing) {
+            VStack(alignment: .leading, spacing: 0) {
+                Spacer(minLength: 0)
                 HStack(alignment: .firstTextBaseline, spacing: SkyTheme.Spacing.related) {
                     summaryTitleLabel(workout)
                     if let badge = originBadge(workout) {
@@ -624,11 +628,13 @@ struct WorkoutDetailView: View {
                             .lineLimit(1)
                     }
                 }
+                Spacer(minLength: 0)
                 Text(Format.dateSpan(from: workout.start, to: workout.end))
                     .font(SkyTheme.Font.footnote)
                     .foregroundStyle(SkyTheme.Color.onRecordTrackMuted)
                     .lineLimit(2)
                 weatherRow(workout)
+                    .padding(.top, DetailHeroMetrics.dateToWeatherSpacing)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -670,20 +676,16 @@ struct WorkoutDetailView: View {
 
     /// Avatar / name / place trail the card. Right inset matches the left text’s
     /// `screenInset`. Name is 6pt under the avatar; place is 6pt under the name.
-    /// Positioned from the card's own top-left so it shares the header's bottom edge.
+    /// Sized to the trailing column only so the place “?” stays tappable (a full-card
+    /// GeometryReader with hit-testing off used to swallow the button).
     private func profileOverlay(_ workout: WorkoutRecord) -> some View {
-        GeometryReader { geo in
-            let diameter = DetailHeroMetrics.avatar
-            let column = DetailHeroMetrics.trailingColumn
-            let inset = SkyTheme.Spacing.screenInset
-            profileBlock(workout)
-                .frame(width: column, alignment: .trailing)
-                .position(
-                    x: geo.size.width - inset - column / 2,
-                    y: DetailHeroMetrics.trailingBlockHeight / 2 - diameter / 2
-                )
-        }
-        .allowsHitTesting(false)
+        let diameter = DetailHeroMetrics.avatar
+        let column = DetailHeroMetrics.trailingColumn
+        let inset = SkyTheme.Spacing.screenInset
+        return profileBlock(workout)
+            .frame(width: column, alignment: .trailing)
+            .padding(.trailing, inset)
+            .offset(y: -diameter / 2)
     }
 
     private func profileBlock(_ workout: WorkoutRecord) -> some View {
@@ -691,7 +693,9 @@ struct WorkoutDetailView: View {
             profileAvatar
                 .shadow(color: Color.black.opacity(0.16), radius: 6, y: 2)
                 .accessibilityHidden(true)
+                .allowsHitTesting(false)
             profileNameRow
+                .allowsHitTesting(false)
             placeRow(workout)
         }
     }
@@ -701,6 +705,8 @@ struct WorkoutDetailView: View {
         static let avatar: CGFloat = 60
         static let trailingColumn: CGFloat = 108
         static let headerRowSpacing: CGFloat = 6
+        /// Date → weather / place. 2pt tighter than `headerRowSpacing`.
+        static let dateToWeatherSpacing: CGFloat = 4
         /// Summary title figure (公里 / 千卡 number).
         static let titleValueSize: CGFloat = 32
         /// Inter-row gap in the primary metrics grid. Raised so the card reads taller.
@@ -831,6 +837,7 @@ struct WorkoutDetailView: View {
                 .font(.system(size: 14, weight: .semibold))
                 .opacity(showsCoordinates ? 0 : 1)
                 .frame(width: 18, height: 18)
+                .contentShape(Rectangle())
                 .overlay(alignment: .trailing) {
                     if showsCoordinates {
                         Text(coords)

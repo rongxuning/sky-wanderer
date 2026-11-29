@@ -84,15 +84,16 @@ check(
 
 let prefix = TrackReplay.prefix(along: outAndBack, meters: 500)
 check(prefix.count >= 2, "prefix keeps at least two points")
+check(prefix.count > 10, "long chords are densified for a continuous stroke")
 near(RouteStats.distance(prefix), 500, tolerance: 2, "prefix length matches the request")
 
 let sample = TrackReplay.point(along: outAndBack, meters: 1_000)
 check(sample != nil, "sample exists at 1 km")
 near(sample!.point.longitude, kmEast(1).longitude, tolerance: 0.0001, "1 km sample sits on the first kilometer")
 
-near(TrackReplay.durationSeconds(distanceMeters: 10_000), 12, tolerance: 0.01, "10 km ≈ 12 s")
-near(TrackReplay.durationSeconds(distanceMeters: 1_000), 6, tolerance: 0.01, "short tracks floor at 6 s")
-near(TrackReplay.durationSeconds(distanceMeters: 20_000), 14, tolerance: 0.01, "long tracks cap at 14 s")
+near(TrackReplay.durationSeconds(distanceMeters: 10_000), 18, tolerance: 0.01, "10 km ≈ 18 s")
+near(TrackReplay.durationSeconds(distanceMeters: 1_000), 9, tolerance: 0.01, "short tracks floor at 9 s")
+near(TrackReplay.durationSeconds(distanceMeters: 20_000), 20, tolerance: 0.01, "long tracks cap at 20 s")
 
 check(TrackReplay.frame(route: [], progress: 0.5).cursor == nil, "empty route has no cursor")
 check(TrackReplay.frame(route: [point(0, 0)], progress: 0).cursor != nil, "single point still shows a cursor")

@@ -343,6 +343,10 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
             didFit = false
             tiles = SkyBasemapInstaller.attach(to: map, mode: mode, removing: tiles)
         }
+        // Apply before route replace so solid replay can lock the full-course bounds.
+        if fitSourceDirty {
+            appliedFitSource = fitSource
+        }
         if modeChanged || routeDirty || paceDirty || elevationDirty {
             appliedRoute = route
             appliedPaintsPace = paintsPace
@@ -379,9 +383,6 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
             appliedVertices = vertices
             replaceVertices(vertices, on: map)
         }
-        if fitSourceDirty {
-            appliedFitSource = fitSource
-        }
         let styleChanged = appliedKilometerStyle != kilometerStyle
         if modeChanged || styleChanged || kilometers != appliedKilometers {
             appliedKilometers = kilometers
@@ -395,7 +396,9 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
         }
         syncLiveUser(on: map)
         syncStartUser(on: map)
-        if modeChanged || routeDirty || plannedDirty, let routeOverlay {
+        // Restack above tiles / planned. Skip routeDirty — solid replay updates in place
+        // and a remove/add every frame makes the stroke flicker.
+        if modeChanged || plannedDirty, let routeOverlay {
             map.removeOverlay(routeOverlay)
             map.addOverlay(routeOverlay)
         }
@@ -514,15 +517,66 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
         existing: inout TrackOverlay?,
         on map: MKMapView
     ) {
+        let shown = TrackDatum.displayed(points, mode: mode)
+        let lockedBounds = solidReplayBounds(for: shown)
+        if case .solid(let color) = style, let current = existing, current.isSolid {
+            guard shown.count >= 2 else {
+                map.removeOverlay(current)
+                existing = nil
+                return
+            }
+            // Grow the same overlay so replay does not flash on every frame.
+            current.updateSolid(points: shown, color: color, lockedBounds: lockedBounds)
+            if let renderer = map.renderer(for: current) {
+                renderer.setNeedsDisplay()
+            } else {
+                map.removeOverlay(current)
+                map.addOverlay(current)
+            }
+            return
+        }
         if let existing {
             map.removeOverlay(existing)
         }
         existing = nil
-        let shown = TrackDatum.displayed(points, mode: mode)
         guard shown.count >= 2 else { return }
-        let overlay = TrackOverlay(points: shown, style: style)
+        let overlay = TrackOverlay(points: shown, style: style, lockedBounds: lockedBounds)
         map.addOverlay(overlay)
         existing = overlay
+    }
+
+    /// Full-course map rect while a solid stroke is still shorter than `fitSource`
+    /// (track replay). Keeps MapKit’s dirty region stable as the tip advances.
+    private func solidReplayBounds(for drawn: [GeoPoint]) -> MKMapRect? {
+        guard !paintsPace, !paintsElevation else { return nil }
+        let course = appliedFitSource.count >= 2 ? appliedFitSource : fitSource
+        guard course.count >= 2, drawn.count >= 2, drawn.count < course.count else { return nil }
+        // Replay prefixes share the course start; skip unrelated solid lines (e.g. planned).
+        let start = drawn[0]
+        let origin = course[0]
+        guard abs(start.latitude - origin.latitude) < 0.000_000_1,
+              abs(start.longitude - origin.longitude) < 0.000_000_1 else { return nil }
+        let displayed = TrackDatum.displayed(course, mode: mode)
+        guard displayed.count >= 2 else { return nil }
+        var minX = Double.greatestFiniteMagnitude
+        var minY = Double.greatestFiniteMagnitude
+        var maxX = -Double.greatestFiniteMagnitude
+        var maxY = -Double.greatestFiniteMagnitude
+        for point in displayed {
+            let mapPoint = MKMapPoint(point.coordinate)
+            minX = min(minX, mapPoint.x)
+            maxX = max(maxX, mapPoint.x)
+            minY = min(minY, mapPoint.y)
+            maxY = max(maxY, mapPoint.y)
+        }
+        guard minX <= maxX else { return nil }
+        let pad = 512.0
+        return MKMapRect(
+            x: minX - pad,
+            y: minY - pad,
+            width: max(maxX - minX, 1) + pad * 2,
+            height: max(maxY - minY, 1) + pad * 2
+        )
     }
 
     private func replaceEndpoints(on map: MKMapView) {
