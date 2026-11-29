@@ -35,6 +35,15 @@ enum Format {
         return String(format: "%02d:%02d", minutes, secs)
     }
 
+    /// Always `HH:MM:SS`. Zone share rows use this in front of the percent.
+    static func hms(_ interval: TimeInterval) -> String {
+        let seconds = max(0, Int(interval.rounded()))
+        let hours = seconds / 3600
+        let minutes = (seconds % 3600) / 60
+        let secs = seconds % 60
+        return String(format: "%02d:%02d:%02d", hours, minutes, secs)
+    }
+
     static func dayTime(_ date: Date) -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "zh_CN")
