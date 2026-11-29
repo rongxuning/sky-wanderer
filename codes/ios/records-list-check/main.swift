@@ -324,16 +324,22 @@ check(
 check(RecordListCardLayout.headerGap == 8, "month header keeps an 8pt trailing gap")
 check(RecordListCardLayout.headerBarHeight == 40, "records / analysis / routes share a 40pt top bar")
 check(RecordListCardLayout.filterBarBottom == 10, "legacy chip-row bottom inset stays 10pt")
-check(RecordListCardLayout.analysisTitleToTabs == 4, "analysis date sits 4pt above the period tabs")
-check(RecordListCardLayout.analysisTabFont == 13, "analysis period tabs use a 13pt label")
-check(RecordListCardLayout.analysisTabUnderlineGap == 1, "analysis tab underline sits 1pt below the label")
-check(RecordListCardLayout.analysisTabUnderline == 2, "analysis tab underline is 2pt")
-let analysisTitleSlot = RecordListCardLayout.headerBarHeight
-    - RecordListCardLayout.analysisTitleToTabs
-    - RecordListCardLayout.analysisTabFont
-    - RecordListCardLayout.analysisTabUnderlineGap
-    - RecordListCardLayout.analysisTabUnderline
-check(analysisTitleSlot == 20, "analysis date slot is 20pt inside the 40pt bar")
+check(RecordListCardLayout.analysisPeriodCell == 28, "analysis period cell is 28pt")
+check(RecordListCardLayout.analysisPeriodFont == 12, "analysis period label is 12pt")
+check(RecordListCardLayout.analysisPeriodCircleInset == 2, "selected period circle inset is 2pt")
+check(RecordListCardLayout.analysisPeriodCapsulePad == 2, "period capsule pad is 2pt")
+check(
+    RecordListCardLayout.analysisPeriodCell
+        + RecordListCardLayout.analysisPeriodCapsulePad * 2
+        <= RecordListCardLayout.headerBarHeight,
+    "period switcher fits inside the shared 40pt top bar"
+)
+check(RecordListCardLayout.analysisYearValueFont == 15, "总 year-card value is 15pt")
+check(
+    RecordListCardLayout.analysisYearLabelFont
+        == RecordListCardLayout.analysisYearValueFont - 4,
+    "总 year-card label is 4pt under the value"
+)
 check(RecordListCardLayout.filterChipGap == 8, "legacy chip gap stays 8pt for routes math")
 check(RecordListCardLayout.filterChipPaddingH == 12, "legacy chip horizontal padding is 12pt")
 check(RecordListCardLayout.filterChipPaddingV == 7, "legacy chip vertical padding is 7pt")

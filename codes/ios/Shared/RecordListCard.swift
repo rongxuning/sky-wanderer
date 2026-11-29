@@ -61,14 +61,18 @@ enum RecordListCardLayout {
     /// Gap between the sticky header and the first scroll-area card.
     /// Shared by records, analysis, and routes.
     static let firstCardGap = 4.0
-    /// Analysis date → 周/月/年/总 gap inside the shared 40pt header.
-    static let analysisTitleToTabs = 4.0
-    /// Compact tab label inside the analysis header (was headline 17).
-    static let analysisTabFont = 13.0
-    /// Gap between the period tab label and its selected underline.
-    static let analysisTabUnderlineGap = 1.0
-    /// Selected underline under each analysis period tab.
-    static let analysisTabUnderline = 2.0
+    /// Analysis top-right 周/月/年/总 capsule cell (fits inside `headerBarHeight`).
+    static let analysisPeriodCell = 28.0
+    /// Label inside each analysis period cell.
+    static let analysisPeriodFont = 12.0
+    /// Inset of the selected white circle from the cell edge.
+    static let analysisPeriodCircleInset = 2.0
+    /// Outer padding around the period cells inside the dark capsule.
+    static let analysisPeriodCapsulePad = 2.0
+    /// Value size on 总-mode year cards. Label is `analysisYearLabelFont`.
+    static let analysisYearValueFont = 15.0
+    /// Label size on 总-mode year cards — 4pt under the value.
+    static let analysisYearLabelFont = analysisYearValueFont - 4.0
     /// Top inset of an in-list year-month label. Half of `SkyTheme.Spacing.section`.
     static let monthSectionTop = 12.0
     /// Bottom inset under an in-list year-month label before the first card.

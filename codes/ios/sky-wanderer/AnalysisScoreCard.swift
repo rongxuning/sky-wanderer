@@ -1,7 +1,57 @@
 import SwiftUI
 
-/// Analysis tab body. Sticky date + 周/月/年/总 header (record-list top mask),
-/// then calendar / year cards, then training stats and score modules.
+/// Top-right 周/月/年/总 control. Dark capsule; selected cell uses a sliding white circle.
+private struct AnalysisPeriodSwitcher: View {
+    @Binding var window: StatsWindow
+    @Namespace private var selectionNamespace
+
+    private var cell: CGFloat { CGFloat(RecordListCardLayout.analysisPeriodCell) }
+    private var fontSize: CGFloat { CGFloat(RecordListCardLayout.analysisPeriodFont) }
+    private var circleInset: CGFloat { CGFloat(RecordListCardLayout.analysisPeriodCircleInset) }
+    private var capsulePad: CGFloat { CGFloat(RecordListCardLayout.analysisPeriodCapsulePad) }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(StatsWindow.allCases) { item in
+                let selected = window == item
+                Button {
+                    window = item
+                } label: {
+                    Text(item.rawValue)
+                        .font(.system(size: fontSize, weight: .semibold))
+                        .foregroundStyle(
+                            selected ? SkyTheme.Color.ink : SkyTheme.Color.onStarryGray
+                        )
+                        .frame(width: cell, height: cell)
+                        .background {
+                            if selected {
+                                Circle()
+                                    .fill(SkyTheme.Color.onPrimary)
+                                    .padding(circleInset)
+                                    .matchedGeometryEffect(id: "periodDot", in: selectionNamespace)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(item.rawValue)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .padding(capsulePad)
+        .background(SkyTheme.Color.starryGray, in: Capsule())
+        .overlay {
+            Capsule()
+                .strokeBorder(SkyTheme.Color.onPrimary.opacity(0.12), lineWidth: 0.5)
+        }
+        .animation(.easeInOut(duration: 0.18), value: window)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("时间范围")
+    }
+}
+
+/// Analysis tab body. Sticky date + top-right 周/月/年/总 capsule (record-list
+/// top mask), then calendar / year cards, then training stats and score modules.
 struct AnalysisBoard: View {
     @EnvironmentObject private var app: PhoneAppState
     @State private var window: StatsWindow = .week
@@ -9,6 +59,8 @@ struct AnalysisBoard: View {
     @State private var periodAnchor = Date()
     /// Fixed when the page appears, so a period tap cannot move the score sample.
     @State private var scoreClock = Date()
+    /// Same Dynamic Type base as the records sticky month title.
+    @ScaledMetric(relativeTo: .title3) private var periodTitleSize: CGFloat = 20
 
     private var stats: TrainingStats {
         RecordStats.make(workouts: app.workouts, window: window, now: periodAnchor)
@@ -41,10 +93,16 @@ struct AnalysisBoard: View {
             periodHeader
             ScrollView {
                 VStack(spacing: moduleGap) {
+                    // Year-card row keeps its own horizontal scroll; period swipe
+                    // lives on the modules below (and on calendar grids).
                     periodBody
+                        .simultaneousGesture(calendarPeriodSwipeGesture)
                     statsCard(stats)
+                        .simultaneousGesture(periodSwipeGesture)
                     AnalysisScoreCardView(model: scoreModel)
+                        .simultaneousGesture(periodSwipeGesture)
                     AnalysisTrendsCard(model: scoreModel)
+                        .simultaneousGesture(periodSwipeGesture)
                 }
                 .padding(.top, CGFloat(RecordListCardLayout.firstCardGap))
                 .padding(.bottom, SkyTheme.Spacing.section)
@@ -57,68 +115,52 @@ struct AnalysisBoard: View {
         }
         .background(SkyTheme.Color.grouped)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .animation(.easeInOut(duration: 0.18), value: window)
     }
 
-    /// Same 40pt top mask as records / routes: date + compact 周/月/年/总.
+    /// Same 40pt top mask as records: leading date, trailing period capsule.
     private var periodHeader: some View {
-        let titleSlot = CGFloat(
-            RecordListCardLayout.headerBarHeight
-                - RecordListCardLayout.analysisTitleToTabs
-                - RecordListCardLayout.analysisTabFont
-                - RecordListCardLayout.analysisTabUnderlineGap
-                - RecordListCardLayout.analysisTabUnderline
-        )
-        return VStack(alignment: .leading, spacing: CGFloat(RecordListCardLayout.analysisTitleToTabs)) {
+        HStack(alignment: .center, spacing: CGFloat(RecordListCardLayout.headerGap)) {
             Text(periodTitle)
-                .font(.system(size: titleSlot, weight: .bold))
+                .font(.system(size: periodTitleSize, weight: .bold))
                 .foregroundStyle(SkyTheme.Color.starryGray)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
-                .frame(maxWidth: .infinity, maxHeight: titleSlot, alignment: .leading)
+                .layoutPriority(1)
                 .accessibilityAddTraits(.isHeader)
-            periodTabs
+            Spacer(minLength: 0)
+            AnalysisPeriodSwitcher(window: $window)
         }
-        .padding(.horizontal, SkyTheme.Spacing.screenInset)
-        .frame(height: CGFloat(RecordListCardLayout.headerBarHeight), alignment: .top)
+        .padding(.leading, SkyTheme.Spacing.screenInset)
+        .padding(.trailing, SkyTheme.Spacing.screenInset)
+        .frame(height: CGFloat(RecordListCardLayout.headerBarHeight), alignment: .center)
         .background(SkyTheme.Color.grouped, ignoresSafeAreaEdges: .top)
         .zIndex(1)
     }
 
-    private var periodTabs: some View {
-        HStack(spacing: 0) {
-            ForEach(StatsWindow.allCases) { item in
-                let selected = window == item
-                Button {
-                    window = item
-                } label: {
-                    VStack(spacing: CGFloat(RecordListCardLayout.analysisTabUnderlineGap)) {
-                        Text(item.rawValue)
-                            .font(.system(
-                                size: CGFloat(RecordListCardLayout.analysisTabFont),
-                                weight: .semibold
-                            ))
-                            .foregroundStyle(selected ? SkyTheme.Color.ink : SkyTheme.Color.secondary)
-                        Rectangle()
-                            .fill(selected ? SkyTheme.Color.primary : Color.clear)
-                            .frame(height: CGFloat(RecordListCardLayout.analysisTabUnderline))
-                            .frame(maxWidth: 20)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .frame(
-                        height: CGFloat(
-                            RecordListCardLayout.analysisTabFont
-                                + RecordListCardLayout.analysisTabUnderlineGap
-                                + RecordListCardLayout.analysisTabUnderline
-                        )
-                    )
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(item.rawValue)
-                .accessibilityAddTraits(selected ? .isSelected : [])
+    private var periodSwipeGesture: some Gesture {
+        DragGesture(minimumDistance: 40)
+            .onEnded(handlePeriodSwipe)
+    }
+
+    /// Same paging swipe, but ignored in 总 so year-card horizontal scrolling wins.
+    private var calendarPeriodSwipeGesture: some Gesture {
+        DragGesture(minimumDistance: 40)
+            .onEnded { value in
+                guard window != .all else { return }
+                handlePeriodSwipe(value)
             }
-        }
-        .animation(.easeInOut(duration: 0.18), value: window)
+    }
+
+    private func handlePeriodSwipe(_ value: DragGesture.Value) {
+        let horizontal = abs(value.translation.width)
+        let vertical = abs(value.translation.height)
+        guard horizontal > vertical else { return }
+        guard let next = AnalysisPeriodPaging.shift(
+            from: window,
+            translationWidth: Double(value.translation.width)
+        ) else { return }
+        window = next
     }
 
     @ViewBuilder
@@ -341,8 +383,9 @@ private struct AnalysisYearMonthsModule: View {
 }
 
 /// Total mode: year cards in one horizontal row — 本年度 leftmost, older years
-/// to the right (newest → oldest). Swipe sideways when there is more than one.
-/// Tap opens 年 for that year.
+/// to the right (newest → oldest). Each card stacks year / distance / time /
+/// energy as four rows. Swipe sideways when there is more than one. Tap opens
+/// 年 for that year.
 private struct AnalysisYearSummariesModule: View {
     var summaries: [AnalysisYearSummary]
     var onSelectYear: (Int) -> Void
@@ -395,12 +438,13 @@ private struct AnalysisYearSummariesModule: View {
     }
 
     private func yearCard(_ summary: AnalysisYearSummary) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
+        VStack(alignment: .leading, spacing: SkyTheme.Spacing.related) {
             yearMetric("\(summary.year)", "年份")
             yearMetric(distanceText(summary.distanceMeters), "总距离")
             yearMetric(Format.duration(summary.durationSeconds), "总时间")
             yearMetric(energyText(summary.energyKilocalories), "总消耗")
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .analysisCardSurface()
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
@@ -412,14 +456,16 @@ private struct AnalysisYearSummariesModule: View {
     private func yearMetric(_ value: String, _ label: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(value)
-                .font(SkyTheme.Font.subheadline)
-                .fontWeight(.bold)
+                .font(.system(
+                    size: CGFloat(RecordListCardLayout.analysisYearValueFont),
+                    weight: .bold
+                ))
                 .foregroundStyle(SkyTheme.Color.ink)
                 .monospacedDigit()
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
             Text(label)
-                .font(SkyTheme.Font.caption)
+                .font(.system(size: CGFloat(RecordListCardLayout.analysisYearLabelFont)))
                 .foregroundStyle(SkyTheme.Color.secondary)
                 .lineLimit(1)
         }
