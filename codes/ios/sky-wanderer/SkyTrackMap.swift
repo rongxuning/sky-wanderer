@@ -521,7 +521,7 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
         let shown = TrackDatum.displayed(points, mode: mode)
         let lockedBounds = locksToCourse ? courseBounds(containing: shown) : nil
         if case .solid(let color) = style, let current = existing, current.isSolid,
-           let lockedBounds, current.boundingMapRect == lockedBounds {
+           let lockedBounds, MKMapRectEqualTo(current.boundingMapRect, lockedBounds) {
             guard shown.count >= 2 else {
                 map.removeOverlay(current)
                 existing = nil
