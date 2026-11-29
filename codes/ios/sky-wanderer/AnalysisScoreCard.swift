@@ -394,12 +394,16 @@ private struct AnalysisTrendBarChart: View {
                         )
                 }
                 ForEach(Array(xLabels.enumerated()), id: \.offset) { index, label in
+                    let isFirst = index == 0
+                    let isLast = index == xLabels.count - 1
                     let fraction = xLabels.count <= 1
                         ? 0.0
                         : Double(index) / Double(xLabels.count - 1)
                     Text(label)
                         .font(SkyTheme.Font.caption)
                         .foregroundStyle(SkyTheme.Color.secondary)
+                        .fixedSize()
+                        .frame(width: 0, alignment: isFirst ? .leading : (isLast ? .trailing : .center))
                         .position(
                             x: plot.minX + CGFloat(fraction) * plot.width,
                             y: plot.maxY + AnalysisTrendMetrics.xLabelGap
@@ -413,12 +417,14 @@ private struct AnalysisTrendBarChart: View {
 private enum AnalysisTrendMetrics {
     /// Fits a three-digit score plus `%` in title2/title3.
     static let valueWidth: CGFloat = 64
-    static let chartHeight: CGFloat = 88
+    static let chartHeight: CGFloat = 96
     static let yLabelWidth: CGFloat = 28
     static let yLabelGap: CGFloat = 14
-    static let xLabelGap: CGFloat = 12
-    static let xLabelBand: CGFloat = 16
-    static let plotTop: CGFloat = 4
+    /// Half of a caption line sits below the plot, so the band must hold it fully.
+    static let xLabelGap: CGFloat = 11
+    static let xLabelBand: CGFloat = 22
+    /// Half of the top `1.0` caption sits above the plot.
+    static let plotTop: CGFloat = 10
 }
 
 private enum AnalysisTrendAxis {
