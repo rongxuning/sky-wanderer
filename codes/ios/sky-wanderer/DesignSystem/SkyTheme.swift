@@ -39,8 +39,8 @@ enum SkyTheme {
         static let chartNeutralMuted = SkyHex.color(0xC6C6C8)
         /// Record-list map track stroke.
         static let recordTrack = SkyHex.color(0x1E7DD6)
-        /// Detail first-screen summary sheet. Lighter than `recordTrack`; fully opaque.
-        static let detailSummary = SkyHex.color(0x3A97DB)
+        /// Detail first-screen summary sheet. Same fill as left tool buttons.
+        static let detailSummary = starryGray
         /// Text on the detail summary fill.
         static let onRecordTrack = SwiftUI.Color.white
         static let onRecordTrackMuted = SwiftUI.Color.white.opacity(0.82)
