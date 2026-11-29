@@ -680,9 +680,10 @@ enum RouteCardLayout {
     static let trackHeight: CGFloat = 82
     /// Card height: vertical insets plus the track height.
     static var height: CGFloat { verticalInset * 2 + trackHeight }
-    static let corner: CGFloat = 20
+    /// Full-bleed list cards match the records list: no side margin, square corners.
+    static let corner: CGFloat = 0
     /// Gap from the card to the left and right screen edges.
-    static let listHorizontalInset: CGFloat = 10
+    static let listHorizontalInset: CGFloat = 0
     /// Padding inside every card edge. Matches the records list inset.
     static let horizontalInset: CGFloat = 10
     static let verticalInset: CGFloat = 10
