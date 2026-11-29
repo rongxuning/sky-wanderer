@@ -187,6 +187,19 @@ final class PhoneAppState: ObservableObject {
         }
     }
 
+    /// Replaces the on-device checkpoint list for one route. The original GPX file is not rewritten.
+    func updateRouteWaypoints(id: String, waypoints: [RouteWaypoint], factOverrides: RouteFactOverrides?) {
+        let stored: RouteFactOverrides? = (factOverrides?.isEmpty == false) ? factOverrides : nil
+        guard database.routes.contains(where: {
+            $0.id == id && ($0.waypoints != waypoints || $0.factOverrides != stored)
+        }) else { return }
+        mutate { database in
+            guard let index = database.routes.firstIndex(where: { $0.id == id }) else { return }
+            database.routes[index].waypoints = waypoints
+            database.routes[index].factOverrides = stored
+        }
+    }
+
     /// Saves a new display name on the on-device route (`Database.routes` in phone.json).
     /// Blank names are ignored so the previous title stays. The list and the training line read this same field.
     func renameRoute(id: String, name: String) {

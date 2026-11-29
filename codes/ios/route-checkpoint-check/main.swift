@@ -1860,6 +1860,37 @@ near(RouteZoomBaseline.publishedMultiplier(
     programmatic: false
 ) ?? -1, RouteZoomBaseline.maximum, 0.000001, "zoom in stops at 16×")
 
+var editable = SavedRoute(
+    id: "reorder-route",
+    name: "排序",
+    points: [
+        GeoPoint(latitude: 0, longitude: 0, altitude: 0, timestamp: nil),
+        GeoPoint(latitude: 0, longitude: 0.01, altitude: 10, timestamp: nil),
+        GeoPoint(latitude: 0, longitude: 0.02, altitude: 20, timestamp: nil),
+        GeoPoint(latitude: 0, longitude: 0.03, altitude: 30, timestamp: nil),
+        GeoPoint(latitude: 0, longitude: 0.04, altitude: 40, timestamp: nil)
+    ],
+    kind: .gpx,
+    waypoints: [
+        RouteWaypoint(name: "A", latitude: 0, longitude: 0.01, elevation: 10),
+        RouteWaypoint(name: "B", latitude: 0, longitude: 0.02, elevation: 20),
+        RouteWaypoint(name: "C", latitude: 0, longitude: 0.03, elevation: 30)
+    ]
+)
+let beforeNames = RouteCheckpoints.progress(waypoints: editable.waypoints, points: editable.points).map(\.name)
+check(beforeNames == ["A", "B", "C"], "track order starts A B C \(beforeNames)")
+RouteCheckpoints.applyProgressOrder(&editable, orderedIDs: [2, 0, 1])
+let afterNames = RouteCheckpoints.progress(waypoints: editable.waypoints, points: editable.points).map(\.name)
+check(afterNames == ["C", "A", "B"], "progress order remaps names along the track \(afterNames)")
+near(editable.waypoints[0].longitude, 0.01, 0.000001, "first slot keeps the earliest track longitude")
+near(editable.waypoints[1].longitude, 0.02, 0.000001, "second slot keeps the middle track longitude")
+
+var growing = editable
+let created = RouteCheckpoints.insert(&growing, name: "新点", cutoff: "12:00")
+check(created != nil, "insert returns a progress row")
+check(growing.waypoints.contains(where: { $0.name == "新点" && $0.cutoff == "12:00" }), "insert appends the named checkpoint")
+check(growing.waypoints.count == editable.waypoints.count + 1, "insert adds one waypoint")
+
 if failures.isEmpty {
     print("route-checkpoint-check ok")
 } else {

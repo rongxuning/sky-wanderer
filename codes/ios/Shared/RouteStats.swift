@@ -832,6 +832,142 @@ enum RouteCheckpoints {
             && abs(waypoint.latitude) <= 90 && abs(waypoint.longitude) <= 180
     }
 
+    /// Real checkpoints in track order. Invalid coordinates are dropped.
+    static func trackOrdered(_ waypoints: [RouteWaypoint], along points: [GeoPoint]) -> [RouteWaypoint] {
+        ranked(waypoints, along: points).map(\.waypoint)
+    }
+
+    /// Moves checkpoints in track order and pins each one to the track slot that order owned.
+    /// Fact overrides that matched the old coordinates follow the same identity to the new point.
+    static func reorder(
+        _ route: inout SavedRoute,
+        fromOffsets: IndexSet,
+        toOffset: Int
+    ) {
+        let rankedItems = ranked(route.waypoints, along: route.points)
+        guard !rankedItems.isEmpty else { return }
+        var order = Array(rankedItems.indices)
+        order.move(fromOffsets: fromOffsets, toOffset: toOffset)
+        applyTrackOrder(&route, rankedItems: rankedItems, order: order)
+    }
+
+    /// Same as `reorder`, but the caller already has the final progress-id sequence (0…n-1).
+    static func applyProgressOrder(_ route: inout SavedRoute, orderedIDs: [Int]) {
+        let rankedItems = ranked(route.waypoints, along: route.points)
+        guard orderedIDs.count == rankedItems.count,
+              Set(orderedIDs) == Set(rankedItems.indices) else { return }
+        applyTrackOrder(&route, rankedItems: rankedItems, order: orderedIDs)
+    }
+
+    private static func applyTrackOrder(
+        _ route: inout SavedRoute,
+        rankedItems: [(offset: Int, index: Int, waypoint: RouteWaypoint)],
+        order: [Int]
+    ) {
+        let slots = rankedItems.map(\.index)
+        var items = order.map { rankedItems[$0].waypoint }
+        var overrides = route.factOverrides
+        for index in items.indices {
+            let slot = slots[index]
+            let point = route.points.indices.contains(slot)
+                ? route.points[slot]
+                : GeoPoint(
+                    latitude: items[index].latitude,
+                    longitude: items[index].longitude,
+                    altitude: items[index].elevation ?? 0,
+                    timestamp: nil
+                )
+            let oldLatitude = items[index].latitude
+            let oldLongitude = items[index].longitude
+            let oldName = items[index].name
+            if var bag = overrides {
+                if let overrideIndex = bag.waypoints.indices.first(where: { i in
+                    bag.waypoints[i].sourceName == oldName
+                        && abs(bag.waypoints[i].latitude - oldLatitude) < 0.0001
+                        && abs(bag.waypoints[i].longitude - oldLongitude) < 0.0001
+                }) {
+                    bag.waypoints[overrideIndex].latitude = point.latitude
+                    bag.waypoints[overrideIndex].longitude = point.longitude
+                    overrides = bag
+                }
+            }
+            items[index].latitude = point.latitude
+            items[index].longitude = point.longitude
+            items[index].elevation = point.altitude
+        }
+        let invalid = route.waypoints.filter { !isValid($0) }
+        route.waypoints = items + invalid
+        route.factOverrides = overrides
+        memo = nil
+    }
+
+    /// Places a new checkpoint in the longest gap along the track (between ends and existing snaps).
+    static func insert(
+        _ route: inout SavedRoute,
+        name: String,
+        cutoff: String?
+    ) -> RouteWaypointProgress? {
+        guard !route.points.isEmpty else { return nil }
+        let rankedItems = ranked(route.waypoints, along: route.points)
+        let snaps = [0] + rankedItems.map(\.index) + [route.points.count - 1]
+        var bestStart = 0
+        var bestEnd = max(route.points.count - 1, 0)
+        var bestSpan = -1
+        for index in 1..<snaps.count {
+            let span = snaps[index] - snaps[index - 1]
+            if span > bestSpan {
+                bestSpan = span
+                bestStart = snaps[index - 1]
+                bestEnd = snaps[index]
+            }
+        }
+        let slot = bestStart + max((bestEnd - bestStart) / 2, 0)
+        let point = route.points[min(max(slot, 0), route.points.count - 1)]
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let used = Set(
+            rankedItems.map {
+                $0.waypoint.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            }.filter { !$0.isEmpty }
+        )
+        var label = trimmed
+        if label.isEmpty {
+            var number = rankedItems.count + 1
+            label = "CP\(number)"
+            while used.contains(label) {
+                number += 1
+                label = "CP\(number)"
+            }
+        }
+        let waypoint = RouteWaypoint(
+            name: label,
+            latitude: point.latitude,
+            longitude: point.longitude,
+            elevation: point.altitude,
+            cutoff: cutoff
+        )
+        route.waypoints.append(waypoint)
+        memo = nil
+        let rows = progress(waypoints: route.waypoints, points: route.points)
+        return rows.first {
+            abs($0.latitude - waypoint.latitude) < 0.0001
+                && abs($0.longitude - waypoint.longitude) < 0.0001
+        } ?? rows.last
+    }
+
+    private static func ranked(
+        _ waypoints: [RouteWaypoint],
+        along points: [GeoPoint]
+    ) -> [(offset: Int, index: Int, waypoint: RouteWaypoint)] {
+        waypoints.enumerated().compactMap { offset, waypoint in
+            guard isValid(waypoint) else { return nil }
+            let index = points.isEmpty ? 0 : nearestPointIndex(waypoint, points: points)
+            return (offset, index, waypoint)
+        }.sorted { lhs, rhs in
+            if lhs.index != rhs.index { return lhs.index < rhs.index }
+            return lhs.offset < rhs.offset
+        }
+    }
+
     private static func memoKey(waypoints: [RouteWaypoint], points: [GeoPoint]) -> Int {
         var hasher = Hasher()
         hasher.combine(points.count)

@@ -907,7 +907,8 @@ struct RouteDetailView: View {
     @State private var editTarget: RouteFactEditTarget?
     @State private var summaryHeight: CGFloat = 0
     @State private var leftToolsExpanded = true
-    @State private var pickingSegment = false
+    @State private var showingCheckpointList = false
+    @State private var pendingEditTarget: RouteFactEditTarget?
     @State private var topInset: CGFloat = 0
 
     private var route: SavedRoute? {
@@ -985,15 +986,21 @@ struct RouteDetailView: View {
         .sheet(item: $editTarget) { target in
             RouteFactEditSheet(routeID: routeID, target: target)
         }
-        .confirmationDialog("编辑分段", isPresented: $pickingSegment, titleVisibility: .visible) {
-            if let route {
-                ForEach(segmentCards(route), id: \.dialogID) { card in
-                    Button(segmentDialogTitle(card, route: route)) {
-                        openEditor(card)
-                    }
+        .sheet(isPresented: $showingCheckpointList, onDismiss: {
+            guard let pending = pendingEditTarget else { return }
+            pendingEditTarget = nil
+            editTarget = pending
+        }) {
+            RouteCheckpointListSheet(
+                routeID: routeID,
+                onEdit: { target in
+                    pendingEditTarget = target
+                },
+                onCreate: {
+                    pendingEditTarget = .create
                 }
-            }
-            Button("取消", role: .cancel) {}
+            )
+            .environmentObject(app)
         }
     }
 
@@ -1174,12 +1181,9 @@ struct RouteDetailView: View {
     private func segmentsModule(_ route: SavedRoute) -> some View {
         let cards = segmentCards(route)
         return VStack(alignment: .leading, spacing: 12) {
-            RouteDetailSectionTitle(
-                title: "分段信息",
-                trailing: cards.isEmpty ? nil : "检查点"
-            ) {
-                editModuleButton(label: "编辑分段信息", light: false) {
-                    openSegmentEditor(cards)
+            RouteDetailSectionTitle(title: "分段信息") {
+                editModuleButton(label: "编辑分段信息", light: false, iconAlignment: .bottom) {
+                    showingCheckpointList = true
                 }
             }
             if cards.isEmpty {
@@ -1257,15 +1261,6 @@ struct RouteDetailView: View {
         }
     }
 
-    private func openSegmentEditor(_ cards: [RouteDetailCard]) {
-        guard !cards.isEmpty else { return }
-        if cards.count == 1 {
-            openEditor(cards[0])
-        } else {
-            pickingSegment = true
-        }
-    }
-
     private func openEditor(_ card: RouteDetailCard) {
         switch card {
         case .totals:
@@ -1274,17 +1269,6 @@ struct RouteDetailView: View {
             editTarget = .waypoint(progress.id)
         case .finish:
             editTarget = .finish
-        }
-    }
-
-    private func segmentDialogTitle(_ card: RouteDetailCard, route: SavedRoute) -> String {
-        switch card {
-        case .totals:
-            return "总数据"
-        case .waypoint(let progress):
-            return RouteFacts.displayWaypoint(progress, route: route).name
-        case .finish:
-            return "终点"
         }
     }
 
@@ -1625,15 +1609,17 @@ private struct RouteDetailSectionTitle<Accessory: View>: View {
     }
 
     var body: some View {
-        HStack(spacing: SkyTheme.Spacing.related) {
-            RoundedRectangle(cornerRadius: 2, style: .continuous)
-                .fill(SkyTheme.Color.primary)
-                .frame(width: 4, height: 16)
-            Text(title)
-                .font(SkyTheme.Font.title3)
-                .foregroundStyle(SkyTheme.Color.ink)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
+        HStack(alignment: .bottom, spacing: SkyTheme.Spacing.related) {
+            HStack(alignment: .center, spacing: SkyTheme.Spacing.related) {
+                RoundedRectangle(cornerRadius: 2, style: .continuous)
+                    .fill(SkyTheme.Color.primary)
+                    .frame(width: 4, height: 16)
+                Text(title)
+                    .font(SkyTheme.Font.title3)
+                    .foregroundStyle(SkyTheme.Color.ink)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
             Spacer(minLength: 8)
             if let trailing {
                 Text(trailing)
@@ -1663,19 +1649,6 @@ private extension View {
     func routeDetailModuleBottomBleed(_ bottomInset: CGFloat) -> some View {
         padding(.bottom, bottomInset)
             .background(SkyTheme.Color.card)
-    }
-}
-
-private extension RouteDetailCard {
-    var dialogID: String {
-        switch self {
-        case .totals:
-            return "totals"
-        case .waypoint(let progress):
-            return "waypoint-\(progress.id)"
-        case .finish:
-            return "finish"
-        }
     }
 }
 
