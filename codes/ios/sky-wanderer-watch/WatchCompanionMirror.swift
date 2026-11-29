@@ -1,3 +1,4 @@
+import CoreLocation
 import Foundation
 import UIKit
 import WatchConnectivity
@@ -13,14 +14,48 @@ final class WatchCompanionMirror: NSObject, ObservableObject {
     @Published var showingPhoneWorkout = false
 
     private var activated = false
+    private let location = CLLocationManager()
+    private var warmingGPS = false
 
     func activate() {
         guard !activated else { return }
         activated = true
+        location.delegate = self
+        location.desiredAccuracy = kCLLocationAccuracyBest
         guard WCSession.isSupported() else { return }
         let session = WCSession.default
         session.delegate = self
         session.activate()
+    }
+
+    /// Phone tapped 开始 → GPS. Warm satellites before the GO tap.
+    func beginGPSWarmup() {
+        warmingGPS = true
+        location.requestWhenInUseAuthorization()
+        location.startUpdatingLocation()
+        reportGPSWarmup(location.location)
+    }
+
+    func endGPSWarmup() {
+        warmingGPS = false
+        location.stopUpdatingLocation()
+    }
+
+    private func reportGPSWarmup(_ fix: CLLocation?) {
+        guard warmingGPS else { return }
+        let accuracy = fix.flatMap { $0.horizontalAccuracy >= 0 ? $0.horizontalAccuracy : nil }
+        let ready = StartGPSGate.isReady(
+            accuracyMeters: accuracy,
+            readyMeters: StartGPSGate.outdoorReadyMeters
+        )
+        let payload = PhoneWatchGPSWarmup.statusMessage(accuracyMeters: accuracy, ready: ready)
+        guard WCSession.isSupported() else { return }
+        let session = WCSession.default
+        guard session.activationState == .activated else { return }
+        if session.isReachable {
+            session.sendMessage(payload, replyHandler: nil) { _ in }
+        }
+        try? session.updateApplicationContext(payload)
     }
 
     /// HealthKit `startWatchApp` landed. Show the companion screens even before the first payload.
@@ -55,6 +90,16 @@ final class WatchCompanionMirror: NSObject, ObservableObject {
     }
 
     private func ingest(_ dictionary: [String: Any]) {
+        if let command = PhoneWatchGPSWarmup.parseCommand(dictionary) {
+            switch command {
+            case .acquire:
+                beginGPSWarmup()
+            case .cancel:
+                endGPSWarmup()
+            case .status:
+                break
+            }
+        }
         if let jpeg = dictionary[PhoneWatchLiveSnapshot.avatarContextKey] as? Data, let image = UIImage(data: jpeg) {
             userAvatar = image
         }
@@ -90,6 +135,36 @@ extension WatchCompanionMirror: WCSessionDelegate {
     nonisolated func session(_ session: WCSession, didReceiveMessage message: [String: Any]) {
         Task { @MainActor in
             self.ingest(message)
+        }
+    }
+
+    nonisolated func session(
+        _ session: WCSession,
+        didReceiveMessage message: [String: Any],
+        replyHandler: @escaping ([String: Any]) -> Void
+    ) {
+        Task { @MainActor in
+            self.ingest(message)
+            replyHandler([:])
+        }
+    }
+}
+
+extension WatchCompanionMirror: CLLocationManagerDelegate {
+    nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        guard let fix = locations.last else { return }
+        Task { @MainActor in
+            self.reportGPSWarmup(fix)
+        }
+    }
+
+    nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        Task { @MainActor in
+            guard self.warmingGPS else { return }
+            let status = manager.authorizationStatus
+            if status == .authorizedWhenInUse || status == .authorizedAlways {
+                manager.startUpdatingLocation()
+            }
         }
     }
 }

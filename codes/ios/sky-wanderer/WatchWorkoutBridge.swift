@@ -21,11 +21,54 @@ final class WatchLink: NSObject, WCSessionDelegate, PhoneWatchLiveSink {
     /// replaced application context cannot drop the photo before the watch reads it.
     private var pendingAvatarJPEG: Data?
     private var pendingAvatarName = ""
+    /// GPS warm-up replies from the watch before GO.
+    private var gpsWarmupHandler: ((Double?, Bool) -> Void)?
 
     func canLaunchWatchApp() async -> Bool {
         guard await activateIfNeeded() else { return false }
         let session = WCSession.default
         return session.isPaired && session.isWatchAppInstalled
+    }
+
+    /// Ask the paired watch to start acquiring satellites. Handler receives accuracy and ready.
+    @MainActor
+    func beginGPSWarmup(_ handler: @escaping (Double?, Bool) -> Void) {
+        gpsWarmupHandler = handler
+        Task { @MainActor in
+            guard await self.activateIfNeeded() else { return }
+            let session = WCSession.default
+            guard session.activationState == .activated else { return }
+            let payload = PhoneWatchGPSWarmup.acquireMessage()
+            try? session.updateApplicationContext(payload)
+            if session.isReachable {
+                session.sendMessage(payload, replyHandler: { reply in
+                    self.ingestGPSWarmup(reply)
+                }, errorHandler: { _ in })
+            }
+        }
+    }
+
+    @MainActor
+    func endGPSWarmup() {
+        gpsWarmupHandler = nil
+        Task { @MainActor in
+            guard await self.activateIfNeeded() else { return }
+            let session = WCSession.default
+            guard session.activationState == .activated else { return }
+            let payload = PhoneWatchGPSWarmup.cancelMessage()
+            try? session.updateApplicationContext(payload)
+            if session.isReachable {
+                session.sendMessage(payload, replyHandler: nil) { _ in }
+            }
+        }
+    }
+
+    private func ingestGPSWarmup(_ message: [String: Any]) {
+        guard let status = PhoneWatchGPSWarmup.parseStatus(message) else { return }
+        let handler = gpsWarmupHandler
+        DispatchQueue.main.async {
+            handler?(status.accuracy, status.ready)
+        }
     }
 
     @MainActor
@@ -104,6 +147,23 @@ final class WatchLink: NSObject, WCSessionDelegate, PhoneWatchLiveSink {
 
     func sessionDidDeactivate(_ session: WCSession) {
         WCSession.default.activate()
+    }
+
+    func session(_ session: WCSession, didReceiveMessage message: [String: Any]) {
+        ingestGPSWarmup(message)
+    }
+
+    func session(
+        _ session: WCSession,
+        didReceiveMessage message: [String: Any],
+        replyHandler: @escaping ([String: Any]) -> Void
+    ) {
+        ingestGPSWarmup(message)
+        replyHandler([:])
+    }
+
+    func session(_ session: WCSession, didReceiveApplicationContext applicationContext: [String: Any]) {
+        ingestGPSWarmup(applicationContext)
     }
 
     private func finishActivation() {

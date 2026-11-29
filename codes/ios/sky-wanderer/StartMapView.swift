@@ -22,34 +22,26 @@ extension EnvironmentValues {
     }
 }
 
-enum StartSheet: String, Identifiable {
-    case settings
-    var id: String { rawValue }
-}
-
 struct StartMapView: View {
     @EnvironmentObject private var app: PhoneAppState
     @EnvironmentObject private var draft: WorkoutDraft
     @Binding var path: NavigationPath
     /// The training tab uses this as its root. There is nothing to pop; the glass bar leaves the tab.
     var showsBackButton = false
-    /// False while another home tab is showing. The view stays mounted, so this is what stops a countdown.
+    /// False while another home tab is showing. The view stays mounted, so this resets GPS arming.
     var isActive = true
     /// Home glass tab bar follows companion tools / 开始. Binding — PreferenceKey does not leave NavigationStack.
     var peripheralChromeVisible: Binding<Bool> = .constant(true)
     @StateObject private var location = LocationPermission()
+    @StateObject private var gps = StartGPSController()
     @ObservedObject private var basemap = SkyBasemapCenter.shared
-    @State private var sheet: StartSheet?
     @State private var showSportRoulette = false
     /// 0 =「类型」docked in the column, 1 = screen center.
     @State private var typeToolFlight: CGFloat = 0
     @State private var companionToolsVisible = true
     @State private var rouletteTransitionTask: Task<Void, Never>?
     @State private var pickingRoute = false
-    @State private var counting = false
-    @State private var count = 3
     @State private var launching = false
-    @State private var countdownTask: Task<Void, Never>?
     /// Global minY of the glass pill. `.unmeasured` until HomeView reads the bar.
     @Environment(\.skyTabBarAnchor) private var tabBarAnchor
 
@@ -76,9 +68,6 @@ struct StartMapView: View {
                     creditPlacement: .topCenter
                 )
                 .ignoresSafeArea()
-                if counting {
-                    countdown
-                }
             }
             .overlay {
                 if showSportRoulette {
@@ -94,7 +83,7 @@ struct StartMapView: View {
             .overlay(alignment: .topLeading) {
                 if showsBackButton {
                     Button {
-                        cancelCountdown()
+                        cancelArming()
                         path = NavigationPath()
                     } label: {
                         Image(systemName: "chevron.left")
@@ -129,10 +118,8 @@ struct StartMapView: View {
         .tint(SkyTheme.Color.primary)
         .onAppear {
             location.request()
-            if countdownTask == nil {
-                launching = false
-            }
-            if !isActive { cancelCountdown() }
+            launching = false
+            if !isActive { cancelArming() }
             publishPeripheralChrome()
         }
         .onChange(of: companionToolsVisible) { _, _ in
@@ -140,13 +127,13 @@ struct StartMapView: View {
         }
         .onChange(of: isActive) { _, active in
             if !active {
-                cancelCountdown()
+                cancelArming()
                 closeSportRoulette(animated: false)
             }
             publishPeripheralChrome()
         }
         .onDisappear {
-            cancelCountdown()
+            cancelArming()
             rouletteTransitionTask?.cancel()
             rouletteTransitionTask = nil
             showSportRoulette = false
@@ -164,26 +151,18 @@ struct StartMapView: View {
                 )
             }
         }
-        .sheet(item: $sheet) { item in
-            switch item {
-            case .settings: StartSettingsSheet().presentationDetents([.medium])
-            }
+        .onChange(of: location.horizontalAccuracyMeters) { _, meters in
+            gps.notePhoneAccuracy(meters)
+        }
+        .onChange(of: draft.sport) { _, _ in
+            cancelArming()
+        }
+        .onChange(of: draft.routeID) { _, _ in
+            cancelArming()
         }
         .sheet(isPresented: $pickingRoute) {
             TrainingRoutePicker()
         }
-    }
-
-    private var countdown: some View {
-        Text("\(count)")
-            .font(.system(size: 64, weight: .bold))
-            .foregroundStyle(SkyTheme.Color.primary)
-            .frame(width: 140, height: 140)
-            .background(.ultraThinMaterial, in: Circle())
-            .overlay {
-                Circle().strokeBorder(SkyTheme.Color.card.opacity(0.55), lineWidth: 0.5)
-            }
-            .accessibilityLabel("倒计时 \(count)")
     }
 
     private func toolChrome(in geo: GeometryProxy) -> some View {
@@ -248,21 +227,39 @@ struct StartMapView: View {
     }
 
     private var startButton: some View {
-        Button(action: start) {
-            Text("开始")
-                .font(.system(size: 20, weight: .semibold))
-                .foregroundStyle(SkyTheme.Color.onPrimary)
-                .frame(width: CGFloat(StartMapChrome.startDiameter), height: CGFloat(StartMapChrome.startDiameter))
-                .background(SkyTheme.Color.primary, in: Circle())
-                .shadow(
-                    color: SkyTheme.Shadow.card.color.opacity(SkyTheme.Shadow.card.opacity),
-                    radius: SkyTheme.Shadow.card.radius,
-                    y: SkyTheme.Shadow.card.y
-                )
+        let side = CGFloat(StartMapChrome.startDiameter)
+        let ringSide = side + 10
+        return Button(action: start) {
+            ZStack {
+                Circle()
+                    .fill(SkyTheme.Color.primary)
+                    .frame(width: side, height: side)
+                    .shadow(
+                        color: SkyTheme.Shadow.card.color.opacity(SkyTheme.Shadow.card.opacity),
+                        radius: SkyTheme.Shadow.card.radius,
+                        y: SkyTheme.Shadow.card.y
+                    )
+                Text(gps.label)
+                    .font(.system(size: gps.phase == .acquiring ? 18 : 20, weight: .semibold))
+                    .foregroundStyle(SkyTheme.Color.onPrimary)
+                if gps.phase != .idle {
+                    Circle()
+                        .trim(from: 0, to: CGFloat(max(0.001, gps.progress)))
+                        .stroke(
+                            SkyTheme.Color.success,
+                            style: StrokeStyle(lineWidth: 4, lineCap: .round)
+                        )
+                        .rotationEffect(.degrees(-90))
+                        .frame(width: ringSide, height: ringSide)
+                        .animation(.easeInOut(duration: 0.25), value: gps.progress)
+                }
+            }
+            .frame(width: ringSide, height: ringSide)
+            .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .contentShape(Circle())
-        .accessibilityLabel("开始")
+        .disabled(gps.phase == .acquiring || launching)
+        .accessibilityLabel(gps.label)
     }
 
     /// Distance from the bottom of this full-bleed reader to the bottom of Start.
@@ -306,15 +303,12 @@ struct StartMapView: View {
             }
         case "路线":
             closeSportRoulette(animated: false)
-            cancelCountdown()
+            cancelArming()
             pickingRoute = true
         case "组队":
             closeSportRoulette(animated: false)
-            cancelCountdown()
+            cancelArming()
             path.append(TrainRoute.team)
-        case "设置":
-            closeSportRoulette(animated: false)
-            sheet = .settings
         default:
             break
         }
@@ -371,75 +365,29 @@ struct StartMapView: View {
         closeSportRoulette(animated: false)
         if app.activeSession?.phase == .running {
             launching = true
+            gps.cancel()
             path.append(TrainRoute.live)
             return
         }
-        guard draft.countdown else {
+        switch gps.phase {
+        case .idle:
+            location.request()
+            gps.begin(
+                outdoor: draft.sport.usesOutdoorLocation,
+                phoneAccuracyMeters: location.horizontalAccuracyMeters
+            )
+        case .acquiring:
+            break
+        case .ready:
             launching = true
-            path.append(TrainRoute.live)
-            return
-        }
-        launching = true
-        counting = true
-        count = 3
-        countdownTask = Task { @MainActor in
-            for value in stride(from: 3, through: 1, by: -1) {
-                if Task.isCancelled { return }
-                count = value
-                do {
-                    try await Task.sleep(nanoseconds: 700_000_000)
-                } catch {
-                    return
-                }
-            }
-            guard !Task.isCancelled else { return }
-            counting = false
-            countdownTask = nil
+            gps.cancel()
             path.append(TrainRoute.live)
         }
     }
 
-    private func cancelCountdown() {
-        countdownTask?.cancel()
-        countdownTask = nil
-        counting = false
+    private func cancelArming() {
+        gps.cancel()
         launching = false
-    }
-}
-
-struct StartSettingsSheet: View {
-    @EnvironmentObject private var app: PhoneAppState
-    @EnvironmentObject private var draft: WorkoutDraft
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: SkyTheme.Spacing.related) {
-            Text("设置")
-                .font(SkyTheme.Font.title)
-                .foregroundStyle(SkyTheme.Color.ink)
-            Text("\(draft.sport.title) · \(plannedTitle)")
-                .font(SkyTheme.Font.subheadline)
-                .foregroundStyle(SkyTheme.Color.secondary)
-            Toggle(isOn: $draft.countdown) {
-                Text("开始前倒计时")
-                    .font(SkyTheme.Font.headline)
-                    .foregroundStyle(SkyTheme.Color.ink)
-            }
-            .tint(SkyTheme.Color.primary)
-            Text("有健康数据权限时，这次训练会写入 Apple 健康。写不进去时，运动页会标明本地模拟。组队位置来自本机模拟，没有服务器。")
-                .font(SkyTheme.Font.footnote)
-                .foregroundStyle(SkyTheme.Color.secondary)
-            Spacer(minLength: 0)
-        }
-        .padding(SkyTheme.Spacing.screenInset)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(SkyTheme.Color.grouped)
-        .presentationBackground(SkyTheme.Color.grouped)
-        .tint(SkyTheme.Color.primary)
-    }
-
-    private var plannedTitle: String {
-        let planned = draft.plannedRoute(saved: app.savedRoutes, workouts: app.workouts)
-        return planned.id == PlannedRoute.free.id ? "自由跑" : planned.name
     }
 }
 

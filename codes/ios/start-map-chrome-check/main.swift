@@ -19,17 +19,17 @@ func near(_ actual: ChromeLength, _ expected: ChromeLength, _ message: String) {
 
 // MARK: - Left column, centered on the full screen
 
-near(StartMapChrome.toolColumnHeight, 200, "four 44pt buttons and three 8pt gaps are 200pt")
-near(StartMapChrome.toolColumnOriginY(screenHeight: 852), 326, "column top on an 852pt phone")
+near(StartMapChrome.toolColumnHeight, 148, "three 44pt buttons and two 8pt gaps are 148pt")
+near(StartMapChrome.toolColumnOriginY(screenHeight: 852), 352, "column top on an 852pt phone")
 near(
     StartMapChrome.toolColumnOriginY(screenHeight: 852) + StartMapChrome.toolColumnHeight,
-    526,
+    500,
     "column bottom on an 852pt phone"
 )
 near(
     StartMapChrome.toolColumnMidY(screenHeight: 852),
-    326 + 100,
-    "tool column midline is origin + half of 200pt height"
+    352 + 74,
+    "tool column midline is origin + half of 148pt height"
 )
 near(StartMapChrome.toolLeading, 16, "column sits 16pt from the leading edge")
 near(StartMapChrome.toolDiameter, 44, "each map button is a 44pt target")
@@ -41,30 +41,29 @@ near(StartMapChrome.collapsedRailHeight, 74, "standard collapsed rail is (3×44 
 near(StartMapChrome.collapsedRailHitWidth, 28, "collapsed rail hit strip is wider than the drawn rail")
 near(StartMapChrome.collapsedRailCenterX, 14, "collapsed rail centers on half the hit strip")
 near(StartMapChrome.collapseScrollThreshold, 8, "tools collapse after 8pt of scroll")
-check(StartMapChrome.toolCount == 4, "one vertical column of four buttons")
+check(StartMapChrome.toolCount == 3, "one vertical column of three buttons")
 
 check(
-    StartMapChrome.tools.map(\.label) == ["类型", "路线", "组队", "设置"],
-    "top to bottom: 类型, 路线, 组队, 设置"
+    StartMapChrome.tools.map(\.label) == ["类型", "路线", "组队"],
+    "top to bottom: 类型, 路线, 组队"
 )
 check(
     StartMapChrome.tools.map(\.symbol) == [
         "figure.run",
         "point.topleft.down.to.point.bottomright.curvepath",
         "person.2",
-        "gearshape",
     ],
-    "symbols are run, path, two people, gear"
+    "symbols are run, path, two people"
 )
 check(StartMapChrome.typeTool.label == "类型", "type tool is the first column item")
 check(
-    StartMapChrome.companionTools.map(\.label) == ["路线", "组队", "设置"],
-    "companions are the three tools under 类型"
+    StartMapChrome.companionTools.map(\.label) == ["路线", "组队"],
+    "companions are the two tools under 类型"
 )
 
 let home = StartMapChrome.typeToolHomeCenter(screenHeight: 852)
 near(home.x, 16 + 22, "type tool home x is column center")
-near(home.y, 326 + 22, "type tool home y is top button center")
+near(home.y, 352 + 22, "type tool home y is top button center")
 let screenCenter = StartMapChrome.typeToolScreenCenter(screenWidth: 393, screenHeight: 852)
 near(screenCenter.x, 196.5, "type tool screen center x")
 near(screenCenter.y, 426, "type tool screen center y")

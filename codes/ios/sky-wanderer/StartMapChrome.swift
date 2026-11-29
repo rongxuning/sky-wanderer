@@ -20,7 +20,7 @@ enum StartMapChrome {
     static let toolDiameter: ChromeLength = 44
     static let toolGap: ChromeLength = 8
     static let toolLeading: ChromeLength = 16
-    static let toolCount = 4
+    static let toolCount = 3
     /// Collapsed left-tool grip on 训练详情 / 记录列表 / 路线列表.
     static let collapsedRailWidth: ChromeLength = 5
     /// Detail’s standard collapsed column: 分享 / 分段 / 回到轨迹 (three tools).
@@ -157,7 +157,6 @@ enum StartMapChrome {
         Tool(symbol: "figure.run", label: "类型"),
         Tool(symbol: "point.topleft.down.to.point.bottomright.curvepath", label: "路线"),
         Tool(symbol: "person.2", label: "组队"),
-        Tool(symbol: "gearshape", label: "设置"),
     ]
 
     static var typeTool: Tool { tools[0] }
