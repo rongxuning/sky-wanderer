@@ -832,6 +832,165 @@ enum RouteCheckpoints {
             && abs(waypoint.latitude) <= 90 && abs(waypoint.longitude) <= 180
     }
 
+    /// Real checkpoints in track order. Invalid coordinates are dropped.
+    static func trackOrdered(_ waypoints: [RouteWaypoint], along points: [GeoPoint]) -> [RouteWaypoint] {
+        ranked(waypoints, along: points).map(\.waypoint)
+    }
+
+    /// Moves checkpoints in track order and pins each one to the track slot that order owned.
+    /// Fact overrides that matched the old coordinates follow the same identity to the new point.
+    static func reorder(
+        _ route: inout SavedRoute,
+        fromOffsets: IndexSet,
+        toOffset: Int
+    ) {
+        let rankedItems = ranked(route.waypoints, along: route.points)
+        guard !rankedItems.isEmpty else { return }
+        var order = Array(rankedItems.indices)
+        order.move(fromOffsets: fromOffsets, toOffset: toOffset)
+        applyTrackOrder(&route, rankedItems: rankedItems, order: order)
+    }
+
+    /// Same as `reorder`, but the caller already has the final progress-id sequence (0…n-1).
+    static func applyProgressOrder(_ route: inout SavedRoute, orderedIDs: [Int]) {
+        let rankedItems = ranked(route.waypoints, along: route.points)
+        guard orderedIDs.count == rankedItems.count,
+              Set(orderedIDs) == Set(rankedItems.indices) else { return }
+        applyTrackOrder(&route, rankedItems: rankedItems, order: orderedIDs)
+    }
+
+    private static func applyTrackOrder(
+        _ route: inout SavedRoute,
+        rankedItems: [(offset: Int, index: Int, waypoint: RouteWaypoint)],
+        order: [Int]
+    ) {
+        let slots = rankedItems.map(\.index)
+        var overrides = route.factOverrides
+
+        // Claim each override against the pre-move identity (progress name + coordinates).
+        // Matching happens before any coordinate is rewritten, and one override is never claimed twice.
+        var claimed: [Int: Int] = [:]
+        if let bag = overrides {
+            var taken = Set<Int>()
+            for (position, item) in rankedItems.enumerated() {
+                let sourceName = progressName(item.waypoint.name, number: position + 1)
+                let match = bag.waypoints.indices.first { i in
+                    !taken.contains(i)
+                        && bag.waypoints[i].sourceName == sourceName
+                        && abs(bag.waypoints[i].latitude - item.waypoint.latitude) < 0.0001
+                        && abs(bag.waypoints[i].longitude - item.waypoint.longitude) < 0.0001
+                }
+                if let match {
+                    taken.insert(match)
+                    claimed[position] = match
+                }
+            }
+        }
+
+        var items = order.map { rankedItems[$0].waypoint }
+        for index in items.indices {
+            let slot = slots[index]
+            let point = route.points.indices.contains(slot)
+                ? route.points[slot]
+                : GeoPoint(
+                    latitude: items[index].latitude,
+                    longitude: items[index].longitude,
+                    altitude: items[index].elevation ?? 0,
+                    timestamp: nil
+                )
+            items[index].latitude = point.latitude
+            items[index].longitude = point.longitude
+            items[index].elevation = point.altitude
+            // The override that belonged to the item now at `index` moves with it. An empty GPX name
+            // is numbered by position, so its source name follows the new position as well.
+            if let match = claimed[order[index]], var bag = overrides {
+                bag.waypoints[match].latitude = point.latitude
+                bag.waypoints[match].longitude = point.longitude
+                bag.waypoints[match].sourceName = progressName(items[index].name, number: index + 1)
+                overrides = bag
+            }
+        }
+        let invalid = route.waypoints.filter { !isValid($0) }
+        route.waypoints = items + invalid
+        route.factOverrides = overrides
+        memo = nil
+    }
+
+    /// Places a new checkpoint in the longest gap along the track (between ends and existing snaps).
+    static func insert(
+        _ route: inout SavedRoute,
+        name: String,
+        cutoff: String?
+    ) -> RouteWaypointProgress? {
+        guard !route.points.isEmpty else { return nil }
+        let rankedItems = ranked(route.waypoints, along: route.points)
+        let snaps = [0] + rankedItems.map(\.index) + [route.points.count - 1]
+        var bestStart = 0
+        var bestEnd = max(route.points.count - 1, 0)
+        var bestSpan = -1
+        for index in 1..<snaps.count {
+            let span = snaps[index] - snaps[index - 1]
+            if span > bestSpan {
+                bestSpan = span
+                bestStart = snaps[index - 1]
+                bestEnd = snaps[index]
+            }
+        }
+        let slot = bestStart + max((bestEnd - bestStart) / 2, 0)
+        let point = route.points[min(max(slot, 0), route.points.count - 1)]
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Progress names that exist now. A new name never repeats one of them, so an existing
+        // fact override (matched by name plus coordinates) cannot be mistaken for the new point.
+        let used = Set(rankedItems.enumerated().map { position, item in
+            progressName(item.waypoint.name, number: position + 1)
+        })
+        var label = trimmed
+        if label.isEmpty {
+            var number = rankedItems.count + 1
+            label = "CP\(number)"
+            while used.contains(label) {
+                number += 1
+                label = "CP\(number)"
+            }
+        } else if used.contains(label) {
+            var suffix = 2
+            while used.contains("\(trimmed) \(suffix)") {
+                suffix += 1
+            }
+            label = "\(trimmed) \(suffix)"
+        }
+        let waypoint = RouteWaypoint(
+            name: label,
+            latitude: point.latitude,
+            longitude: point.longitude,
+            elevation: point.altitude,
+            cutoff: cutoff
+        )
+        route.waypoints.append(waypoint)
+        memo = nil
+        // The new waypoint is the last array entry. Find its row by that offset, not by coordinates,
+        // so a loop or out-and-back with an earlier point at the same place cannot win.
+        let newOffset = route.waypoints.count - 1
+        let after = ranked(route.waypoints, along: route.points)
+        guard let position = after.firstIndex(where: { $0.offset == newOffset }) else { return nil }
+        let rows = progress(waypoints: route.waypoints, points: route.points)
+        return rows.indices.contains(position) ? rows[position] : nil
+    }
+
+    private static func ranked(
+        _ waypoints: [RouteWaypoint],
+        along points: [GeoPoint]
+    ) -> [(offset: Int, index: Int, waypoint: RouteWaypoint)] {
+        waypoints.enumerated().compactMap { offset, waypoint in
+            guard isValid(waypoint) else { return nil }
+            let index = points.isEmpty ? 0 : nearestPointIndex(waypoint, points: points)
+            return (offset, index, waypoint)
+        }.sorted { lhs, rhs in
+            if lhs.index != rhs.index { return lhs.index < rhs.index }
+            return lhs.offset < rhs.offset
+        }
+    }
+
     private static func memoKey(waypoints: [RouteWaypoint], points: [GeoPoint]) -> Int {
         var hasher = Hasher()
         hasher.combine(points.count)
@@ -1206,7 +1365,7 @@ enum RouteFacts {
 
 struct ElevationAxisMark: Equatable, Identifiable {
     var id: String
-    /// Cumulative kilometers from `Format.kilometers`, with no unit suffix.
+    /// Axis text. Whole-kilometer ticks use `"5"` / `"10"`; the finish uses `Format.kilometers`.
     var name: String
     var distanceMeters: Double
     var fraction: Double
@@ -1215,9 +1374,30 @@ struct ElevationAxisMark: Equatable, Identifiable {
 struct ElevationAxisLabel: Equatable, Identifiable {
     var id: String
     var name: String
-    /// Where the tick is drawn, along the distance axis. This stays on the waypoint.
+    /// Where the tick is drawn, along the distance axis.
     var tickFraction: Double
     /// Where the short label is drawn. It may shift a little so neighbors stay readable.
+    var labelFraction: Double
+    var lane: Int
+}
+
+/// One segment-card station drawn on the elevation curve.
+struct ElevationCheckpointMark: Equatable, Identifiable {
+    var id: String
+    var name: String
+    var distanceMeters: Double
+    /// Meters to the next station. Nil on the last card.
+    var nextDistanceMeters: Double?
+    var fraction: Double
+    var altitudeMeters: Double
+}
+
+struct ElevationCheckpointLabel: Equatable, Identifiable {
+    var id: String
+    var name: String
+    var cumulativeLabel: String
+    var nextLabel: String?
+    var tickFraction: Double
     var labelFraction: Double
     var lane: Int
 }
@@ -1226,40 +1406,87 @@ struct ElevationAxisLabel: Equatable, Identifiable {
 enum ElevationProfileLayout {
     /// Stretch long routes so about one kilometer gets this many points of chart width.
     static let pointsPerKilometer: Double = 28
+    /// Distance between regular x-axis ticks.
+    static let axisStepMeters: Double = 5000
+    /// Drop a 5 km tick when it sits this close to the finish label.
+    static let finishClearanceMeters: Double = 500
 
     static func contentWidth(totalKilometers: Double, viewport: Double) -> Double {
         max(max(viewport, 1), max(0, totalKilometers) * pointsPerKilometer)
     }
 }
 
-/// Checkpoint ticks for the elevation profile, in track order.
-/// Real waypoints keep their snapped distances. A synthetic finish tick is added at the
-/// track end when a finish card exists. The text under a tick is that distance in
-/// kilometers (`Format.kilometers`), with no 「公里」 suffix — the axis already prints
-/// 0 on the left and the total on the right. A mark whose two-decimal label would
-/// repeat either of those is omitted, tick included. Intermediate checkpoints stay.
+/// Distance ticks and checkpoint callouts for the route-detail elevation profile.
 enum ElevationProfileAxis {
+    /// `0`, every 5 km, and the finish distance.
     static func marks(for route: SavedRoute) -> [ElevationAxisMark] {
-        let points = route.points
-        let total = RouteStats.distance(points)
-        let rows = RouteCheckpoints.progress(waypoints: route.waypoints, points: points)
-        var marks = rows.map { row in
-            kilometerMark(id: "w\(row.id)", distanceMeters: row.distanceMeters, total: total)
-        }
-        if RouteCheckpoints.finish(waypoints: route.waypoints, points: points) != nil {
-            marks.append(kilometerMark(id: "finish", distanceMeters: total, total: total))
-        }
-        let endpointLabels = [Format.kilometers(0), Format.kilometers(total)]
-        return marks.filter { !endpointLabels.contains($0.name) }
+        distanceTicks(totalMeters: RouteStats.distance(route.points))
     }
 
-    private static func kilometerMark(id: String, distanceMeters: Double, total: Double) -> ElevationAxisMark {
-        ElevationAxisMark(
-            id: id,
-            name: Format.kilometers(distanceMeters),
-            distanceMeters: distanceMeters,
-            fraction: fraction(distanceMeters, total: total)
+    static func distanceTicks(totalMeters: Double) -> [ElevationAxisMark] {
+        guard totalMeters > 0, totalMeters.isFinite else { return [] }
+        var marks: [ElevationAxisMark] = [
+            ElevationAxisMark(id: "0", name: "0", distanceMeters: 0, fraction: 0)
+        ]
+        var step = ElevationProfileLayout.axisStepMeters
+        while step < totalMeters - ElevationProfileLayout.finishClearanceMeters {
+            let kilometers = Int((step / 1000).rounded())
+            marks.append(
+                ElevationAxisMark(
+                    id: "km\(kilometers)",
+                    name: "\(kilometers)",
+                    distanceMeters: step,
+                    fraction: fraction(step, total: totalMeters)
+                )
+            )
+            step += ElevationProfileLayout.axisStepMeters
+        }
+        marks.append(
+            ElevationAxisMark(
+                id: "finish",
+                name: Format.kilometers(totalMeters),
+                distanceMeters: totalMeters,
+                fraction: 1
+            )
         )
+        return marks
+    }
+
+    /// Segment cards in track order: real waypoints, then synthetic 终点 when present.
+    static func checkpoints(for route: SavedRoute) -> [ElevationCheckpointMark] {
+        let points = route.points
+        let total = RouteStats.distance(points)
+        guard total > 0 else { return [] }
+        let samples = RouteStats.altitudeProfile(points, limit: max(points.count, 2))
+        let rows = RouteCheckpoints.progress(waypoints: route.waypoints, points: points)
+        var stations: [(id: String, name: String, meters: Double)] = []
+        for row in rows {
+            let shown = RouteFacts.displayWaypoint(row, route: route)
+            stations.append(("w\(row.id)", shown.name, shown.cumulativeDistanceMeters))
+        }
+        if let finish = RouteCheckpoints.finish(waypoints: route.waypoints, points: points) {
+            let shown = RouteFacts.displayFinish(finish, route: route)
+            stations.append(("finish", shown.name, shown.cumulativeDistanceMeters))
+        }
+        return stations.enumerated().map { index, station in
+            let next: Double?
+            if index + 1 < stations.count {
+                next = max(0, stations[index + 1].meters - station.meters)
+            } else {
+                next = nil
+            }
+            return ElevationCheckpointMark(
+                id: station.id,
+                name: station.name,
+                distanceMeters: station.meters,
+                nextDistanceMeters: next,
+                fraction: fraction(station.meters, total: total),
+                altitudeMeters: altitude(
+                    atKilometers: station.meters / 1000,
+                    samples: samples
+                )
+            )
+        }
     }
 
     /// Every mark keeps its tick. Labels nudge a few points, then step down a lane, rather than disappearing.
@@ -1319,6 +1546,89 @@ enum ElevationProfileAxis {
             placed.append(make(mark, center: choice.center, lane: choice.lane))
         }
         return placed
+    }
+
+    /// Checkpoint callouts above the curve. Lanes stack when names would collide.
+    static func checkpointLabels(
+        _ marks: [ElevationCheckpointMark],
+        plotWidth: Double,
+        labelWidth: (ElevationCheckpointMark) -> Double,
+        gap: Double = 6
+    ) -> [ElevationCheckpointLabel] {
+        func copy(_ mark: ElevationCheckpointMark, center: Double, lane: Int) -> ElevationCheckpointLabel {
+            let fraction = plotWidth > 1 ? center / plotWidth : mark.fraction
+            let next: String?
+            if let meters = mark.nextDistanceMeters {
+                next = "距下一站 \(Format.kilometers(meters)) 公里"
+            } else {
+                next = nil
+            }
+            return ElevationCheckpointLabel(
+                id: mark.id,
+                name: mark.name,
+                cumulativeLabel: "累计 \(Format.kilometers(mark.distanceMeters)) 公里",
+                nextLabel: next,
+                tickFraction: mark.fraction,
+                labelFraction: min(1, max(0, fraction)),
+                lane: lane
+            )
+        }
+        guard plotWidth > 1 else {
+            return marks.map { copy($0, center: 0, lane: 0) }
+        }
+        var boxes: [(lane: Int, lo: Double, hi: Double)] = []
+        var placed: [ElevationCheckpointLabel] = []
+        let shiftLimit = 36.0
+        let shiftStep = 6.0
+        for mark in marks {
+            let width = min(max(labelWidth(mark), 24), plotWidth)
+            let half = width / 2
+            let tickX = min(max(mark.fraction, 0), 1) * plotWidth
+            var resolved: (center: Double, lane: Int)?
+            let laneLimit = max(marks.count, 1)
+            search: for lane in 0..<laneLimit {
+                var shift = 0.0
+                while shift <= shiftLimit {
+                    let deltas: [Double] = shift == 0 ? [0] : [shift, -shift]
+                    for delta in deltas {
+                        let center = min(max(tickX + delta, half), plotWidth - half)
+                        let lo = center - half
+                        let hi = center + half
+                        let blocked = boxes.contains { box in
+                            box.lane == lane && hi + gap > box.lo && lo < box.hi + gap
+                        }
+                        if !blocked {
+                            resolved = (center, lane)
+                            break search
+                        }
+                    }
+                    shift += shiftStep
+                }
+            }
+            let choice = resolved ?? (
+                min(max(tickX, half), plotWidth - half),
+                (boxes.map(\.lane).max() ?? -1) + 1
+            )
+            boxes.append((choice.lane, choice.center - half, choice.center + half))
+            placed.append(copy(mark, center: choice.center, lane: choice.lane))
+        }
+        return placed
+    }
+
+    static func altitude(atKilometers kilometers: Double, samples: [RouteAltitudeSample]) -> Double {
+        guard let first = samples.first, let last = samples.last else { return 0 }
+        if kilometers <= first.distanceKilometers { return first.altitudeMeters }
+        if kilometers >= last.distanceKilometers { return last.altitudeMeters }
+        for index in 1..<samples.count {
+            let previous = samples[index - 1]
+            let next = samples[index]
+            guard kilometers <= next.distanceKilometers else { continue }
+            let span = next.distanceKilometers - previous.distanceKilometers
+            guard span > 0 else { return next.altitudeMeters }
+            let unit = (kilometers - previous.distanceKilometers) / span
+            return previous.altitudeMeters + (next.altitudeMeters - previous.altitudeMeters) * unit
+        }
+        return last.altitudeMeters
     }
 
     private static func fraction(_ distance: Double, total: Double) -> Double {

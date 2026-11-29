@@ -4,6 +4,8 @@ enum RouteFactEditTarget: Identifiable, Hashable {
     case totals
     case waypoint(Int)
     case finish
+    /// Empty form that inserts a new checkpoint on save.
+    case create
 
     var id: String {
         switch self {
@@ -13,6 +15,8 @@ enum RouteFactEditTarget: Identifiable, Hashable {
             return "waypoint-\(index)"
         case .finish:
             return "finish"
+        case .create:
+            return "create"
         }
     }
 }
@@ -49,7 +53,7 @@ struct RouteFactEditSheet: View {
                 switch target {
                 case .totals:
                     totalsFields
-                case .waypoint:
+                case .waypoint, .create:
                     waypointFields(showsName: true)
                 case .finish:
                     waypointFields(showsName: false)
@@ -90,6 +94,8 @@ struct RouteFactEditSheet: View {
             return "编辑 \(RouteFacts.displayWaypoint(row, route: route).name)"
         case .finish:
             return "编辑终点"
+        case .create:
+            return "创建检查点"
         }
     }
 
@@ -99,6 +105,8 @@ struct RouteFactEditSheet: View {
             return "路线名称不能为空。创建人留空显示为未知。指标留空并保存会恢复为轨迹计算值。"
         case .waypoint, .finish:
             return "留空并保存会恢复为轨迹计算值。分段和累积各自保存，改一边不会改另一边。"
+        case .create:
+            return "名称留空会自动编号。新检查点放在轨迹上最长空段的中点。指标留空使用轨迹计算值。"
         }
     }
 
@@ -178,6 +186,15 @@ struct RouteFactEditSheet: View {
             cumulativeDistance = Format.kilometers(shown.cumulativeDistanceMeters)
             cumulativeAscent = metersText(shown.cumulativeAscentMeters)
             cumulativeDescent = metersText(shown.cumulativeDescentMeters)
+        case .create:
+            name = ""
+            cutoff = ""
+            segmentDistance = ""
+            segmentAscent = ""
+            segmentDescent = ""
+            cumulativeDistance = ""
+            cumulativeAscent = ""
+            cumulativeDescent = ""
         case .finish:
             guard let finish = RouteCheckpoints.finish(waypoints: route.waypoints, points: route.points) else { return }
             let shown = RouteFacts.displayFinish(finish, route: route)
@@ -277,6 +294,56 @@ struct RouteFactEditSheet: View {
                 cumulativeAscent: cumulativeAscentChange,
                 cumulativeDescent: cumulativeDescentChange
             )
+        case .create:
+            let segmentDistanceChange = RouteFacts.parseMeters(segmentDistance, kilometers: true)
+            let segmentAscentChange = RouteFacts.parseMeters(segmentAscent, kilometers: false)
+            let segmentDescentChange = RouteFacts.parseMeters(segmentDescent, kilometers: false)
+            let cumulativeDistanceChange = RouteFacts.parseMeters(cumulativeDistance, kilometers: true)
+            let cumulativeAscentChange = RouteFacts.parseMeters(cumulativeAscent, kilometers: false)
+            let cumulativeDescentChange = RouteFacts.parseMeters(cumulativeDescent, kilometers: false)
+            guard valid(
+                segmentDistanceChange,
+                segmentAscentChange,
+                segmentDescentChange,
+                cumulativeDistanceChange,
+                cumulativeAscentChange,
+                cumulativeDescentChange
+            ) else { return }
+            let cutoffChange = RouteFacts.parseLabel(cutoff)
+            let cutoffValue: String?
+            switch cutoffChange {
+            case .clear:
+                cutoffValue = nil
+            case .set(let text):
+                cutoffValue = text
+            }
+            guard let created = RouteCheckpoints.insert(
+                &route,
+                name: name,
+                cutoff: cutoffValue
+            ) else {
+                error = "这条路线没有轨迹点，无法创建检查点。"
+                return
+            }
+            RouteFacts.applyWaypoint(
+                &route,
+                progress: created,
+                name: .clear,
+                cutoff: .clear,
+                segmentDistance: segmentDistanceChange,
+                segmentAscent: segmentAscentChange,
+                segmentDescent: segmentDescentChange,
+                cumulativeDistance: cumulativeDistanceChange,
+                cumulativeAscent: cumulativeAscentChange,
+                cumulativeDescent: cumulativeDescentChange
+            )
+            app.updateRouteWaypoints(
+                id: route.id,
+                waypoints: route.waypoints,
+                factOverrides: route.factOverrides
+            )
+            dismiss()
+            return
         }
         app.saveRouteFactOverrides(id: route.id, overrides: route.factOverrides)
         dismiss()

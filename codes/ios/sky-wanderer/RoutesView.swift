@@ -907,7 +907,8 @@ struct RouteDetailView: View {
     @State private var editTarget: RouteFactEditTarget?
     @State private var summaryHeight: CGFloat = 0
     @State private var leftToolsExpanded = true
-    @State private var pickingSegment = false
+    @State private var showingCheckpointList = false
+    @State private var pendingEditTarget: RouteFactEditTarget?
     @State private var topInset: CGFloat = 0
 
     private var route: SavedRoute? {
@@ -985,15 +986,21 @@ struct RouteDetailView: View {
         .sheet(item: $editTarget) { target in
             RouteFactEditSheet(routeID: routeID, target: target)
         }
-        .confirmationDialog("编辑分段", isPresented: $pickingSegment, titleVisibility: .visible) {
-            if let route {
-                ForEach(segmentCards(route), id: \.dialogID) { card in
-                    Button(segmentDialogTitle(card, route: route)) {
-                        openEditor(card)
-                    }
+        .sheet(isPresented: $showingCheckpointList, onDismiss: {
+            guard let pending = pendingEditTarget else { return }
+            pendingEditTarget = nil
+            editTarget = pending
+        }) {
+            RouteCheckpointListSheet(
+                routeID: routeID,
+                onEdit: { target in
+                    pendingEditTarget = target
+                },
+                onCreate: {
+                    pendingEditTarget = .create
                 }
-            }
-            Button("取消", role: .cancel) {}
+            )
+            .environmentObject(app)
         }
     }
 
@@ -1057,6 +1064,11 @@ struct RouteDetailView: View {
         topInset: CGFloat
     ) -> some View {
         let bandTop = topInset + SkyTheme.Spacing.related + SkyTheme.Spacing.touchMin
+        // Clear the left tool column (leading + diameter) plus a small gap.
+        let toolClearance =
+            CGFloat(StartMapChrome.toolLeading)
+            + CGFloat(StartMapChrome.toolDiameter)
+            + SkyTheme.Spacing.related
         return OfflineRouteMap(
             routeID: route.id,
             points: route.points,
@@ -1066,6 +1078,7 @@ struct RouteDetailView: View {
             zoomArmed: zoomArmed,
             basemapMode: basemap.mode,
             topContentInset: bandTop,
+            leadingContentInset: toolClearance,
             legalBottomInset: SkyTheme.Radius.sheet,
             onZoomChanged: { value in
                 guard !zoomArmed else { return }
@@ -1089,7 +1102,7 @@ struct RouteDetailView: View {
         // Same first-screen pattern as record detail: dark fill reaches the home indicator.
         let bottomPad = max(SkyTheme.Spacing.related, bottomInset - 20)
         return VStack(alignment: .leading, spacing: SkyTheme.Spacing.related) {
-            HStack(alignment: .top, spacing: 12) {
+            HStack(alignment: .bottom, spacing: 12) {
                 Text(route.name)
                     .font(SkyTheme.Font.title3)
                     .fontWeight(.bold)
@@ -1097,7 +1110,7 @@ struct RouteDetailView: View {
                     .lineLimit(2)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityAddTraits(.isHeader)
-                editModuleButton(label: "编辑总数据", light: true) {
+                editModuleButton(label: "编辑总数据", light: true, iconAlignment: .bottom) {
                     editTarget = .totals
                 }
             }
@@ -1107,12 +1120,12 @@ struct RouteDetailView: View {
                 summaryMetric("爬升", routeMeters(totals.ascentMeters), SkyTheme.Color.success)
             }
             HStack(alignment: .top, spacing: 10) {
-                summaryMetric("下降", routeMeters(totals.descentMeters), SkyTheme.Color.success)
                 summaryMetric(
                     "最高海拔",
                     totals.maxElevationMeters.map(routeMeters) ?? "—",
                     SkyTheme.Color.success
                 )
+                summaryMetric("下降", routeMeters(totals.descentMeters), SkyTheme.Color.success)
             }
             summaryMetric("创建人", route.creatorLabel, SkyTheme.Color.onRecordTrack)
             Image(systemName: "chevron.down.2")
@@ -1168,12 +1181,9 @@ struct RouteDetailView: View {
     private func segmentsModule(_ route: SavedRoute) -> some View {
         let cards = segmentCards(route)
         return VStack(alignment: .leading, spacing: 12) {
-            RouteDetailSectionTitle(
-                title: "分段信息",
-                trailing: cards.isEmpty ? nil : "检查点"
-            ) {
-                editModuleButton(label: "编辑分段信息", light: false) {
-                    openSegmentEditor(cards)
+            RouteDetailSectionTitle(title: "分段信息") {
+                editModuleButton(label: "编辑分段信息", light: false, iconAlignment: .bottom) {
+                    showingCheckpointList = true
                 }
             }
             if cards.isEmpty {
@@ -1201,11 +1211,17 @@ struct RouteDetailView: View {
     }
 
     private func elevationModule(_ route: SavedRoute) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+        // Y-axis numbers share the title text's leading edge (card pad + accent + gap).
+        let titleTextLeading =
+            SkyTheme.Spacing.cardPadding
+            + 4
+            + SkyTheme.Spacing.related
+        return VStack(alignment: .leading, spacing: 12) {
             RouteDetailSectionTitle(title: "海拔信息")
             ElevationProfileChart(route: route)
                 .frame(height: RouteDetailChrome.elevationChartHeight)
-                .padding(.horizontal, SkyTheme.Spacing.cardPadding)
+                .padding(.leading, titleTextLeading)
+                .padding(.trailing, SkyTheme.Spacing.cardPadding)
         }
         .routeDetailCard()
     }
@@ -1251,15 +1267,6 @@ struct RouteDetailView: View {
         }
     }
 
-    private func openSegmentEditor(_ cards: [RouteDetailCard]) {
-        guard !cards.isEmpty else { return }
-        if cards.count == 1 {
-            openEditor(cards[0])
-        } else {
-            pickingSegment = true
-        }
-    }
-
     private func openEditor(_ card: RouteDetailCard) {
         switch card {
         case .totals:
@@ -1271,23 +1278,17 @@ struct RouteDetailView: View {
         }
     }
 
-    private func segmentDialogTitle(_ card: RouteDetailCard, route: SavedRoute) -> String {
-        switch card {
-        case .totals:
-            return "总数据"
-        case .waypoint(let progress):
-            return RouteFacts.displayWaypoint(progress, route: route).name
-        case .finish:
-            return "终点"
-        }
-    }
-
-    private func editModuleButton(label: String, light: Bool, action: @escaping () -> Void) -> some View {
+    private func editModuleButton(
+        label: String,
+        light: Bool,
+        iconAlignment: Alignment = .center,
+        action: @escaping () -> Void
+    ) -> some View {
         Button(action: action) {
             Image(systemName: "pencil")
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(light ? SkyTheme.Color.onRecordTrack : SkyTheme.Color.ink)
-                .frame(width: 36, height: 36)
+                .frame(width: 36, height: 36, alignment: iconAlignment)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -1587,7 +1588,8 @@ private enum RouteDetailScrollID {
 private enum RouteDetailChrome {
     static let mapFloor: CGFloat = 240
     static let summaryFallback: CGFloat = 280
-    static let elevationChartHeight: CGFloat = 200
+    /// Curve + checkpoint callout band + distance axis.
+    static let elevationChartHeight: CGFloat = 280
 }
 
 private struct RouteSummaryHeightKey: PreferenceKey {
@@ -1614,15 +1616,17 @@ private struct RouteDetailSectionTitle<Accessory: View>: View {
     }
 
     var body: some View {
-        HStack(spacing: SkyTheme.Spacing.related) {
-            RoundedRectangle(cornerRadius: 2, style: .continuous)
-                .fill(SkyTheme.Color.primary)
-                .frame(width: 4, height: 16)
-            Text(title)
-                .font(SkyTheme.Font.title3)
-                .foregroundStyle(SkyTheme.Color.ink)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
+        HStack(alignment: .bottom, spacing: SkyTheme.Spacing.related) {
+            HStack(alignment: .center, spacing: SkyTheme.Spacing.related) {
+                RoundedRectangle(cornerRadius: 2, style: .continuous)
+                    .fill(SkyTheme.Color.primary)
+                    .frame(width: 4, height: 16)
+                Text(title)
+                    .font(SkyTheme.Font.title3)
+                    .foregroundStyle(SkyTheme.Color.ink)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
             Spacer(minLength: 8)
             if let trailing {
                 Text(trailing)
@@ -1632,6 +1636,7 @@ private struct RouteDetailSectionTitle<Accessory: View>: View {
             accessory()
                 .padding(.trailing, SkyTheme.Spacing.cardPadding)
         }
+        .padding(.leading, SkyTheme.Spacing.cardPadding)
         .accessibilityAddTraits(.isHeader)
     }
 }
@@ -1655,19 +1660,6 @@ private extension View {
     }
 }
 
-private extension RouteDetailCard {
-    var dialogID: String {
-        switch self {
-        case .totals:
-            return "totals"
-        case .waypoint(let progress):
-            return "waypoint-\(progress.id)"
-        case .finish:
-            return "finish"
-        }
-    }
-}
-
 private struct PlotWidthKey: PreferenceKey {
     static var defaultValue: CGFloat = 0
 
@@ -1684,11 +1676,17 @@ private struct ElevationProfileChart: View {
     private static let axisSpacing: CGFloat = 4
     private static let tickBandHeight: CGFloat = 7
     private static let axisTextRowHeight: CGFloat = 16
+    private static let checkpointLaneHeight: CGFloat = 44
+    private static let checkpointTopPad: CGFloat = 4
 
     private var points: [GeoPoint] { route.points }
 
     private var axisMarks: [ElevationAxisMark] {
         ElevationProfileAxis.marks(for: route)
+    }
+
+    private var checkpointMarks: [ElevationCheckpointMark] {
+        ElevationProfileAxis.checkpoints(for: route)
     }
 
     private var samples: [RouteAltitudeSample] {
@@ -1722,19 +1720,28 @@ private struct ElevationProfileChart: View {
 
     private func scrollableProfile(low: Double, high: Double) -> some View {
         GeometryReader { outer in
+            let labelBand = checkpointLabelBandHeight
             let axisHeight = Self.axisSpacing + distanceAxisHeight
-            let canvasHeight = max(64, outer.size.height - axisHeight)
+            let curveHeight = max(64, outer.size.height - axisHeight - labelBand)
             HStack(alignment: .top, spacing: 4) {
                 yAxis(low: low, high: high)
-                    .frame(width: Self.yAxisWidth, height: canvasHeight, alignment: .trailing)
+                    .frame(width: Self.yAxisWidth, height: curveHeight, alignment: .leading)
+                    .padding(.top, labelBand)
                 GeometryReader { geo in
                     let contentWidth = plotContentWidth(viewport: geo.size.width)
                     ScrollView(.horizontal, showsIndicators: false) {
                         VStack(alignment: .leading, spacing: Self.axisSpacing) {
                             Canvas { context, size in
-                                draw(context: context, size: size, low: low, high: high)
+                                draw(
+                                    context: context,
+                                    size: size,
+                                    low: low,
+                                    high: high,
+                                    labelBand: labelBand,
+                                    curveHeight: curveHeight
+                                )
                             }
-                            .frame(width: contentWidth, height: canvasHeight)
+                            .frame(width: contentWidth, height: labelBand + curveHeight)
                             distanceAxis
                                 .frame(width: contentWidth)
                         }
@@ -1745,13 +1752,20 @@ private struct ElevationProfileChart: View {
                     }
                     .onPreferenceChange(PlotWidthKey.self) { plotWidth = $0 }
                 }
-                .frame(height: canvasHeight + axisHeight)
+                .frame(height: labelBand + curveHeight + axisHeight)
             }
         }
     }
 
+    private var checkpointLabelBandHeight: CGFloat {
+        let lanes = placedCheckpoints(plotWidth: max(plotWidth, 1)).map(\.lane).max() ?? -1
+        let count = max(lanes + 1, checkpointMarks.isEmpty ? 0 : 1)
+        guard count > 0 else { return 0 }
+        return Self.checkpointTopPad + CGFloat(count) * Self.checkpointLaneHeight
+    }
+
     private func yAxis(low: Double, high: Double) -> some View {
-        VStack(alignment: .trailing) {
+        VStack(alignment: .leading) {
             Text(meterText(high))
             Spacer(minLength: 0)
             Text(meterText((low + high) / 2))
@@ -1760,6 +1774,7 @@ private struct ElevationProfileChart: View {
         }
         .font(.system(size: 10, weight: .semibold, design: .rounded))
         .foregroundStyle(SkyTheme.Color.secondary)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var distanceAxis: some View {
@@ -1774,26 +1789,19 @@ private struct ElevationProfileChart: View {
                 tick.addLine(to: CGPoint(x: tickX, y: 5))
                 context.stroke(tick, with: .color(SkyTheme.Color.secondary), style: StrokeStyle(lineWidth: 1))
             }
-            let zero = Text("0").font(font).foregroundStyle(SkyTheme.Color.secondary)
-            context.draw(context.resolve(zero), at: CGPoint(x: 0, y: textY), anchor: .leading)
-            let total = Text("\(distanceLabel) 公里")
-                .font(font)
-                .foregroundStyle(SkyTheme.Color.secondary)
-            context.draw(
-                context.resolve(total),
-                at: CGPoint(x: size.width, y: textY),
-                anchor: .trailing
-            )
             for item in placed {
-                let label = Text(item.name)
+                let label = Text(item.id == "finish" ? "\(item.name) 公里" : item.name)
                     .font(font)
                     .foregroundStyle(SkyTheme.Color.secondary)
-                let center = axisX(item.labelFraction, width: size.width)
-                context.draw(
-                    context.resolve(label),
-                    at: CGPoint(x: center, y: textY),
-                    anchor: .center
-                )
+                let resolved = context.resolve(label)
+                if item.id == "0" {
+                    context.draw(resolved, at: CGPoint(x: 0, y: textY), anchor: .leading)
+                } else if item.id == "finish" {
+                    context.draw(resolved, at: CGPoint(x: size.width, y: textY), anchor: .trailing)
+                } else {
+                    let center = axisX(item.labelFraction, width: size.width)
+                    context.draw(resolved, at: CGPoint(x: center, y: textY), anchor: .center)
+                }
             }
         }
         .frame(height: distanceAxisHeight)
@@ -1819,21 +1827,56 @@ private struct ElevationProfileChart: View {
         )
     }
 
+    private func placedCheckpoints(plotWidth: CGFloat) -> [ElevationCheckpointLabel] {
+        ElevationProfileAxis.checkpointLabels(
+            checkpointMarks,
+            plotWidth: Double(plotWidth),
+            labelWidth: Self.estimatedCheckpointWidth
+        )
+    }
+
     private func axisX(_ fraction: Double, width: CGFloat) -> CGFloat {
         let inner = max(width - 2, 1)
         return 1 + CGFloat(min(1, max(0, fraction))) * inner
     }
 
     private static func estimatedLabelWidth(_ label: String) -> Double {
-        let system = UIFont.systemFont(ofSize: 10, weight: .semibold)
+        measure(label, size: 10, weight: .semibold)
+    }
+
+    private static func estimatedCheckpointWidth(_ mark: ElevationCheckpointMark) -> Double {
+        let cumulative = "累计 \(Format.kilometers(mark.distanceMeters)) 公里"
+        let next = mark.nextDistanceMeters.map { "距下一站 \(Format.kilometers($0)) 公里" } ?? ""
+        return max(
+            measure(mark.name, size: 11, weight: .bold),
+            measure(cumulative, size: 9, weight: .medium),
+            measure(next, size: 9, weight: .medium),
+            24
+        ) + 8
+    }
+
+    private static func measure(_ label: String, size: CGFloat, weight: UIFont.Weight) -> Double {
+        let system = UIFont.systemFont(ofSize: size, weight: weight)
         let descriptor = system.fontDescriptor.withDesign(.rounded) ?? system.fontDescriptor
-        let font = UIFont(descriptor: descriptor, size: 10)
+        let font = UIFont(descriptor: descriptor, size: size)
         let measured = (label as NSString).size(withAttributes: [.font: font]).width
         return max(ceil(measured) + 1, 8)
     }
 
-    private func draw(context: GraphicsContext, size: CGSize, low: Double, high: Double) {
-        let rect = CGRect(x: 1, y: 3, width: max(size.width - 2, 1), height: max(size.height - 6, 1))
+    private func draw(
+        context: GraphicsContext,
+        size: CGSize,
+        low: Double,
+        high: Double,
+        labelBand: CGFloat,
+        curveHeight: CGFloat
+    ) {
+        let rect = CGRect(
+            x: 1,
+            y: labelBand + 3,
+            width: max(size.width - 2, 1),
+            height: max(curveHeight - 6, 1)
+        )
         let span = high - low
         let flatLine = span < ElevationScale.flatSpanMeters
         func yPos(_ altitude: Double) -> CGFloat {
@@ -1865,6 +1908,71 @@ private struct ElevationProfileChart: View {
             with: shading(in: rect, flatLine: flatLine, opacity: 1),
             style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round)
         )
+        drawCheckpoints(context: context, size: size, labelBand: labelBand, yPos: yPos, xPos: xPos)
+    }
+
+    private func drawCheckpoints(
+        context: GraphicsContext,
+        size: CGSize,
+        labelBand: CGFloat,
+        yPos: (Double) -> CGFloat,
+        xPos: (Double) -> CGFloat
+    ) {
+        let placed = placedCheckpoints(plotWidth: size.width)
+        let byID = Dictionary(uniqueKeysWithValues: checkpointMarks.map { ($0.id, $0) })
+        for item in placed {
+            guard let mark = byID[item.id] else { continue }
+            let anchor = CGPoint(
+                x: xPos(mark.distanceMeters / 1000),
+                y: yPos(mark.altitudeMeters)
+            )
+            let labelX = axisX(item.labelFraction, width: size.width)
+            let laneTop =
+                Self.checkpointTopPad
+                + CGFloat(item.lane) * Self.checkpointLaneHeight
+            let labelBottom = laneTop + Self.checkpointLaneHeight - 6
+            var leader = Path()
+            leader.move(to: CGPoint(x: labelX, y: labelBottom))
+            if abs(labelX - anchor.x) > 1 {
+                leader.addLine(to: CGPoint(x: anchor.x, y: min(labelBottom + 8, anchor.y - 6)))
+            }
+            leader.addLine(to: CGPoint(x: anchor.x, y: anchor.y - 6))
+            context.stroke(
+                leader,
+                with: .color(SkyTheme.Color.primary.opacity(0.55)),
+                style: StrokeStyle(lineWidth: 1, dash: [3, 3])
+            )
+            let dot = Path(ellipseIn: CGRect(x: anchor.x - 3.5, y: anchor.y - 3.5, width: 7, height: 7))
+            context.fill(dot, with: .color(SkyTheme.Color.primary))
+            context.stroke(dot, with: .color(Color.white), style: StrokeStyle(lineWidth: 1.5))
+
+            let name = Text(item.name)
+                .font(.system(size: 11, weight: .bold, design: .rounded))
+                .foregroundStyle(SkyTheme.Color.ink)
+            context.draw(
+                context.resolve(name),
+                at: CGPoint(x: labelX, y: laneTop + 7),
+                anchor: .center
+            )
+            let cumulative = Text(item.cumulativeLabel)
+                .font(.system(size: 9, weight: .medium, design: .rounded))
+                .foregroundStyle(SkyTheme.Color.secondary)
+            context.draw(
+                context.resolve(cumulative),
+                at: CGPoint(x: labelX, y: laneTop + 20),
+                anchor: .center
+            )
+            if let next = item.nextLabel {
+                let nextText = Text(next)
+                    .font(.system(size: 9, weight: .medium, design: .rounded))
+                    .foregroundStyle(SkyTheme.Color.secondary)
+                context.draw(
+                    context.resolve(nextText),
+                    at: CGPoint(x: labelX, y: laneTop + 32),
+                    anchor: .center
+                )
+            }
+        }
     }
 
     private func shading(in rect: CGRect, flatLine: Bool, opacity: Double) -> GraphicsContext.Shading {
@@ -1887,16 +1995,23 @@ private struct ElevationProfileChart: View {
         return Color(red: rgb.red, green: rgb.green, blue: rgb.blue)
     }
 
-    private var distanceLabel: String {
-        Format.kilometers((samples.last?.distanceKilometers ?? 0) * 1000)
-    }
-
     private var accessibilityText: String {
         guard let bounds else { return "海拔剖面" }
-        let base = "海拔剖面，最低 \(meterText(bounds.low)) 米，最高 \(meterText(bounds.high)) 米"
-        let distances = axisMarks.map(\.name)
-        guard !distances.isEmpty else { return base }
-        return base + "，" + distances.joined(separator: "、") + " 公里"
+        var parts = [
+            "海拔剖面，最低 \(meterText(bounds.low)) 米，最高 \(meterText(bounds.high)) 米"
+        ]
+        let ticks = axisMarks.map(\.name)
+        if !ticks.isEmpty {
+            parts.append(ticks.joined(separator: "、") + " 公里")
+        }
+        for mark in checkpointMarks {
+            var line = "\(mark.name)，累计 \(Format.kilometers(mark.distanceMeters)) 公里"
+            if let next = mark.nextDistanceMeters {
+                line += "，距下一站 \(Format.kilometers(next)) 公里"
+            }
+            parts.append(line)
+        }
+        return parts.joined(separator: "，")
     }
 
     private func meterText(_ meters: Double) -> String {
