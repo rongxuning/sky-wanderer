@@ -88,13 +88,18 @@ enum TrackReplay {
         markers.filter { $0.distanceMeters <= traveledMeters + 0.5 }
     }
 
-    /// Playback duration from path length. About 1.2 s per km, clamped 6…14 s.
+    /// Playback duration from path length. About 1.8 s per km, clamped 9…20 s.
     static func durationSeconds(distanceMeters: Double) -> Double {
-        let raw = max(0, distanceMeters) / 1000 * 1.2
-        return min(14, max(6, raw))
+        let raw = max(0, distanceMeters) / 1000 * 1.8
+        return min(20, max(9, raw))
     }
 
+    /// Max chord length while building a progressive stroke. Long GPS hops get
+    /// subdivided so the growing tip advances continuously instead of jumping.
+    static let drawStepMeters: Double = 4
+
     /// Route points from the start through `meters`, ending on an interpolated vertex.
+    /// Intermediate vertices are densified so MapKit draws a continuous tip.
     static func prefix(along route: [GeoPoint], meters: Double) -> [GeoPoint] {
         guard route.count >= 2 else { return Array(route.prefix(1)) }
         if meters <= 0 { return [route[0]] }
@@ -109,14 +114,53 @@ enum TrackReplay {
                 continue
             }
             if traveled + length >= meters - 0.000_000_1 {
-                let fraction = min(1, max(0, (meters - traveled) / length))
-                points.append(interpolate(start, end, fraction))
+                let remain = meters - traveled
+                appendDensified(from: start, to: end, length: length, throughMeters: remain, onto: &points)
                 return points
             }
-            points.append(end)
+            appendDensified(from: start, to: end, length: length, throughMeters: length, onto: &points)
             traveled += length
         }
         return route
+    }
+
+    /// Appends points along `start`→`end` up to `throughMeters`, stepping by `drawStepMeters`.
+    private static func appendDensified(
+        from start: GeoPoint,
+        to end: GeoPoint,
+        length: Double,
+        throughMeters: Double,
+        onto points: inout [GeoPoint]
+    ) {
+        let capped = min(length, max(0, throughMeters))
+        guard capped > 0.000_000_1 else { return }
+        if capped >= length - 0.000_000_1 {
+            let steps = max(1, Int((length / drawStepMeters).rounded(.down)))
+            if steps > 1 {
+                for step in 1..<steps {
+                    let fraction = Double(step) / Double(steps)
+                    let sample = interpolate(start, end, fraction)
+                    if let last = points.last, nearlySame(last, sample) { continue }
+                    points.append(sample)
+                }
+            }
+            if let last = points.last, nearlySame(last, end) { return }
+            points.append(end)
+            return
+        }
+        let steps = max(1, Int((capped / drawStepMeters).rounded(.up)))
+        for step in 1...steps {
+            let meters = min(capped, Double(step) * (capped / Double(steps)))
+            let fraction = meters / length
+            let sample = interpolate(start, end, fraction)
+            if let last = points.last, nearlySame(last, sample) { continue }
+            points.append(sample)
+        }
+    }
+
+    private static func nearlySame(_ a: GeoPoint, _ b: GeoPoint) -> Bool {
+        abs(a.latitude - b.latitude) < 0.000_000_1
+            && abs(a.longitude - b.longitude) < 0.000_000_1
     }
 
     /// Point and heading at path distance `meters`.
