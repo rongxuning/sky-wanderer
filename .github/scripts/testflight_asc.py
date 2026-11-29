@@ -1353,6 +1353,11 @@ def cmd_self_test(_args: argparse.Namespace) -> None:
     # workout-processing on iOS is ASC 90112. location is the workout background mode.
     if iphone.get("UIBackgroundModes") != ["location"]:
         raise SystemExit("iPhone UIBackgroundModes must be exactly location")
+    if iphone.get("ITSAppUsesNonExemptEncryption") is not False:
+        raise SystemExit(
+            "iPhone Info.plist must set ITSAppUsesNonExemptEncryption=false "
+            "so TestFlight does not block on export compliance"
+        )
     assert normalize_serial("serial=0000AB12") == "AB12"
     active = {
         "id": "PROF",
@@ -1387,6 +1392,7 @@ def cmd_self_test(_args: argparse.Namespace) -> None:
     for snippet in (
         "codes/ios/**",
         "workflow_dispatch",
+        "encryption_only",
         "cancel-in-progress: false",
         "macos-latest",
         "generic/platform=iOS",
@@ -1396,6 +1402,7 @@ def cmd_self_test(_args: argparse.Namespace) -> None:
         "ASC_API_KEY_P8",
         "app-store-connect",
         "private_keys",
+        "--wait-seconds 600",
     ):
         if snippet not in workflow:
             raise SystemExit(f"workflow is missing {snippet}")
@@ -1599,7 +1606,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     encrypt = sub.add_parser("set-encryption")
     encrypt.add_argument("--build-number", required=True)
-    encrypt.add_argument("--wait-seconds", type=int, default=180)
+    encrypt.add_argument("--wait-seconds", type=int, default=600)
     encrypt.set_defaults(func=cmd_set_encryption)
     return parser
 

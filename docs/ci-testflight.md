@@ -59,7 +59,9 @@ CI **不会**把版本号提交回仓库。
 
 导出 IPA（`app-store-connect` + `destination=export`）后，用 `xcrun altool --upload-app`。当前 Xcode 没有 altool 时改用 `xcrun iTMSTransporter`。API 密钥写到 `~/private_keys/AuthKey_<ASC_KEY_ID>.p8`。
 
-上传成功后，按 bundle id `com.rongxuning.sky-wanderer` 查找这个构建号，最多等约 3 分钟，然后 `PATCH` `usesNonExemptEncryption=false`。处理若还没开始，这一步会是警告，**IPA 已经在 App Store Connect**；TestFlight 若仍询问出口合规，在网页上补一次即可。不要为了补合规再跑整条工作流，否则会再上传一个新构建。
+iPhone `Info.plist` 已声明 `ITSAppUsesNonExemptEncryption=false`，新构建一般不会再卡在出口合规问卷。
+
+上传成功后，工作流仍会按 bundle id `com.rongxuning.sky-wanderer` 查找这个构建号，最多等约 10 分钟，然后 `PATCH` `usesNonExemptEncryption=false`（双保险）。处理若还没开始，这一步会是警告，**IPA 已经在 App Store Connect**；TestFlight 若仍询问出口合规，在网页上补一次即可，或用 Actions → iOS TestFlight → Run workflow，勾选 `encryption_only` 并填已有 `build_number`，不要为了补合规再上传新包。
 
 ## ASC 90112
 
