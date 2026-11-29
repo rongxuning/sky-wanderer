@@ -475,15 +475,14 @@ struct WorkoutDetailView: View {
         let avatarLift = DetailHeroMetrics.avatar / 2
         // Sheet fills through the home-indicator band; last metrics row clears it by metricsGap.
         let bottomPad = DetailHeroMetrics.metricsGap + bottomInset
-        return VStack(alignment: .leading, spacing: SkyTheme.Spacing.related) {
+        // Compact 4pt stack gap (was `related` 8) so the sheet sits 10pt shorter overall.
+        return VStack(alignment: .leading, spacing: DetailHeroMetrics.sheetStackGap) {
             summaryHeader(workout)
             VStack(spacing: DetailHeroMetrics.metricsGap) {
                 ForEach(DetailPrimaryMetricKind.rows(in: workout, climbMeters: displayedClimbMeters(workout)), id: \.self) { row in
                     metricRow(row, workout: workout)
                 }
             }
-            // Drop the whole metrics block 4pt below the header.
-            .padding(.top, 4)
             .frame(maxWidth: .infinity)
         }
         // Same horizontal inset on both sides; each metric cell centers its content.
@@ -498,7 +497,7 @@ struct WorkoutDetailView: View {
                 topTrailingRadius: SkyTheme.Radius.sheet,
                 style: .continuous
             )
-            .fill(SkyTheme.Color.recordTrack)
+            .fill(SkyTheme.Color.detailSummary.opacity(SkyTheme.Color.detailSummaryOpacity))
             .shadow(color: Color.black.opacity(0.08), radius: 12, y: -2)
         }
         .overlay {
@@ -583,7 +582,12 @@ struct WorkoutDetailView: View {
         static let avatar: CGFloat = 60
         static let trailingColumn: CGFloat = 108
         static let headerRowSpacing: CGFloat = 6
-        static let metricsGap: CGFloat = 6
+        /// Inter-row gap in the primary metrics grid (was 6; −2 × 3 gaps ≈ −6).
+        static let metricsGap: CGFloat = 4
+        /// Header → metrics stack gap (was `SkyTheme.Spacing.related` 8; −4).
+        /// With the removed 4pt metrics top pad and tighter row gaps, net card height −10
+        /// after the energy chevron’s +4pt top padding.
+        static let sheetStackGap: CGFloat = 4
         static let nameLine: CGFloat = 16
         static let placeLine: CGFloat = 18
         /// Full trailing stack from the avatar’s top through the place row.
@@ -596,7 +600,7 @@ struct WorkoutDetailView: View {
         }
         static let mapFloor: CGFloat = 240
         /// Three-column metrics (4 rows) plus header and home-indicator pad.
-        static let summaryFallback: CGFloat = 320
+        static let summaryFallback: CGFloat = 310
     }
 
     private enum DetailScrollID {
@@ -972,6 +976,7 @@ private struct DetailMetric: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
                 .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity)
             Text(label)
                 .font(SkyTheme.Font.caption)
                 .fontWeight(.medium)
@@ -979,11 +984,15 @@ private struct DetailMetric: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
                 .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity)
             if showsScrollHint {
+                // +4pt above the chevron so it sits farther under 能量; full-width for true center.
                 Image(systemName: "chevron.down.2")
                     .font(SkyTheme.Font.title2)
                     .fontWeight(.bold)
                     .foregroundStyle(missing ? SkyTheme.Color.onRecordTrackMuted : SkyTheme.Color.onRecordTrack)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 4)
                     .accessibilityHidden(true)
             }
         }
