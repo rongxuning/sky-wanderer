@@ -331,8 +331,8 @@ struct RoutesLibraryView: View {
         }
         .padding(.leading, SkyTheme.Spacing.screenInset)
         .padding(.trailing, SkyTheme.Spacing.screenInset)
-        .padding(.bottom, CGFloat(RecordListCardLayout.filterBarBottom))
         .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(height: CGFloat(RecordListCardLayout.headerBarHeight), alignment: .center)
         .background(SkyTheme.Color.grouped, ignoresSafeAreaEdges: .top)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(
