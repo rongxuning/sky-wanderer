@@ -280,6 +280,9 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
         lastSize = size
         guard sizeChanged else { return }
         defer { refreshKilometers(on: container.map) }
+        if frameFirstUserIfNeeded(on: container.map) {
+            return
+        }
         if followsUser, !holdCamera {
             centerUser(on: container.map, animated: false, forceDefaultSpan: false)
             return
@@ -360,14 +363,17 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
             map.removeOverlay(routeOverlay)
             map.addOverlay(routeOverlay)
         }
-        let firstUser = showsUser && userCoordinate != nil && !framedUser
-        if firstUser { framedUser = true }
         let tokenChanged = fitToken != lastFitToken
         if tokenChanged { lastFitToken = fitToken }
         let locateJumped = locateToken != lastLocateToken
         if locateJumped {
             lastLocateToken = locateToken
             holdCamera = false
+        }
+        // First GPS fix: street-level frame before any holdCamera / follow branch.
+        // Do not mark framed until bounds are ready and centerUser actually runs.
+        if frameFirstUserIfNeeded(on: map) {
+            return
         }
         if followsUser && !holdCamera {
             if locateJumped || lastCentered == nil || userMoved() || insetMoved() {
@@ -381,7 +387,7 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
         }
         guard !holdCamera else { return }
         let followContent = refitsOnChange && (routeDirty || plannedDirty || checkpointsDirty)
-        if modeChanged || tokenChanged || firstUser || followContent || !didFit {
+        if modeChanged || tokenChanged || followContent || !didFit {
             fit(on: map)
         }
     }
@@ -660,14 +666,9 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
         guard map.bounds.width > 40, map.bounds.height > 40 else { return }
         let hasLine = appliedRoute.count >= 2 || appliedPlanned.count >= 2 || !appliedTeammates.isEmpty
         if showsUser, !hasLine {
-            if suspendRefitAfterGesture {
-                centerUser(on: map, animated: false, forceDefaultSpan: false)
-                return
-            }
-            adjustingCamera = true
-            map.setUserTrackingMode(.follow, animated: false)
-            didFit = true
-            releaseCameraAdjust()
+            // Custom start/live pucks keep `showsUserLocation` off, so `.follow`
+            // never zooms. Always frame with an explicit street-level region.
+            centerUser(on: map, animated: false, forceDefaultSpan: false)
             return
         }
         if map.userTrackingMode != .none {
@@ -681,6 +682,28 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
         adjustingCamera = true
         map.setRegion(region, animated: false)
         releaseCameraAdjust()
+    }
+
+    /// One-shot street-level frame when the first user fix arrives on a free map.
+    /// Returns true when this call owns the camera update for this sync/layout pass.
+    @discardableResult
+    private func frameFirstUserIfNeeded(on map: MKMapView) -> Bool {
+        guard showsUser, userCoordinate != nil, !framedUser else { return false }
+        let hasLine = appliedRoute.count >= 2 || appliedPlanned.count >= 2 || !appliedTeammates.isEmpty
+        if hasLine {
+            // A selected course owns the first frame via `fit()`.
+            framedUser = true
+            return false
+        }
+        guard map.bounds.width > 40, map.bounds.height > 40 else { return false }
+        if holdCamera {
+            // The wearer already panned or pinched while waiting for GPS.
+            framedUser = true
+            return false
+        }
+        centerUser(on: map, animated: false, forceDefaultSpan: true)
+        framedUser = true
+        return true
     }
 
     /// Puts the user in the middle of the map band above the live sheet.
@@ -705,13 +728,14 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
         let current = map.region.span
         let normal = Double(StartMapChrome.userLocateSpanDegrees)
         let span: MKCoordinateSpan
-        if forceDefaultSpan {
+        if StartMapChrome.shouldResetUserSpan(
+            latitudeDelta: current.latitudeDelta,
+            longitudeDelta: current.longitudeDelta,
+            forceDefault: forceDefaultSpan
+        ) {
             span = MKCoordinateSpan(latitudeDelta: normal, longitudeDelta: normal)
-        } else if current.latitudeDelta > 0.0004, current.latitudeDelta < 0.2,
-                  current.longitudeDelta > 0.0004, current.longitudeDelta < 0.2 {
-            span = current
         } else {
-            span = MKCoordinateSpan(latitudeDelta: normal, longitudeDelta: normal)
+            span = current
         }
         var center = point
         center.latitude -= span.latitudeDelta * Double(inset / (2 * height))
