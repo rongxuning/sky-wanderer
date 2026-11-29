@@ -23,6 +23,25 @@ enum StartMapChrome {
     static let toolCount = 4
     /// Start-map locate. Latitude/longitude delta for a street-level “normal” zoom.
     static let userLocateSpanDegrees: ChromeLength = 0.008
+    /// Keep a pinch/zoom only inside this band; continent-scale cameras reset to `userLocateSpanDegrees`.
+    static let userSpanPreserveMinDegrees: ChromeLength = 0.0004
+    static let userSpanPreserveMaxDegrees: ChromeLength = 0.2
+
+    /// Whether locating / first frame should replace the current camera span.
+    /// Continent-scale and tiny spans reset; a normal street/neighborhood span is kept
+    /// unless `forceDefault` (first open or the locate button).
+    static func shouldResetUserSpan(
+        latitudeDelta: Double,
+        longitudeDelta: Double,
+        forceDefault: Bool
+    ) -> Bool {
+        if forceDefault { return true }
+        let minimum = Double(userSpanPreserveMinDegrees)
+        let maximum = Double(userSpanPreserveMaxDegrees)
+        let latitudeOK = latitudeDelta > minimum && latitudeDelta < maximum
+        let longitudeOK = longitudeDelta > minimum && longitudeDelta < maximum
+        return !(latitudeOK && longitudeOK)
+    }
     /// Collapsed left-tool grip on 训练详情 / 记录列表 / 路线列表.
     static let collapsedRailWidth: ChromeLength = 5
     /// Detail’s standard collapsed column: 分享 / 分段 / 回到轨迹 (three tools).

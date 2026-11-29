@@ -43,6 +43,20 @@ near(StartMapChrome.collapsedRailCenterX, 14, "collapsed rail centers on half th
 near(StartMapChrome.collapseScrollThreshold, 8, "tools collapse after 8pt of scroll")
 check(StartMapChrome.toolCount == 4, "one vertical column of four buttons")
 near(StartMapChrome.userLocateSpanDegrees, 0.008, "locate restores a street-level span")
+near(StartMapChrome.userSpanPreserveMinDegrees, 0.0004, "preserve band starts above a tiny delta")
+near(StartMapChrome.userSpanPreserveMaxDegrees, 0.2, "preserve band stops before continent scale")
+check(
+    StartMapChrome.shouldResetUserSpan(latitudeDelta: 40, longitudeDelta: 40, forceDefault: false),
+    "continent-scale first open resets to street level"
+)
+check(
+    StartMapChrome.shouldResetUserSpan(latitudeDelta: 0.008, longitudeDelta: 0.008, forceDefault: false) == false,
+    "a normal neighborhood span is kept while following"
+)
+check(
+    StartMapChrome.shouldResetUserSpan(latitudeDelta: 0.008, longitudeDelta: 0.008, forceDefault: true),
+    "locate / first frame always restores the default span"
+)
 
 check(
     StartMapChrome.tools.map(\.label) == ["类型", "路线", "组队", "定位"],
