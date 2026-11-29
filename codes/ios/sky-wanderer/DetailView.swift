@@ -46,8 +46,7 @@ struct WorkoutDetailView: View {
                     }
                 }
                 .scrollIndicators(.hidden)
-                // Let the summary card paint into the home-indicator band.
-                .contentMargins(.bottom, 0, for: .scrollContent)
+                .ignoresSafeArea(.container, edges: .bottom)
                 .background(SkyTheme.Color.grouped)
                 .overlay(alignment: .topLeading) {
                     if let workout {
@@ -309,7 +308,8 @@ struct WorkoutDetailView: View {
         let count = route.count >= 2 ? 3 : 2
         let columnHeight = CGFloat(count) * diameter + CGFloat(count - 1) * gap
         let floor = topInset + SkyTheme.Spacing.related + SkyTheme.Spacing.touchMin
-        let cardTop = geo.size.height - (summaryHeight > 1 ? summaryHeight : DetailHeroMetrics.summaryFallback)
+        let screenBottom = geo.size.height + geo.safeAreaInsets.bottom
+        let cardTop = screenBottom - (summaryHeight > 1 ? summaryHeight : DetailHeroMetrics.summaryFallback)
         let idealTop = geo.size.height / 2 - columnHeight / 2
         let top = max(floor, min(idealTop, cardTop - columnHeight - SkyTheme.Spacing.related))
         return VStack(spacing: gap) {
