@@ -42,7 +42,7 @@ struct SkyTrackMap: UIViewRepresentable {
     var userHeadingDegrees: Double? = nil
     /// Start map. Horizontal accuracy in meters; drives green / yellow / red fan color.
     var userAccuracyMeters: Double? = nil
-    /// Live workout. Custom avatar + heading tip instead of the system blue dot.
+    /// Live workout. Custom avatar + GPS signal fan instead of the system blue dot.
     var liveUserMarker: Bool = false
     var userCourseDegrees: Double? = nil
     var userName: String = ""
@@ -143,7 +143,7 @@ struct SkyTrackMap: UIViewRepresentable {
         map.isRotateEnabled = false
         map.isPitchEnabled = false
         // Start map uses `StartLocationAnnotation` (heading fan + signal color).
-        // Live workout uses the avatar puck. Never show the system blue dot.
+        // Live workout uses the avatar puck with the same signal fan. Never show the system blue dot.
         map.showsUserLocation = false
         map.pointOfInterestFilter = basemapMode == .tianditu ? .excludingAll : nil
         let inset = max(0, bottomInset)
@@ -544,13 +544,15 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
         if let liveUserAnnotation {
             liveUserAnnotation.coordinate = coordinate
             liveUserAnnotation.courseDegrees = userCourseDegrees
+            liveUserAnnotation.accuracyMeters = userAccuracyMeters
             liveUserAnnotation.userName = userName
             liveUserAnnotation.avatar = userAvatar
             if let view = map.view(for: liveUserAnnotation) as? LiveUserMarkerAnnotationView {
                 view.apply(
                     name: userName,
                     image: userAvatar,
-                    courseDegrees: userCourseDegrees
+                    courseDegrees: userCourseDegrees,
+                    accuracyMeters: userAccuracyMeters
                 )
             }
             return
@@ -558,6 +560,7 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
         let note = LiveUserAnnotation(
             coordinate: coordinate,
             courseDegrees: userCourseDegrees,
+            accuracyMeters: userAccuracyMeters,
             userName: userName,
             avatar: userAvatar
         )
@@ -839,7 +842,12 @@ enum TrackAnnotationViews {
             let view = map.dequeueReusableAnnotationView(withIdentifier: LiveUserMarkerAnnotationView.reuseID) as? LiveUserMarkerAnnotationView
                 ?? LiveUserMarkerAnnotationView(annotation: mark, reuseIdentifier: LiveUserMarkerAnnotationView.reuseID)
             view.annotation = mark
-            view.apply(name: mark.userName, image: mark.avatar, courseDegrees: mark.courseDegrees)
+            view.apply(
+                name: mark.userName,
+                image: mark.avatar,
+                courseDegrees: mark.courseDegrees,
+                accuracyMeters: mark.accuracyMeters
+            )
             return view
         }
         if let mark = annotation as? StartLocationAnnotation {
@@ -891,12 +899,20 @@ enum TrackAnnotationViews {
 final class LiveUserAnnotation: NSObject, MKAnnotation {
     dynamic var coordinate: CLLocationCoordinate2D
     var courseDegrees: Double?
+    var accuracyMeters: Double?
     var userName: String
     var avatar: UIImage?
 
-    init(coordinate: CLLocationCoordinate2D, courseDegrees: Double?, userName: String, avatar: UIImage?) {
+    init(
+        coordinate: CLLocationCoordinate2D,
+        courseDegrees: Double?,
+        accuracyMeters: Double?,
+        userName: String,
+        avatar: UIImage?
+    ) {
         self.coordinate = coordinate
         self.courseDegrees = courseDegrees
+        self.accuracyMeters = accuracyMeters
         self.userName = userName
         self.avatar = avatar
         super.init()
@@ -942,7 +958,7 @@ final class StartLocationAnnotationView: MKAnnotationView {
         fan.lineJoin = .round
         fan.lineWidth = 2.4
         fan.opacity = 0.92
-        fan.strokeColor = Self.signalColor(accuracyMeters: nil).cgColor
+        fan.strokeColor = LocationSignalPaint.color(accuracyMeters: nil).cgColor
         layer.addSublayer(fan)
 
         halo.backgroundColor = UIColor(red: 30 / 255, green: 136 / 255, blue: 254 / 255, alpha: 0.28)
@@ -990,7 +1006,7 @@ final class StartLocationAnnotationView: MKAnnotationView {
             fan.setAffineTransform(CGAffineTransform(rotationAngle: radians))
         }
         if accuracyChanged {
-            fan.strokeColor = Self.signalColor(accuracyMeters: accuracyMeters).cgColor
+            fan.strokeColor = LocationSignalPaint.color(accuracyMeters: accuracyMeters).cgColor
         }
         startBreathingIfNeeded()
     }
@@ -1080,20 +1096,6 @@ final class StartLocationAnnotationView: MKAnnotationView {
         halo.layer.add(haloAlpha, forKey: "breathe-halo-opacity")
     }
 
-    /// Green ≤ 20 m, yellow ≤ 50 m, red beyond or unknown.
-    private static func signalColor(accuracyMeters: Double?) -> UIColor {
-        guard let accuracyMeters, accuracyMeters >= 0 else {
-            return UIColor(red: 255 / 255, green: 59 / 255, blue: 48 / 255, alpha: 1) // danger
-        }
-        if accuracyMeters <= 20 {
-            return UIColor(red: 52 / 255, green: 199 / 255, blue: 89 / 255, alpha: 1) // success
-        }
-        if accuracyMeters <= 50 {
-            return UIColor(red: 255 / 255, green: 149 / 255, blue: 0 / 255, alpha: 1) // warning
-        }
-        return UIColor(red: 255 / 255, green: 59 / 255, blue: 48 / 255, alpha: 1)
-    }
-
     private func valuesNearlyEqual(_ left: Double?, _ right: Double?) -> Bool {
         switch (left, right) {
         case (nil, nil):
@@ -1106,16 +1108,34 @@ final class StartLocationAnnotationView: MKAnnotationView {
     }
 }
 
-/// Avatar disc with a heading tip. The geographic point sits at the disc center.
+/// Green ≤ 20 m, yellow ≤ 50 m, red beyond or unknown. Shared by start and live pucks.
+enum LocationSignalPaint {
+    static func color(accuracyMeters: Double?) -> UIColor {
+        guard let accuracyMeters, accuracyMeters >= 0 else {
+            return UIColor(red: 255 / 255, green: 59 / 255, blue: 48 / 255, alpha: 1) // danger
+        }
+        if accuracyMeters <= 20 {
+            return UIColor(red: 52 / 255, green: 199 / 255, blue: 89 / 255, alpha: 1) // success
+        }
+        if accuracyMeters <= 50 {
+            return UIColor(red: 255 / 255, green: 149 / 255, blue: 0 / 255, alpha: 1) // warning
+        }
+        return UIColor(red: 255 / 255, green: 59 / 255, blue: 48 / 255, alpha: 1)
+    }
+}
+
+/// Avatar disc with a GPS signal fan. The geographic point sits at the disc center.
 final class LiveUserMarkerAnnotationView: MKAnnotationView {
     static let reuseID = "live-user"
 
-    private let host = UIView()
+    private let fan = CAShapeLayer()
     private let disc = UIImageView()
     private let initial = UILabel()
-    private let tip = LiveUserTipView()
     private let diameter: CGFloat = 28
-    private let tipSize: CGFloat = 11
+    /// Disc plus outer arc (discRadius+14) and stroke clearance.
+    private let side: CGFloat = 62
+    private var appliedCourse: Double?
+    private var appliedAccuracy: Double?
 
     override init(annotation: MKAnnotation?, reuseIdentifier: String?) {
         super.init(annotation: annotation, reuseIdentifier: reuseIdentifier)
@@ -1123,45 +1143,51 @@ final class LiveUserMarkerAnnotationView: MKAnnotationView {
         isEnabled = false
         displayPriority = .required
         zPriority = .max
+        clipsToBounds = false
+
+        fan.fillColor = nil
+        fan.lineCap = .round
+        fan.lineJoin = .round
+        fan.lineWidth = 2.4
+        fan.opacity = 0.92
+        fan.strokeColor = LocationSignalPaint.color(accuracyMeters: nil).cgColor
+        layer.addSublayer(fan)
+
         disc.contentMode = .scaleAspectFill
         disc.clipsToBounds = true
         disc.layer.borderColor = UIColor.white.cgColor
         disc.layer.borderWidth = 2
+        disc.layer.shadowColor = UIColor.black.cgColor
+        disc.layer.shadowOpacity = 0.28
+        disc.layer.shadowRadius = 3
+        disc.layer.shadowOffset = CGSize(width: 0, height: 1)
         initial.font = .systemFont(ofSize: 12, weight: .bold)
         initial.textColor = .white
         initial.textAlignment = .center
         initial.backgroundColor = UIColor(red: 2 / 255, green: 132 / 255, blue: 199 / 255, alpha: 1)
-        host.addSubview(disc)
-        host.addSubview(initial)
-        host.addSubview(tip)
-        addSubview(host)
-        layer.shadowColor = UIColor.black.cgColor
-        layer.shadowOpacity = 0.28
-        layer.shadowRadius = 3
-        layer.shadowOffset = CGSize(width: 0, height: 1)
+        addSubview(disc)
+        addSubview(initial)
+
+        bounds = CGRect(x: 0, y: 0, width: side, height: side)
+        centerOffset = .zero
+        layoutPieces()
+        rebuildFanPath()
+        accessibilityLabel = "当前位置"
+        isAccessibilityElement = true
     }
 
     required init?(coder: NSCoder) {
         nil
     }
 
-    func apply(name: String, image: UIImage?, courseDegrees: Double?) {
-        let side = diameter
-        let tipHeight = tipSize * 0.9
-        let total = side + tipHeight
-        host.frame = CGRect(x: 0, y: 0, width: total, height: total)
-        let discOrigin = CGPoint(x: (total - side) / 2, y: (total - side) / 2)
-        disc.frame = CGRect(origin: discOrigin, size: CGSize(width: side, height: side))
-        disc.layer.cornerRadius = side / 2
-        initial.frame = disc.frame
-        initial.layer.cornerRadius = side / 2
-        initial.clipsToBounds = true
-        tip.frame = CGRect(
-            x: (total - tipSize) / 2,
-            y: discOrigin.y - tipHeight * 0.55,
-            width: tipSize,
-            height: tipHeight
-        )
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        appliedCourse = nil
+        appliedAccuracy = nil
+    }
+
+    func apply(name: String, image: UIImage?, courseDegrees: Double?, accuracyMeters: Double?) {
+        layoutPieces()
         if let image {
             disc.image = image
             disc.isHidden = false
@@ -1173,42 +1199,72 @@ final class LiveUserMarkerAnnotationView: MKAnnotationView {
             let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
             initial.text = trimmed.first.map(String.init) ?? "我"
         }
-        bounds = host.bounds
-        // Keep the disc centered on the coordinate while the tip rotates around it.
-        centerOffset = .zero
-        let radians = CGFloat((courseDegrees ?? 0) * .pi / 180)
-        host.transform = CGAffineTransform(rotationAngle: radians)
+
+        let courseChanged = !valuesNearlyEqual(appliedCourse, courseDegrees)
+        let accuracyChanged = !valuesNearlyEqual(appliedAccuracy, accuracyMeters)
+        appliedCourse = courseDegrees
+        appliedAccuracy = accuracyMeters
+        if courseChanged {
+            let radians = CGFloat((courseDegrees ?? 0) * .pi / 180)
+            fan.setAffineTransform(CGAffineTransform(rotationAngle: radians))
+        }
+        if accuracyChanged {
+            fan.strokeColor = LocationSignalPaint.color(accuracyMeters: accuracyMeters).cgColor
+        }
         accessibilityLabel = "当前位置"
         isAccessibilityElement = true
     }
-}
 
-private final class LiveUserTipView: UIView {
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        backgroundColor = .clear
-        isOpaque = false
+    private func layoutPieces() {
+        let origin = (side - diameter) / 2
+        disc.frame = CGRect(x: origin, y: origin, width: diameter, height: diameter)
+        disc.layer.cornerRadius = diameter / 2
+        initial.frame = disc.frame
+        initial.layer.cornerRadius = diameter / 2
+        initial.clipsToBounds = true
+        fan.bounds = CGRect(x: 0, y: 0, width: side, height: side)
+        fan.position = CGPoint(x: side / 2, y: side / 2)
     }
 
-    required init?(coder: NSCoder) {
-        nil
+    /// Same three-arc fan as the start puck, just outside the avatar disc.
+    private func rebuildFanPath() {
+        let center = CGPoint(x: side / 2, y: side / 2)
+        let discRadius = diameter / 2
+        let mid = -CGFloat.pi / 2
+        // Start puck: disc r=8 with arcs at 12 / 17 / 22. Keep the same clearances.
+        let arcs: [(radius: CGFloat, halfSweep: CGFloat)] = [
+            (discRadius + 4, .pi * 0.18),
+            (discRadius + 9, .pi * 0.21),
+            (discRadius + 14, .pi / 4)
+        ]
+        let path = UIBezierPath()
+        for arc in arcs {
+            path.move(to: point(center: center, radius: arc.radius, angle: mid - arc.halfSweep))
+            path.addArc(
+                withCenter: center,
+                radius: arc.radius,
+                startAngle: mid - arc.halfSweep,
+                endAngle: mid + arc.halfSweep,
+                clockwise: true
+            )
+        }
+        fan.path = path.cgPath
+        fan.lineWidth = 2.4
     }
 
-    override func draw(_ rect: CGRect) {
-        guard let context = UIGraphicsGetCurrentContext() else { return }
-        context.setFillColor(UIColor.white.cgColor)
-        context.move(to: CGPoint(x: rect.midX, y: rect.minY))
-        context.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
-        context.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
-        context.closePath()
-        context.fillPath()
-        context.setStrokeColor(UIColor(red: 2 / 255, green: 132 / 255, blue: 199 / 255, alpha: 1).cgColor)
-        context.setLineWidth(1)
-        context.move(to: CGPoint(x: rect.midX, y: rect.minY))
-        context.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
-        context.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
-        context.closePath()
-        context.strokePath()
+    private func point(center: CGPoint, radius: CGFloat, angle: CGFloat) -> CGPoint {
+        CGPoint(x: center.x + cos(angle) * radius, y: center.y + sin(angle) * radius)
+    }
+
+    private func valuesNearlyEqual(_ left: Double?, _ right: Double?) -> Bool {
+        switch (left, right) {
+        case (nil, nil):
+            return true
+        case let (l?, r?):
+            return abs(l - r) < 0.05
+        default:
+            return false
+        }
     }
 }
 

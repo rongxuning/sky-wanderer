@@ -105,6 +105,7 @@ private struct LiveBody: View {
                     kilometers: session.kilometerMarks,
                     showsUser: !session.simulating,
                     userCoordinate: session.userFix?.coordinate,
+                    userAccuracyMeters: session.accuracyMeters,
                     liveUserMarker: true,
                     userCourseDegrees: session.courseDegrees,
                     userName: app.account?.name ?? "",
@@ -221,7 +222,7 @@ private struct LiveDataSheet: View {
                 if !expanded {
                     Text("上滑查看分段和曲线")
                         .font(SkyTheme.Font.caption)
-                        .foregroundStyle(SkyTheme.Color.secondary)
+                        .foregroundStyle(SkyTheme.Color.onRecordTrackMuted)
                         .lineLimit(1)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
                         .padding(.bottom, 4)
@@ -240,7 +241,7 @@ private struct LiveDataSheet: View {
         .frame(height: sheetHeight, alignment: .top)
         .background {
             LiveSheetShape()
-                .fill(SkyTheme.Color.grouped)
+                .fill(SkyTheme.Color.detailSummary)
                 .shadow(color: SkyTheme.Shadow.card.color.opacity(0.12), radius: 18, y: -6)
         }
     }
@@ -248,7 +249,7 @@ private struct LiveDataSheet: View {
     private var sheetHeader: some View {
         VStack(alignment: .leading, spacing: 8) {
             Capsule()
-                .fill(SkyTheme.Color.tertiary)
+                .fill(SkyTheme.Color.onRecordTrackMuted)
                 .frame(width: 36, height: 5)
                 .frame(maxWidth: .infinity)
                 .padding(.top, 8)
@@ -262,7 +263,7 @@ private struct LiveDataSheet: View {
                 VStack(alignment: .leading, spacing: 0) {
                     Text("总时间")
                         .font(SkyTheme.Font.caption)
-                        .foregroundStyle(SkyTheme.Color.secondary)
+                        .foregroundStyle(SkyTheme.Color.onRecordTrackMuted)
                     Text(Format.clock(session.elapsed))
                         .font(SkyTheme.Font.largeTitle)
                         .monospacedDigit()
@@ -275,7 +276,7 @@ private struct LiveDataSheet: View {
                 VStack(alignment: .leading, spacing: 0) {
                     Text("总距离")
                         .font(SkyTheme.Font.caption)
-                        .foregroundStyle(SkyTheme.Color.secondary)
+                        .foregroundStyle(SkyTheme.Color.onRecordTrackMuted)
                     Text(Format.kilometers(session.distanceMeters))
                         .font(SkyTheme.Font.largeTitle)
                         .monospacedDigit()
@@ -284,7 +285,7 @@ private struct LiveDataSheet: View {
                         .minimumScaleFactor(0.5)
                     Text("公里")
                         .font(SkyTheme.Font.caption)
-                        .foregroundStyle(SkyTheme.Color.secondary)
+                        .foregroundStyle(SkyTheme.Color.onRecordTrackMuted)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityElement(children: .combine)
@@ -292,7 +293,7 @@ private struct LiveDataSheet: View {
             if !session.statusText.isEmpty {
                 Text(session.statusText)
                     .font(SkyTheme.Font.footnote)
-                    .foregroundStyle(SkyTheme.Color.secondary)
+                    .foregroundStyle(SkyTheme.Color.onRecordTrackMuted)
                     .lineLimit(2)
             }
             HStack(alignment: .top, spacing: 8) {
@@ -637,7 +638,7 @@ private struct LiveMetricCell: View {
                 }
                 Text(title)
                     .font(SkyTheme.Font.caption)
-                    .foregroundStyle(SkyTheme.Color.secondary)
+                    .foregroundStyle(SkyTheme.Color.onRecordTrackMuted)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
             }
@@ -649,7 +650,7 @@ private struct LiveMetricCell: View {
                 .minimumScaleFactor(0.5)
             Text(unit)
                 .font(SkyTheme.Font.caption)
-                .foregroundStyle(SkyTheme.Color.secondary)
+                .foregroundStyle(SkyTheme.Color.onRecordTrackMuted)
                 .lineLimit(1)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
