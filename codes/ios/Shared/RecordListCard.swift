@@ -58,7 +58,9 @@ enum RecordListCardLayout {
     static let filterChipGap = 8.0
     static let filterChipPaddingH = 12.0
     static let filterChipPaddingV = 7.0
-    static let firstCardGap = 10.0
+    /// Gap between the sticky header and the first scroll-area card.
+    /// Shared by records, analysis, and routes.
+    static let firstCardGap = 4.0
     /// Analysis date → 周/月/年/总 gap inside the shared 40pt header.
     static let analysisTitleToTabs = 4.0
     /// Compact tab label inside the analysis header (was headline 17).
