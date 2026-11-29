@@ -254,8 +254,11 @@
 
 1. 确认本文信息架构与 P0–P2 范围。  
 2. 回答第 10 节开放问题。  
-3. 出视觉确认件 → `docs/design/visuals/`（按仓库规则，仅放确认件）。  
-4. 再写 `docs/superpowers/plans/` 实现计划并开工。
+3. 审阅探索视觉原型（未确认，在 `docs/proposals/`，勿当作定稿）：
+   - [2026-11-29-community-visual-prototype.html](../proposals/2026-11-29-community-visual-prototype.html)
+   - [2026-11-29-community-visual-prototype.png](../proposals/2026-11-29-community-visual-prototype.png)（好友列表 / 好友主页 / 团队列表 / 跑量榜）
+4. 确认后把定稿导出放进 `docs/design/visuals/`（按仓库规则，仅放确认件）。  
+5. 再写 `docs/superpowers/plans/` 实现计划并开工。
 
 ## 12. 验收标准（规划层）
 
