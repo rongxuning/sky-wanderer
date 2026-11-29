@@ -279,6 +279,39 @@ check(yearCards[0].distanceMeters == 5_000, "2026 distance")
 check(yearCards[1].distanceMeters == 10_000, "2025 distance")
 check(yearCards[1].energyKilocalories == 120, "2025 energy from the sample workout")
 
+// Drill-down anchors: 总 year card → 年, 年 month → 月.
+let yearDrill = AnalysisPeriodAnchor.year(2025, calendar: periodCalendar)
+check(
+    periodCalendar.component(.year, from: yearDrill) == 2025,
+    "year drill-down keeps the tapped year"
+)
+check(
+    AnalysisPeriodTitle.make(
+        window: .year,
+        anchor: yearDrill,
+        earliestWorkout: nil,
+        now: now,
+        calendar: periodCalendar
+    ) == "2025年",
+    "year drill-down title matches the tapped year"
+)
+let monthDrill = AnalysisPeriodAnchor.month(year: 2025, month: 6, calendar: periodCalendar)
+check(
+    periodCalendar.dateComponents([.year, .month], from: monthDrill).year == 2025
+        && periodCalendar.dateComponents([.year, .month], from: monthDrill).month == 6,
+    "month drill-down keeps the tapped year-month"
+)
+check(
+    AnalysisPeriodTitle.make(
+        window: .month,
+        anchor: monthDrill,
+        earliestWorkout: nil,
+        now: now,
+        calendar: periodCalendar
+    ) == "2025年6月",
+    "month drill-down title matches the tapped month"
+)
+
 if failures.isEmpty {
     print("analysis-score-check ok")
 } else {
