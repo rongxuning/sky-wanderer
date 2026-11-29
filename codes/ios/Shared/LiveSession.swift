@@ -63,6 +63,8 @@ final class LiveSession: ObservableObject {
     @Published var userFix: GeoPoint?
     /// Degrees clockwise from true north for the live user puck. `nil` until a course exists.
     @Published var courseDegrees: Double?
+    /// Horizontal accuracy in meters for the live puck signal fan. Lower is stronger GPS.
+    @Published var accuracyMeters: Double?
     @Published var splits: [KilometerSplit] = []
     /// Where each full kilometer ended. The live map draws one numbered disc per entry.
     @Published private(set) var kilometerMarks: [KilometerMarker] = []
@@ -696,6 +698,7 @@ final class LiveSession: ObservableObject {
         recordedRoute = [fix]
         route = Self.displayRoute(recordedRoute)
         userFix = fix
+        accuracyMeters = cached.horizontalAccuracy >= 0 ? cached.horizontalAccuracy : nil
         lastLocation = cached
     }
 
@@ -746,6 +749,7 @@ final class LiveSession: ObservableObject {
         gpsDistance += speed
         appendPoint(simPoint)
         userFix = simPoint
+        accuracyMeters = 12
         var degrees = (simHeading * 180 / .pi).truncatingRemainder(dividingBy: 360)
         if degrees < 0 { degrees += 360 }
         courseDegrees = degrees
@@ -823,6 +827,7 @@ final class LiveSession: ObservableObject {
             guard acceptsIndoorPin(location, maxAge: Self.indoorLiveFixMaxAge) else { return }
             ignoreNextLocation = false
             userFix = fix
+            accuracyMeters = location.horizontalAccuracy
             lastLocation = location
             appendPoint(fix)
             if location.altitude.isFinite {
@@ -838,6 +843,7 @@ final class LiveSession: ObservableObject {
         }
         // Map follow uses every usable fix. Track and climb wait for real movement.
         userFix = fix
+        accuracyMeters = location.horizontalAccuracy
         let firstFix = lastLocation == nil
         let moved = lastLocation.map { location.distance(from: $0) } ?? 0
         let advancesTrack = TrackNoise.acceptsTrackFix(
@@ -928,6 +934,7 @@ final class LiveSession: ObservableObject {
         elevationTotals = ElevationNoise.Totals()
         userFix = nil
         courseDegrees = nil
+        accuracyMeters = nil
         ignoreNextLocation = false
         resumeAnchorDate = .distantPast
         splits = []
@@ -1086,6 +1093,7 @@ final class LiveSession: ObservableObject {
             paused: paused,
             userFix: userFix,
             courseDegrees: courseDegrees,
+            accuracyMeters: accuracyMeters,
             route: recordedRoute.isEmpty ? route : recordedRoute,
             kilometers: kilometerMarks
         ))

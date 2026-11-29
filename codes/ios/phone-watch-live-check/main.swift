@@ -41,6 +41,8 @@ let snap = PhoneWatchLiveSnapshot.from(
     altitudeMeters: 34,
     paused: false,
     userFix: route.last,
+    courseDegrees: 42,
+    accuracyMeters: 14,
     route: route,
     kilometers: marks,
     routeLimit: 80
@@ -61,10 +63,13 @@ check(decoded?.elapsed == 625, "elapsed survives the wire")
 check(decoded?.kilometerMarks.count == 2, "kilometer markers decode")
 check(decoded?.routePoints.count == 80, "route points decode")
 near(decoded?.userFix?.latitude ?? -1, route.last?.latitude ?? -2, 0.00001, "user fix")
+near(decoded?.courseDegrees ?? -1, 42, 0.001, "course survives the wire")
+near(decoded?.accuracyMeters ?? -1, 14, 0.001, "accuracy survives the wire")
 
 let idle = PhoneWatchLiveSnapshot.idle()
 check(!idle.active, "idle clears the watch UI")
 check(idle.route.isEmpty, "idle has no route")
+check(idle.accuracyMeters == nil, "idle has no accuracy")
 
 let short = PhoneWatchLiveSnapshot.compactRoute(Array(route.prefix(12)), limit: 80)
 check(short.count == 12, "short routes are not padded")

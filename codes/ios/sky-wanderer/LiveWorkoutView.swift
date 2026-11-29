@@ -93,7 +93,7 @@ private struct LiveBody: View {
         GeometryReader { geo in
             let total = geo.size.height
             let hasPlan = session.plannedRoute.count >= 2
-            let collapsed = total / 3
+            let collapsed = LiveSheetMetrics.collapsedHeight(total: total)
             let strip = hasPlan ? stripHeight : 0
             let covered = collapsed + strip
             let fraction = min(0.72, Double(covered / max(total, 1)))
@@ -105,6 +105,7 @@ private struct LiveBody: View {
                     kilometers: session.kilometerMarks,
                     showsUser: !session.simulating,
                     userCoordinate: session.userFix?.coordinate,
+                    userAccuracyMeters: session.accuracyMeters,
                     liveUserMarker: true,
                     userCourseDegrees: session.courseDegrees,
                     userName: app.account?.name ?? "",
@@ -128,9 +129,9 @@ private struct LiveBody: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .ignoresSafeArea()
                 .overlay(alignment: .topLeading) {
-                    locateButton
+                    mapToolColumn
                         .padding(.leading, CGFloat(StartMapChrome.toolLeading))
-                        .padding(.top, locateTop(total: total, covered: covered, safeTop: geo.safeAreaInsets.top))
+                        .padding(.top, toolColumnTop(total: total, sheetHeight: sheetHeight(total: total), safeTop: geo.safeAreaInsets.top))
                 }
 
                 if hasPlan {
@@ -144,7 +145,6 @@ private struct LiveBody: View {
                 }
                 LiveDataSheet(
                     session: session,
-                    confirmEnd: $confirmEnd,
                     expanded: $expanded,
                     dragTranslation: $dragTranslation,
                     totalHeight: total,
@@ -158,6 +158,14 @@ private struct LiveBody: View {
             }
         }
         .ignoresSafeArea()
+    }
+
+    private var mapToolColumn: some View {
+        VStack(spacing: CGFloat(StartMapChrome.toolGap)) {
+            locateButton
+            pauseButton
+            endButton
+        }
     }
 
     private var locateButton: some View {
@@ -179,17 +187,54 @@ private struct LiveBody: View {
         .accessibilityLabel("回到当前位置")
     }
 
-    /// Center of the map band above the sheet, kept below the status bar.
-    private func locateTop(total: CGFloat, covered: CGFloat, safeTop: CGFloat) -> CGFloat {
+    private var pauseButton: some View {
+        Button {
+            session.paused ? session.resume() : session.pause()
+        } label: {
+            Image(systemName: session.paused ? "play.fill" : "pause.fill")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(SkyTheme.Color.onStarryGray)
+                .frame(width: CGFloat(StartMapChrome.toolDiameter), height: CGFloat(StartMapChrome.toolDiameter))
+                .background(SkyTheme.Color.starryGray, in: Circle())
+                .shadow(color: Color.black.opacity(0.12), radius: 8, y: 2)
+        }
+        .buttonStyle(.plain)
+        .contentShape(Circle())
+        .accessibilityLabel(session.paused ? "继续" : "暂停")
+    }
+
+    private var endButton: some View {
+        Button {
+            confirmEnd = true
+        } label: {
+            Image(systemName: "stop.fill")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(SkyTheme.Color.onPrimary)
+                .frame(width: CGFloat(StartMapChrome.toolDiameter), height: CGFloat(StartMapChrome.toolDiameter))
+                .background(SkyTheme.Color.danger, in: Circle())
+                .shadow(color: Color.black.opacity(0.12), radius: 8, y: 2)
+        }
+        .buttonStyle(.plain)
+        .contentShape(Circle())
+        .accessibilityLabel("结束")
+    }
+
+    private func sheetHeight(total: CGFloat) -> CGFloat {
+        LiveSheetMetrics.height(total: total, expanded: expanded, dragTranslation: dragTranslation)
+    }
+
+    /// Center of the map-tool column in the band above the sheet, kept below the status bar.
+    private func toolColumnTop(total: CGFloat, sheetHeight: CGFloat, safeTop: CGFloat) -> CGFloat {
         let diameter = CGFloat(StartMapChrome.toolDiameter)
-        let visibleMid = max(0, total - covered) / 2
-        return max(safeTop + 8, visibleMid - diameter / 2)
+        let gap = CGFloat(StartMapChrome.toolGap)
+        let columnHeight = diameter * 3 + gap * 2
+        let visibleMid = max(0, total - sheetHeight) / 2
+        return max(safeTop + 8, visibleMid - columnHeight / 2)
     }
 }
 
 private struct LiveDataSheet: View {
     @ObservedObject var session: LiveSession
-    @Binding var confirmEnd: Bool
     @Binding var expanded: Bool
     @Binding var dragTranslation: CGFloat
     var totalHeight: CGFloat
@@ -197,10 +242,7 @@ private struct LiveDataSheet: View {
     var reduceMotion: Bool
 
     private var sheetHeight: CGFloat {
-        let collapsed = totalHeight / 3
-        let expandedHeight = totalHeight * 2 / 3
-        let base = expanded ? expandedHeight : collapsed
-        return min(max(base - dragTranslation, collapsed), expandedHeight)
+        LiveSheetMetrics.height(total: totalHeight, expanded: expanded, dragTranslation: dragTranslation)
     }
 
     private var snap: Animation? {
@@ -219,20 +261,14 @@ private struct LiveDataSheet: View {
                     .allowsHitTesting(expanded)
                     .accessibilityHidden(!expanded)
                 if !expanded {
-                    Text("上滑查看分段和曲线")
-                        .font(SkyTheme.Font.caption)
-                        .foregroundStyle(SkyTheme.Color.secondary)
-                        .lineLimit(1)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-                        .padding(.bottom, 4)
+                    Color.clear
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .contentShape(Rectangle())
                         .gesture(drag)
                         .accessibilityHidden(true)
                 }
             }
             .frame(maxHeight: .infinity)
-            controls
-                .layoutPriority(2)
         }
         .padding(.horizontal, SkyTheme.Spacing.screenInset)
         .padding(.bottom, max(safeBottom, 8))
@@ -240,15 +276,15 @@ private struct LiveDataSheet: View {
         .frame(height: sheetHeight, alignment: .top)
         .background {
             LiveSheetShape()
-                .fill(SkyTheme.Color.grouped)
+                .fill(SkyTheme.Color.detailSummary)
                 .shadow(color: SkyTheme.Shadow.card.color.opacity(0.12), radius: 18, y: -6)
         }
     }
 
     private var sheetHeader: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 6) {
             Capsule()
-                .fill(SkyTheme.Color.tertiary)
+                .fill(SkyTheme.Color.onRecordTrackMuted)
                 .frame(width: 36, height: 5)
                 .frame(maxWidth: .infinity)
                 .padding(.top, 8)
@@ -262,7 +298,7 @@ private struct LiveDataSheet: View {
                 VStack(alignment: .leading, spacing: 0) {
                     Text("总时间")
                         .font(SkyTheme.Font.caption)
-                        .foregroundStyle(SkyTheme.Color.secondary)
+                        .foregroundStyle(SkyTheme.Color.onRecordTrackMuted)
                     Text(Format.clock(session.elapsed))
                         .font(SkyTheme.Font.largeTitle)
                         .monospacedDigit()
@@ -275,7 +311,7 @@ private struct LiveDataSheet: View {
                 VStack(alignment: .leading, spacing: 0) {
                     Text("总距离")
                         .font(SkyTheme.Font.caption)
-                        .foregroundStyle(SkyTheme.Color.secondary)
+                        .foregroundStyle(SkyTheme.Color.onRecordTrackMuted)
                     Text(Format.kilometers(session.distanceMeters))
                         .font(SkyTheme.Font.largeTitle)
                         .monospacedDigit()
@@ -284,7 +320,7 @@ private struct LiveDataSheet: View {
                         .minimumScaleFactor(0.5)
                     Text("公里")
                         .font(SkyTheme.Font.caption)
-                        .foregroundStyle(SkyTheme.Color.secondary)
+                        .foregroundStyle(SkyTheme.Color.onRecordTrackMuted)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityElement(children: .combine)
@@ -292,7 +328,7 @@ private struct LiveDataSheet: View {
             if !session.statusText.isEmpty {
                 Text(session.statusText)
                     .font(SkyTheme.Font.footnote)
-                    .foregroundStyle(SkyTheme.Color.secondary)
+                    .foregroundStyle(SkyTheme.Color.onRecordTrackMuted)
                     .lineLimit(2)
             }
             HStack(alignment: .top, spacing: 8) {
@@ -300,13 +336,35 @@ private struct LiveDataSheet: View {
                 LiveMetricCell(
                     title: "当前心率",
                     value: Format.integer(session.heartRate),
-                    unit: heartUnit,
-                    heart: true
+                    unit: heartUnit
                 )
                 LiveMetricCell(title: "当前步频", value: Format.integer(session.cadence), unit: "步/分")
             }
+            HStack(alignment: .top, spacing: 8) {
+                LiveMetricCell(title: "平均配速", value: Format.pace(averagePaceSecPerKm), unit: "每公里")
+                LiveMetricCell(
+                    title: "平均心率",
+                    value: Format.integer(averageHeartRate),
+                    unit: "次/分"
+                )
+                LiveMetricCell(title: "平均步频", value: Format.integer(averageCadence), unit: "步/分")
+            }
         }
         .padding(.bottom, 4)
+    }
+
+    /// Same formula as `WorkoutRecord.averagePaceSecPerKm`: moving time ÷ kilometres.
+    private var averagePaceSecPerKm: Double {
+        guard session.distanceMeters > 1, session.elapsed > 0 else { return 0 }
+        return session.elapsed / (session.distanceMeters / 1000)
+    }
+
+    private var averageHeartRate: Double {
+        TrainingSeriesMath.displayAverage(stored: 0, points: session.heartSeries)
+    }
+
+    private var averageCadence: Double {
+        TrainingSeriesMath.displayAverage(stored: 0, points: session.cadenceSeries)
     }
 
     private var detailScroll: some View {
@@ -330,35 +388,6 @@ private struct LiveDataSheet: View {
         .scrollDisabled(!expanded)
     }
 
-    private var controls: some View {
-        HStack(spacing: SkyTheme.Spacing.controlGap) {
-            Button {
-                session.paused ? session.resume() : session.pause()
-            } label: {
-                Label(session.paused ? "继续" : "暂停", systemImage: session.paused ? "play.fill" : "pause.fill")
-                    .font(SkyTheme.Font.headline)
-                    .foregroundStyle(SkyTheme.Color.primary)
-                    .frame(maxWidth: .infinity, minHeight: SkyTheme.Spacing.touchMin)
-                    .background(SkyTheme.Color.card, in: Capsule())
-                    .overlay {
-                        Capsule().stroke(SkyTheme.Color.cardBorder, lineWidth: 1)
-                    }
-            }
-            .buttonStyle(.plain)
-            Button {
-                confirmEnd = true
-            } label: {
-                Label("结束", systemImage: "stop.fill")
-                    .font(SkyTheme.Font.headline)
-                    .foregroundStyle(SkyTheme.Color.onPrimary)
-                    .frame(maxWidth: .infinity, minHeight: SkyTheme.Spacing.touchMin)
-                    .background(SkyTheme.Color.danger, in: Capsule())
-            }
-            .buttonStyle(.plain)
-        }
-        .padding(.top, 8)
-    }
-
     private var drag: some Gesture {
         DragGesture(minimumDistance: 12)
             .onChanged { value in
@@ -369,12 +398,12 @@ private struct LiveDataSheet: View {
                 }
             }
             .onEnded { value in
-                let collapsed = totalHeight / 3
-                let expandedHeight = totalHeight * 2 / 3
+                let collapsed = LiveSheetMetrics.collapsedHeight(total: totalHeight)
+                let expandedHeight = LiveSheetMetrics.expandedHeight(total: totalHeight)
                 let base = expanded ? expandedHeight : collapsed
                 let predicted = min(max(base - value.predictedEndTranslation.height, collapsed), expandedHeight)
                 withAnimation(snap) {
-                    expanded = predicted > totalHeight / 2
+                    expanded = predicted > (collapsed + expandedHeight) / 2
                     dragTranslation = 0
                 }
             }
@@ -620,36 +649,41 @@ private struct LiveDataSheet: View {
     }
 }
 
+private enum LiveSheetMetrics {
+    /// Time/distance + current + average rows; pause/end live on the map tool column.
+    static func collapsedHeight(total: CGFloat) -> CGFloat { total * 0.34 }
+    static func expandedHeight(total: CGFloat) -> CGFloat { total * 2 / 3 }
+
+    static func height(total: CGFloat, expanded: Bool, dragTranslation: CGFloat) -> CGFloat {
+        let collapsed = collapsedHeight(total: total)
+        let expandedHeight = expandedHeight(total: total)
+        let base = expanded ? expandedHeight : collapsed
+        return min(max(base - dragTranslation, collapsed), expandedHeight)
+    }
+}
+
 private struct LiveMetricCell: View {
     var title: String
     var value: String
     var unit: String
-    var heart: Bool = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 3) {
-                if heart {
-                    Image(systemName: "heart.fill")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(SkyTheme.Color.danger)
-                        .accessibilityHidden(true)
-                }
-                Text(title)
-                    .font(SkyTheme.Font.caption)
-                    .foregroundStyle(SkyTheme.Color.secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-            }
+        VStack(alignment: .leading, spacing: 1) {
+            Text(title)
+                .font(SkyTheme.Font.caption)
+                .foregroundStyle(SkyTheme.Color.onRecordTrackMuted)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
             Text(value)
-                .font(SkyTheme.Font.title2)
+                .font(SkyTheme.Font.title3)
+                .fontWeight(.bold)
                 .monospacedDigit()
-                .foregroundStyle(SkyTheme.Color.primary)
+                .foregroundStyle(SkyTheme.Color.onRecordTrack)
                 .lineLimit(1)
                 .minimumScaleFactor(0.5)
             Text(unit)
                 .font(SkyTheme.Font.caption)
-                .foregroundStyle(SkyTheme.Color.secondary)
+                .foregroundStyle(SkyTheme.Color.onRecordTrackMuted)
                 .lineLimit(1)
         }
         .frame(maxWidth: .infinity, alignment: .leading)

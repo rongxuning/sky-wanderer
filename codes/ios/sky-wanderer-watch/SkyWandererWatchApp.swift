@@ -167,6 +167,7 @@ struct WatchLiveView: View {
                 showsUser: !session.simulating,
                 userFix: session.userFix,
                 courseDegrees: session.courseDegrees,
+                accuracyMeters: session.accuracyMeters,
                 userName: app.database.accounts.first(where: { $0.retiredAt == nil })?.name ?? ""
             )
             .navigationBarBackButtonHidden(true)

@@ -22,6 +22,8 @@ struct PhoneWatchLiveSnapshot: Codable, Equatable {
     var longitude: Double?
     /// Degrees clockwise from true north for the live user puck.
     var courseDegrees: Double?
+    /// Horizontal accuracy in meters for the live puck signal fan.
+    var accuracyMeters: Double?
     var route: [PhoneWatchCoord]
     var kilometers: [PhoneWatchKilometer]
 
@@ -72,6 +74,7 @@ struct PhoneWatchLiveSnapshot: Codable, Equatable {
             latitude: nil,
             longitude: nil,
             courseDegrees: nil,
+            accuracyMeters: nil,
             route: [],
             kilometers: []
         )
@@ -88,6 +91,7 @@ struct PhoneWatchLiveSnapshot: Codable, Equatable {
         paused: Bool,
         userFix: GeoPoint?,
         courseDegrees: Double? = nil,
+        accuracyMeters: Double? = nil,
         route: [GeoPoint],
         kilometers: [KilometerMarker],
         routeLimit: Int = 80
@@ -106,6 +110,7 @@ struct PhoneWatchLiveSnapshot: Codable, Equatable {
             latitude: userFix?.latitude,
             longitude: userFix?.longitude,
             courseDegrees: courseDegrees,
+            accuracyMeters: accuracyMeters,
             route: compactRoute(route, limit: routeLimit),
             kilometers: kilometers.map {
                 PhoneWatchKilometer(km: $0.kilometer, lat: $0.latitude, lon: $0.longitude, alt: $0.altitude)
