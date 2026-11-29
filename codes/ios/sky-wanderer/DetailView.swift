@@ -151,17 +151,29 @@ struct WorkoutDetailView: View {
         topInset: CGFloat,
         bottomInset: CGFloat
     ) -> some View {
-        let mapHeight = firstScreenMapHeight(viewportHeight: viewportHeight, topInset: topInset)
-        return VStack(spacing: 0) {
-            mapHeader(workout, height: mapHeight, topInset: topInset)
-                .padding(.top, -topInset)
-                .id(DetailScrollID.top)
-            recordColumn(
+        let sheet = summaryHeight > 1 ? summaryHeight : DetailHeroMetrics.summaryFallback
+        let body = max(DetailHeroMetrics.mapFloor, viewportHeight - sheet)
+        let coveredBottom = viewportHeight - (body - SkyTheme.Radius.sheet)
+        return ZStack(alignment: .top) {
+            mapHeader(
                 workout,
-                showsCharts: true,
-                overlapsMap: true,
-                bottomInset: bottomInset
+                height: viewportHeight + topInset,
+                topInset: topInset,
+                coveredBottom: coveredBottom
             )
+            .padding(.top, -topInset)
+            .id(DetailScrollID.top)
+            VStack(spacing: 0) {
+                Color.clear
+                    .frame(height: body)
+                    .allowsHitTesting(false)
+                recordColumn(
+                    workout,
+                    showsCharts: true,
+                    overlapsMap: true,
+                    bottomInset: bottomInset
+                )
+            }
         }
     }
 
@@ -207,7 +219,7 @@ struct WorkoutDetailView: View {
                     average: TrainingSeriesMath.trainingAverage(workout.cadenceSeries),
                     extremeTitle: "最大",
                     digits: 0,
-                    accent: SkyTheme.Color.Metric.pace
+                    accent: SkyTheme.Color.chartTrack
                 )
                 seriesCard(
                     title: "步幅（米/步）",
@@ -215,7 +227,7 @@ struct WorkoutDetailView: View {
                     average: TrainingSeriesMath.spanAverage(workout.stride),
                     extremeTitle: "最大",
                     digits: 2,
-                    accent: SkyTheme.Color.Metric.pace
+                    accent: SkyTheme.Color.chartTrack
                 )
                 seriesCard(
                     title: "功率（瓦）",
@@ -257,8 +269,13 @@ struct WorkoutDetailView: View {
         .background(SkyTheme.Color.grouped)
     }
 
-    private func mapHeader(_ workout: WorkoutRecord, height: CGFloat, topInset: CGFloat) -> some View {
-        let band = obscuredMapBand(height: height, topInset: topInset)
+    private func mapHeader(
+        _ workout: WorkoutRecord,
+        height: CGFloat,
+        topInset: CGFloat,
+        coveredBottom: CGFloat
+    ) -> some View {
+        let band = obscuredMapBand(height: height, topInset: topInset, coveredBottom: coveredBottom)
         let route = app.routePoints(for: workout)
         return ZStack(alignment: .top) {
             SkyTrackMap(
@@ -268,11 +285,11 @@ struct WorkoutDetailView: View {
                 showsEndpoints: route.count >= 2,
                 paintsPace: true,
                 basemapMode: basemap.mode,
-                bottomInset: SkyTheme.Radius.sheet,
+                bottomInset: coveredBottom,
                 obscuredTopFraction: band.top,
                 obscuredBottomFraction: band.bottom,
                 fitToken: fitToken,
-                creditBottomInset: SkyTheme.Radius.sheet
+                creditBottomInset: coveredBottom
             )
             .frame(maxWidth: .infinity)
             .frame(height: height)
@@ -285,17 +302,21 @@ struct WorkoutDetailView: View {
                     .padding(.vertical, 8)
                     .background(SkyTheme.Color.card.opacity(0.94), in: Capsule())
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                    .padding(.bottom, SkyTheme.Radius.sheet + 12)
+                    .padding(.bottom, coveredBottom + 12)
             }
         }
     }
 
     /// Clear band for the detail camera. Top is the back button’s bottom edge.
-    /// Bottom is the summary card overlap plus the avatar half that sits on the map.
-    private func obscuredMapBand(height: CGFloat, topInset: CGFloat) -> (top: Double, bottom: Double) {
+    /// Bottom is the summary card that covers the map plus the avatar half that sits above it.
+    private func obscuredMapBand(
+        height: CGFloat,
+        topInset: CGFloat,
+        coveredBottom: CGFloat
+    ) -> (top: Double, bottom: Double) {
         guard height > 1 else { return (0, 0) }
         let toolbarBottom = topInset + SkyTheme.Spacing.related + SkyTheme.Spacing.touchMin
-        let bottomBand = SkyTheme.Radius.sheet + DetailHeroMetrics.avatar / 2
+        let bottomBand = coveredBottom + DetailHeroMetrics.avatar / 2
         return (
             max(0, Double(toolbarBottom / height)),
             max(0, Double(bottomBand / height))
@@ -475,15 +496,14 @@ struct WorkoutDetailView: View {
         let avatarLift = DetailHeroMetrics.avatar / 2
         // Sheet fills through the home-indicator band; last metrics row clears it by metricsGap.
         let bottomPad = DetailHeroMetrics.metricsGap + bottomInset
-        return VStack(alignment: .leading, spacing: SkyTheme.Spacing.related) {
+        // Compact 4pt stack gap (was `related` 8) so the sheet sits 10pt shorter overall.
+        return VStack(alignment: .leading, spacing: DetailHeroMetrics.sheetStackGap) {
             summaryHeader(workout)
             VStack(spacing: DetailHeroMetrics.metricsGap) {
                 ForEach(DetailPrimaryMetricKind.rows(in: workout, climbMeters: displayedClimbMeters(workout)), id: \.self) { row in
                     metricRow(row, workout: workout)
                 }
             }
-            // Drop the whole metrics block 4pt below the header.
-            .padding(.top, 4)
             .frame(maxWidth: .infinity)
         }
         // Same horizontal inset on both sides; each metric cell centers its content.
@@ -498,7 +518,7 @@ struct WorkoutDetailView: View {
                 topTrailingRadius: SkyTheme.Radius.sheet,
                 style: .continuous
             )
-            .fill(SkyTheme.Color.recordTrack)
+            .fill(SkyTheme.Color.detailSummary.opacity(SkyTheme.Color.detailSummaryOpacity))
             .shadow(color: Color.black.opacity(0.08), radius: 12, y: -2)
         }
         .overlay {
@@ -583,7 +603,12 @@ struct WorkoutDetailView: View {
         static let avatar: CGFloat = 60
         static let trailingColumn: CGFloat = 108
         static let headerRowSpacing: CGFloat = 6
-        static let metricsGap: CGFloat = 6
+        /// Inter-row gap in the primary metrics grid (was 6; −2 × 3 gaps ≈ −6).
+        static let metricsGap: CGFloat = 4
+        /// Header → metrics stack gap (was `SkyTheme.Spacing.related` 8; −4).
+        /// With the removed 4pt metrics top pad and tighter row gaps, net card height −10
+        /// after the energy chevron’s +4pt top padding.
+        static let sheetStackGap: CGFloat = 4
         static let nameLine: CGFloat = 16
         static let placeLine: CGFloat = 18
         /// Full trailing stack from the avatar’s top through the place row.
@@ -596,7 +621,7 @@ struct WorkoutDetailView: View {
         }
         static let mapFloor: CGFloat = 240
         /// Three-column metrics (4 rows) plus header and home-indicator pad.
-        static let summaryFallback: CGFloat = 320
+        static let summaryFallback: CGFloat = 310
     }
 
     private enum DetailScrollID {
@@ -972,6 +997,7 @@ private struct DetailMetric: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
                 .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity)
             Text(label)
                 .font(SkyTheme.Font.caption)
                 .fontWeight(.medium)
@@ -979,11 +1005,15 @@ private struct DetailMetric: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
                 .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity)
             if showsScrollHint {
+                // +4pt above the chevron so it sits farther under 能量; full-width for true center.
                 Image(systemName: "chevron.down.2")
                     .font(SkyTheme.Font.title2)
                     .fontWeight(.bold)
                     .foregroundStyle(missing ? SkyTheme.Color.onRecordTrackMuted : SkyTheme.Color.onRecordTrack)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 4)
                     .accessibilityHidden(true)
             }
         }

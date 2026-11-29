@@ -39,7 +39,11 @@ enum SkyTheme {
         static let chartNeutralMuted = SkyHex.color(0xC6C6C8)
         /// Record-list map track stroke.
         static let recordTrack = SkyHex.color(0x1E7DD6)
-        /// Text on the `recordTrack` detail summary fill.
+        /// Detail first-screen summary sheet. Lighter than `recordTrack`; fill at 80% opacity.
+        static let detailSummary = SkyHex.color(0x3A97DB)
+        /// Drawn opacity for `detailSummary` over the map (20% transparent).
+        static let detailSummaryOpacity: Double = 0.8
+        /// Text on the detail summary fill.
         static let onRecordTrack = SwiftUI.Color.white
         static let onRecordTrackMuted = SwiftUI.Color.white.opacity(0.82)
         /// Same blue as the thumbnail track. List distance text uses `ink`.
@@ -58,7 +62,7 @@ enum SkyTheme {
             static let duration = SkyHex.color(0xA16207)
             /// Distinct from brand `primary` `#1E88FE`.
             static let distance = SkyHex.color(0x0277BD)
-            /// Pace, cadence, and stride.
+            /// Pace chart and pace metric values.
             static let pace = SkyHex.color(0x0B7F7A)
             static let heartRate = SkyHex.color(0xD13924)
             /// Climb and elevation.
