@@ -540,11 +540,17 @@ struct CreateRouteMapView: View {
     @EnvironmentObject private var draft: WorkoutDraft
     @ObservedObject private var basemap = SkyBasemapCenter.shared
     @StateObject private var location = LocationPermission()
+    /// Pins the camera until the first live fix (or a pan) so we do not lock onto Shanghai fallback.
+    @State private var followUser = true
+    @State private var locateToken = 0
+    @State private var didLocateLiveFix = false
 
-    /// Live fix when ready; otherwise the training map's last point so the first
-    /// frame is not MapKit's default continent region.
+    /// Live fix when ready; otherwise a real training-map fix (never `MapOrigin.fallback`).
     private var userCoordinate: CLLocationCoordinate2D? {
-        location.coordinate ?? draft.origin.coordinate
+        if let live = location.coordinate { return live }
+        let origin = draft.origin
+        guard origin != MapOrigin.fallback else { return nil }
+        return origin.coordinate
     }
 
     var body: some View {
@@ -558,7 +564,11 @@ struct CreateRouteMapView: View {
                     userAccuracyMeters: location.horizontalAccuracyMeters,
                     basemapMode: basemap.mode,
                     creditPlacement: .topCenter,
-                    suspendRefitAfterGesture: true
+                    suspendRefitAfterGesture: true,
+                    followsUser: followUser,
+                    locateToken: locateToken,
+                    resetsSpanOnLocate: true,
+                    onUserCameraChange: { followUser = false }
                 )
                 .ignoresSafeArea()
 
@@ -584,16 +594,24 @@ struct CreateRouteMapView: View {
         .toolbar(.hidden, for: .navigationBar)
         .onAppear {
             location.request()
+            // Seeded non-fallback origin: street-level frame once while waiting for a live fix.
+            if location.coordinate == nil, draft.origin != MapOrigin.fallback {
+                followUser = true
+                locateToken += 1
+            }
         }
         .onChange(of: location.coordinate?.latitude) { _, _ in
-            if let coordinate = location.coordinate {
-                draft.origin = GeoPoint(
-                    latitude: coordinate.latitude,
-                    longitude: coordinate.longitude,
-                    altitude: 0,
-                    timestamp: nil
-                )
-            }
+            guard let coordinate = location.coordinate else { return }
+            draft.origin = GeoPoint(
+                latitude: coordinate.latitude,
+                longitude: coordinate.longitude,
+                altitude: 0,
+                timestamp: nil
+            )
+            guard !didLocateLiveFix else { return }
+            didLocateLiveFix = true
+            followUser = true
+            locateToken += 1
         }
     }
 }
