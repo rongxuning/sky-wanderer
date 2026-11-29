@@ -537,8 +537,15 @@ struct TrainingRouteChoiceCard: View {
 /// Training → 创建路线. Full-bleed map, back only; drawing tools TBD.
 struct CreateRouteMapView: View {
     @Binding var path: NavigationPath
+    @EnvironmentObject private var draft: WorkoutDraft
     @ObservedObject private var basemap = SkyBasemapCenter.shared
     @StateObject private var location = LocationPermission()
+
+    /// Live fix when ready; otherwise the training map's last point so the first
+    /// frame is not MapKit's default continent region.
+    private var userCoordinate: CLLocationCoordinate2D? {
+        location.coordinate ?? draft.origin.coordinate
+    }
 
     var body: some View {
         GeometryReader { geo in
@@ -546,7 +553,7 @@ struct CreateRouteMapView: View {
                 SkyTrackMap(
                     route: [],
                     showsUser: true,
-                    userCoordinate: location.coordinate,
+                    userCoordinate: userCoordinate,
                     userHeadingDegrees: location.headingDegrees,
                     userAccuracyMeters: location.horizontalAccuracyMeters,
                     basemapMode: basemap.mode,
@@ -577,6 +584,16 @@ struct CreateRouteMapView: View {
         .toolbar(.hidden, for: .navigationBar)
         .onAppear {
             location.request()
+        }
+        .onChange(of: location.coordinate?.latitude) { _, _ in
+            if let coordinate = location.coordinate {
+                draft.origin = GeoPoint(
+                    latitude: coordinate.latitude,
+                    longitude: coordinate.longitude,
+                    altitude: 0,
+                    timestamp: nil
+                )
+            }
         }
     }
 }
