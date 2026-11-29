@@ -19,6 +19,7 @@ struct AnalysisBoard: View {
             VStack(spacing: moduleGap) {
                 statsCard(snapshot.stats)
                 AnalysisScoreCardView(model: snapshot.score)
+                AnalysisTrendsCard(model: snapshot.score)
             }
             // Full-bleed modules: white cards reach the screen edges; body content
             // keeps its own inset via `analysisCardSurface`.
@@ -149,7 +150,7 @@ private enum AnalysisStatsMetrics {
     static let gap: CGFloat = 12
 }
 
-/// 「综合评分」card. Draws `model` as given. It does not read workouts or `StatsWindow`.
+/// 「综合评分」card. Radar only; three-month trends live in `AnalysisTrendsCard`.
 struct AnalysisScoreCardView: View {
     var model: AnalysisScoreCardModel
 
@@ -157,12 +158,6 @@ struct AnalysisScoreCardView: View {
         VStack(alignment: .leading, spacing: SkyTheme.Spacing.screenInset) {
             header
             AnalysisRadarChart(scores: AnalysisScorePlaceholder.orderedScores(model.current))
-            Text("近三个月")
-                .font(SkyTheme.Font.headline)
-                .fontWeight(.semibold)
-                .foregroundStyle(SkyTheme.Color.ink)
-                .accessibilityAddTraits(.isHeader)
-            trendGrid
         }
         .analysisCardSurface()
         .accessibilityElement(children: .contain)
@@ -186,25 +181,33 @@ struct AnalysisScoreCardView: View {
         .accessibilityLabel("综合评分 \(model.composite)")
         .accessibilityAddTraits(.isHeader)
     }
+}
 
-    private var trendGrid: some View {
-        LazyVGrid(
-            columns: [
-                GridItem(.flexible(), spacing: SkyTheme.Spacing.screenInset),
-                GridItem(.flexible(), spacing: SkyTheme.Spacing.screenInset)
-            ],
-            alignment: .leading,
-            spacing: 12
-        ) {
-            ForEach(model.trends, id: \.dimension) { trend in
-                AnalysisTrendChart(
-                    dimension: trend.dimension,
-                    samples: trend.samples,
-                    window: model.window,
-                    current: model.current[trend.dimension] ?? 0
-                )
+/// 「近三个月」module. Layout follows the contribution reference (value + bar chart
+/// rows); surface stays Sky `card` white — no tinted background from the reference.
+struct AnalysisTrendsCard: View {
+    var model: AnalysisScoreCardModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: SkyTheme.Spacing.screenInset) {
+            Text("近三个月")
+                .font(SkyTheme.Font.headline)
+                .fontWeight(.semibold)
+                .foregroundStyle(SkyTheme.Color.ink)
+                .accessibilityAddTraits(.isHeader)
+            VStack(spacing: SkyTheme.Spacing.screenInset) {
+                ForEach(model.trends, id: \.dimension) { trend in
+                    AnalysisTrendChart(
+                        dimension: trend.dimension,
+                        samples: trend.samples,
+                        window: model.window,
+                        current: model.current[trend.dimension] ?? 0
+                    )
+                }
             }
         }
+        .analysisCardSurface()
+        .accessibilityElement(children: .contain)
     }
 }
 
@@ -330,57 +333,172 @@ struct AnalysisTrendChart: View {
     var current: Int
 
     var body: some View {
-        let samples = samples
-        let window = window
-        return VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text(dimension.title)
-                    .font(SkyTheme.Font.caption)
-                    .foregroundStyle(SkyTheme.Color.secondary)
-                    .lineLimit(1)
-                Spacer(minLength: 4)
-                Text("\(current)")
-                    .font(SkyTheme.Font.caption)
-                    .fontWeight(.semibold)
-                    .foregroundStyle(SkyTheme.Color.primary)
-                    .monospacedDigit()
-            }
-            Canvas { context, size in
-                let points = AnalysisSparklineLayout.normalized(samples: samples, window: window)
-                guard points.count >= 2 else { return }
-                func place(_ point: AnalysisChartPoint) -> CGPoint {
-                    let inset: CGFloat = 2
-                    let width = max(size.width - inset * 2, 1)
-                    let height = max(size.height - inset * 2, 1)
-                    return CGPoint(
-                        x: inset + CGFloat(point.x) * width,
-                        y: inset + (1 - CGFloat(point.y)) * height
-                    )
-                }
-                let grid = StrokeStyle(lineWidth: 1, lineCap: .round, lineJoin: .round)
-                for mark in [0.0, 0.5, 1.0] {
-                    var line = Path()
-                    let y = place(AnalysisChartPoint(x: 0, y: mark)).y
-                    line.move(to: CGPoint(x: 0, y: y))
-                    line.addLine(to: CGPoint(x: size.width, y: y))
-                    context.stroke(line, with: .color(SkyTheme.Color.tertiary), style: grid)
-                }
-                var path = Path()
-                path.move(to: place(points[0]))
-                for point in points.dropFirst() {
-                    path.addLine(to: place(point))
-                }
-                context.stroke(
-                    path,
-                    with: .color(SkyTheme.Color.primary),
-                    style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round)
-                )
-            }
-            .frame(height: 48)
-            .accessibilityHidden(true)
+        HStack(alignment: .center, spacing: 12) {
+            valueColumn
+                .frame(width: AnalysisTrendMetrics.valueWidth, alignment: .leading)
+            AnalysisTrendBarChart(samples: samples, window: window)
+                .frame(maxWidth: .infinity)
+                .frame(height: AnalysisTrendMetrics.chartHeight)
+                .accessibilityHidden(true)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(dimension.title) \(current)")
+        .accessibilityLabel("\(dimension.title) \(current)%")
+    }
+
+    private var valueColumn: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            // Number and `%` share primary blue — layout from the reference, Sky palette only.
+            HStack(alignment: .firstTextBaseline, spacing: 1) {
+                Text("\(current)")
+                    .font(SkyTheme.Font.title2)
+                    .fontWeight(.bold)
+                    .monospacedDigit()
+                Text("%")
+                    .font(SkyTheme.Font.title3)
+                    .fontWeight(.bold)
+            }
+            .foregroundStyle(SkyTheme.Color.primary)
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+            Text(dimension.title)
+                .font(SkyTheme.Font.caption)
+                .fontWeight(.medium)
+                .foregroundStyle(SkyTheme.Color.ink)
+                .lineLimit(1)
+        }
+    }
+}
+
+/// Bar chart with Y marks 0.0 / 0.5 / 1.0 and four date ticks on X.
+private struct AnalysisTrendBarChart: View {
+    var samples: [AnalysisScoreSample]
+    var window: AnalysisScoreWindow
+
+    var body: some View {
+        let points = AnalysisSparklineLayout.normalized(samples: samples, window: window)
+        let xLabels = AnalysisTrendAxis.dateLabels(window: window)
+        return GeometryReader { geo in
+            let plot = AnalysisTrendAxis.plotRect(in: geo.size)
+            ZStack(alignment: .topLeading) {
+                Canvas { context, _ in
+                    AnalysisTrendBarDrawing.grid(in: context, plot: plot)
+                    AnalysisTrendBarDrawing.bars(in: context, plot: plot, points: points)
+                }
+                ForEach(Array(AnalysisTrendAxis.yMarks.enumerated()), id: \.offset) { _, mark in
+                    Text(AnalysisTrendAxis.yLabel(mark))
+                        .font(SkyTheme.Font.caption)
+                        .foregroundStyle(SkyTheme.Color.secondary)
+                        .position(
+                            x: plot.minX - AnalysisTrendMetrics.yLabelGap,
+                            y: plot.maxY - CGFloat(mark) * plot.height
+                        )
+                }
+                ForEach(Array(xLabels.enumerated()), id: \.offset) { index, label in
+                    let fraction = xLabels.count <= 1
+                        ? 0.0
+                        : Double(index) / Double(xLabels.count - 1)
+                    Text(label)
+                        .font(SkyTheme.Font.caption)
+                        .foregroundStyle(SkyTheme.Color.secondary)
+                        .position(
+                            x: plot.minX + CGFloat(fraction) * plot.width,
+                            y: plot.maxY + AnalysisTrendMetrics.xLabelGap
+                        )
+                }
+            }
+        }
+    }
+}
+
+private enum AnalysisTrendMetrics {
+    /// Fits a three-digit score plus `%` in title2/title3.
+    static let valueWidth: CGFloat = 64
+    static let chartHeight: CGFloat = 88
+    static let yLabelWidth: CGFloat = 28
+    static let yLabelGap: CGFloat = 14
+    static let xLabelGap: CGFloat = 12
+    static let xLabelBand: CGFloat = 16
+    static let plotTop: CGFloat = 4
+}
+
+private enum AnalysisTrendAxis {
+    static let yMarks: [Double] = [1.0, 0.5, 0.0]
+    static let dateTickCount = 4
+
+    static func yLabel(_ mark: Double) -> String {
+        String(format: "%.1f", mark)
+    }
+
+    static func plotRect(in size: CGSize) -> CGRect {
+        CGRect(
+            x: AnalysisTrendMetrics.yLabelWidth,
+            y: AnalysisTrendMetrics.plotTop,
+            width: max(size.width - AnalysisTrendMetrics.yLabelWidth, 1),
+            height: max(
+                size.height
+                    - AnalysisTrendMetrics.plotTop
+                    - AnalysisTrendMetrics.xLabelBand,
+                1
+            )
+        )
+    }
+
+    static func dateLabels(window: AnalysisScoreWindow) -> [String] {
+        let formatter = dateFormatter
+        let span = window.end.timeIntervalSince(window.start)
+        guard span > 0, dateTickCount > 1 else {
+            return [formatter.string(from: window.end)]
+        }
+        return (0..<dateTickCount).map { index in
+            let fraction = Double(index) / Double(dateTickCount - 1)
+            let date = window.start.addingTimeInterval(span * fraction)
+            return formatter.string(from: date)
+        }
+    }
+
+    private static let dateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "Asia/Shanghai")
+        formatter.dateFormat = "M/dd"
+        return formatter
+    }()
+}
+
+private enum AnalysisTrendBarDrawing {
+    static func grid(in context: GraphicsContext, plot: CGRect) {
+        let style = StrokeStyle(lineWidth: 1, lineCap: .round, lineJoin: .round)
+        for mark in AnalysisTrendAxis.yMarks {
+            var line = Path()
+            let y = plot.maxY - CGFloat(mark) * plot.height
+            line.move(to: CGPoint(x: plot.minX, y: y))
+            line.addLine(to: CGPoint(x: plot.maxX, y: y))
+            context.stroke(line, with: .color(SkyTheme.Color.tertiary), style: style)
+        }
+    }
+
+    static func bars(in context: GraphicsContext, plot: CGRect, points: [AnalysisChartPoint]) {
+        guard !points.isEmpty else { return }
+        let count = points.count
+        let slot = plot.width / CGFloat(count)
+        let barWidth = max(min(slot * 0.55, 6), 2)
+        for point in points {
+            let height = CGFloat(point.y) * plot.height
+            let x = plot.minX + CGFloat(point.x) * plot.width - barWidth / 2
+            let y = plot.maxY - height
+            let rect = CGRect(
+                x: min(max(x, plot.minX), plot.maxX - barWidth),
+                y: y,
+                width: barWidth,
+                height: max(height, 0)
+            )
+            // Latest sample reads stronger; earlier bars stay muted like the reference.
+            let isLatest = point.x >= 0.999
+            let color = isLatest
+                ? SkyTheme.Color.ink
+                : SkyTheme.Color.tertiary
+            context.fill(Path(rect), with: .color(color))
+        }
     }
 }
 
