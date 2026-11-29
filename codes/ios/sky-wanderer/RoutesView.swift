@@ -115,12 +115,6 @@ struct RoutesLibraryView: View {
                 searchQuery = ""
             }
         }
-        // Keyboard resigned (Return, scroll-dismiss, or a tap that only unfocused the field) also folds search.
-        .onChange(of: searchFocused) { _, focused in
-            if !focused, searchExpanded {
-                closeSearch()
-            }
-        }
         .onChange(of: isActive) { _, active in
             if !active, searchExpanded {
                 withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
