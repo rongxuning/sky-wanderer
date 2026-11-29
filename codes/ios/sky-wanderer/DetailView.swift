@@ -29,19 +29,25 @@ struct WorkoutDetailView: View {
     var body: some View {
         GeometryReader { geo in
             let top = geo.safeAreaInsets.top
+            let bottom = geo.safeAreaInsets.bottom
+            // First screen reaches the physical bottom: map + sheet = safe height + home indicator.
+            let screenHeight = geo.size.height + bottom
             ScrollViewReader { proxy in
                 ScrollView {
                     if let workout {
                         detail(
                             workout,
-                            viewportHeight: geo.size.height,
-                            topInset: top
+                            viewportHeight: screenHeight,
+                            topInset: top,
+                            bottomInset: bottom
                         )
                     } else {
-                        missing(viewportHeight: geo.size.height)
+                        missing(viewportHeight: screenHeight)
                     }
                 }
                 .scrollIndicators(.hidden)
+                // Let the summary card paint into the home-indicator band.
+                .contentMargins(.bottom, 0, for: .scrollContent)
                 .background(SkyTheme.Color.grouped)
                 .overlay(alignment: .topLeading) {
                     if let workout {
@@ -64,11 +70,14 @@ struct WorkoutDetailView: View {
                 }
             }
             .onAppear {
-                viewport = geo.size
+                viewport = CGSize(width: geo.size.width, height: screenHeight)
                 topInset = top
             }
             .onChange(of: geo.size) { _, size in
-                viewport = size
+                viewport = CGSize(width: size.width, height: size.height + bottom)
+            }
+            .onChange(of: bottom) { _, inset in
+                viewport = CGSize(width: geo.size.width, height: geo.size.height + inset)
             }
             .onChange(of: top) { _, inset in
                 topInset = inset
@@ -128,20 +137,27 @@ struct WorkoutDetailView: View {
     private func detail(
         _ workout: WorkoutRecord,
         viewportHeight: CGFloat,
-        topInset: CGFloat
+        topInset: CGFloat,
+        bottomInset: CGFloat
     ) -> some View {
         let mapHeight = firstScreenMapHeight(viewportHeight: viewportHeight, topInset: topInset)
         return VStack(spacing: 0) {
             mapHeader(workout, height: mapHeight, topInset: topInset)
                 .padding(.top, -topInset)
                 .id(DetailScrollID.top)
-            recordColumn(workout, showsCharts: true, overlapsMap: true)
+            recordColumn(
+                workout,
+                showsCharts: true,
+                overlapsMap: true,
+                bottomInset: bottomInset
+            )
         }
     }
 
     /// Map fills the leftover first-screen space so the summary card’s bottom edge
-    /// sits on the screen bottom. `summaryHeight` is measured after the sheet
-    /// overlap padding, so it already excludes `Radius.sheet`.
+    /// sits on the physical screen bottom. `viewportHeight` already includes the
+    /// home-indicator band. `summaryHeight` is measured after the sheet overlap
+    /// padding, so it already excludes `Radius.sheet`.
     private func firstScreenMapHeight(viewportHeight: CGFloat, topInset: CGFloat) -> CGFloat {
         let sheet = summaryHeight > 1 ? summaryHeight : DetailHeroMetrics.summaryFallback
         let body = max(DetailHeroMetrics.mapFloor, viewportHeight - sheet)
@@ -151,17 +167,18 @@ struct WorkoutDetailView: View {
     private func recordColumn(
         _ workout: WorkoutRecord,
         showsCharts: Bool,
-        overlapsMap: Bool
+        overlapsMap: Bool,
+        bottomInset: CGFloat
     ) -> some View {
         VStack(spacing: 0) {
-            summarySheet(workout, overlapsMap: overlapsMap)
+            summarySheet(workout, overlapsMap: overlapsMap, bottomInset: bottomInset)
             if showsCharts {
-                charts(workout)
+                charts(workout, bottomInset: bottomInset)
             }
         }
     }
 
-    private func charts(_ workout: WorkoutRecord) -> some View {
+    private func charts(_ workout: WorkoutRecord, bottomInset: CGFloat = 0) -> some View {
         VStack(spacing: SkyTheme.Spacing.section) {
             DetailSplitsCard(workout: workout)
                 .id(DetailScrollID.splits)
@@ -206,7 +223,7 @@ struct WorkoutDetailView: View {
         }
         .padding(.horizontal, SkyTheme.Spacing.screenInset)
         .padding(.top, SkyTheme.Spacing.section)
-        .padding(.bottom, SkyTheme.Spacing.section + SkyTheme.Spacing.related)
+        .padding(.bottom, SkyTheme.Spacing.section + SkyTheme.Spacing.related + bottomInset)
         .frame(maxWidth: .infinity)
         .background(SkyTheme.Color.grouped)
     }
@@ -340,46 +357,63 @@ struct WorkoutDetailView: View {
         .accessibilityHint(hint)
     }
 
-    private func metricPair(_ leading: DetailMetric, _ trailing: DetailMetric) -> some View {
+    /// Three equal columns. Missing trailing cells stay clear so the row still spans full width.
+    private func metricTriple(
+        _ leading: DetailMetric,
+        _ middle: DetailMetric? = nil,
+        _ trailing: DetailMetric? = nil
+    ) -> some View {
         HStack(alignment: .top, spacing: 12) {
             leading
-            trailing
+            if let middle {
+                middle
+            } else {
+                Color.clear.frame(maxWidth: .infinity)
+            }
+            if let trailing {
+                trailing
+            } else {
+                Color.clear.frame(maxWidth: .infinity)
+            }
         }
         .frame(maxWidth: .infinity)
     }
 
-    private func summarySheet(_ workout: WorkoutRecord, overlapsMap: Bool) -> some View {
+    private func summarySheet(
+        _ workout: WorkoutRecord,
+        overlapsMap: Bool,
+        bottomInset: CGFloat
+    ) -> some View {
         let avatarLift = DetailHeroMetrics.avatar / 2
+        // White fills through the home-indicator band; last metrics row clears it by metricsGap.
+        let bottomPad = DetailHeroMetrics.metricsGap + bottomInset
         return VStack(alignment: .leading, spacing: SkyTheme.Spacing.related) {
             summaryHeader(workout)
             VStack(spacing: DetailHeroMetrics.metricsGap) {
-                metricPair(
+                metricTriple(
                     DetailMetric(label: "训练时间", value: Format.clock(workout.trainingDuration)),
-                    DetailMetric(label: "经过时间", value: Format.clock(workout.elapsedDuration))
+                    DetailMetric(label: "经过时间", value: Format.clock(workout.elapsedDuration)),
+                    DetailMetric(label: "距离（公里）", value: distanceText(workout))
                 )
-                metricPair(
-                    DetailMetric(label: "距离（公里）", value: distanceText(workout)),
-                    DetailMetric(label: "配速（/公里）", value: Format.pace(workout.averagePaceSecPerKm))
-                )
-                metricPair(
+                metricTriple(
+                    DetailMetric(label: "配速（/公里）", value: Format.pace(workout.averagePaceSecPerKm)),
                     DetailMetric(label: "心率（次/分）", value: Format.integer(workout.resolvedAverageHeartRate)),
                     DetailMetric(label: "步频（步/分）", value: Format.integer(workout.resolvedAverageCadence))
                 )
-                metricPair(
+                metricTriple(
                     DetailMetric(label: "爬升（米）", value: climbText(workout)),
-                    DetailMetric(label: "步幅（米）", value: strideText(workout.averageStrideMeters))
+                    DetailMetric(label: "步幅（米）", value: strideText(workout.averageStrideMeters)),
+                    DetailMetric(label: "负荷", value: countText(Double(workout.sessionLoad)))
                 )
-                metricPair(
-                    DetailMetric(label: "负荷", value: countText(Double(workout.sessionLoad))),
+                metricTriple(
                     DetailMetric(label: "能量（千卡）", value: countText(workout.energyKilocalories))
                 )
             }
             .frame(maxWidth: .infinity)
         }
-        // Same horizontal inset on both sides so the metrics block is centered.
+        // Same horizontal inset on both sides so the metrics block is centered as one unit.
         .padding(.horizontal, SkyTheme.Spacing.screenInset)
-        // Last metric row clears the screen bottom by the same gap used between rows.
-        .padding(.bottom, DetailHeroMetrics.metricsGap)
+        .padding(.bottom, bottomPad)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
             UnevenRoundedRectangle(
@@ -486,7 +520,8 @@ struct WorkoutDetailView: View {
             trailingBlockHeight - avatar / 2
         }
         static let mapFloor: CGFloat = 240
-        static let summaryFallback: CGFloat = 360
+        /// Three-column metrics (4 rows) plus header and home-indicator pad.
+        static let summaryFallback: CGFloat = 320
     }
 
     private enum DetailScrollID {
@@ -779,7 +814,7 @@ struct WorkoutDetailView: View {
         let viewportHeight = viewport.height > 1 ? viewport.height : 844
         let mapHeight = max(220, firstScreenMapHeight(viewportHeight: viewportHeight, topInset: topInset))
         let summary = DetailShareImage.render(
-            summarySheet(workout, overlapsMap: false),
+            summarySheet(workout, overlapsMap: false, bottomInset: 0),
             width: width
         )
         let chartImage = kind == .full
