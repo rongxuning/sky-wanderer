@@ -131,7 +131,7 @@ private struct LiveBody: View {
                 .overlay(alignment: .topLeading) {
                     mapToolColumn
                         .padding(.leading, CGFloat(StartMapChrome.toolLeading))
-                        .padding(.top, toolColumnTop(total: total, covered: covered, safeTop: geo.safeAreaInsets.top))
+                        .padding(.top, toolColumnTop(total: total, sheetHeight: sheetHeight(total: total), safeTop: geo.safeAreaInsets.top))
                 }
 
                 if hasPlan {
@@ -219,12 +219,16 @@ private struct LiveBody: View {
         .accessibilityLabel("结束")
     }
 
+    private func sheetHeight(total: CGFloat) -> CGFloat {
+        LiveSheetMetrics.height(total: total, expanded: expanded, dragTranslation: dragTranslation)
+    }
+
     /// Center of the map-tool column in the band above the sheet, kept below the status bar.
-    private func toolColumnTop(total: CGFloat, covered: CGFloat, safeTop: CGFloat) -> CGFloat {
+    private func toolColumnTop(total: CGFloat, sheetHeight: CGFloat, safeTop: CGFloat) -> CGFloat {
         let diameter = CGFloat(StartMapChrome.toolDiameter)
         let gap = CGFloat(StartMapChrome.toolGap)
         let columnHeight = diameter * 3 + gap * 2
-        let visibleMid = max(0, total - covered) / 2
+        let visibleMid = max(0, total - sheetHeight) / 2
         return max(safeTop + 8, visibleMid - columnHeight / 2)
     }
 }
@@ -238,10 +242,7 @@ private struct LiveDataSheet: View {
     var reduceMotion: Bool
 
     private var sheetHeight: CGFloat {
-        let collapsed = LiveSheetMetrics.collapsedHeight(total: totalHeight)
-        let expandedHeight = LiveSheetMetrics.expandedHeight(total: totalHeight)
-        let base = expanded ? expandedHeight : collapsed
-        return min(max(base - dragTranslation, collapsed), expandedHeight)
+        LiveSheetMetrics.height(total: totalHeight, expanded: expanded, dragTranslation: dragTranslation)
     }
 
     private var snap: Animation? {
@@ -652,6 +653,13 @@ private enum LiveSheetMetrics {
     /// Time/distance + current + average rows; pause/end live on the map tool column.
     static func collapsedHeight(total: CGFloat) -> CGFloat { total * 0.34 }
     static func expandedHeight(total: CGFloat) -> CGFloat { total * 2 / 3 }
+
+    static func height(total: CGFloat, expanded: Bool, dragTranslation: CGFloat) -> CGFloat {
+        let collapsed = collapsedHeight(total: total)
+        let expandedHeight = expandedHeight(total: total)
+        let base = expanded ? expandedHeight : collapsed
+        return min(max(base - dragTranslation, collapsed), expandedHeight)
+    }
 }
 
 private struct LiveMetricCell: View {
