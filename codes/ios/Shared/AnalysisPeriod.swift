@@ -33,7 +33,31 @@ enum AnalysisPeriodAnchor {
     }
 }
 
-/// First-row date copy above 周/月/年/总.
+/// Swipe / control paging across 周 → 月 → 年 → 总.
+enum AnalysisPeriodPaging {
+    /// `delta` +1 is next (周→月), −1 is previous. Returns nil at either end.
+    static func shift(_ window: StatsWindow, by delta: Int) -> StatsWindow? {
+        let all = StatsWindow.allCases
+        guard let index = all.firstIndex(of: window) else { return nil }
+        let next = index + delta
+        guard all.indices.contains(next) else { return nil }
+        return all[next]
+    }
+
+    /// Horizontal swipe: finger left (`translationWidth` < 0) → next period.
+    static func shift(from window: StatsWindow, translationWidth: Double) -> StatsWindow? {
+        let threshold = 60.0
+        if translationWidth <= -threshold {
+            return shift(window, by: 1)
+        }
+        if translationWidth >= threshold {
+            return shift(window, by: -1)
+        }
+        return nil
+    }
+}
+
+/// Top-leading date copy beside the period switcher.
 enum AnalysisPeriodTitle {
     /// Week: `yyyy年M月d日 ~ d日` (same month) or expands the end when the week crosses months.
     /// Month: `yyyy年M月`. Year: `yyyy年`. Total: `yyyy年M月d日 ~ 至今` from the earliest workout.

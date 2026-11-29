@@ -312,6 +312,27 @@ check(
     "month drill-down title matches the tapped month"
 )
 
+// MARK: - Period paging (swipe + top-right control)
+
+check(AnalysisPeriodPaging.shift(.week, by: 1) == .month, "week next is month")
+check(AnalysisPeriodPaging.shift(.month, by: 1) == .year, "month next is year")
+check(AnalysisPeriodPaging.shift(.year, by: 1) == .all, "year next is all")
+check(AnalysisPeriodPaging.shift(.all, by: 1) == nil, "all has no next")
+check(AnalysisPeriodPaging.shift(.week, by: -1) == nil, "week has no previous")
+check(AnalysisPeriodPaging.shift(.all, by: -1) == .year, "all previous is year")
+check(
+    AnalysisPeriodPaging.shift(from: .week, translationWidth: -80) == .month,
+    "swipe left advances week → month"
+)
+check(
+    AnalysisPeriodPaging.shift(from: .month, translationWidth: 80) == .week,
+    "swipe right goes month → week"
+)
+check(
+    AnalysisPeriodPaging.shift(from: .week, translationWidth: -20) == nil,
+    "short horizontal drag does not page"
+)
+
 if failures.isEmpty {
     print("analysis-score-check ok")
 } else {
