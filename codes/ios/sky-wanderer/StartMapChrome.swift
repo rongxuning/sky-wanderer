@@ -56,12 +56,12 @@ enum StartMapChrome {
         )
     }
 
-    /// Records-page filter tool while docked. Top edge sits on the screen
-    /// horizontal midline (`screenHeight / 2`); center is half a diameter below.
+    /// Records-page filter tool while docked. Center sits on the screen
+    /// horizontal midline (`screenHeight / 2`), same as the training column.
     static func filterToolHomeCenter(screenHeight: ChromeLength) -> (x: ChromeLength, y: ChromeLength) {
         (
             toolLeading + toolDiameter / 2,
-            screenHeight / 2 + toolDiameter / 2
+            screenHeight / 2
         )
     }
 
@@ -88,7 +88,8 @@ enum StartMapChrome {
         )
     }
 
-    /// Records filter flight: docked with top on the screen midline → screen center.
+    /// Records filter flight: docked on the screen midline → screen center.
+    /// Docked Y already matches the roulette midline, so flight is mostly horizontal.
     static func filterToolPosition(
         progress: ChromeLength,
         screenWidth: ChromeLength,
