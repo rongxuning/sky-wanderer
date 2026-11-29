@@ -34,6 +34,8 @@ struct SkyTrackMap: UIViewRepresentable {
     var kilometers: [KilometerMarker] = []
     /// Record detail uses `.route` so discs match the route-detail page.
     var kilometerStyle: TrackKilometerStyle = .workout
+    /// Start-map selected course. Same pins as the route-detail map.
+    var checkpoints: [RouteCheckpointMark] = []
     var showsUser: Bool = false
     var userCoordinate: CLLocationCoordinate2D? = nil
     /// Start map. Degrees clockwise from true north for the signal fan.
@@ -48,6 +50,8 @@ struct SkyTrackMap: UIViewRepresentable {
     var showsEndpoints: Bool = false
     /// Workout detail paints the route by pace. Other screens keep the solid primary stroke.
     var paintsPace: Bool = false
+    /// Start-map selected course. Elevation gradient like the route-detail map.
+    var paintsElevation: Bool = false
     var basemapMode: SkyBasemapMode
     var bottomInset: CGFloat = 0
     var obscuredTopFraction: Double = 0
@@ -117,6 +121,7 @@ struct SkyTrackMap: UIViewRepresentable {
         coordinator.userAvatar = userAvatar
         coordinator.showsEndpoints = showsEndpoints
         coordinator.paintsPace = paintsPace
+        coordinator.paintsElevation = paintsElevation
         coordinator.kilometerStyle = kilometerStyle
         coordinator.obscuredTopFraction = obscuredTopFraction
         coordinator.obscuredBottomFraction = obscuredBottomFraction
@@ -151,6 +156,7 @@ struct SkyTrackMap: UIViewRepresentable {
             planned: planned,
             teammates: teammates,
             kilometers: kilometers,
+            checkpoints: checkpoints,
             vertices: vertices,
             map: map
         )
@@ -216,6 +222,7 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
     var userAvatar: UIImage?
     var showsEndpoints = false
     var paintsPace = false
+    var paintsElevation = false
     var kilometerStyle: TrackKilometerStyle = .workout
     var obscuredTopFraction = 0.0
     var obscuredBottomFraction = 0.0
@@ -235,6 +242,7 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
     private var endpointAnnotations: [EndpointAnnotation] = []
     private var teammateAnnotations: [TeammateAnnotation] = []
     private var kilometerAnnotations: [TrackKilometerAnnotation] = []
+    private var checkpointAnnotations: [CheckpointAnnotation] = []
     private var vertexAnnotations: [VertexAnnotation] = []
     private var liveUserAnnotation: LiveUserAnnotation?
     private var startUserAnnotation: StartLocationAnnotation?
@@ -243,10 +251,12 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
     private var appliedPlanned: [GeoPoint] = []
     private var appliedTeammates: [TeammateLive] = []
     private var appliedKilometers: [KilometerMarker] = []
+    private var appliedCheckpoints: [RouteCheckpointMark] = []
     private var appliedKilometerStyle: TrackKilometerStyle = .workout
     private var appliedVertices: [TrackVertex] = []
     private var appliedEndpoints = false
     private var appliedPaintsPace = false
+    private var appliedPaintsElevation = false
     private var framedUser = false
     private var didFit = false
     private var lastFitToken = -1
@@ -281,6 +291,7 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
         planned: [GeoPoint],
         teammates: [TeammateLive],
         kilometers: [KilometerMarker],
+        checkpoints: [RouteCheckpointMark],
         vertices: [TrackVertex],
         map: MKMapView
     ) {
@@ -289,16 +300,26 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
         let plannedDirty = planned != appliedPlanned
         let endpointsDirty = appliedEndpoints != showsEndpoints
         let paceDirty = appliedPaintsPace != paintsPace
+        let elevationDirty = appliedPaintsElevation != paintsElevation
+        let checkpointsDirty = checkpoints != appliedCheckpoints
         if modeChanged {
             appliedMode = mode
             didFit = false
             tiles = SkyBasemapInstaller.attach(to: map, mode: mode, removing: tiles)
         }
-        if modeChanged || routeDirty || endpointsDirty || paceDirty {
+        if modeChanged || routeDirty || endpointsDirty || paceDirty || elevationDirty {
             appliedRoute = route
             appliedEndpoints = showsEndpoints
             appliedPaintsPace = paintsPace
-            let style: TrackStyle = paintsPace ? .pace : .solid(TrackPaint.primary)
+            appliedPaintsElevation = paintsElevation
+            let style: TrackStyle
+            if paintsPace {
+                style = .pace
+            } else if paintsElevation {
+                style = .elevation
+            } else {
+                style = .solid(TrackPaint.primary)
+            }
             replace(route, style: style, existing: &routeOverlay, on: map)
             replaceEndpoints(route, on: map)
         }
@@ -309,6 +330,10 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
         if modeChanged || teammates != appliedTeammates {
             appliedTeammates = teammates
             replaceTeammates(teammates, on: map)
+        }
+        if modeChanged || checkpointsDirty {
+            appliedCheckpoints = checkpoints
+            replaceCheckpoints(checkpoints, on: map)
         }
         if modeChanged || vertices != appliedVertices {
             appliedVertices = vertices
@@ -347,7 +372,7 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
             return
         }
         guard !holdCamera else { return }
-        let followContent = refitsOnChange && (routeDirty || plannedDirty)
+        let followContent = refitsOnChange && (routeDirty || plannedDirty || checkpointsDirty)
         if modeChanged || tokenChanged || firstUser || followContent || !didFit {
             fit(on: map)
         }
@@ -465,6 +490,23 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
         map.addAnnotations(notes)
     }
 
+    private func replaceCheckpoints(_ marks: [RouteCheckpointMark], on map: MKMapView) {
+        if !checkpointAnnotations.isEmpty {
+            map.removeAnnotations(checkpointAnnotations)
+            checkpointAnnotations = []
+        }
+        let notes = marks.compactMap { mark -> CheckpointAnnotation? in
+            guard mark.latitude.isFinite, mark.longitude.isFinite else { return nil }
+            let stored = CLLocationCoordinate2D(latitude: mark.latitude, longitude: mark.longitude)
+            return CheckpointAnnotation(
+                name: mark.name,
+                coordinate: displayed(stored)
+            )
+        }
+        checkpointAnnotations = notes
+        map.addAnnotations(notes)
+    }
+
     private func replaceTeammates(_ mates: [TeammateLive], on map: MKMapView) {
         if !teammateAnnotations.isEmpty {
             map.removeAnnotations(teammateAnnotations)
@@ -509,7 +551,7 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
         map.addAnnotation(note)
     }
 
-    /// Start-map puck: blue breathing disc + heading signal fan colored by GPS accuracy.
+    /// Start-map puck: blue breathing disc + quarter-circle heading fan colored by GPS accuracy.
     private func syncStartUser(on map: MKMapView) {
         guard showsUser, !liveUserMarker, let stored = userCoordinate else {
             if let startUserAnnotation {
@@ -712,6 +754,7 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
         var coordinates = TrackDatum.displayed(appliedRoute, mode: mode).map(\.coordinate)
         coordinates += TrackDatum.displayed(appliedPlanned, mode: mode).map(\.coordinate)
         coordinates += appliedTeammates.map { displayed($0.coordinate) }
+        coordinates += checkpointAnnotations.map(\.coordinate)
         if showsUser, let userCoordinate, !coordinates.isEmpty {
             coordinates.append(displayed(userCoordinate))
         }
@@ -771,6 +814,13 @@ enum TrackAnnotationViews {
             view.apply(square: mark.square)
             return view
         }
+        if let mark = annotation as? CheckpointAnnotation {
+            let view = map.dequeueReusableAnnotationView(withIdentifier: CheckpointMarkerView.reuseID) as? CheckpointMarkerView
+                ?? CheckpointMarkerView(annotation: mark, reuseIdentifier: CheckpointMarkerView.reuseID)
+            view.annotation = mark
+            view.apply(name: mark.title ?? "")
+            return view
+        }
         if let mark = annotation as? TeammateAnnotation {
             let view = map.dequeueReusableAnnotationView(withIdentifier: TeammateMarkerView.reuseID) as? TeammateMarkerView
                 ?? TeammateMarkerView(annotation: mark, reuseIdentifier: TeammateMarkerView.reuseID)
@@ -825,7 +875,7 @@ final class StartLocationAnnotation: NSObject, MKAnnotation {
 }
 
 /// Start-map location puck: breathing blue disc + three-arc heading fan.
-/// Fan color follows GPS accuracy (green / yellow / red). Fan breathes by opacity only.
+/// Fan spans a quarter circle; color follows GPS accuracy (green / yellow / red) with no breathe.
 final class StartLocationAnnotationView: MKAnnotationView {
     static let reuseID = "start-location"
 
@@ -849,6 +899,8 @@ final class StartLocationAnnotationView: MKAnnotationView {
         fan.lineCap = .round
         fan.lineJoin = .round
         fan.lineWidth = 2.4
+        fan.opacity = 0.92
+        fan.strokeColor = Self.signalColor(accuracyMeters: nil).cgColor
         layer.addSublayer(fan)
 
         halo.backgroundColor = UIColor(red: 30 / 255, green: 136 / 255, blue: 254 / 255, alpha: 0.28)
@@ -916,17 +968,18 @@ final class StartLocationAnnotationView: MKAnnotationView {
         fan.position = CGPoint(x: side / 2, y: side / 2)
     }
 
-    /// Three arcs open toward the top (device heading). Innermost sweep is the shortest.
+    /// Three arcs open toward the top (device heading). Outermost spans a quarter circle.
     private func rebuildFanPath() {
         let center = CGPoint(x: side / 2, y: side / 2)
         // UIKit angles: 0 = right, clockwise positive for bezier? UIBezierPath uses
         // radians from positive x, clockwise when `clockwise: true`.
         // Point the fan upward (north): center the sweeps on -π/2.
         let mid = -CGFloat.pi / 2
+        // halfSweep = π/4 → full sweep π/2 (90°). Inner arcs slightly shorter.
         let arcs: [(radius: CGFloat, halfSweep: CGFloat)] = [
-            (12, .pi * 0.18), // innermost: shorter arc
-            (17, .pi * 0.28),
-            (22, .pi * 0.36)
+            (12, .pi * 0.18),
+            (17, .pi * 0.21),
+            (22, .pi / 4)
         ]
         let path = UIBezierPath()
         for arc in arcs {
@@ -952,10 +1005,10 @@ final class StartLocationAnnotationView: MKAnnotationView {
         halo.layer.removeAnimation(forKey: "breathe-halo")
         halo.layer.removeAnimation(forKey: "breathe-halo-opacity")
         fan.removeAnimation(forKey: "breathe-opacity")
+        fan.opacity = 0.92
         guard !reduce else {
             disc.transform = .identity
             halo.alpha = 0.35
-            fan.opacity = 0.85
             return
         }
         let scale = CABasicAnimation(keyPath: "transform.scale")
@@ -983,16 +1036,6 @@ final class StartLocationAnnotationView: MKAnnotationView {
         haloAlpha.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
         halo.layer.add(haloScale, forKey: "breathe-halo")
         halo.layer.add(haloAlpha, forKey: "breathe-halo-opacity")
-
-        // Fan breathes by depth only — size stays fixed.
-        let fanAlpha = CABasicAnimation(keyPath: "opacity")
-        fanAlpha.fromValue = 0.42
-        fanAlpha.toValue = 1
-        fanAlpha.duration = 1.35
-        fanAlpha.autoreverses = true
-        fanAlpha.repeatCount = .infinity
-        fanAlpha.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-        fan.add(fanAlpha, forKey: "breathe-opacity")
     }
 
     /// Green ≤ 20 m, yellow ≤ 50 m, red beyond or unknown.

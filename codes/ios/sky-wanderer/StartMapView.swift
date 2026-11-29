@@ -58,12 +58,20 @@ struct StartMapView: View {
         // centers on the screen, not on the band above the pill.
         GeometryReader { geo in
             ZStack {
+                let course = TrainingRouteDraft.startMapCourse(
+                    routeID: draft.routeID,
+                    saved: app.savedRoutes,
+                    workouts: app.workouts
+                )
                 SkyTrackMap(
-                    route: draft.plannedRoute(saved: app.savedRoutes, workouts: app.workouts).points,
+                    route: course.points,
+                    checkpoints: course.checkpoints,
                     showsUser: true,
                     userCoordinate: location.coordinate,
                     userHeadingDegrees: location.headingDegrees,
                     userAccuracyMeters: location.horizontalAccuracyMeters,
+                    showsEndpoints: course.showsEndpoints,
+                    paintsElevation: course.paintsElevation,
                     basemapMode: basemap.mode,
                     creditPlacement: .topCenter
                 )

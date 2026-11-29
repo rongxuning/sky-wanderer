@@ -128,6 +128,35 @@ check(
     "the same planned polyline is available for hiking and running"
 )
 
+// MARK: - Start map course decorations
+
+let bareCourse = TrainingRouteDraft.startMapCourse(routeID: saved.id, saved: [saved], workouts: [])
+check(bareCourse.points == line, "start map gets the selected polyline")
+check(bareCourse.paintsElevation, "a selected course paints elevation color")
+check(bareCourse.showsEndpoints, "no checkpoints falls back to 起/终 badges")
+check(bareCourse.checkpoints.isEmpty, "a route without waypoints has no CP pins")
+
+let withStops = SavedRoute(
+    id: "with-stops",
+    name: "有检查点",
+    points: line,
+    kind: .gpx,
+    waypoints: [
+        RouteWaypoint(name: "CP1", latitude: mid.latitude, longitude: mid.longitude, elevation: mid.altitude)
+    ]
+)
+let stopped = TrainingRouteDraft.startMapCourse(routeID: withStops.id, saved: [withStops], workouts: [])
+check(stopped.paintsElevation, "a course with checkpoints still paints elevation")
+check(!stopped.showsEndpoints, "checkpoint layout owns 起点/终点 so badges stay off")
+check(stopped.checkpoints.count >= 3, "layout adds 起点, CP1, and 终点")
+check(stopped.checkpoints.contains(where: { $0.name == "CP1" }), "the real CP stays on the start map")
+check(stopped.checkpoints.contains(where: { $0.name == "起点" }), "synthetic 起点 is included")
+check(stopped.checkpoints.contains(where: { $0.name == "终点" }), "synthetic 终点 is included")
+
+let freeCourse = TrainingRouteDraft.startMapCourse(routeID: TrainingRouteDraft.freeRunID(), saved: [saved], workouts: [])
+check(freeCourse.points.isEmpty, "自由跑 has no course polyline")
+check(!freeCourse.paintsElevation && !freeCourse.showsEndpoints && freeCourse.checkpoints.isEmpty, "自由跑 has no course decorations")
+
 // MARK: - Planned elevation profile
 
 let samples = PlannedRouteProgress.profileSamples(line)
