@@ -394,6 +394,7 @@ struct StartMapView: View {
         }
         switch gps.phase {
         case .idle:
+            // Phone GPS + paired-watch warm-up (WCSession) in parallel.
             location.request()
             gps.begin(
                 outdoor: draft.sport.usesOutdoorLocation,
@@ -403,6 +404,8 @@ struct StartMapView: View {
             break
         case .ready:
             launching = true
+            // Launch watch workout mode before navigation / Health auth.
+            WatchWorkoutBridge.kickoffTraining(for: draft.sport)
             gps.cancel()
             path.append(TrainRoute.live)
         }

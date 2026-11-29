@@ -8,6 +8,11 @@
 	<string>sky-wanderer 把徒步和跑步写入健康 App。</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Sky 用当前位置判断当地日出和日落，并在开始和进行运动时显示位置和路线。运动进行中，App 在后台也会继续记录轨迹。</string>
+	<key>NSLocationTemporaryUsageDescriptionDictionary</key>
+	<dict>
+		<key>FullAccuracy</key>
+		<string>Sky 需要精确定位，才能在开始运动时准确判断 GPS，并记录清晰的运动轨迹。</string>
+	</dict>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>location</string>
