@@ -26,6 +26,7 @@ struct RouteFactEditSheet: View {
     var routeID: String
     var target: RouteFactEditTarget
 
+    @State private var routeName = ""
     @State private var name = ""
     @State private var creator = ""
     @State private var cutoff = ""
@@ -95,7 +96,7 @@ struct RouteFactEditSheet: View {
     private var footnote: String {
         switch target {
         case .totals:
-            return "创建人留空显示为未知。指标留空并保存会恢复为轨迹计算值。"
+            return "路线名称不能为空。创建人留空显示为未知。指标留空并保存会恢复为轨迹计算值。"
         case .waypoint, .finish:
             return "留空并保存会恢复为轨迹计算值。分段和累积各自保存，改一边不会改另一边。"
         }
@@ -103,6 +104,7 @@ struct RouteFactEditSheet: View {
 
     private var totalsFields: some View {
         Group {
+            textField("路线名称", text: $routeName, placeholder: "路线名称")
             textField("创建人", text: $creator, placeholder: "未知")
             numberField("距离", text: $distance, unit: "公里")
             numberField("爬升", text: $ascent, unit: "米")
@@ -159,6 +161,7 @@ struct RouteFactEditSheet: View {
         switch target {
         case .totals:
             let totals = RouteFacts.displayTotals(route)
+            routeName = route.name
             creator = route.creator.trimmingCharacters(in: .whitespacesAndNewlines)
             distance = Format.kilometers(totals.distanceMeters)
             ascent = metersText(totals.ascentMeters)
@@ -195,6 +198,11 @@ struct RouteFactEditSheet: View {
         }
         switch target {
         case .totals:
+            let trimmedName = routeName.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmedName.isEmpty else {
+                error = "请填写路线名称。"
+                return
+            }
             let distanceChange = RouteFacts.parseMeters(distance, kilometers: true)
             let ascentChange = RouteFacts.parseMeters(ascent, kilometers: false)
             let descentChange = RouteFacts.parseMeters(descent, kilometers: false)
@@ -207,6 +215,7 @@ struct RouteFactEditSheet: View {
                 descent: descentChange,
                 maxElevation: peakChange
             )
+            app.renameRoute(id: route.id, name: trimmedName)
             app.updateRouteCreator(id: route.id, creator: creator)
         case .waypoint(let id):
             guard let row = RouteFacts.waypointCard(id: id, route: route) else {

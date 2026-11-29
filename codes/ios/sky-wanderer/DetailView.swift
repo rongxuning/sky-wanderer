@@ -2216,7 +2216,7 @@ private extension View {
 
 /// SwiftUI turns the interactive pop off once the system back button is hidden.
 /// This puts that edge-swipe back without taking over pans that start away from the edge.
-private struct InteractivePopGestureEnabler: UIViewRepresentable {
+struct InteractivePopGestureEnabler: UIViewRepresentable {
     func makeUIView(context: Context) -> PopEnablerView {
         let view = PopEnablerView()
         view.isUserInteractionEnabled = false
@@ -2229,7 +2229,7 @@ private struct InteractivePopGestureEnabler: UIViewRepresentable {
     }
 }
 
-private final class PopEnablerView: UIView, UIGestureRecognizerDelegate {
+final class PopEnablerView: UIView, UIGestureRecognizerDelegate {
     private weak var pop: UIGestureRecognizer?
     private weak var previousDelegate: UIGestureRecognizerDelegate?
 
