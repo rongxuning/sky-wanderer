@@ -1,7 +1,7 @@
 import Foundation
 
 /// Primary metrics on the workout detail summary card.
-/// Order matches the three-column grid: 训练时间 → … → 能量 → 有氧恢复心率 → 最大摄氧量.
+/// Order matches the three-column grid: 训练时间 → … → 负荷 → 能量（第四行第一列）→ 有氧恢复心率 → 最大摄氧量.
 /// Recovery HR and VO2 Max stay out of the grid when their stored values are missing.
 /// Strength and mixed training also drop empty cells (distance, pace, and the rest).
 enum DetailPrimaryMetricKind: String, CaseIterable, Equatable, Hashable {

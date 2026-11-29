@@ -2,7 +2,7 @@ import Charts
 import SwiftUI
 import UIKit
 
-/// Record detail. Map fills the leftover first-screen space; the white sheet
+/// Record detail. Map fills the leftover first-screen space; the summary sheet
 /// sits flush with the screen bottom and holds the primary metrics under a
 /// half-raised avatar. Splits and charts sit below the fold; a left tool jumps
 /// to 分段信息. The route paints by pace. Series that were never stored stay
@@ -392,8 +392,7 @@ struct WorkoutDetailView: View {
         .accessibilityHint(hint)
     }
 
-    /// Equal columns for present metrics. Partial rows share the full width so the
-    /// block stays centered as a whole (no empty trailing slots).
+    /// Always three equal columns so a lone trailing metric (能量) stays in column one.
     private func metricTriple(
         _ leading: DetailMetric,
         _ middle: DetailMetric? = nil,
@@ -403,9 +402,13 @@ struct WorkoutDetailView: View {
             leading
             if let middle {
                 middle
+            } else {
+                Color.clear.frame(maxWidth: .infinity)
             }
             if let trailing {
                 trailing
+            } else {
+                Color.clear.frame(maxWidth: .infinity)
             }
         }
         .frame(maxWidth: .infinity)
@@ -441,7 +444,11 @@ struct WorkoutDetailView: View {
         case .load:
             return DetailMetric(label: "负荷", value: countText(Double(workout.sessionLoad)))
         case .energy:
-            return DetailMetric(label: "能量（千卡）", value: countText(workout.energyKilocalories))
+            return DetailMetric(
+                label: "能量（千卡）",
+                value: countText(workout.energyKilocalories),
+                showsScrollHint: true
+            )
         case .aerobicRecoveryHeartRate:
             return DetailMetric(
                 label: "有氧恢复心率（次/分）",
@@ -461,7 +468,7 @@ struct WorkoutDetailView: View {
         bottomInset: CGFloat
     ) -> some View {
         let avatarLift = DetailHeroMetrics.avatar / 2
-        // White fills through the home-indicator band; last metrics row clears it by metricsGap.
+        // Sheet fills through the home-indicator band; last metrics row clears it by metricsGap.
         let bottomPad = DetailHeroMetrics.metricsGap + bottomInset
         return VStack(alignment: .leading, spacing: SkyTheme.Spacing.related) {
             summaryHeader(workout)
@@ -470,6 +477,8 @@ struct WorkoutDetailView: View {
                     metricRow(row, workout: workout)
                 }
             }
+            // Drop the whole metrics block 4pt below the header.
+            .padding(.top, 4)
             .frame(maxWidth: .infinity)
         }
         // Same horizontal inset on both sides; each metric cell centers its content.
@@ -484,7 +493,7 @@ struct WorkoutDetailView: View {
                 topTrailingRadius: SkyTheme.Radius.sheet,
                 style: .continuous
             )
-            .fill(SkyTheme.Color.background)
+            .fill(SkyTheme.Color.recordTrack)
             .shadow(color: Color.black.opacity(0.08), radius: 12, y: -2)
         }
         .overlay {
@@ -943,6 +952,8 @@ struct WorkoutDetailView: View {
 private struct DetailMetric: View {
     var label: String
     var value: String
+    /// Double chevron under 能量, same weight and ink as the figure.
+    var showsScrollHint: Bool = false
 
     private var missing: Bool { value == "—" }
 
@@ -963,6 +974,13 @@ private struct DetailMetric: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
                 .multilineTextAlignment(.center)
+            if showsScrollHint {
+                Image(systemName: "chevron.down.2")
+                    .font(SkyTheme.Font.title2)
+                    .fontWeight(.bold)
+                    .foregroundStyle(missing ? SkyTheme.Color.secondary : SkyTheme.Color.starryGray)
+                    .accessibilityHidden(true)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .center)
         .accessibilityElement(children: .combine)
