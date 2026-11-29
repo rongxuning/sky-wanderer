@@ -3,7 +3,8 @@ import SwiftUI
 import UIKit
 
 /// Record detail. Map fills the leftover first-screen space; the summary sheet
-/// sits flush with the screen bottom and holds the primary metrics under a
+/// sits flush with the screen bottom. The card title is distance (or energy for
+/// strength / mixed training); the remaining primary metrics sit under a
 /// half-raised avatar. Splits and charts sit below the fold; a left tool jumps
 /// to 分段信息. The route paints by pace. Series that were never stored stay
 /// empty instead of drawing stand-in data.
@@ -469,8 +470,8 @@ struct WorkoutDetailView: View {
         bottomInset: CGFloat
     ) -> some View {
         let avatarLift = DetailHeroMetrics.avatar / 2
-        // Sheet fills through the home-indicator band; last metrics row clears it by metricsGap.
-        let bottomPad = DetailHeroMetrics.metricsGap + bottomInset
+        // Sheet fills through the home-indicator band; trim 10pt of leftover blue under the chevron.
+        let bottomPad = max(0, DetailHeroMetrics.metricsGap + bottomInset - DetailHeroMetrics.bottomPadTrim)
         // Compact stack: header → metrics → card-centered scroll chevron.
         return VStack(alignment: .leading, spacing: DetailHeroMetrics.sheetStackGap) {
             summaryHeader(workout)
@@ -480,7 +481,7 @@ struct WorkoutDetailView: View {
                 }
             }
             .frame(maxWidth: .infinity)
-            // Card horizontal center — not under the energy column.
+            // Card horizontal center — not under a trailing lone metric.
             Image(systemName: "chevron.down.2")
                 .font(SkyTheme.Font.title2)
                 .fontWeight(.bold)
@@ -520,16 +521,22 @@ struct WorkoutDetailView: View {
         }
     }
 
-    /// Sport / time / weather on the left. The row is bottom-aligned to the same line
+    /// Hero metric / time / weather on the left. The row is bottom-aligned to the same line
     /// as the place row in `profileOverlay`, so both blocks share one bottom edge.
+    /// Title shows distance (or energy for strength / mixed) instead of the sport name.
     private func summaryHeader(_ workout: WorkoutRecord) -> some View {
         HStack(alignment: .bottom, spacing: 12) {
             VStack(alignment: .leading, spacing: DetailHeroMetrics.headerRowSpacing) {
                 HStack(alignment: .firstTextBaseline, spacing: SkyTheme.Spacing.related) {
-                    Text(workout.sport.title)
+                    Text(DetailPrimaryMetricKind.summaryTitle(for: workout))
                         .font(SkyTheme.Font.title3)
+                        .fontWeight(.bold)
                         .foregroundStyle(SkyTheme.Color.onRecordTrack)
+                        .monospacedDigit()
                         .lineLimit(1)
+                        .accessibilityLabel(
+                            "\(workout.sport.title)，\(DetailPrimaryMetricKind.summaryTitle(for: workout))"
+                        )
                     if let badge = originBadge(workout) {
                         Text(badge)
                             .font(SkyTheme.Font.caption)
@@ -589,6 +596,8 @@ struct WorkoutDetailView: View {
         static let metricsGap: CGFloat = 4
         /// Header → metrics → scroll-hint stack gap (compact vs `SkyTheme.Spacing.related` 8).
         static let sheetStackGap: CGFloat = 4
+        /// Trim leftover blue under the scroll chevron (above the home indicator).
+        static let bottomPadTrim: CGFloat = 10
         static let nameLine: CGFloat = 16
         static let placeLine: CGFloat = 18
         /// Full trailing stack from the avatar’s top through the place row.
@@ -600,8 +609,8 @@ struct WorkoutDetailView: View {
             trailingBlockHeight - avatar / 2
         }
         static let mapFloor: CGFloat = 240
-        /// Three-column metrics (4 rows) plus header, scroll hint, and home-indicator pad.
-        static let summaryFallback: CGFloat = 300
+        /// Three-column metrics (3 rows after title promotion) plus header, scroll hint, and pad.
+        static let summaryFallback: CGFloat = 280
     }
 
     private enum DetailScrollID {

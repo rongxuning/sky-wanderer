@@ -62,14 +62,56 @@ check(
     "display order matches the detail grid contract"
 )
 
-let missingFitness = DetailPrimaryMetricKind.visible(in: baseWorkout())
 check(
-    missingFitness == Array(DetailPrimaryMetricKind.displayOrder.dropLast(2)),
-    "missing recovery and VO2 stay hidden"
+    DetailPrimaryMetricKind.titleMetric(for: .outdoorRunning) == .distance,
+    "running promotes distance to the title"
 )
 check(
-    DetailPrimaryMetricKind.rows(in: baseWorkout()).map(\.count) == [3, 3, 3, 1],
-    "ten base metrics fill three full rows plus energy in column one"
+    DetailPrimaryMetricKind.titleMetric(for: .functionalStrength) == .energy,
+    "strength promotes energy to the title"
+)
+check(
+    DetailPrimaryMetricKind.titleMetric(for: .hiit) == .energy,
+    "mixed training promotes energy to the title"
+)
+
+check(
+    DetailPrimaryMetricKind.summaryTitle(for: baseWorkout(distanceMeters: 10_010)) == "10.01 公里",
+    "running title is distance with 公里"
+)
+check(
+    DetailPrimaryMetricKind.summaryTitle(
+        for: baseWorkout(sport: .functionalStrength, energyKilocalories: 1_109)
+    ) == "1109 千卡",
+    "strength title is energy with 千卡"
+)
+check(
+    DetailPrimaryMetricKind.summaryTitle(for: baseWorkout(distanceMeters: 0)) == "—",
+    "missing distance title is an em dash"
+)
+check(
+    DetailPrimaryMetricKind.summaryTitle(
+        for: baseWorkout(sport: .hiit, energyKilocalories: 0)
+    ) == "—",
+    "missing energy title is an em dash"
+)
+
+let missingFitness = DetailPrimaryMetricKind.visible(in: baseWorkout())
+check(
+    !missingFitness.contains(.distance),
+    "distance leaves the grid when promoted to the title"
+)
+check(
+    missingFitness == [
+        .trainingTime, .elapsedTime, .pace,
+        .heartRate, .cadence, .climb,
+        .stride, .load, .energy
+    ],
+    "nine base metrics after distance promotion; recovery and VO2 stay hidden"
+)
+check(
+    DetailPrimaryMetricKind.rows(in: baseWorkout()).map(\.count) == [3, 3, 3],
+    "nine metrics fill three complete rows"
 )
 
 let recoveryOnly = DetailPrimaryMetricKind.visible(in: baseWorkout(recovery: 118))
@@ -82,8 +124,12 @@ check(
     "VO2 stays hidden when zero"
 )
 check(
-    DetailPrimaryMetricKind.rows(in: baseWorkout(recovery: 118)).map(\.count) == [3, 3, 3, 2],
-    "eleven metrics end on a two-cell row"
+    !recoveryOnly.contains(.distance),
+    "distance stays out of the grid when recovery is present"
+)
+check(
+    DetailPrimaryMetricKind.rows(in: baseWorkout(recovery: 118)).map(\.count) == [3, 3, 3, 1],
+    "ten metrics end with recovery alone in column one"
 )
 
 let both = DetailPrimaryMetricKind.visible(in: baseWorkout(recovery: 118, vo2: 46.5))
@@ -92,8 +138,8 @@ check(
     "recovery then VO2 when both are present"
 )
 check(
-    DetailPrimaryMetricKind.rows(in: baseWorkout(recovery: 118, vo2: 46.5)).map(\.count) == [3, 3, 3, 3],
-    "twelve metrics fill four complete rows"
+    DetailPrimaryMetricKind.rows(in: baseWorkout(recovery: 118, vo2: 46.5)).map(\.count) == [3, 3, 3, 2],
+    "eleven metrics end on a two-cell row"
 )
 
 check(SportKind.outdoorRunning.detailShowsRouteModules, "running keeps route modules")
@@ -115,15 +161,15 @@ check(
         && !strengthEmpty.contains(.pace)
         && !strengthEmpty.contains(.cadence)
         && !strengthEmpty.contains(.climb)
-        && !strengthEmpty.contains(.stride),
-    "strength drops empty distance / pace / cadence / climb / stride"
+        && !strengthEmpty.contains(.stride)
+        && !strengthEmpty.contains(.energy),
+    "strength drops empty route metrics and promotes energy out of the grid"
 )
 check(
     strengthEmpty.contains(.trainingTime)
         && strengthEmpty.contains(.elapsedTime)
-        && strengthEmpty.contains(.heartRate)
-        && strengthEmpty.contains(.energy),
-    "strength keeps time, heart rate, and energy when present"
+        && strengthEmpty.contains(.heartRate),
+    "strength keeps time and heart rate when present"
 )
 
 let strengthProfileClimb = DetailPrimaryMetricKind.visible(
@@ -133,6 +179,10 @@ let strengthProfileClimb = DetailPrimaryMetricKind.visible(
 check(
     strengthProfileClimb.contains(.climb),
     "strength keeps climb when the displayed climb comes from the elevation profile"
+)
+check(
+    !strengthProfileClimb.contains(.energy),
+    "strength energy stays in the title, not the climb row"
 )
 
 let hiitEmpty = DetailPrimaryMetricKind.visible(
