@@ -4,6 +4,7 @@ import Foundation
 //   codes/ios/Shared/ZoneDwell.swift \
 //   codes/ios/Shared/SampleLibrary.swift \
 //   codes/ios/Shared/AnalysisScorePlaceholder.swift \
+//   codes/ios/Shared/AnalysisPeriod.swift \
 //   codes/ios/analysis-score-check/main.swift \
 //   -o /tmp/analysis-score-check && /tmp/analysis-score-check
 
@@ -210,6 +211,71 @@ let empty = AnalysisPageFrame.snapshot(workouts: [], window: .week, now: now)
 check(empty.stats.distanceMeters == 0, "a period with no workouts still has empty stats")
 check(empty.score == card, "clearing workouts does not change the placeholder score")
 check(empty.stats.distanceMeters != snapshots[0].stats.distanceMeters, "the week control still changes the stats card")
+
+// MARK: - Period title + Monday-first calendar
+
+let periodCalendar = AnalysisPeriodCalendar.shanghai
+check(periodCalendar.firstWeekday == 2, "analysis calendar starts on Monday")
+check(
+    AnalysisCalendarLayout.weekdayTitles == ["一", "二", "三", "四", "五", "六", "日"],
+    "weekday header is 一 through 日"
+)
+
+// 2026-11-11 is a Wednesday in Shanghai; its Monday-start week is 11/09…11/15.
+let weekDays = AnalysisCalendarLayout.weekDates(anchor: now, calendar: periodCalendar)
+check(weekDays.count == 7, "week shows seven days")
+let weekStartParts = periodCalendar.dateComponents([.year, .month, .day], from: weekDays[0])
+let weekEndParts = periodCalendar.dateComponents([.year, .month, .day], from: weekDays[6])
+check(
+    weekStartParts.year == 2026 && weekStartParts.month == 11 && weekStartParts.day == 9,
+    "week starts Monday 2026-11-09, got \(weekStartParts)"
+)
+check(
+    weekEndParts.year == 2026 && weekEndParts.month == 11 && weekEndParts.day == 15,
+    "week ends Sunday 2026-11-15, got \(weekEndParts)"
+)
+check(
+    AnalysisPeriodTitle.make(window: .week, anchor: now, earliestWorkout: nil, now: now, calendar: periodCalendar)
+        == "2026年11月9日 ~ 15日",
+    "week title shortens the end day in the same month"
+)
+check(
+    AnalysisPeriodTitle.make(window: .month, anchor: now, earliestWorkout: nil, now: now, calendar: periodCalendar)
+        == "2026年11月",
+    "month title is yyyy年M月"
+)
+check(
+    AnalysisPeriodTitle.make(window: .year, anchor: now, earliestWorkout: nil, now: now, calendar: periodCalendar)
+        == "2026年",
+    "year title is yyyy年"
+)
+let earliest = shanghai(2024, 3, 15)
+check(
+    AnalysisPeriodTitle.make(window: .all, anchor: now, earliestWorkout: earliest, now: now, calendar: periodCalendar)
+        == "2024年3月15日 ~ 至今",
+    "total title is earliest day through 至今"
+)
+
+let monthGrid = AnalysisCalendarLayout.monthDays(anchor: now, trainingDays: [], calendar: periodCalendar)
+check(monthGrid.count % 7 == 0, "month grid is weekday-aligned")
+check(monthGrid.contains { $0.dayNumber == 1 && $0.inPeriod }, "month grid includes day 1")
+check(
+    AnalysisCalendarLayout.yearMonths(anchor: now, trainingMonths: [1, 11]).filter(\.hasTraining).map(\.month)
+        == [1, 11],
+    "year months mark training months only"
+)
+
+let yearCards = AnalysisYearSummaries.make(
+    workouts: [
+        workout(start: shanghai(2025, 6, 1, 8), meters: 10_000),
+        workout(start: shanghai(2026, 1, 2, 8), meters: 5_000)
+    ],
+    calendar: periodCalendar
+)
+check(yearCards.map(\.year) == [2026, 2025], "year cards newest first \(yearCards.map(\.year))")
+check(yearCards[0].distanceMeters == 5_000, "2026 distance")
+check(yearCards[1].distanceMeters == 10_000, "2025 distance")
+check(yearCards[1].energyKilocalories == 120, "2025 energy from the sample workout")
 
 if failures.isEmpty {
     print("analysis-score-check ok")
