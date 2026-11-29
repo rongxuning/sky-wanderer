@@ -36,6 +36,10 @@ struct SkyTrackMap: UIViewRepresentable {
     var kilometerStyle: TrackKilometerStyle = .workout
     var showsUser: Bool = false
     var userCoordinate: CLLocationCoordinate2D? = nil
+    /// Start map. Degrees clockwise from true north for the signal fan.
+    var userHeadingDegrees: Double? = nil
+    /// Start map. Horizontal accuracy in meters; drives green / yellow / red fan color.
+    var userAccuracyMeters: Double? = nil
     /// Live workout. Custom avatar + heading tip instead of the system blue dot.
     var liveUserMarker: Bool = false
     var userCourseDegrees: Double? = nil
@@ -105,6 +109,8 @@ struct SkyTrackMap: UIViewRepresentable {
         coordinator.mode = basemapMode
         coordinator.showsUser = showsUser
         coordinator.userCoordinate = userCoordinate
+        coordinator.userHeadingDegrees = userHeadingDegrees
+        coordinator.userAccuracyMeters = userAccuracyMeters
         coordinator.liveUserMarker = liveUserMarker
         coordinator.userCourseDegrees = userCourseDegrees
         coordinator.userName = userName
@@ -128,7 +134,9 @@ struct SkyTrackMap: UIViewRepresentable {
         map.isZoomEnabled = true
         map.isRotateEnabled = false
         map.isPitchEnabled = false
-        map.showsUserLocation = showsUser && !liveUserMarker
+        // Start map uses `StartLocationAnnotation` (heading fan + signal color).
+        // Live workout uses the avatar puck. Never show the system blue dot.
+        map.showsUserLocation = false
         map.pointOfInterestFilter = basemapMode == .tianditu ? .excludingAll : nil
         let inset = max(0, bottomInset)
         if abs(map.layoutMargins.bottom - inset) > 0.5 {
@@ -200,6 +208,8 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
     var mode: SkyBasemapMode = .system
     var showsUser = false
     var userCoordinate: CLLocationCoordinate2D?
+    var userHeadingDegrees: Double?
+    var userAccuracyMeters: Double?
     var liveUserMarker = false
     var userCourseDegrees: Double?
     var userName = ""
@@ -227,6 +237,7 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
     private var kilometerAnnotations: [TrackKilometerAnnotation] = []
     private var vertexAnnotations: [VertexAnnotation] = []
     private var liveUserAnnotation: LiveUserAnnotation?
+    private var startUserAnnotation: StartLocationAnnotation?
     private var appliedMode: SkyBasemapMode?
     private var appliedRoute: [GeoPoint] = []
     private var appliedPlanned: [GeoPoint] = []
@@ -315,6 +326,7 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
             refreshKilometers(on: map)
         }
         syncLiveUser(on: map)
+        syncStartUser(on: map)
         if modeChanged || routeDirty || plannedDirty, let routeOverlay {
             map.removeOverlay(routeOverlay)
             map.addOverlay(routeOverlay)
@@ -494,6 +506,37 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
             avatar: userAvatar
         )
         liveUserAnnotation = note
+        map.addAnnotation(note)
+    }
+
+    /// Start-map puck: blue breathing disc + heading signal fan colored by GPS accuracy.
+    private func syncStartUser(on map: MKMapView) {
+        guard showsUser, !liveUserMarker, let stored = userCoordinate else {
+            if let startUserAnnotation {
+                map.removeAnnotation(startUserAnnotation)
+                self.startUserAnnotation = nil
+            }
+            return
+        }
+        let coordinate = displayed(stored)
+        if let startUserAnnotation {
+            startUserAnnotation.coordinate = coordinate
+            startUserAnnotation.headingDegrees = userHeadingDegrees
+            startUserAnnotation.accuracyMeters = userAccuracyMeters
+            if let view = map.view(for: startUserAnnotation) as? StartLocationAnnotationView {
+                view.apply(
+                    headingDegrees: userHeadingDegrees,
+                    accuracyMeters: userAccuracyMeters
+                )
+            }
+            return
+        }
+        let note = StartLocationAnnotation(
+            coordinate: coordinate,
+            headingDegrees: userHeadingDegrees,
+            accuracyMeters: userAccuracyMeters
+        )
+        startUserAnnotation = note
         map.addAnnotation(note)
     }
 
@@ -714,6 +757,13 @@ enum TrackAnnotationViews {
             view.apply(name: mark.userName, image: mark.avatar, courseDegrees: mark.courseDegrees)
             return view
         }
+        if let mark = annotation as? StartLocationAnnotation {
+            let view = map.dequeueReusableAnnotationView(withIdentifier: StartLocationAnnotationView.reuseID) as? StartLocationAnnotationView
+                ?? StartLocationAnnotationView(annotation: mark, reuseIdentifier: StartLocationAnnotationView.reuseID)
+            view.annotation = mark
+            view.apply(headingDegrees: mark.headingDegrees, accuracyMeters: mark.accuracyMeters)
+            return view
+        }
         if let mark = annotation as? EndpointAnnotation {
             let view = map.dequeueReusableAnnotationView(withIdentifier: EndpointMarkerView.reuseID) as? EndpointMarkerView
                 ?? EndpointMarkerView(annotation: mark, reuseIdentifier: EndpointMarkerView.reuseID)
@@ -758,6 +808,216 @@ final class LiveUserAnnotation: NSObject, MKAnnotation {
         self.userName = userName
         self.avatar = avatar
         super.init()
+    }
+}
+
+final class StartLocationAnnotation: NSObject, MKAnnotation {
+    dynamic var coordinate: CLLocationCoordinate2D
+    var headingDegrees: Double?
+    var accuracyMeters: Double?
+
+    init(coordinate: CLLocationCoordinate2D, headingDegrees: Double?, accuracyMeters: Double?) {
+        self.coordinate = coordinate
+        self.headingDegrees = headingDegrees
+        self.accuracyMeters = accuracyMeters
+        super.init()
+    }
+}
+
+/// Start-map location puck: breathing blue disc + three-arc heading fan.
+/// Fan color follows GPS accuracy (green / yellow / red). Fan breathes by opacity only.
+final class StartLocationAnnotationView: MKAnnotationView {
+    static let reuseID = "start-location"
+
+    private let fan = CAShapeLayer()
+    private let halo = UIView()
+    private let disc = UIView()
+    private let side: CGFloat = 56
+    private let discSide: CGFloat = 16
+    private var appliedHeading: Double?
+    private var appliedAccuracy: Double?
+
+    override init(annotation: MKAnnotation?, reuseIdentifier: String?) {
+        super.init(annotation: annotation, reuseIdentifier: reuseIdentifier)
+        canShowCallout = false
+        isEnabled = false
+        displayPriority = .required
+        zPriority = .max
+        clipsToBounds = false
+
+        fan.fillColor = nil
+        fan.lineCap = .round
+        fan.lineJoin = .round
+        fan.lineWidth = 2.4
+        layer.addSublayer(fan)
+
+        halo.backgroundColor = UIColor(red: 30 / 255, green: 136 / 255, blue: 254 / 255, alpha: 0.28)
+        halo.layer.cornerRadius = discSide
+        addSubview(halo)
+
+        disc.backgroundColor = UIColor(red: 30 / 255, green: 136 / 255, blue: 254 / 255, alpha: 1)
+        disc.layer.cornerRadius = discSide / 2
+        disc.layer.borderColor = UIColor.white.cgColor
+        disc.layer.borderWidth = 2
+        disc.layer.shadowColor = UIColor.black.cgColor
+        disc.layer.shadowOpacity = 0.22
+        disc.layer.shadowRadius = 2
+        disc.layer.shadowOffset = CGSize(width: 0, height: 1)
+        addSubview(disc)
+
+        bounds = CGRect(x: 0, y: 0, width: side, height: side)
+        centerOffset = .zero
+        layoutPieces()
+        rebuildFanPath()
+        startBreathingIfNeeded()
+        accessibilityLabel = "当前位置"
+        isAccessibilityElement = true
+    }
+
+    required init?(coder: NSCoder) {
+        nil
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        appliedHeading = nil
+        appliedAccuracy = nil
+    }
+
+    func apply(headingDegrees: Double?, accuracyMeters: Double?) {
+        let headingChanged = !valuesNearlyEqual(appliedHeading, headingDegrees)
+        let accuracyChanged = !valuesNearlyEqual(appliedAccuracy, accuracyMeters)
+        appliedHeading = headingDegrees
+        appliedAccuracy = accuracyMeters
+        if headingChanged {
+            let degrees = headingDegrees ?? 0
+            // Match live puck: tip / fan points up at 0°, then rotates with course.
+            let radians = CGFloat(degrees * .pi / 180)
+            fan.setAffineTransform(CGAffineTransform(rotationAngle: radians))
+        }
+        if accuracyChanged {
+            fan.strokeColor = Self.signalColor(accuracyMeters: accuracyMeters).cgColor
+        }
+        startBreathingIfNeeded()
+    }
+
+    private func layoutPieces() {
+        let origin = (side - discSide) / 2
+        disc.frame = CGRect(x: origin, y: origin, width: discSide, height: discSide)
+        let haloSide = discSide * 2
+        halo.frame = CGRect(
+            x: (side - haloSide) / 2,
+            y: (side - haloSide) / 2,
+            width: haloSide,
+            height: haloSide
+        )
+        halo.layer.cornerRadius = haloSide / 2
+        fan.bounds = CGRect(x: 0, y: 0, width: side, height: side)
+        fan.position = CGPoint(x: side / 2, y: side / 2)
+    }
+
+    /// Three arcs open toward the top (device heading). Innermost sweep is the shortest.
+    private func rebuildFanPath() {
+        let center = CGPoint(x: side / 2, y: side / 2)
+        // UIKit angles: 0 = right, clockwise positive for bezier? UIBezierPath uses
+        // radians from positive x, clockwise when `clockwise: true`.
+        // Point the fan upward (north): center the sweeps on -π/2.
+        let mid = -CGFloat.pi / 2
+        let arcs: [(radius: CGFloat, halfSweep: CGFloat)] = [
+            (12, .pi * 0.18), // innermost: shorter arc
+            (17, .pi * 0.28),
+            (22, .pi * 0.36)
+        ]
+        let path = UIBezierPath()
+        for arc in arcs {
+            path.move(to: point(center: center, radius: arc.radius, angle: mid - arc.halfSweep))
+            path.addArc(
+                withCenter: center,
+                radius: arc.radius,
+                startAngle: mid - arc.halfSweep,
+                endAngle: mid + arc.halfSweep,
+                clockwise: true
+            )
+        }
+        fan.path = path.cgPath
+    }
+
+    private func point(center: CGPoint, radius: CGFloat, angle: CGFloat) -> CGPoint {
+        CGPoint(x: center.x + cos(angle) * radius, y: center.y + sin(angle) * radius)
+    }
+
+    private func startBreathingIfNeeded() {
+        let reduce = UIAccessibility.isReduceMotionEnabled
+        disc.layer.removeAnimation(forKey: "breathe-scale")
+        halo.layer.removeAnimation(forKey: "breathe-halo")
+        halo.layer.removeAnimation(forKey: "breathe-halo-opacity")
+        fan.removeAnimation(forKey: "breathe-opacity")
+        guard !reduce else {
+            disc.transform = .identity
+            halo.alpha = 0.35
+            fan.opacity = 0.85
+            return
+        }
+        let scale = CABasicAnimation(keyPath: "transform.scale")
+        scale.fromValue = 1
+        scale.toValue = 1.18
+        scale.duration = 1.35
+        scale.autoreverses = true
+        scale.repeatCount = .infinity
+        scale.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        disc.layer.add(scale, forKey: "breathe-scale")
+
+        let haloScale = CABasicAnimation(keyPath: "transform.scale")
+        haloScale.fromValue = 1
+        haloScale.toValue = 1.35
+        haloScale.duration = 1.35
+        haloScale.autoreverses = true
+        haloScale.repeatCount = .infinity
+        haloScale.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        let haloAlpha = CABasicAnimation(keyPath: "opacity")
+        haloAlpha.fromValue = 0.38
+        haloAlpha.toValue = 0.12
+        haloAlpha.duration = 1.35
+        haloAlpha.autoreverses = true
+        haloAlpha.repeatCount = .infinity
+        haloAlpha.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        halo.layer.add(haloScale, forKey: "breathe-halo")
+        halo.layer.add(haloAlpha, forKey: "breathe-halo-opacity")
+
+        // Fan breathes by depth only — size stays fixed.
+        let fanAlpha = CABasicAnimation(keyPath: "opacity")
+        fanAlpha.fromValue = 0.42
+        fanAlpha.toValue = 1
+        fanAlpha.duration = 1.35
+        fanAlpha.autoreverses = true
+        fanAlpha.repeatCount = .infinity
+        fanAlpha.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        fan.add(fanAlpha, forKey: "breathe-opacity")
+    }
+
+    /// Green ≤ 20 m, yellow ≤ 50 m, red beyond or unknown.
+    private static func signalColor(accuracyMeters: Double?) -> UIColor {
+        guard let accuracyMeters, accuracyMeters >= 0 else {
+            return UIColor(red: 255 / 255, green: 59 / 255, blue: 48 / 255, alpha: 1) // danger
+        }
+        if accuracyMeters <= 20 {
+            return UIColor(red: 52 / 255, green: 199 / 255, blue: 89 / 255, alpha: 1) // success
+        }
+        if accuracyMeters <= 50 {
+            return UIColor(red: 255 / 255, green: 149 / 255, blue: 0 / 255, alpha: 1) // warning
+        }
+        return UIColor(red: 255 / 255, green: 59 / 255, blue: 48 / 255, alpha: 1)
+    }
+
+    private func valuesNearlyEqual(_ left: Double?, _ right: Double?) -> Bool {
+        switch (left, right) {
+        case (nil, nil):
+            return true
+        case let (l?, r?):
+            return abs(l - r) < 0.05
+        default:
+            return false
+        }
     }
 }
 

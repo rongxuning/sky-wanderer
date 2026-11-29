@@ -62,6 +62,8 @@ struct StartMapView: View {
                     route: draft.plannedRoute(saved: app.savedRoutes, workouts: app.workouts).points,
                     showsUser: true,
                     userCoordinate: location.coordinate,
+                    userHeadingDegrees: location.headingDegrees,
+                    userAccuracyMeters: location.horizontalAccuracyMeters,
                     basemapMode: basemap.mode,
                     creditPlacement: .topCenter
                 )
