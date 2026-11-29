@@ -526,19 +526,19 @@ struct WorkoutDetailView: View {
                 HStack(alignment: .firstTextBaseline, spacing: SkyTheme.Spacing.related) {
                     Text(workout.sport.title)
                         .font(SkyTheme.Font.title3)
-                        .foregroundStyle(SkyTheme.Color.ink)
+                        .foregroundStyle(SkyTheme.Color.onRecordTrack)
                         .lineLimit(1)
                     if let badge = originBadge(workout) {
                         Text(badge)
                             .font(SkyTheme.Font.caption)
                             .fontWeight(.semibold)
-                            .foregroundStyle(SkyTheme.Color.primary)
+                            .foregroundStyle(SkyTheme.Color.onRecordTrack)
                             .lineLimit(1)
                     }
                 }
                 Text(Format.dateSpan(from: workout.start, to: workout.end))
                     .font(SkyTheme.Font.footnote)
-                    .foregroundStyle(SkyTheme.Color.secondary)
+                    .foregroundStyle(SkyTheme.Color.onRecordTrackMuted)
                     .lineLimit(2)
                 weatherRow(workout)
             }
@@ -609,7 +609,7 @@ struct WorkoutDetailView: View {
         if let name = accountName {
             Text(name)
                 .font(SkyTheme.Font.caption)
-                .foregroundStyle(SkyTheme.Color.nickname)
+                .foregroundStyle(SkyTheme.Color.onRecordTrackMuted)
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .multilineTextAlignment(.trailing)
@@ -686,7 +686,7 @@ struct WorkoutDetailView: View {
                     .layoutPriority(1)
             }
         }
-        .foregroundStyle(SkyTheme.Color.secondary)
+        .foregroundStyle(SkyTheme.Color.onRecordTrackMuted)
         .frame(maxWidth: .infinity, alignment: .trailing)
         .frame(height: DetailHeroMetrics.placeLine)
         .accessibilityElement(children: .combine)
@@ -732,7 +732,7 @@ struct WorkoutDetailView: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
         }
-        .foregroundStyle(SkyTheme.Color.secondary)
+        .foregroundStyle(SkyTheme.Color.onRecordTrackMuted)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(label) \(text)")
     }
@@ -967,7 +967,7 @@ private struct DetailMetric: View {
             Text(value)
                 .font(SkyTheme.Font.title2)
                 .fontWeight(.bold)
-                .foregroundStyle(missing ? SkyTheme.Color.secondary : SkyTheme.Color.starryGray)
+                .foregroundStyle(missing ? SkyTheme.Color.onRecordTrackMuted : SkyTheme.Color.onRecordTrack)
                 .monospacedDigit()
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
@@ -975,7 +975,7 @@ private struct DetailMetric: View {
             Text(label)
                 .font(SkyTheme.Font.caption)
                 .fontWeight(.medium)
-                .foregroundStyle(SkyTheme.Color.secondary)
+                .foregroundStyle(SkyTheme.Color.onRecordTrackMuted)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
                 .multilineTextAlignment(.center)
@@ -983,7 +983,7 @@ private struct DetailMetric: View {
                 Image(systemName: "chevron.down.2")
                     .font(SkyTheme.Font.title2)
                     .fontWeight(.bold)
-                    .foregroundStyle(missing ? SkyTheme.Color.secondary : SkyTheme.Color.starryGray)
+                    .foregroundStyle(missing ? SkyTheme.Color.onRecordTrackMuted : SkyTheme.Color.onRecordTrack)
                     .accessibilityHidden(true)
             }
         }
