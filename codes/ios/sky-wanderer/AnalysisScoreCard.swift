@@ -59,21 +59,26 @@ struct AnalysisBoard: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    /// Same top mask as the records list: opaque grouped band into the status bar.
+    /// Same 36pt top mask as records / routes: date + compact 周/月/年/总.
     private var periodHeader: some View {
-        VStack(alignment: .leading, spacing: SkyTheme.Spacing.related) {
+        let titleSlot = CGFloat(
+            RecordListCardLayout.headerBarHeight
+                - RecordListCardLayout.analysisTitleToTabs
+                - RecordListCardLayout.analysisTabFont
+                - RecordListCardLayout.analysisTabUnderline
+        )
+        return VStack(alignment: .leading, spacing: CGFloat(RecordListCardLayout.analysisTitleToTabs)) {
             Text(periodTitle)
-                .font(SkyTheme.Font.title3)
-                .fontWeight(.bold)
+                .font(.system(size: titleSlot, weight: .bold))
                 .foregroundStyle(SkyTheme.Color.starryGray)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity, maxHeight: titleSlot, alignment: .leading)
                 .accessibilityAddTraits(.isHeader)
             periodTabs
         }
         .padding(.horizontal, SkyTheme.Spacing.screenInset)
-        .padding(.bottom, CGFloat(RecordListCardLayout.filterBarBottom))
+        .frame(height: CGFloat(RecordListCardLayout.headerBarHeight), alignment: .top)
         .background(SkyTheme.Color.grouped, ignoresSafeAreaEdges: .top)
         .zIndex(1)
     }
@@ -85,18 +90,25 @@ struct AnalysisBoard: View {
                 Button {
                     window = item
                 } label: {
-                    VStack(spacing: 6) {
+                    VStack(spacing: 0) {
                         Text(item.rawValue)
-                            .font(SkyTheme.Font.headline)
-                            .fontWeight(.semibold)
+                            .font(.system(
+                                size: CGFloat(RecordListCardLayout.analysisTabFont),
+                                weight: .semibold
+                            ))
                             .foregroundStyle(selected ? SkyTheme.Color.ink : SkyTheme.Color.secondary)
                         Rectangle()
                             .fill(selected ? SkyTheme.Color.primary : Color.clear)
-                            .frame(height: 3)
-                            .frame(maxWidth: 28)
+                            .frame(height: CGFloat(RecordListCardLayout.analysisTabUnderline))
+                            .frame(maxWidth: 20)
                     }
                     .frame(maxWidth: .infinity)
-                    .frame(minHeight: SkyTheme.Spacing.touchMin)
+                    .frame(
+                        height: CGFloat(
+                            RecordListCardLayout.analysisTabFont
+                                + RecordListCardLayout.analysisTabUnderline
+                        )
+                    )
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)

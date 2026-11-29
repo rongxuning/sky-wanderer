@@ -48,13 +48,23 @@ enum RecordListCardLayout {
     /// Horizontal gap reserved beside the sticky month title.
     /// Same value as `SkyTheme.Spacing.related`.
     static let headerGap = 8.0
-    /// Space under the header row before the list starts.
+    /// Sticky top chrome height below the status bar. Shared by records,
+    /// analysis, and routes so the three tabs line up.
+    static let headerBarHeight = 36.0
+    /// Legacy bottom inset under the old chip header row. Prefer
+    /// `headerBarHeight` for the sticky chrome.
     static let filterBarBottom = 10.0
     /// Legacy chip metrics — kept for routes header height math.
     static let filterChipGap = 8.0
     static let filterChipPaddingH = 12.0
     static let filterChipPaddingV = 7.0
     static let firstCardGap = 10.0
+    /// Analysis date → 周/月/年/总 gap inside the shared 36pt header.
+    static let analysisTitleToTabs = 2.0
+    /// Compact tab label inside the analysis header (was headline 17).
+    static let analysisTabFont = 12.0
+    /// Selected underline under each analysis period tab. Flush to the label.
+    static let analysisTabUnderline = 2.0
     /// Top inset of an in-list year-month label. Half of `SkyTheme.Spacing.section`.
     static let monthSectionTop = 12.0
     /// Bottom inset under an in-list year-month label before the first card.
