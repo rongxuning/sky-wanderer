@@ -205,6 +205,8 @@ enum AppleHealth {
         async let contactSamples = quantitySamples(.runningGroundContactTime, unit: .second(), start: windowStart, end: windowEnd)
         async let oscillationSamples = quantitySamples(.runningVerticalOscillation, unit: .meter(), start: windowStart, end: windowEnd)
         async let linkedDistance = distanceSamples(for: workout)
+        async let recoveryTask = aerobicRecoveryHeartRate(endingAt: windowEnd)
+        async let vo2Task = vo2Max(atOrBefore: windowEnd)
 
         let route = await routeTask
         let stepCadence = await cadenceTask
@@ -261,8 +263,86 @@ enum AppleHealth {
             startPlace: nil,
             distanceProgress: track.distanceProgress,
             pauseIntervals: track.pauseIntervals,
-            lapMarks: laps
+            lapMarks: laps,
+            aerobicRecoveryHeartRate: await recoveryTask,
+            vo2Max: await vo2Task
         )
+    }
+
+    /// Absolute heart rate ~60s after the workout ends. Prefers a live sample in
+    /// that window; falls back to end HR minus Apple’s one-minute recovery delta.
+    private static func aerobicRecoveryHeartRate(endingAt end: Date) async -> Double {
+        let windowStart = end
+        let windowEnd = end.addingTimeInterval(90)
+        let samples = await quantitySamples(.heartRate, unit: beatsPerMinute, start: windowStart, end: windowEnd)
+        let target = end.addingTimeInterval(60)
+        if let closest = samples.min(by: {
+            abs($0.end.timeIntervalSince(target)) < abs($1.end.timeIntervalSince(target))
+        }), closest.value.isFinite, closest.value > 0 {
+            return closest.value
+        }
+        if let delta = await latestHeartRateRecoveryOneMinute(endingNear: end) {
+            let endSamples = await quantitySamples(
+                .heartRate,
+                unit: beatsPerMinute,
+                start: end.addingTimeInterval(-30),
+                end: end.addingTimeInterval(5)
+            )
+            if let endHeart = endSamples.last(where: { $0.value > 0 }) {
+                let recovered = endHeart.value - delta
+                if recovered.isFinite, recovered > 0 { return recovered }
+            }
+        }
+        return 0
+    }
+
+    private static func latestHeartRateRecoveryOneMinute(endingNear end: Date) async -> Double? {
+        guard let type = HKQuantityType.quantityType(forIdentifier: .heartRateRecoveryOneMinute) else {
+            return nil
+        }
+        let predicate = HKQuery.predicateForSamples(
+            withStart: end.addingTimeInterval(-30),
+            end: end.addingTimeInterval(120),
+            options: []
+        )
+        let sort = NSSortDescriptor(key: HKSampleSortIdentifierEndDate, ascending: false)
+        return await withCheckedContinuation { continuation in
+            let query = HKSampleQuery(
+                sampleType: type,
+                predicate: predicate,
+                limit: 1,
+                sortDescriptors: [sort]
+            ) { _, samples, _ in
+                let sample = samples?.first as? HKQuantitySample
+                hop(sample?.quantity.doubleValue(for: beatsPerMinute), to: continuation)
+            }
+            execute(query)
+        }
+    }
+
+    /// Newest VO2 Max sample at or before the workout ended.
+    private static func vo2Max(atOrBefore end: Date) async -> Double {
+        guard let type = HKQuantityType.quantityType(forIdentifier: .vo2Max) else { return 0 }
+        let unit = HKUnit.literUnit(with: .milli).unitDivided(by: .gramUnit(with: .kilo).unitMultiplied(by: .minute()))
+        let predicate = HKQuery.predicateForSamples(
+            withStart: nil,
+            end: end.addingTimeInterval(1),
+            options: .strictEndDate
+        )
+        let sort = NSSortDescriptor(key: HKSampleSortIdentifierStartDate, ascending: false)
+        return await withCheckedContinuation { continuation in
+            let query = HKSampleQuery(
+                sampleType: type,
+                predicate: predicate,
+                limit: 1,
+                sortDescriptors: [sort]
+            ) { _, samples, _ in
+                let sample = samples?.first as? HKQuantitySample
+                let value = sample?.quantity.doubleValue(for: unit) ?? 0
+                hop(value.isFinite && value > 0 ? value : 0, to: continuation)
+            }
+            execute(query)
+        }
     }
 
     /// Distance samples that belong to the workout. A time-range query is the fallback
@@ -703,7 +783,8 @@ enum AppleHealth {
         let quantities: [HKQuantityTypeIdentifier] = [
             .heartRate, .activeEnergyBurned, .distanceWalkingRunning, .stepCount,
             .runningPower, .runningStrideLength, .runningGroundContactTime,
-            .runningVerticalOscillation, .flightsClimbed
+            .runningVerticalOscillation, .flightsClimbed,
+            .vo2Max, .heartRateRecoveryOneMinute
         ]
         for identifier in quantities {
             if let type = HKQuantityType.quantityType(forIdentifier: identifier) {

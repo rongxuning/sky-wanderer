@@ -21,6 +21,7 @@ struct WorkoutDetailView: View {
     @State private var topInset: CGFloat = 0
     @State private var summaryHeight: CGFloat = 0
     @State private var showsCoordinates = false
+    @State private var leftToolsExpanded = true
 
     private var workout: WorkoutRecord? {
         app.workouts.first { $0.id == workoutID }
@@ -47,6 +48,7 @@ struct WorkoutDetailView: View {
                 }
                 .scrollIndicators(.hidden)
                 .ignoresSafeArea(.container, edges: .bottom)
+                .skyCollapseLeftTools(expanded: $leftToolsExpanded)
                 .background(SkyTheme.Color.grouped)
                 .overlay(alignment: .topLeading) {
                     if let workout {
@@ -87,6 +89,7 @@ struct WorkoutDetailView: View {
         .navigationBarBackButtonHidden(true)
         .task(id: workoutID) {
             showsCoordinates = false
+            leftToolsExpanded = true
             await loadContextIfNeeded()
         }
         .sheet(isPresented: $showShare) {
@@ -220,7 +223,8 @@ struct WorkoutDetailView: View {
             )
             elevationCard(workout)
         }
-        .padding(.horizontal, SkyTheme.Spacing.screenInset)
+        // Full-bleed modules: white cards reach the screen edges; titles pin their
+        // leading mark to the left edge. Body content keeps its own horizontal inset.
         .padding(.top, SkyTheme.Spacing.section)
         .padding(.bottom, SkyTheme.Spacing.section + SkyTheme.Spacing.related + bottomInset)
         .frame(maxWidth: .infinity)
@@ -296,6 +300,7 @@ struct WorkoutDetailView: View {
     /// Top to bottom: 分享 → 分段 → 回到轨迹. The column’s vertical midpoint
     /// aligns with the screen horizontal midline. It moves up only when the
     /// summary card would otherwise be covered; the back button is a floor.
+    /// After the page scrolls, the column collapses to a 4pt leading rail.
     private func detailToolColumn(
         _ workout: WorkoutRecord,
         in geo: GeometryProxy,
@@ -312,24 +317,37 @@ struct WorkoutDetailView: View {
         let cardTop = screenBottom - (summaryHeight > 1 ? summaryHeight : DetailHeroMetrics.summaryFallback)
         let idealTop = geo.size.height / 2 - columnHeight / 2
         let top = max(floor, min(idealTop, cardTop - columnHeight - SkyTheme.Spacing.related))
-        return VStack(spacing: gap) {
-            detailToolButton(system: "square.and.arrow.up", label: "分享", hint: "导出训练图片") {
-                showShare = true
+        let midY = top + columnHeight / 2
+        return SkyCollapsibleLeftTools(
+            expanded: leftToolsExpanded,
+            railHeight: columnHeight,
+            onExpand: {
+                withAnimation(.easeInOut(duration: 0.22)) {
+                    leftToolsExpanded = true
+                }
             }
-            .disabled(exporting)
-            detailToolButton(system: "list.number", label: "分段信息", hint: "查看每公里分段", action: onSegments)
-            if route.count >= 2 {
-                detailToolButton(
-                    system: "location.viewfinder",
-                    label: "回到轨迹",
-                    hint: "重新框住整条轨迹并回到顶部",
-                    action: onFitTrack
-                )
+        ) {
+            VStack(spacing: gap) {
+                detailToolButton(system: "square.and.arrow.up", label: "分享", hint: "导出训练图片") {
+                    showShare = true
+                }
+                .disabled(exporting)
+                detailToolButton(system: "list.number", label: "分段信息", hint: "查看每公里分段", action: onSegments)
+                if route.count >= 2 {
+                    detailToolButton(
+                        system: "location.viewfinder",
+                        label: "回到轨迹",
+                        hint: "重新框住整条轨迹并回到顶部",
+                        action: onFitTrack
+                    )
+                }
             }
         }
         .position(
-            x: CGFloat(StartMapChrome.toolLeading) + diameter / 2,
-            y: top + columnHeight / 2
+            x: leftToolsExpanded
+                ? CGFloat(StartMapChrome.toolLeading) + diameter / 2
+                : CGFloat(StartMapChrome.collapsedRailWidth) / 2,
+            y: midY
         )
         .zIndex(2)
     }
@@ -379,6 +397,50 @@ struct WorkoutDetailView: View {
         .frame(maxWidth: .infinity)
     }
 
+    private func metricRow(_ kinds: [DetailPrimaryMetricKind], workout: WorkoutRecord) -> some View {
+        let cells = kinds.map { detailMetric(for: $0, workout: workout) }
+        return metricTriple(
+            cells[0],
+            cells.count > 1 ? cells[1] : nil,
+            cells.count > 2 ? cells[2] : nil
+        )
+    }
+
+    private func detailMetric(for kind: DetailPrimaryMetricKind, workout: WorkoutRecord) -> DetailMetric {
+        switch kind {
+        case .trainingTime:
+            return DetailMetric(label: "训练时间", value: Format.clock(workout.trainingDuration))
+        case .elapsedTime:
+            return DetailMetric(label: "经过时间", value: Format.clock(workout.elapsedDuration))
+        case .distance:
+            return DetailMetric(label: "距离（公里）", value: distanceText(workout))
+        case .pace:
+            return DetailMetric(label: "配速（/公里）", value: Format.pace(workout.averagePaceSecPerKm))
+        case .heartRate:
+            return DetailMetric(label: "心率（次/分）", value: Format.integer(workout.resolvedAverageHeartRate))
+        case .cadence:
+            return DetailMetric(label: "步频（步/分）", value: Format.integer(workout.resolvedAverageCadence))
+        case .climb:
+            return DetailMetric(label: "爬升（米）", value: climbText(workout))
+        case .stride:
+            return DetailMetric(label: "步幅（米）", value: strideText(workout.averageStrideMeters))
+        case .load:
+            return DetailMetric(label: "负荷", value: countText(Double(workout.sessionLoad)))
+        case .energy:
+            return DetailMetric(label: "能量（千卡）", value: countText(workout.energyKilocalories))
+        case .aerobicRecoveryHeartRate:
+            return DetailMetric(
+                label: "有氧恢复心率（次/分）",
+                value: Format.integer(workout.aerobicRecoveryHeartRate)
+            )
+        case .vo2Max:
+            return DetailMetric(
+                label: "最大摄氧量（毫升/公斤/分）",
+                value: Format.number(workout.vo2Max, digits: 1)
+            )
+        }
+    }
+
     private func summarySheet(
         _ workout: WorkoutRecord,
         overlapsMap: Bool,
@@ -390,24 +452,9 @@ struct WorkoutDetailView: View {
         return VStack(alignment: .leading, spacing: SkyTheme.Spacing.related) {
             summaryHeader(workout)
             VStack(spacing: DetailHeroMetrics.metricsGap) {
-                metricTriple(
-                    DetailMetric(label: "训练时间", value: Format.clock(workout.trainingDuration)),
-                    DetailMetric(label: "经过时间", value: Format.clock(workout.elapsedDuration)),
-                    DetailMetric(label: "距离（公里）", value: distanceText(workout))
-                )
-                metricTriple(
-                    DetailMetric(label: "配速（/公里）", value: Format.pace(workout.averagePaceSecPerKm)),
-                    DetailMetric(label: "心率（次/分）", value: Format.integer(workout.resolvedAverageHeartRate)),
-                    DetailMetric(label: "步频（步/分）", value: Format.integer(workout.resolvedAverageCadence))
-                )
-                metricTriple(
-                    DetailMetric(label: "爬升（米）", value: climbText(workout)),
-                    DetailMetric(label: "步幅（米）", value: strideText(workout.averageStrideMeters)),
-                    DetailMetric(label: "负荷", value: countText(Double(workout.sessionLoad)))
-                )
-                metricTriple(
-                    DetailMetric(label: "能量（千卡）", value: countText(workout.energyKilocalories))
-                )
+                ForEach(DetailPrimaryMetricKind.rows(in: workout), id: \.self) { row in
+                    metricRow(row, workout: workout)
+                }
             }
             .frame(maxWidth: .infinity)
         }
@@ -708,12 +755,16 @@ struct WorkoutDetailView: View {
 
     private func paceCard(_ workout: WorkoutRecord) -> some View {
         let points = WorkoutDetailMath.runningPace(workout.paceSeries)
+        let average = workout.averagePaceSecPerKm
+        let fastest = WorkoutDetailMath.extreme(points, fastest: true) ?? 0
         return ZoneSeriesCard(
             title: "配速区间",
             points: points,
-            leadingValue: Format.pace(workout.averagePaceSecPerKm),
+            leadingValue: Format.pace(average),
+            leadingRaw: average,
             leadingLabel: "平均",
-            trailingValue: Format.pace(WorkoutDetailMath.extreme(points, fastest: true) ?? 0),
+            trailingValue: Format.pace(fastest),
+            trailingRaw: fastest,
             trailingLabel: "最快",
             accent: SkyTheme.Color.Metric.pace,
             bands: WorkoutDetailMath.paceBands,
@@ -724,13 +775,17 @@ struct WorkoutDetailView: View {
 
     private func heartCard(_ workout: WorkoutRecord) -> some View {
         let points = ZoneDwell.positiveSamples(workout.heartRate)
+        let average = workout.resolvedAverageHeartRate
+        let peak = WorkoutDetailMath.extreme(points, fastest: false) ?? 0
         return ZoneSeriesCard(
             title: "心率区间",
             points: points,
-            leadingValue: Format.integer(workout.resolvedAverageHeartRate),
+            leadingValue: Format.integer(average),
+            leadingRaw: average,
             leadingUnit: "次/分",
             leadingLabel: "平均",
-            trailingValue: Format.integer(WorkoutDetailMath.extreme(points, fastest: false) ?? 0),
+            trailingValue: Format.integer(peak),
+            trailingRaw: peak,
             trailingUnit: "次/分",
             trailingLabel: "最大",
             accent: SkyTheme.Color.Metric.heartRate,
@@ -947,10 +1002,11 @@ private enum PaceTrend {
     case faster
     case slower
 
+    /// 配速降低（更快）↘；配速升高（更慢）↗。
     var symbol: String {
         switch self {
-        case .faster: return "arrow.up"
-        case .slower: return "arrow.down"
+        case .faster: return "arrow.down.right"
+        case .slower: return "arrow.up.right"
         }
     }
 
@@ -1018,7 +1074,11 @@ private struct DetailSplitsCard: View {
     private static let columnGap: CGFloat = 2
     private static let separatorBlock: CGFloat = 9
     private static let tagWidth: CGFloat = 30
+    /// Gap between the 最快 / 最慢 tag and the lap index.
+    private static let tagIndexGap: CGFloat = 8
     private static let paceColumn = 3
+    /// Clears the full-bleed wash’s left edge so the tag has breathing room.
+    private static var contentInset: CGFloat { SkyTheme.Spacing.cardPadding }
 
     var body: some View {
         let splits = workout.resolvedSplits
@@ -1029,6 +1089,7 @@ private struct DetailSplitsCard: View {
                     .font(SkyTheme.Font.subheadline)
                     .foregroundStyle(SkyTheme.Color.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, Self.contentInset)
                     .padding(.vertical, SkyTheme.Spacing.related)
             } else {
                 table(splits)
@@ -1041,7 +1102,7 @@ private struct DetailSplitsCard: View {
         let marks = SplitPaceMarks.make(splits: splits)
         let rowCount = CGFloat(splits.count + 2)
         return GeometryReader { geo in
-            let widths = Self.columnWidths(in: geo.size.width)
+            let widths = Self.columnWidths(in: geo.size.width - Self.contentInset * 2)
             VStack(spacing: 0) {
                 splitRow(
                     ["圈数", "时间", "距离", "配速", "心率", "步频"],
@@ -1066,6 +1127,7 @@ private struct DetailSplitsCard: View {
                 Rectangle()
                     .fill(SkyTheme.Color.separator)
                     .frame(height: 1)
+                    .padding(.horizontal, Self.contentInset)
                     .padding(.vertical, 4)
                 splitRow(
                     [
@@ -1106,6 +1168,8 @@ private struct DetailSplitsCard: View {
         trend: PaceTrend? = nil,
         tag: String? = nil
     ) -> some View {
+        // Padding then background: wash spans the full card width to the screen edge,
+        // while cells keep the content inset so 最快 / 最慢 clear the wash’s left edge.
         HStack(spacing: Self.columnGap) {
             ForEach(Array(cells.enumerated()), id: \.offset) { column, cell in
                 splitCell(
@@ -1118,22 +1182,21 @@ private struct DetailSplitsCard: View {
                 )
             }
         }
+        .padding(.horizontal, Self.contentInset)
         .frame(height: Self.rowHeight)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background { rowWash(header ? nil : tag) }
         .accessibilityElement(children: .combine)
     }
 
-    /// Pale frost on the fastest and slowest full kilometers. The wash sits on
-    /// top of a thin material so the row stays translucent on the white card.
+    /// Pale frost on the fastest and slowest full kilometers. Full-bleed under the
+    /// padded cells so the wash reaches the screen edge.
     @ViewBuilder
     private func rowWash(_ tag: String?) -> some View {
         if let wash = washColor(tag) {
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
+            Rectangle()
                 .fill(.thinMaterial)
-                .overlay {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(wash)
-                }
+                .overlay { Rectangle().fill(wash) }
                 .accessibilityHidden(true)
         }
     }
@@ -1166,7 +1229,7 @@ private struct DetailSplitsCard: View {
             .lineLimit(1)
             .minimumScaleFactor(0.7)
         if column == 0 {
-            HStack(spacing: 2) {
+            HStack(spacing: Self.tagIndexGap) {
                 Text(header ? "" : (tag ?? ""))
                     .font(SkyTheme.Font.footnote)
                     .fontWeight(.semibold)
@@ -1205,9 +1268,11 @@ private struct ZoneSeriesCard: View {
     var title: String
     var points: [SeriesPoint]
     var leadingValue: String
+    var leadingRaw: Double
     var leadingUnit: String? = nil
     var leadingLabel: String
     var trailingValue: String
+    var trailingRaw: Double
     var trailingUnit: String? = nil
     var trailingLabel: String
     var accent: Color
@@ -1223,28 +1288,43 @@ private struct ZoneSeriesCard: View {
 
     private var showsChart: Bool { samples.count >= 2 }
 
+    private var contentInset: CGFloat { SkyTheme.Spacing.cardPadding }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             DetailSectionTitle(title: title)
-            if leadingValue != "—" || trailingValue != "—" {
-                HStack(alignment: .top, spacing: 8) {
-                    MetricHeadline(value: leadingValue, unit: leadingUnit, label: leadingLabel, color: accent)
-                    MetricHeadline(value: trailingValue, unit: trailingUnit, label: trailingLabel, color: accent)
+            VStack(alignment: .leading, spacing: 12) {
+                if leadingValue != "—" || trailingValue != "—" {
+                    HStack(alignment: .top, spacing: 8) {
+                        MetricHeadline(
+                            value: leadingValue,
+                            unit: leadingUnit,
+                            label: leadingLabel,
+                            color: valueColor(leadingRaw)
+                        )
+                        MetricHeadline(
+                            value: trailingValue,
+                            unit: trailingUnit,
+                            label: trailingLabel,
+                            color: valueColor(trailingRaw)
+                        )
+                    }
+                }
+                if showsChart {
+                    chart
+                        .frame(height: 168)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("\(title)，\(leadingLabel) \(leadingValue)，\(trailingLabel) \(trailingValue)")
+                    zoneRows
+                } else {
+                    Text("这次没有采集到")
+                        .font(SkyTheme.Font.subheadline)
+                        .foregroundStyle(SkyTheme.Color.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, SkyTheme.Spacing.related)
                 }
             }
-            if showsChart {
-                chart
-                    .frame(height: 168)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("\(title)，\(leadingLabel) \(leadingValue)，\(trailingLabel) \(trailingValue)")
-                zoneRows
-            } else {
-                Text("这次没有采集到")
-                    .font(SkyTheme.Font.subheadline)
-                    .foregroundStyle(SkyTheme.Color.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.vertical, SkyTheme.Spacing.related)
-            }
+            .padding(.horizontal, contentInset)
         }
         .detailCard()
     }
@@ -1256,12 +1336,25 @@ private struct ZoneSeriesCard: View {
                 ZoneShareRow(
                     name: share.name,
                     range: share.range,
+                    seconds: share.seconds,
                     fraction: share.fraction,
                     mark: zoneMark(index),
                     label: zoneLabel(index)
                 )
             }
         }
+    }
+
+    /// Average / peak use the label color of the band that value falls in.
+    private func valueColor(_ raw: Double) -> Color {
+        guard raw.isFinite, raw > 0, !bands.isEmpty else { return accent }
+        if let index = bands.firstIndex(where: { $0.contains(raw) }) {
+            return zoneLabel(index)
+        }
+        if raw < bands[0].lower {
+            return zoneLabel(0)
+        }
+        return zoneLabel(bands.count - 1)
     }
 
     private func zoneMark(_ index: Int) -> Color {
@@ -1342,7 +1435,7 @@ private struct ZoneSeriesCard: View {
     }
 
     private var valueAxis: some AxisContent {
-        AxisMarks(position: .trailing, values: .automatic(desiredCount: 4)) { value in
+        AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { value in
             AxisGridLine().foregroundStyle(SkyTheme.Color.separator.opacity(0.45))
             AxisValueLabel {
                 if let number = value.as(Double.self) {
@@ -1366,6 +1459,7 @@ private struct ZoneSeriesCard: View {
 private struct ZoneShareRow: View {
     var name: String
     var range: String
+    var seconds: Double
     var fraction: Double
     /// Chart stroke and share-bar fill.
     var mark: Color
@@ -1394,11 +1488,13 @@ private struct ZoneShareRow: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
                     Spacer(minLength: 4)
-                    Text(percentText)
+                    Text(shareText)
                         .font(SkyTheme.Font.caption)
                         .fontWeight(.semibold)
                         .foregroundStyle(SkyTheme.Color.ink)
                         .monospacedDigit()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
                 }
                 .padding(.horizontal, 8)
             }
@@ -1407,8 +1503,9 @@ private struct ZoneShareRow: View {
         .accessibilityElement(children: .combine)
     }
 
-    private var percentText: String {
-        "\(Int((fraction * 100).rounded()))%"
+    /// Absolute dwell time, then the percent of the series.
+    private var shareText: String {
+        "\(Format.hms(seconds)) \(Int((fraction * 100).rounded()))%"
     }
 }
 
@@ -1426,24 +1523,27 @@ private struct ElevationChartCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             DetailSectionTitle(title: "爬升高度")
-            if climb != "—" || peak != "—" {
-                HStack(alignment: .top, spacing: 8) {
-                    MetricHeadline(value: climb, unit: "米", label: "累计爬升", color: SkyTheme.Color.Metric.elevation)
-                    MetricHeadline(value: peak, unit: "米", label: "最高海拔", color: SkyTheme.Color.Metric.elevation)
+            VStack(alignment: .leading, spacing: 12) {
+                if climb != "—" || peak != "—" {
+                    HStack(alignment: .top, spacing: 8) {
+                        MetricHeadline(value: climb, unit: "米", label: "累计爬升", color: SkyTheme.Color.Metric.elevation)
+                        MetricHeadline(value: peak, unit: "米", label: "最高海拔", color: SkyTheme.Color.Metric.elevation)
+                    }
+                }
+                if showsChart {
+                    chart
+                        .frame(height: 168)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("爬升高度，累计爬升 \(climb) 米，最高海拔 \(peak) 米")
+                } else {
+                    Text("这次没有采集到")
+                        .font(SkyTheme.Font.subheadline)
+                        .foregroundStyle(SkyTheme.Color.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, SkyTheme.Spacing.related)
                 }
             }
-            if showsChart {
-                chart
-                    .frame(height: 168)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("爬升高度，累计爬升 \(climb) 米，最高海拔 \(peak) 米")
-            } else {
-                Text("这次没有采集到")
-                    .font(SkyTheme.Font.subheadline)
-                    .foregroundStyle(SkyTheme.Color.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.vertical, SkyTheme.Spacing.related)
-            }
+            .padding(.horizontal, SkyTheme.Spacing.cardPadding)
         }
         .detailCard()
     }
@@ -1548,35 +1648,38 @@ private struct DetailChartCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             DetailSectionTitle(title: title)
-            if showsChart {
-                if leading != nil || trailing != nil {
-                    HStack(spacing: 8) {
-                        Text(leading ?? "")
-                            .frame(maxWidth: .infinity)
-                        Text(trailing ?? "")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .font(SkyTheme.Font.subheadline)
-                    .fontWeight(.semibold)
-                    .foregroundStyle(SkyTheme.Color.ink)
-                }
-                chart
-                    .frame(height: 168)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(chartLabel)
-            } else {
-                if let leading {
-                    Text(leading)
+            VStack(alignment: .leading, spacing: 12) {
+                if showsChart {
+                    if leading != nil || trailing != nil {
+                        HStack(spacing: 8) {
+                            Text(leading ?? "")
+                                .frame(maxWidth: .infinity)
+                            Text(trailing ?? "")
+                                .frame(maxWidth: .infinity)
+                        }
                         .font(SkyTheme.Font.subheadline)
                         .fontWeight(.semibold)
                         .foregroundStyle(SkyTheme.Color.ink)
+                    }
+                    chart
+                        .frame(height: 168)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(chartLabel)
+                } else {
+                    if let leading {
+                        Text(leading)
+                            .font(SkyTheme.Font.subheadline)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(SkyTheme.Color.ink)
+                    }
+                    Text("这次没有采集到")
+                        .font(SkyTheme.Font.subheadline)
+                        .foregroundStyle(SkyTheme.Color.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, SkyTheme.Spacing.related)
                 }
-                Text("这次没有采集到")
-                    .font(SkyTheme.Font.subheadline)
-                    .foregroundStyle(SkyTheme.Color.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.vertical, SkyTheme.Spacing.related)
             }
+            .padding(.horizontal, SkyTheme.Spacing.cardPadding)
         }
         .detailCard()
     }
@@ -1677,6 +1780,7 @@ private struct DetailSectionTitle: View {
     var trailing: String? = nil
 
     var body: some View {
+        // Leading mark sits on the screen edge; title and trailing keep card padding.
         HStack(spacing: SkyTheme.Spacing.related) {
             RoundedRectangle(cornerRadius: 2, style: .continuous)
                 .fill(SkyTheme.Color.primary)
@@ -1691,6 +1795,7 @@ private struct DetailSectionTitle: View {
                 Text(trailing)
                     .font(SkyTheme.Font.caption)
                     .foregroundStyle(SkyTheme.Color.secondary)
+                    .padding(.trailing, SkyTheme.Spacing.cardPadding)
             }
         }
         .accessibilityAddTraits(.isHeader)
@@ -1924,17 +2029,12 @@ private enum WorkoutDetailMath {
 }
 
 private extension View {
+    /// Full-bleed white module. No side margin or rounded frame — the section
+    /// title’s leading mark pins to the screen edge; body content adds its own inset.
     func detailCard() -> some View {
-        padding(SkyTheme.Spacing.cardPadding)
+        padding(.vertical, SkyTheme.Spacing.cardPadding)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                SkyTheme.Color.card,
-                in: RoundedRectangle(cornerRadius: SkyTheme.Radius.card, style: .continuous)
-            )
-            .overlay {
-                RoundedRectangle(cornerRadius: SkyTheme.Radius.card, style: .continuous)
-                    .stroke(SkyTheme.Color.cardBorder, lineWidth: 1)
-            }
+            .background(SkyTheme.Color.card)
     }
 }
 
