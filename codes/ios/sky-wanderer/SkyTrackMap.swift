@@ -69,6 +69,8 @@ struct SkyTrackMap: UIViewRepresentable {
     var followsUser: Bool = false
     /// Bumps when locate is tapped so a held camera recenters once.
     var locateToken: Int = 0
+    /// Start map. Locate always restores the street-level span instead of keeping a pinch zoom.
+    var resetsSpanOnLocate: Bool = false
     var onUserCameraChange: (() -> Void)? = nil
     var onTap: ((CLLocationCoordinate2D) -> Void)? = nil
     var onVertexDrag: ((Int, CLLocationCoordinate2D) -> Void)? = nil
@@ -130,6 +132,7 @@ struct SkyTrackMap: UIViewRepresentable {
         coordinator.suspendRefitAfterGesture = suspendRefitAfterGesture
         coordinator.followsUser = followsUser
         coordinator.locateToken = locateToken
+        coordinator.resetsSpanOnLocate = resetsSpanOnLocate
         coordinator.onUserCameraChange = onUserCameraChange
         coordinator.bottomInset = bottomInset
         container.placement = creditPlacement
@@ -231,6 +234,7 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
     var suspendRefitAfterGesture = false
     var followsUser = false
     var locateToken = 0
+    var resetsSpanOnLocate = false
     var onUserCameraChange: (() -> Void)?
     var bottomInset: CGFloat = 0
     var tap: UITapGestureRecognizer?
@@ -277,7 +281,7 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
         guard sizeChanged else { return }
         defer { refreshKilometers(on: container.map) }
         if followsUser, !holdCamera {
-            centerUser(on: container.map, animated: false)
+            centerUser(on: container.map, animated: false, forceDefaultSpan: false)
             return
         }
         guard !holdCamera else { return }
@@ -367,7 +371,11 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
         }
         if followsUser && !holdCamera {
             if locateJumped || lastCentered == nil || userMoved() || insetMoved() {
-                centerUser(on: map, animated: locateJumped && locateToken > 0)
+                centerUser(
+                    on: map,
+                    animated: locateJumped && locateToken > 0,
+                    forceDefaultSpan: locateJumped && resetsSpanOnLocate
+                )
             }
             return
         }
@@ -653,7 +661,7 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
         let hasLine = appliedRoute.count >= 2 || appliedPlanned.count >= 2 || !appliedTeammates.isEmpty
         if showsUser, !hasLine {
             if suspendRefitAfterGesture {
-                centerUser(on: map, animated: false)
+                centerUser(on: map, animated: false, forceDefaultSpan: false)
                 return
             }
             adjustingCamera = true
@@ -682,7 +690,7 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
     /// latitude moves south by half the covered band. Callers that also lift the
     /// legal label with a large `layoutMargins.bottom` must not pass that same
     /// height as `bottomInset` here — that double-shifts the blue dot upward.
-    private func centerUser(on map: MKMapView, animated: Bool) {
+    private func centerUser(on map: MKMapView, animated: Bool, forceDefaultSpan: Bool) {
         guard map.bounds.width > 40, map.bounds.height > 40 else { return }
         guard let stored = subjectCoordinate(on: map) else { return }
         let point = displayed(stored)
@@ -695,12 +703,15 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
         }
         let inset = min(max(0, cover), height * 0.85)
         let current = map.region.span
+        let normal = Double(StartMapChrome.userLocateSpanDegrees)
         let span: MKCoordinateSpan
-        if current.latitudeDelta > 0.0004, current.latitudeDelta < 0.2,
-           current.longitudeDelta > 0.0004, current.longitudeDelta < 0.2 {
+        if forceDefaultSpan {
+            span = MKCoordinateSpan(latitudeDelta: normal, longitudeDelta: normal)
+        } else if current.latitudeDelta > 0.0004, current.latitudeDelta < 0.2,
+                  current.longitudeDelta > 0.0004, current.longitudeDelta < 0.2 {
             span = current
         } else {
-            span = MKCoordinateSpan(latitudeDelta: 0.008, longitudeDelta: 0.008)
+            span = MKCoordinateSpan(latitudeDelta: normal, longitudeDelta: normal)
         }
         var center = point
         center.latitude -= span.latitudeDelta * Double(inset / (2 * height))

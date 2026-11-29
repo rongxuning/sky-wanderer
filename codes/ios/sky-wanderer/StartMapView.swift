@@ -42,6 +42,9 @@ struct StartMapView: View {
     @State private var rouletteTransitionTask: Task<Void, Never>?
     @State private var pickingRoute = false
     @State private var launching = false
+    /// Locate pins the camera on the user until a pan/pinch or a new route selection.
+    @State private var followUser = false
+    @State private var locateToken = 0
     /// Global minY of the glass pill. `.unmeasured` until HomeView reads the bar.
     @Environment(\.skyTabBarAnchor) private var tabBarAnchor
 
@@ -65,7 +68,13 @@ struct StartMapView: View {
                     showsEndpoints: course.showsEndpoints,
                     paintsElevation: course.paintsElevation,
                     basemapMode: basemap.mode,
-                    creditPlacement: .topCenter
+                    creditPlacement: .topCenter,
+                    refitsOnChange: !followUser,
+                    suspendRefitAfterGesture: true,
+                    followsUser: followUser,
+                    locateToken: locateToken,
+                    resetsSpanOnLocate: true,
+                    onUserCameraChange: { followUser = false }
                 )
                 .ignoresSafeArea()
             }
@@ -159,6 +168,7 @@ struct StartMapView: View {
         }
         .onChange(of: draft.routeID) { _, _ in
             cancelArming()
+            followUser = false
         }
         .sheet(isPresented: $pickingRoute) {
             TrainingRoutePicker()
@@ -309,6 +319,11 @@ struct StartMapView: View {
             closeSportRoulette(animated: false)
             cancelArming()
             path.append(TrainRoute.team)
+        case "定位":
+            closeSportRoulette(animated: false)
+            location.request()
+            followUser = true
+            locateToken += 1
         default:
             break
         }
