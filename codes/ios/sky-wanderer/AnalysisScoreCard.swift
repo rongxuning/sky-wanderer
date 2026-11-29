@@ -59,12 +59,13 @@ struct AnalysisBoard: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    /// Same 36pt top mask as records / routes: date + compact 周/月/年/总.
+    /// Same 40pt top mask as records / routes: date + compact 周/月/年/总.
     private var periodHeader: some View {
         let titleSlot = CGFloat(
             RecordListCardLayout.headerBarHeight
                 - RecordListCardLayout.analysisTitleToTabs
                 - RecordListCardLayout.analysisTabFont
+                - RecordListCardLayout.analysisTabUnderlineGap
                 - RecordListCardLayout.analysisTabUnderline
         )
         return VStack(alignment: .leading, spacing: CGFloat(RecordListCardLayout.analysisTitleToTabs)) {
@@ -90,7 +91,7 @@ struct AnalysisBoard: View {
                 Button {
                     window = item
                 } label: {
-                    VStack(spacing: 0) {
+                    VStack(spacing: CGFloat(RecordListCardLayout.analysisTabUnderlineGap)) {
                         Text(item.rawValue)
                             .font(.system(
                                 size: CGFloat(RecordListCardLayout.analysisTabFont),
@@ -106,6 +107,7 @@ struct AnalysisBoard: View {
                     .frame(
                         height: CGFloat(
                             RecordListCardLayout.analysisTabFont
+                                + RecordListCardLayout.analysisTabUnderlineGap
                                 + RecordListCardLayout.analysisTabUnderline
                         )
                     )

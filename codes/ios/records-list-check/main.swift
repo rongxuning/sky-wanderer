@@ -322,16 +322,18 @@ check(
     "a 320pt phone shrinks the information track instead of covering the map"
 )
 check(RecordListCardLayout.headerGap == 8, "month header keeps an 8pt trailing gap")
-check(RecordListCardLayout.headerBarHeight == 36, "records / analysis / routes share a 36pt top bar")
+check(RecordListCardLayout.headerBarHeight == 40, "records / analysis / routes share a 40pt top bar")
 check(RecordListCardLayout.filterBarBottom == 10, "legacy chip-row bottom inset stays 10pt")
-check(RecordListCardLayout.analysisTitleToTabs == 2, "analysis date sits 2pt above the period tabs")
-check(RecordListCardLayout.analysisTabFont == 12, "analysis period tabs use a 12pt label")
-check(RecordListCardLayout.analysisTabUnderline == 2, "analysis tab underline is 2pt and flush to the label")
+check(RecordListCardLayout.analysisTitleToTabs == 4, "analysis date sits 4pt above the period tabs")
+check(RecordListCardLayout.analysisTabFont == 13, "analysis period tabs use a 13pt label")
+check(RecordListCardLayout.analysisTabUnderlineGap == 1, "analysis tab underline sits 1pt below the label")
+check(RecordListCardLayout.analysisTabUnderline == 2, "analysis tab underline is 2pt")
 let analysisTitleSlot = RecordListCardLayout.headerBarHeight
     - RecordListCardLayout.analysisTitleToTabs
     - RecordListCardLayout.analysisTabFont
+    - RecordListCardLayout.analysisTabUnderlineGap
     - RecordListCardLayout.analysisTabUnderline
-check(analysisTitleSlot == 20, "analysis date slot is 20pt inside the 36pt bar")
+check(analysisTitleSlot == 20, "analysis date slot is 20pt inside the 40pt bar")
 check(RecordListCardLayout.filterChipGap == 8, "legacy chip gap stays 8pt for routes math")
 check(RecordListCardLayout.filterChipPaddingH == 12, "legacy chip horizontal padding is 12pt")
 check(RecordListCardLayout.filterChipPaddingV == 7, "legacy chip vertical padding is 7pt")
