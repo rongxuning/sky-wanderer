@@ -691,9 +691,11 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
         guard showsUser, userCoordinate != nil, !framedUser else { return false }
         let hasLine = appliedRoute.count >= 2 || appliedPlanned.count >= 2 || !appliedTeammates.isEmpty
         if hasLine {
-            // A selected course owns the first frame via `fit()`.
+            // Refit so the region includes the puck; a prior route-only fit can leave it off-screen.
             framedUser = true
-            return false
+            guard map.bounds.width > 40, map.bounds.height > 40, !holdCamera else { return false }
+            fit(on: map)
+            return true
         }
         guard map.bounds.width > 40, map.bounds.height > 40 else { return false }
         if holdCamera {
