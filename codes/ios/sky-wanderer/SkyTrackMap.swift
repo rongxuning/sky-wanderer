@@ -521,7 +521,7 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
         let shown = TrackDatum.displayed(points, mode: mode)
         let lockedBounds = locksToCourse ? courseBounds(containing: shown) : nil
         if case .solid(let color) = style, let current = existing, current.isSolid,
-           let lockedBounds, MKMapRectEqualTo(current.boundingMapRect, lockedBounds) {
+           let lockedBounds, sameMapRect(current.boundingMapRect, lockedBounds) {
             guard shown.count >= 2 else {
                 map.removeOverlay(current)
                 existing = nil
@@ -544,6 +544,13 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
         let overlay = TrackOverlay(points: shown, style: style, lockedBounds: lockedBounds)
         map.addOverlay(overlay)
         existing = overlay
+    }
+
+    private func sameMapRect(_ lhs: MKMapRect, _ rhs: MKMapRect) -> Bool {
+        lhs.origin.x == rhs.origin.x
+            && lhs.origin.y == rhs.origin.y
+            && lhs.size.width == rhs.size.width
+            && lhs.size.height == rhs.size.height
     }
 
     /// Full-course map rect for track replay, when `drawn` lies inside it. A fixed rect
