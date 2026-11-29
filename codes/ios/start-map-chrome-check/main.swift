@@ -42,23 +42,24 @@ near(StartMapChrome.collapsedRailHitWidth, 28, "collapsed rail hit strip is wide
 near(StartMapChrome.collapsedRailCenterX, 14, "collapsed rail centers on half the hit strip")
 near(StartMapChrome.collapseScrollThreshold, 8, "tools collapse after 8pt of scroll")
 check(StartMapChrome.toolCount == 4, "one vertical column of four buttons")
+near(StartMapChrome.userLocateSpanDegrees, 0.008, "locate restores a street-level span")
 
 check(
-    StartMapChrome.tools.map(\.label) == ["类型", "路线", "组队", "设置"],
-    "top to bottom: 类型, 路线, 组队, 设置"
+    StartMapChrome.tools.map(\.label) == ["类型", "路线", "组队", "定位"],
+    "top to bottom: 类型, 路线, 组队, 定位"
 )
 check(
     StartMapChrome.tools.map(\.symbol) == [
         "figure.run",
         "point.topleft.down.to.point.bottomright.curvepath",
         "person.2",
-        "gearshape",
+        "location.fill",
     ],
-    "symbols are run, path, two people, gear"
+    "symbols are run, path, two people, locate"
 )
 check(StartMapChrome.typeTool.label == "类型", "type tool is the first column item")
 check(
-    StartMapChrome.companionTools.map(\.label) == ["路线", "组队", "设置"],
+    StartMapChrome.companionTools.map(\.label) == ["路线", "组队", "定位"],
     "companions are the three tools under 类型"
 )
 
