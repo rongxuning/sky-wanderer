@@ -79,21 +79,37 @@ check(
     DetailPrimaryMetricKind.summaryTitle(for: baseWorkout(distanceMeters: 10_010)) == "10.01 公里",
     "running title is distance with 公里"
 )
+let runParts = DetailPrimaryMetricKind.summaryTitleParts(for: baseWorkout(distanceMeters: 10_010))
+check(runParts?.value == "10.01" && runParts?.unit == "公里", "running title parts split value and 公里")
 check(
     DetailPrimaryMetricKind.summaryTitle(
         for: baseWorkout(sport: .functionalStrength, energyKilocalories: 1_109)
     ) == "1109 千卡",
     "strength title is energy with 千卡"
 )
+let strengthParts = DetailPrimaryMetricKind.summaryTitleParts(
+    for: baseWorkout(sport: .functionalStrength, energyKilocalories: 1_109)
+)
+check(strengthParts?.value == "1109" && strengthParts?.unit == "千卡", "strength title parts split value and 千卡")
 check(
     DetailPrimaryMetricKind.summaryTitle(for: baseWorkout(distanceMeters: 0)) == "—",
     "missing distance title is an em dash"
+)
+check(
+    DetailPrimaryMetricKind.summaryTitleParts(for: baseWorkout(distanceMeters: 0)) == nil,
+    "missing distance has no title parts"
 )
 check(
     DetailPrimaryMetricKind.summaryTitle(
         for: baseWorkout(sport: .hiit, energyKilocalories: 0)
     ) == "—",
     "missing energy title is an em dash"
+)
+check(
+    DetailPrimaryMetricKind.summaryTitleParts(
+        for: baseWorkout(sport: .hiit, energyKilocalories: 0)
+    ) == nil,
+    "missing energy has no title parts"
 )
 
 let missingFitness = DetailPrimaryMetricKind.visible(in: baseWorkout())
