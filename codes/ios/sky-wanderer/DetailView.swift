@@ -207,7 +207,7 @@ struct WorkoutDetailView: View {
                     average: TrainingSeriesMath.trainingAverage(workout.cadenceSeries),
                     extremeTitle: "最大",
                     digits: 0,
-                    accent: SkyTheme.Color.Metric.pace
+                    accent: SkyTheme.Color.chartTrack
                 )
                 seriesCard(
                     title: "步幅（米/步）",
@@ -215,7 +215,7 @@ struct WorkoutDetailView: View {
                     average: TrainingSeriesMath.spanAverage(workout.stride),
                     extremeTitle: "最大",
                     digits: 2,
-                    accent: SkyTheme.Color.Metric.pace
+                    accent: SkyTheme.Color.chartTrack
                 )
                 seriesCard(
                     title: "功率（瓦）",

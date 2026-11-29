@@ -58,7 +58,7 @@ enum SkyTheme {
             static let duration = SkyHex.color(0xA16207)
             /// Distinct from brand `primary` `#1E88FE`.
             static let distance = SkyHex.color(0x0277BD)
-            /// Pace, cadence, and stride.
+            /// Pace chart and pace metric values.
             static let pace = SkyHex.color(0x0B7F7A)
             static let heartRate = SkyHex.color(0xD13924)
             /// Climb and elevation.
