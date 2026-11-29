@@ -62,6 +62,18 @@ struct RoutesLibraryView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // Tap or drag the list / empty area to fold search; tools sit in a later overlay so they still receive hits.
+            .simultaneousGesture(TapGesture().onEnded {
+                guard searchExpanded else { return }
+                closeSearch()
+            })
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 8)
+                    .onChanged { _ in
+                        guard searchExpanded else { return }
+                        closeSearch()
+                    }
+            )
             .overlay(alignment: .topLeading) {
                 leftToolsChrome(in: geo)
             }
@@ -143,7 +155,8 @@ struct RoutesLibraryView: View {
         let diameter = CGFloat(StartMapChrome.toolDiameter)
         let gap = CGFloat(StartMapChrome.toolGap)
         let leading = CGFloat(StartMapChrome.toolLeading)
-        let fieldWidth = max(120, geo.size.width - leading - diameter - gap - 24)
+        // Search row: magnifier | field | X. Reserve the trailing circle so the field does not overlap it.
+        let fieldWidth = max(120, geo.size.width - leading - diameter - gap - diameter - gap - 24)
         let top = CGFloat(StartMapChrome.routeSearchChromeTop(
             searchExpanded: searchExpanded,
             screenHeight: ChromeLength(geo.size.height),
@@ -165,10 +178,11 @@ struct RoutesLibraryView: View {
                         label: searchExpanded ? "关闭搜索" : "搜索路线"
                     ) {
                         if searchExpanded {
-                            dismissSearchKeyboard()
-                        }
-                        withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
-                            searchExpanded.toggle()
+                            closeSearch()
+                        } else {
+                            withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+                                searchExpanded = true
+                            }
                         }
                     }
                     searchField(width: fieldWidth)
@@ -176,6 +190,19 @@ struct RoutesLibraryView: View {
                         .clipped()
                         .opacity(searchExpanded ? 1 : 0)
                         .allowsHitTesting(searchExpanded)
+                    if searchExpanded {
+                        Button(action: closeSearch) {
+                            Text("X")
+                                .font(.system(size: 17, weight: .bold, design: .rounded))
+                                .foregroundStyle(SkyTheme.Color.onPrimary)
+                                .frame(width: diameter, height: diameter)
+                                .background(SkyTheme.Color.primary, in: Circle())
+                                .shadow(color: Color.black.opacity(0.12), radius: 8, y: 2)
+                        }
+                        .buttonStyle(.plain)
+                        .contentShape(Circle())
+                        .accessibilityLabel("关闭搜索")
+                    }
                 }
                 if !searchExpanded {
                     toolCircleButton(imageName: "RouteImport", label: "导入 GPX") {
@@ -236,8 +263,7 @@ struct RoutesLibraryView: View {
     private func searchField(width: CGFloat) -> some View {
         RouteListSearchField(
             text: $searchQuery,
-            isFocused: $searchFocused,
-            onDismissKeyboard: dismissSearchKeyboard
+            isFocused: $searchFocused
         )
         .padding(.horizontal, 14)
         .frame(width: width, height: CGFloat(StartMapChrome.toolDiameter))
@@ -339,8 +365,16 @@ struct RoutesLibraryView: View {
             .padding(.bottom, SkyTheme.Spacing.screenInset)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .scrollDismissesKeyboard(.interactively)
+        .scrollDismissesKeyboard(.immediately)
         .skyCollapseLeftTools(expanded: $leftToolsExpanded)
+    }
+
+    /// Folds the search field, clears the query, and resigns the keyboard.
+    private func closeSearch() {
+        guard searchExpanded else { return }
+        withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+            searchExpanded = false
+        }
     }
 
     private func delete(_ route: SavedRoute) {
@@ -404,15 +438,14 @@ struct RoutesLibraryView: View {
     }
 }
 
-/// UIKit field so resign + keyboard accessory stay reliable. SwiftUI `TextField`
-/// often keeps the system keyboard after the chrome collapses to zero width.
+/// UIKit field so resign stays reliable. SwiftUI `TextField` often keeps the
+/// system keyboard after the chrome collapses to zero width.
 private struct RouteListSearchField: UIViewRepresentable {
     @Binding var text: String
     @Binding var isFocused: Bool
-    var onDismissKeyboard: () -> Void
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(text: $text, isFocused: $isFocused, onDismissKeyboard: onDismissKeyboard)
+        Coordinator(text: $text, isFocused: $isFocused)
     }
 
     func makeUIView(context: Context) -> UITextField {
@@ -431,7 +464,6 @@ private struct RouteListSearchField: UIViewRepresentable {
             action: #selector(Coordinator.editingChanged(_:)),
             for: .editingChanged
         )
-        field.inputAccessoryView = context.coordinator.makeAccessory()
         field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         field.accessibilityLabel = "搜索路线名称"
         return field
@@ -440,7 +472,6 @@ private struct RouteListSearchField: UIViewRepresentable {
     func updateUIView(_ field: UITextField, context: Context) {
         context.coordinator.text = $text
         context.coordinator.isFocused = $isFocused
-        context.coordinator.onDismissKeyboard = onDismissKeyboard
         if field.text != text {
             field.text = text
         }
@@ -460,39 +491,14 @@ private struct RouteListSearchField: UIViewRepresentable {
     final class Coordinator: NSObject, UITextFieldDelegate {
         var text: Binding<String>
         var isFocused: Binding<Bool>
-        var onDismissKeyboard: () -> Void
 
-        init(
-            text: Binding<String>,
-            isFocused: Binding<Bool>,
-            onDismissKeyboard: @escaping () -> Void
-        ) {
+        init(text: Binding<String>, isFocused: Binding<Bool>) {
             self.text = text
             self.isFocused = isFocused
-            self.onDismissKeyboard = onDismissKeyboard
-        }
-
-        func makeAccessory() -> UIToolbar {
-            let bar = UIToolbar()
-            bar.sizeToFit()
-            let flex = UIBarButtonItem(barButtonSystemItem: .flexibleSpace, target: nil, action: nil)
-            let dismiss = UIBarButtonItem(
-                title: "收起",
-                style: .done,
-                target: self,
-                action: #selector(tapDismiss)
-            )
-            dismiss.accessibilityLabel = "收起键盘"
-            bar.items = [flex, dismiss]
-            return bar
         }
 
         @objc func editingChanged(_ field: UITextField) {
             text.wrappedValue = field.text ?? ""
-        }
-
-        @objc func tapDismiss() {
-            onDismissKeyboard()
         }
 
         func textFieldDidBeginEditing(_ textField: UITextField) {
