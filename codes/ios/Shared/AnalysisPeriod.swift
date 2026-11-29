@@ -243,8 +243,8 @@ struct AnalysisYearSummary: Identifiable, Equatable {
 }
 
 enum AnalysisYearSummaries {
-    /// Newest year first (本年度 leftmost in the horizontal row). One card per
-    /// calendar year that has at least one workout; older years follow to the right.
+    /// Newest year first (本年度 first in the two-column grid). One card per
+    /// calendar year that has at least one workout; older years follow.
     static func make(
         workouts: [WorkoutRecord],
         calendar: Calendar = AnalysisPeriodCalendar.shanghai
