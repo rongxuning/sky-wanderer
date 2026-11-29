@@ -1,9 +1,9 @@
 import Foundation
 
 /// Primary metrics on the workout detail summary card.
-/// Order matches the three-column grid: 训练时间 → … → 负荷 → 能量（第四行第一列）→ 有氧恢复心率 → 最大摄氧量.
+/// Order matches the three-column grid: 训练时间 → … → 负荷 → 能量.
 /// Distance (or energy for strength / mixed) leaves the grid and becomes the card title.
-/// Recovery HR and VO2 Max stay out of the grid when their stored values are missing.
+/// Aerobic recovery HR and VO2 Max stay off the summary card.
 /// Strength and mixed training also drop empty cells (pace, cadence, and the rest).
 enum DetailPrimaryMetricKind: String, CaseIterable, Equatable, Hashable {
     case trainingTime
@@ -16,8 +16,6 @@ enum DetailPrimaryMetricKind: String, CaseIterable, Equatable, Hashable {
     case stride
     case load
     case energy
-    case aerobicRecoveryHeartRate
-    case vo2Max
 
     /// Fixed display order for the summary grid (before title promotion).
     static let displayOrder: [DetailPrimaryMetricKind] = [
@@ -30,9 +28,7 @@ enum DetailPrimaryMetricKind: String, CaseIterable, Equatable, Hashable {
         .climb,
         .stride,
         .load,
-        .energy,
-        .aerobicRecoveryHeartRate,
-        .vo2Max
+        .energy
     ]
 
     /// Metric shown as the summary-card title instead of the sport name.
@@ -61,7 +57,6 @@ enum DetailPrimaryMetricKind: String, CaseIterable, Equatable, Hashable {
     }
 
     /// Kinds that appear for this workout. The title metric never appears in the grid.
-    /// Optional fitness numbers drop out when ≤ 0.
     /// Strength / mixed training also hide any metric that would render as 「—」.
     /// `climbMeters` is the climb the summary sheet actually displays; nil falls back to the stored gain.
     static func visible(in workout: WorkoutRecord, climbMeters: Double? = nil) -> [DetailPrimaryMetricKind] {
@@ -70,15 +65,8 @@ enum DetailPrimaryMetricKind: String, CaseIterable, Equatable, Hashable {
         let promoted = titleMetric(for: workout.sport)
         return displayOrder.filter { kind in
             if kind == promoted { return false }
-            switch kind {
-            case .aerobicRecoveryHeartRate:
-                return workout.aerobicRecoveryHeartRate > 0
-            case .vo2Max:
-                return workout.vo2Max > 0
-            default:
-                guard omitEmpty else { return true }
-                return hasStoredValue(kind, in: workout, climbMeters: climb)
-            }
+            guard omitEmpty else { return true }
+            return hasStoredValue(kind, in: workout, climbMeters: climb)
         }
     }
 
@@ -120,10 +108,6 @@ enum DetailPrimaryMetricKind: String, CaseIterable, Equatable, Hashable {
             return workout.sessionLoad > 0
         case .energy:
             return workout.energyKilocalories > 0
-        case .aerobicRecoveryHeartRate:
-            return workout.aerobicRecoveryHeartRate > 0
-        case .vo2Max:
-            return workout.vo2Max > 0
         }
     }
 }

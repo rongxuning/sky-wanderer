@@ -57,7 +57,7 @@ check(
         .trainingTime, .elapsedTime, .distance,
         .pace, .heartRate, .cadence,
         .climb, .stride, .load,
-        .energy, .aerobicRecoveryHeartRate, .vo2Max
+        .energy
     ],
     "display order matches the detail grid contract"
 )
@@ -107,39 +107,21 @@ check(
         .heartRate, .cadence, .climb,
         .stride, .load, .energy
     ],
-    "nine base metrics after distance promotion; recovery and VO2 stay hidden"
+    "nine base metrics after distance promotion"
 )
 check(
     DetailPrimaryMetricKind.rows(in: baseWorkout()).map(\.count) == [3, 3, 3],
     "nine metrics fill three complete rows"
 )
 
-let recoveryOnly = DetailPrimaryMetricKind.visible(in: baseWorkout(recovery: 118))
+let withFitness = DetailPrimaryMetricKind.visible(in: baseWorkout(recovery: 118, vo2: 46.5))
 check(
-    recoveryOnly.last == .aerobicRecoveryHeartRate,
-    "recovery heart rate appends after energy when present"
+    withFitness == missingFitness,
+    "aerobic recovery and VO2 Max never appear on the summary card"
 )
 check(
-    !recoveryOnly.contains(.vo2Max),
-    "VO2 stays hidden when zero"
-)
-check(
-    !recoveryOnly.contains(.distance),
-    "distance stays out of the grid when recovery is present"
-)
-check(
-    DetailPrimaryMetricKind.rows(in: baseWorkout(recovery: 118)).map(\.count) == [3, 3, 3, 1],
-    "ten metrics end with recovery alone in column one"
-)
-
-let both = DetailPrimaryMetricKind.visible(in: baseWorkout(recovery: 118, vo2: 46.5))
-check(
-    Array(both.suffix(2)) == [.aerobicRecoveryHeartRate, .vo2Max],
-    "recovery then VO2 when both are present"
-)
-check(
-    DetailPrimaryMetricKind.rows(in: baseWorkout(recovery: 118, vo2: 46.5)).map(\.count) == [3, 3, 3, 2],
-    "eleven metrics end on a two-cell row"
+    DetailPrimaryMetricKind.rows(in: baseWorkout(recovery: 118, vo2: 46.5)).map(\.count) == [3, 3, 3],
+    "fitness numbers do not add rows"
 )
 
 check(SportKind.outdoorRunning.detailShowsRouteModules, "running keeps route modules")

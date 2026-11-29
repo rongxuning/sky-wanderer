@@ -451,16 +451,6 @@ struct WorkoutDetailView: View {
             return DetailMetric(label: "负荷", value: countText(Double(workout.sessionLoad)))
         case .energy:
             return DetailMetric(label: "能量（千卡）", value: countText(workout.energyKilocalories))
-        case .aerobicRecoveryHeartRate:
-            return DetailMetric(
-                label: "有氧恢复心率（次/分）",
-                value: Format.integer(workout.aerobicRecoveryHeartRate)
-            )
-        case .vo2Max:
-            return DetailMetric(
-                label: "最大摄氧量（毫升/公斤/分）",
-                value: Format.number(workout.vo2Max, digits: 1)
-            )
         }
     }
 
@@ -470,23 +460,30 @@ struct WorkoutDetailView: View {
         bottomInset: CGFloat
     ) -> some View {
         let avatarLift = DetailHeroMetrics.avatar / 2
-        // Sheet fills through the home-indicator band; trim 10pt of leftover blue under the chevron.
+        // Sheet fills through the home-indicator band; trim 10pt of leftover plate under the chevron.
         let bottomPad = max(0, DetailHeroMetrics.metricsGap + bottomInset - DetailHeroMetrics.bottomPadTrim)
-        // Compact stack: header → metrics → card-centered scroll chevron.
-        return VStack(alignment: .leading, spacing: DetailHeroMetrics.sheetStackGap) {
+        let dividerPad = (DetailHeroMetrics.headerToMetricsGap - DetailHeroMetrics.summaryDividerHeight) / 2
+        // Header → white hairline → metrics → card-centered scroll chevron.
+        return VStack(alignment: .leading, spacing: 0) {
             summaryHeader(workout)
+            Rectangle()
+                .fill(Color.white)
+                .frame(height: DetailHeroMetrics.summaryDividerHeight)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, dividerPad)
+                .accessibilityHidden(true)
             VStack(spacing: DetailHeroMetrics.metricsGap) {
                 ForEach(DetailPrimaryMetricKind.rows(in: workout, climbMeters: displayedClimbMeters(workout)), id: \.self) { row in
                     metricRow(row, workout: workout)
                 }
             }
             .frame(maxWidth: .infinity)
-            // Card horizontal center — not under a trailing lone metric.
             Image(systemName: "chevron.down.2")
                 .font(SkyTheme.Font.title2)
                 .fontWeight(.bold)
                 .foregroundStyle(SkyTheme.Color.onRecordTrack)
                 .frame(maxWidth: .infinity)
+                .padding(.top, DetailHeroMetrics.sheetStackGap)
                 .accessibilityHidden(true)
         }
         // Same horizontal inset on both sides; each metric cell centers its content.
@@ -594,9 +591,13 @@ struct WorkoutDetailView: View {
         static let headerRowSpacing: CGFloat = 6
         /// Inter-row gap in the primary metrics grid.
         static let metricsGap: CGFloat = 4
-        /// Header → metrics → scroll-hint stack gap (compact vs `SkyTheme.Spacing.related` 8).
+        /// Metrics → scroll-hint gap (compact vs `SkyTheme.Spacing.related` 8).
         static let sheetStackGap: CGFloat = 4
-        /// Trim leftover blue under the scroll chevron (above the home indicator).
+        /// Weather / place row → metrics. Was `sheetStackGap` (4); +50%.
+        static let headerToMetricsGap: CGFloat = 6
+        /// White hairline centered in `headerToMetricsGap`.
+        static let summaryDividerHeight: CGFloat = 1
+        /// Trim leftover plate under the scroll chevron (above the home indicator).
         static let bottomPadTrim: CGFloat = 10
         static let nameLine: CGFloat = 16
         static let placeLine: CGFloat = 18
