@@ -11,11 +11,14 @@ final class StartGPSController: ObservableObject {
     var label: String { StartGPSGate.label(phase: phase) }
 
     private var outdoor = true
+    /// False until the paired-watch check has finished. GO cannot arm before this.
+    private var watchResolved = false
     private var watchRequired = false
     private var phoneAccuracy: Double?
     private var watchAccuracy: Double?
     private var startedAt: Date?
     private var tickTask: Task<Void, Never>?
+    private var armingTask: Task<Void, Never>?
 
     func begin(outdoor: Bool, phoneAccuracyMeters: Double? = nil) {
         cancel(notifyWatch: false)
@@ -24,18 +27,15 @@ final class StartGPSController: ObservableObject {
         progress = 0
         phoneAccuracy = phoneAccuracyMeters
         watchAccuracy = nil
+        watchResolved = false
+        watchRequired = false
         startedAt = Date()
-        recompute()
-        tickTask = Task { @MainActor in
-            while !Task.isCancelled, self.phase == .acquiring {
-                self.recompute()
-                try? await Task.sleep(nanoseconds: 200_000_000)
-            }
-        }
-        Task { @MainActor in
+        startTicking()
+        armingTask = Task { @MainActor in
             let hasWatch = await WatchLink.shared.canLaunchWatchApp()
-            guard self.phase == .acquiring || self.phase == .ready else { return }
+            guard !Task.isCancelled, self.phase == .acquiring || self.phase == .ready else { return }
             self.watchRequired = hasWatch
+            self.watchResolved = true
             if hasWatch {
                 WatchLink.shared.beginGPSWarmup { [weak self] accuracy, _ in
                     Task { @MainActor in
@@ -50,7 +50,7 @@ final class StartGPSController: ObservableObject {
 
     func notePhoneAccuracy(_ meters: Double?) {
         phoneAccuracy = meters
-        guard phase == .acquiring || phase == .ready else { return }
+        guard phase == .acquiring else { return }
         recompute()
     }
 
@@ -58,7 +58,10 @@ final class StartGPSController: ObservableObject {
     func cancel(notifyWatch: Bool = true) {
         tickTask?.cancel()
         tickTask = nil
+        armingTask?.cancel()
+        armingTask = nil
         startedAt = nil
+        watchResolved = false
         watchRequired = false
         watchAccuracy = nil
         if notifyWatch {
@@ -68,16 +71,25 @@ final class StartGPSController: ObservableObject {
         progress = 0
     }
 
+    private func startTicking() {
+        tickTask?.cancel()
+        tickTask = Task { @MainActor in
+            while !Task.isCancelled, self.phase == .acquiring {
+                self.recompute()
+                try? await Task.sleep(nanoseconds: 200_000_000)
+            }
+        }
+    }
+
     private func recompute() {
-        guard phase == .acquiring || phase == .ready else { return }
+        // Once GO is shown it stays shown until the user starts or leaves the page.
+        guard phase == .acquiring else { return }
+        guard watchResolved else {
+            progress = 0
+            return
+        }
         let readyMeters = StartGPSGate.readyMeters(outdoor: outdoor)
         let elapsed = startedAt.map { Date().timeIntervalSince($0) } ?? 0
-        let nextProgress = StartGPSGate.combinedProgress(
-            phoneAccuracyMeters: phoneAccuracy,
-            watchAccuracyMeters: watchAccuracy,
-            watchRequired: watchRequired,
-            readyMeters: readyMeters
-        )
         let ready = StartGPSGate.isCombinedReady(
             phoneAccuracyMeters: phoneAccuracy,
             watchAccuracyMeters: watchAccuracy,
@@ -92,16 +104,11 @@ final class StartGPSController: ObservableObject {
             tickTask = nil
             return
         }
-        // Watch probe may land after the phone alone looked ready — keep acquiring.
-        phase = .acquiring
-        progress = nextProgress
-        if tickTask == nil {
-            tickTask = Task { @MainActor in
-                while !Task.isCancelled, self.phase == .acquiring {
-                    self.recompute()
-                    try? await Task.sleep(nanoseconds: 200_000_000)
-                }
-            }
-        }
+        progress = StartGPSGate.combinedProgress(
+            phoneAccuracyMeters: phoneAccuracy,
+            watchAccuracyMeters: watchAccuracy,
+            watchRequired: watchRequired,
+            readyMeters: readyMeters
+        )
     }
 }
