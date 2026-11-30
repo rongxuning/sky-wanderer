@@ -611,9 +611,6 @@ private struct LiveDetailModules: View {
                     LiveElevationChart(samples: samples)
                         .frame(height: 150)
                         .accessibilityHidden(true)
-                    Text("横轴公里 · 向上爬升 · 向下下降")
-                        .font(SkyTheme.Font.caption)
-                        .foregroundStyle(SkyTheme.Color.secondary)
                 } else {
                     Text(climbSummary == nil ? "海拔还在采集" : "曲线还不明显")
                         .font(SkyTheme.Font.subheadline)
