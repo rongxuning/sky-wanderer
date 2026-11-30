@@ -44,6 +44,12 @@ enum SkyTheme {
         /// Text on the detail summary fill.
         static let onRecordTrack = SwiftUI.Color.white
         static let onRecordTrackMuted = SwiftUI.Color.white.opacity(0.82)
+        /// Detail-map weather stack tint from `WeatherConditionScale` hex.
+        /// Missing readings fall back to `ink`.
+        static func weatherReading(_ hex: UInt32?) -> SwiftUI.Color {
+            guard let hex else { return ink }
+            return SkyHex.color(hex)
+        }
         /// Same blue as the thumbnail track. List distance text uses `ink`.
         static let recordDistance = SkyHex.color(0x1E7DD6)
         /// Pace lightning on the record list. Deep yellow.
