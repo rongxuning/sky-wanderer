@@ -557,10 +557,10 @@ struct WorkoutDetailView: View {
         showsScrollHint: Bool = false
     ) -> some View {
         let avatarLift = DetailHeroMetrics.avatar / 2
-        // Sheet fills through the home-indicator band; leave room under metrics for the floating hint.
-        let bottomPad = max(0, DetailHeroMetrics.metricsGap + bottomInset - DetailHeroMetrics.bottomPadTrim)
+        let bottomPad = showsScrollHint
+            ? bottomInset + DetailHeroMetrics.scrollHintBottomPad
+            : max(0, DetailHeroMetrics.metricsGap + bottomInset - DetailHeroMetrics.bottomPadTrim)
         let dividerPad = (DetailHeroMetrics.headerToMetricsGap - DetailHeroMetrics.summaryDividerHeight) / 2
-        // Header → white hairline → metrics. Scroll hint floats over the bottom pad.
         return VStack(alignment: .leading, spacing: 0) {
             summaryHeader(workout)
             Rectangle()
@@ -575,6 +575,11 @@ struct WorkoutDetailView: View {
                 }
             }
             .frame(maxWidth: .infinity)
+            if showsScrollHint {
+                DetailScrollHintChevron()
+                    .frame(height: DetailHeroMetrics.scrollHintHeight)
+                    .padding(.top, DetailHeroMetrics.metricsGap)
+            }
         }
         // Same horizontal inset on both sides; each metric cell centers its content.
         .padding(.horizontal, SkyTheme.Spacing.screenInset)
@@ -593,12 +598,6 @@ struct WorkoutDetailView: View {
         }
         .overlay(alignment: .topTrailing) {
             profileOverlay(workout)
-        }
-        .overlay(alignment: .bottom) {
-            if showsScrollHint {
-                DetailScrollHintChevron()
-                    .padding(.bottom, bottomPad)
-            }
         }
         .padding(.top, overlapsMap ? -(SkyTheme.Radius.sheet) : avatarLift)
         .background {
@@ -724,9 +723,11 @@ struct WorkoutDetailView: View {
         static let headerToMetricsGap: CGFloat = 10
         /// White hairline centered in `headerToMetricsGap`.
         static let summaryDividerHeight: CGFloat = 1
-        /// Trim under the floating scroll hint (above the home indicator).
-        /// With `metricsGap` 18: `bottomInset − 10`, so the card keeps clear space under the rows.
+        /// Trim for cards without the scroll hint (share image).
         static let bottomPadTrim: CGFloat = 28
+        /// Scroll hint row below the metrics, and the gap between it and the home-indicator band.
+        static let scrollHintHeight: CGFloat = 28
+        static let scrollHintBottomPad: CGFloat = 8
         static let nameLine: CGFloat = 16
         static let placeLine: CGFloat = 18
         /// Full trailing stack from the avatar’s top through the place row.
