@@ -1380,15 +1380,15 @@ struct RouteDetailView: View {
             .accessibilityElement(children: .combine)
             HStack(alignment: .top, spacing: 10) {
                 VStack(alignment: .leading, spacing: spacing) {
-                    factMetric("距离", routeKilometers(shown.segmentDistanceMeters), SkyTheme.Color.Metric.distance, label: label, valueSize: value)
-                    factMetric("爬升", routeMeters(shown.segmentAscentMeters), SkyTheme.Color.Metric.elevation, label: label, valueSize: value)
-                    factMetric("下降", routeMeters(shown.segmentDescentMeters), SkyTheme.Color.Metric.elevation, label: label, valueSize: value)
+                    factMetric("距离", routeKilometers(shown.segmentDistanceMeters), SkyTheme.Color.ink, label: label, valueSize: value)
+                    factMetric("爬升", routeMeters(shown.segmentAscentMeters), SkyTheme.Color.ink, label: label, valueSize: value)
+                    factMetric("下降", routeMeters(shown.segmentDescentMeters), SkyTheme.Color.ink, label: label, valueSize: value)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 VStack(alignment: .leading, spacing: spacing) {
-                    factMetric("累积距离", routeKilometers(shown.cumulativeDistanceMeters), SkyTheme.Color.Metric.distance, label: label, valueSize: value)
-                    factMetric("累积爬升", routeMeters(shown.cumulativeAscentMeters), SkyTheme.Color.Metric.elevation, label: label, valueSize: value)
-                    factMetric("累积下降", routeMeters(shown.cumulativeDescentMeters), SkyTheme.Color.Metric.elevation, label: label, valueSize: value)
+                    factMetric("累积距离", routeKilometers(shown.cumulativeDistanceMeters), SkyTheme.Color.ink, label: label, valueSize: value)
+                    factMetric("累积爬升", routeMeters(shown.cumulativeAscentMeters), SkyTheme.Color.ink, label: label, valueSize: value)
+                    factMetric("累积下降", routeMeters(shown.cumulativeDescentMeters), SkyTheme.Color.ink, label: label, valueSize: value)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }

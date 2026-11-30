@@ -204,8 +204,9 @@ private struct LiveBody: View {
                                             Color.clear.preference(key: PlannedStripHeightKey.self, value: proxy.size.height)
                                         }
                                     }
-                                    // Sit just above the dark plate (plate + float band under it).
-                                    .padding(.bottom, plate + gap - SkyTheme.Radius.sheet)
+                                    // Sit just above the dark plate (plate height already
+                                    // includes the -Radius.sheet overlap measurement).
+                                    .padding(.bottom, plate + gap)
                             }
                         }
                         .frame(height: firstScreen)

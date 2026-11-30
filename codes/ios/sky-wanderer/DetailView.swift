@@ -304,7 +304,10 @@ struct WorkoutDetailView: View {
     }
 
     private func mapHeader(_ workout: WorkoutRecord, height: CGFloat, topInset: CGFloat) -> some View {
-        let band = obscuredMapBand(height: height, topInset: topInset)
+        let plate = summaryHeight > 1 ? summaryHeight : DetailHeroMetrics.summaryFallback
+        // Map spans the full first screen; keep the camera / credits above the floating plate.
+        let coveredBottom = plate + DetailHeroMetrics.plateScreenGap
+        let band = obscuredMapBand(height: height, topInset: topInset, coveredBottom: coveredBottom)
         let route = app.routePoints(for: workout)
         let allKilometers = RouteKilometers.markers(along: route)
         let replaying = replayProgress != nil
@@ -336,11 +339,11 @@ struct WorkoutDetailView: View {
                 fitSource: route,
                 paintsPace: !replaying,
                 basemapMode: basemap.mode,
-                bottomInset: SkyTheme.Radius.sheet,
+                bottomInset: coveredBottom,
                 obscuredTopFraction: band.top,
                 obscuredBottomFraction: band.bottom,
                 fitToken: fitToken,
-                creditBottomInset: SkyTheme.Radius.sheet,
+                creditBottomInset: coveredBottom,
                 refitsOnChange: !replaying
             )
             .frame(maxWidth: .infinity)
@@ -354,20 +357,23 @@ struct WorkoutDetailView: View {
                     .padding(.vertical, 8)
                     .background(SkyTheme.Color.card.opacity(0.94), in: Capsule())
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                    .padding(.bottom, SkyTheme.Radius.sheet + 12)
+                    .padding(.bottom, coveredBottom + 12)
             }
         }
     }
 
     /// Clear band for the detail camera. Top is the back button’s bottom edge.
-    /// Bottom is the summary card overlap plus the avatar half that sits on the map.
-    private func obscuredMapBand(height: CGFloat, topInset: CGFloat) -> (top: Double, bottom: Double) {
+    /// Bottom is the floating summary plate (plus the 20pt gap under it).
+    private func obscuredMapBand(
+        height: CGFloat,
+        topInset: CGFloat,
+        coveredBottom: CGFloat
+    ) -> (top: Double, bottom: Double) {
         guard height > 1 else { return (0, 0) }
         let toolbarBottom = topInset + SkyTheme.Spacing.related + SkyTheme.Spacing.touchMin
-        let bottomBand = SkyTheme.Radius.sheet + DetailHeroMetrics.avatar / 2
         return (
             max(0, Double(toolbarBottom / height)),
-            max(0, Double(bottomBand / height))
+            max(0, Double(coveredBottom / height))
         )
     }
 
