@@ -291,35 +291,40 @@ private struct LiveBody: View {
     }
 }
 
-/// Dark summary card only — time, distance, live/avg grid, scroll chevron.
-/// Charts sit below as independent modules, matching 记录详情.
+/// Dark summary card only — time, distance, live/avg grid.
+/// Scroll chevron floats under the plate (matching 记录详情). Charts sit below as modules.
 private struct LiveSummarySheet: View {
     @ObservedObject var session: LiveSession
     var safeBottom: CGFloat
 
-    /// Match 记录详情底卡：`metricsGap + safeBottom − bottomPadTrim`.
-    private var sheetBottomPad: CGFloat {
-        max(0, LiveSheetMetrics.metricsGap + safeBottom - LiveSheetMetrics.bottomPadTrim)
+    /// Match 记录详情：last metrics row → plate bottom = `metricsBottomPad`.
+    private var plateBottomPad: CGFloat { LiveSheetMetrics.metricsBottomPad }
+    /// Match 记录详情：hint sits in the home-indicator band under the plate.
+    private var floatBottomPad: CGFloat {
+        max(LiveSheetMetrics.scrollHintBottomPad, safeBottom)
     }
 
     var body: some View {
         VStack(spacing: 0) {
             sheetHeader
+                .padding(.horizontal, SkyTheme.Spacing.screenInset)
+                .padding(.bottom, plateBottomPad)
+                .frame(maxWidth: .infinity, alignment: .center)
+                .background {
+                    LiveSheetShape()
+                        .fill(SkyTheme.Color.detailSummary)
+                        .shadow(color: SkyTheme.Shadow.card.color.opacity(0.12), radius: 18, y: -6)
+                }
+
             Image(systemName: "chevron.down.2")
                 .font(SkyTheme.Font.title2)
                 .fontWeight(.bold)
                 .foregroundStyle(SkyTheme.Color.onRecordTrack)
+                .frame(height: LiveSheetMetrics.scrollHintHeight)
                 .frame(maxWidth: .infinity)
-                .padding(.top, LiveSheetMetrics.sheetStackGap)
+                .padding(.bottom, floatBottomPad)
+                .background(SkyTheme.Color.detailSummary)
                 .accessibilityHidden(true)
-        }
-        .padding(.horizontal, SkyTheme.Spacing.screenInset)
-        .padding(.bottom, sheetBottomPad)
-        .frame(maxWidth: .infinity, alignment: .center)
-        .background {
-            LiveSheetShape()
-                .fill(SkyTheme.Color.detailSummary)
-                .shadow(color: SkyTheme.Shadow.card.color.opacity(0.12), radius: 18, y: -6)
         }
     }
 
@@ -359,7 +364,6 @@ private struct LiveSummarySheet: View {
             }
             metricsGrid
         }
-        .padding(.bottom, 4)
     }
 
     /// Two rows × four columns: 指标类型 | 配速 | 心率 | 步频.
@@ -716,12 +720,13 @@ private struct LiveDetailModules: View {
 }
 
 private enum LiveSheetMetrics {
-    /// Keep in sync with `DetailView.DetailHeroMetrics` chevron / bottom pad.
+    /// Keep in sync with `DetailView.DetailHeroMetrics` plate / float chevron.
     static let metricsGap: CGFloat = 8
-    static let sheetStackGap: CGFloat = 8
-    static let bottomPadTrim: CGFloat = 28
+    static let metricsBottomPad: CGFloat = 18
+    static let scrollHintHeight: CGFloat = 28
+    static let scrollHintBottomPad: CGFloat = 8
     static let mapFloor: CGFloat = 240
-    /// Time + 2×4 grid + chevron before the first height measurement lands.
+    /// Time + 2×4 grid + floating chevron before the first height measurement lands.
     static let summaryFallback: CGFloat = 220
 }
 
