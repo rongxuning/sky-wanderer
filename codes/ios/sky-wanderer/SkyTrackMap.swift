@@ -919,15 +919,33 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
         if showsUser, let userCoordinate, !coordinates.isEmpty {
             coordinates.append(displayed(userCoordinate))
         }
-        guard let region = GeoFit.region(coordinates) else { return nil }
+        // Workout detail (title chrome + summary card): same 1.2× band fit as route
+        // detail, then a slight downward bias so the track sits nearer the card.
         if obscuredTopFraction > 0.02 {
-            return GeoFit.visibleRegion(
-                region,
-                in: map.bounds.size,
+            guard let content = RouteBandFit.contentSpan(
+                latitudes: coordinates.map(\.latitude),
+                longitudes: coordinates.map(\.longitude)
+            ) else { return nil }
+            let span = RouteBandFit.visibleRegion(
+                content: content,
+                viewWidth: Double(map.bounds.size.width),
+                viewHeight: Double(map.bounds.size.height),
                 topFraction: obscuredTopFraction,
-                bottomFraction: obscuredBottomFraction
+                bottomFraction: obscuredBottomFraction,
+                verticalBias: RouteBandFit.detailContentVerticalBias
+            )
+            return MKCoordinateRegion(
+                center: CLLocationCoordinate2D(
+                    latitude: span.centerLatitude,
+                    longitude: span.centerLongitude
+                ),
+                span: MKCoordinateSpan(
+                    latitudeDelta: span.latitudeDelta,
+                    longitudeDelta: span.longitudeDelta
+                )
             )
         }
+        guard let region = GeoFit.region(coordinates) else { return nil }
         let fraction = obscuredBottomFraction
         guard fraction > 0.05, fraction < 0.85 else { return region }
         let visible = 1 - fraction
