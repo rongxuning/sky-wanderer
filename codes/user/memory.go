@@ -177,6 +177,21 @@ func (r *memoryRepo) UpdateIdentityUser(_ context.Context, id, userID string) er
 	return missing
 }
 
+func (r *memoryRepo) UpdateIdentityPassword(_ context.Context, id, passwordHash string) error {
+	var missing error
+	r.withLock(func() {
+		for i := range r.data.Identities {
+			if r.data.Identities[i].ID == id {
+				r.data.Identities[i].PasswordHash = passwordHash
+				r.touch()
+				return
+			}
+		}
+		missing = &AuthError{Code: "identity_not_found", Message: "identity is not on this account"}
+	})
+	return missing
+}
+
 func (r *memoryRepo) ListIdentitiesByUser(_ context.Context, userID string) ([]Identity, error) {
 	var items []Identity
 	r.withLock(func() {
@@ -283,6 +298,53 @@ func (r *memoryRepo) InsertRecord(_ context.Context, record OwnedRecord) error {
 	return nil
 }
 
+func (r *memoryRepo) FindRecordByUserKind(_ context.Context, userID, kind string) (*OwnedRecord, error) {
+	var found *OwnedRecord
+	r.withLock(func() {
+		for i := range r.data.Records {
+			item := r.data.Records[i]
+			if item.UserID == userID && item.Kind == kind {
+				copy := item
+				copy.Payload = clonePayload(item.Payload)
+				found = &copy
+				return
+			}
+		}
+	})
+	return found, nil
+}
+
+func (r *memoryRepo) UpsertRecordByUserKind(_ context.Context, record OwnedRecord) error {
+	r.withLock(func() {
+		record.Payload = clonePayload(record.Payload)
+		for i := range r.data.Records {
+			if r.data.Records[i].UserID == record.UserID && r.data.Records[i].Kind == record.Kind {
+				r.data.Records[i] = record
+				r.touch()
+				return
+			}
+		}
+		r.data.Records = append(r.data.Records, record)
+		r.touch()
+	})
+	return nil
+}
+
+func (r *memoryRepo) DeleteRecordByUserKind(_ context.Context, userID, kind string) error {
+	r.withLock(func() {
+		kept := r.data.Records[:0]
+		for _, record := range r.data.Records {
+			if record.UserID == userID && record.Kind == kind {
+				continue
+			}
+			kept = append(kept, record)
+		}
+		r.data.Records = kept
+		r.touch()
+	})
+	return nil
+}
+
 func (r *memoryRepo) ListRecords(context.Context) ([]OwnedRecord, error) {
 	var records []OwnedRecord
 	r.withLock(func() {
@@ -302,11 +364,23 @@ func (r *memoryRepo) ReassignUserData(_ context.Context, fromUserID, toUserID st
 				r.data.Identities[i].UserID = toUserID
 			}
 		}
-		for i := range r.data.Records {
-			if r.data.Records[i].UserID == fromUserID {
-				r.data.Records[i].UserID = toUserID
+		masterSettings := map[string]bool{}
+		for _, record := range r.data.Records {
+			if record.UserID == toUserID && isSettingKind(record.Kind) {
+				masterSettings[record.Kind] = true
 			}
 		}
+		kept := make([]OwnedRecord, 0, len(r.data.Records))
+		for _, record := range r.data.Records {
+			if record.UserID == fromUserID {
+				if isSettingKind(record.Kind) && masterSettings[record.Kind] {
+					continue
+				}
+				record.UserID = toUserID
+			}
+			kept = append(kept, record)
+		}
+		r.data.Records = kept
 		for i := range r.data.Sessions {
 			if r.data.Sessions[i].UserID == fromUserID {
 				r.data.Sessions[i].UserID = toUserID

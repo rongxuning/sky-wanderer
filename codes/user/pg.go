@@ -201,6 +201,17 @@ func (r *pgRepo) UpdateIdentityUser(ctx context.Context, id, userID string) erro
 	return err
 }
 
+func (r *pgRepo) UpdateIdentityPassword(ctx context.Context, id, passwordHash string) error {
+	tag, err := r.q.Exec(ctx, "UPDATE identities SET password_hash = $2 WHERE id = $1", id, passwordHash)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return &AuthError{Code: "identity_not_found", Message: "identity is not on this account"}
+	}
+	return nil
+}
+
 func (r *pgRepo) ListIdentitiesByUser(ctx context.Context, userID string) ([]Identity, error) {
 	return r.listIdentities(ctx, "SELECT "+identityColumns+" FROM identities WHERE user_id = $1 ORDER BY created_at, id", userID)
 }
@@ -266,6 +277,39 @@ func (r *pgRepo) InsertRecord(ctx context.Context, record OwnedRecord) error {
 	return err
 }
 
+func (r *pgRepo) FindRecordByUserKind(ctx context.Context, userID, kind string) (*OwnedRecord, error) {
+	var record OwnedRecord
+	var payload rawJSON
+	err := r.q.QueryRow(ctx, "SELECT id, user_id, kind, payload FROM owned_records WHERE user_id = $1 AND kind = $2", userID, kind).
+		Scan(&record.ID, &record.UserID, &record.Kind, &payload)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	record.Payload = map[string]any{}
+	if len(payload) > 0 {
+		if err := json.Unmarshal(payload, &record.Payload); err != nil {
+			return nil, err
+		}
+	}
+	return &record, nil
+}
+
+func (r *pgRepo) UpsertRecordByUserKind(ctx context.Context, record OwnedRecord) error {
+	_, err := r.q.Exec(ctx, `INSERT INTO owned_records (id, user_id, kind, payload) VALUES ($1, $2, $3, $4::jsonb)
+		ON CONFLICT (user_id, kind) WHERE kind LIKE 'setting:%'
+		DO UPDATE SET payload = EXCLUDED.payload`,
+		record.ID, record.UserID, record.Kind, mustJSON(record.Payload))
+	return err
+}
+
+func (r *pgRepo) DeleteRecordByUserKind(ctx context.Context, userID, kind string) error {
+	_, err := r.q.Exec(ctx, "DELETE FROM owned_records WHERE user_id = $1 AND kind = $2", userID, kind)
+	return err
+}
+
 func (r *pgRepo) ListRecords(ctx context.Context) ([]OwnedRecord, error) {
 	rows, err := r.q.Query(ctx, "SELECT id, user_id, kind, payload FROM owned_records ORDER BY id")
 	if err != nil {
@@ -293,6 +337,12 @@ func (r *pgRepo) ListRecords(ctx context.Context) ([]OwnedRecord, error) {
 
 func (r *pgRepo) ReassignUserData(ctx context.Context, fromUserID, toUserID string) error {
 	if _, err := r.q.Exec(ctx, "UPDATE identities SET user_id = $2 WHERE user_id = $1", fromUserID, toUserID); err != nil {
+		return err
+	}
+	if _, err := r.q.Exec(ctx, `DELETE FROM owned_records AS loser
+		USING owned_records AS master
+		WHERE loser.user_id = $1 AND master.user_id = $2
+		AND loser.kind LIKE 'setting:%' AND master.kind = loser.kind`, fromUserID, toUserID); err != nil {
 		return err
 	}
 	if _, err := r.q.Exec(ctx, "UPDATE owned_records SET user_id = $2 WHERE user_id = $1", fromUserID, toUserID); err != nil {

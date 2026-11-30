@@ -208,6 +208,104 @@ func dispatch(auth *user.Service, ready Ready, path string, w http.ResponseWrite
 		w.WriteHeader(http.StatusNoContent)
 		return nil
 	}
+	if r.Method == http.MethodPatch && path == "/v1/auth/profile" {
+		body, err := readBody(r)
+		if err != nil {
+			return err
+		}
+		name := stringOrEmpty(body.DisplayName)
+		updated, err := auth.UpdateProfile(r.Context(), token, name)
+		if err != nil {
+			return err
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"user": updated})
+		return nil
+	}
+	if r.Method == http.MethodPost && path == "/v1/auth/password" {
+		body, err := readMapBody(r, 4_096)
+		if err != nil {
+			return err
+		}
+		current, _ := body["currentPassword"].(string)
+		next, _ := body["newPassword"].(string)
+		if err := auth.ChangePassword(r.Context(), user.ChangePasswordInput{
+			SessionToken:    token,
+			CurrentPassword: current,
+			NewPassword:     next,
+		}); err != nil {
+			return err
+		}
+		w.Header().Set("cache-control", "no-store")
+		w.WriteHeader(http.StatusNoContent)
+		return nil
+	}
+	if r.Method == http.MethodGet && path == "/v1/auth/avatar" {
+		avatar, err := auth.GetAvatar(r.Context(), token)
+		if err != nil {
+			return err
+		}
+		if avatar == nil {
+			writeJSON(w, http.StatusOK, map[string]any{"avatar": nil})
+			return nil
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"avatar": avatar})
+		return nil
+	}
+	if r.Method == http.MethodPut && path == "/v1/auth/avatar" {
+		body, err := readMapBody(r, 400_000)
+		if err != nil {
+			return err
+		}
+		image, _ := body["imageBase64"].(string)
+		ctype, _ := body["contentType"].(string)
+		if err := auth.SetAvatar(r.Context(), token, image, ctype); err != nil {
+			return err
+		}
+		w.Header().Set("cache-control", "no-store")
+		w.WriteHeader(http.StatusNoContent)
+		return nil
+	}
+	if r.Method == http.MethodDelete && path == "/v1/auth/avatar" {
+		if err := auth.ClearAvatar(r.Context(), token); err != nil {
+			return err
+		}
+		w.Header().Set("cache-control", "no-store")
+		w.WriteHeader(http.StatusNoContent)
+		return nil
+	}
+	if strings.HasPrefix(path, "/v1/auth/config/") {
+		kind := strings.TrimPrefix(path, "/v1/auth/config/")
+		if kind == "" || strings.Contains(kind, "/") {
+			writeError(w, http.StatusNotFound, "not_found", "not found")
+			return nil
+		}
+		if r.Method == http.MethodGet {
+			payload, err := auth.GetConfig(r.Context(), token, kind)
+			if err != nil {
+				return err
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"kind": kind, "payload": payload})
+			return nil
+		}
+		if r.Method == http.MethodPut {
+			body, err := readMapBody(r, 16_384)
+			if err != nil {
+				return err
+			}
+			payload, _ := body["payload"].(map[string]any)
+			if payload == nil {
+				if raw, ok := body["payload"]; ok && raw != nil {
+					return &user.AuthError{Code: "invalid_config", Message: "payload must be a JSON object"}
+				}
+				payload = map[string]any{}
+			}
+			if err := auth.PutConfig(r.Context(), token, kind, payload); err != nil {
+				return err
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"kind": kind, "payload": payload})
+			return nil
+		}
+	}
 	writeError(w, http.StatusNotFound, "not_found", "not found")
 	return nil
 }
@@ -291,22 +389,12 @@ func stringPtrIfString(value any) *string {
 }
 
 func readBody(r *http.Request) (authBody, error) {
-	if r.Body == nil {
-		return authBody{}, nil
-	}
-	defer r.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(r.Body, 32_769))
+	raw, err := readRawBody(r, 32_768)
 	if err != nil {
 		return authBody{}, err
 	}
 	if len(raw) == 0 {
 		return authBody{}, nil
-	}
-	if len(raw) > 32_768 {
-		return authBody{}, &user.AuthError{Code: "invalid_subject", Message: "body is too large"}
-	}
-	if !json.Valid(raw) {
-		return authBody{}, &user.AuthError{Code: "invalid_subject", Message: "body must be JSON"}
 	}
 	var probe any
 	if err := json.Unmarshal(raw, &probe); err != nil {
@@ -320,6 +408,42 @@ func readBody(r *http.Request) (authBody, error) {
 		return authBody{}, &user.AuthError{Code: "invalid_subject", Message: "body must be JSON"}
 	}
 	return body, nil
+}
+
+func readMapBody(r *http.Request, maxBytes int) (map[string]any, error) {
+	raw, err := readRawBody(r, maxBytes)
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) == 0 {
+		return map[string]any{}, nil
+	}
+	var body map[string]any
+	if err := json.Unmarshal(raw, &body); err != nil || body == nil {
+		return nil, &user.AuthError{Code: "invalid_subject", Message: "body must be a JSON object"}
+	}
+	return body, nil
+}
+
+func readRawBody(r *http.Request, maxBytes int) ([]byte, error) {
+	if r.Body == nil {
+		return nil, nil
+	}
+	defer r.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(r.Body, int64(maxBytes)+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) > maxBytes {
+		return nil, &user.AuthError{Code: "invalid_subject", Message: "body is too large"}
+	}
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	if !json.Valid(raw) {
+		return nil, &user.AuthError{Code: "invalid_subject", Message: "body must be JSON"}
+	}
+	return raw, nil
 }
 
 func bearer(r *http.Request) string {
@@ -371,7 +495,7 @@ func statusFor(code string) int {
 		return http.StatusConflict
 	case "invalid_password":
 		return http.StatusUnauthorized
-	case "identity_not_found", "user_missing", "email_not_found":
+	case "identity_not_found", "user_missing", "email_not_found", "password_unavailable":
 		return http.StatusNotFound
 	case "sms_rate_limited":
 		return http.StatusTooManyRequests

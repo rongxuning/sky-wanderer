@@ -58,6 +58,16 @@ struct SkyAPIError: Error {
             return "密码至少 8 位"
         case "password_too_long":
             return "密码过长"
+        case "current_password_required":
+            return "请填写当前密码"
+        case "password_unavailable":
+            return "当前账号没有邮箱密码，请先用邮箱注册或绑定邮箱"
+        case "invalid_display_name":
+            return "请填写有效用户名"
+        case "invalid_avatar":
+            return "这张照片没法保存"
+        case "invalid_config":
+            return "配置没有保存"
         case "invalid_subject":
             return "登录信息没有完成"
         case "db_unavailable":
@@ -108,6 +118,24 @@ struct RemoteIdentityList: Decodable {
     var identities: [RemoteIdentity]
 }
 
+struct RemoteProfilePayload: Decodable {
+    var user: RemoteUser
+}
+
+struct RemoteAvatarPayload: Decodable {
+    var avatar: RemoteAvatar?
+}
+
+struct RemoteAvatar: Decodable {
+    var imageBase64: String
+    var contentType: String?
+}
+
+struct RemoteConfigPayload: Decodable {
+    var kind: String
+    var payload: [String: Bool]
+}
+
 enum SkyTime {
     static func parse(_ value: String) -> Date? {
         let fractional = ISO8601DateFormatter()
@@ -153,13 +181,89 @@ enum SkyAuthClient {
         _ = try? await send(path: "v1/auth/logout", method: "POST", body: nil, token: token)
     }
 
+    static func updateProfile(displayName: String, token: String) async throws -> RemoteUser {
+        let payload: RemoteProfilePayload = try await request(
+            path: "v1/auth/profile",
+            method: "PATCH",
+            json: ["displayName": displayName],
+            token: token
+        )
+        return payload.user
+    }
+
+    static func changePassword(currentPassword: String, newPassword: String, token: String) async throws {
+        _ = try await send(
+            path: "v1/auth/password",
+            method: "POST",
+            json: [
+                "currentPassword": currentPassword,
+                "newPassword": newPassword
+            ],
+            token: token
+        )
+    }
+
+    static func getAvatar(token: String) async throws -> RemoteAvatar? {
+        let payload: RemoteAvatarPayload = try await request(
+            path: "v1/auth/avatar",
+            method: "GET",
+            json: nil,
+            token: token
+        )
+        return payload.avatar
+    }
+
+    static func setAvatar(imageBase64: String, contentType: String, token: String) async throws {
+        _ = try await send(
+            path: "v1/auth/avatar",
+            method: "PUT",
+            json: [
+                "imageBase64": imageBase64,
+                "contentType": contentType
+            ],
+            token: token
+        )
+    }
+
+    static func clearAvatar(token: String) async throws {
+        _ = try await send(path: "v1/auth/avatar", method: "DELETE", json: nil, token: token)
+    }
+
+    static func getConfig(kind: String, token: String) async throws -> [String: Bool] {
+        let payload: RemoteConfigPayload = try await request(
+            path: "v1/auth/config/\(kind)",
+            method: "GET",
+            json: nil,
+            token: token
+        )
+        return payload.payload
+    }
+
+    static func putConfig(kind: String, payload: [String: Bool], token: String) async throws {
+        _ = try await send(
+            path: "v1/auth/config/\(kind)",
+            method: "PUT",
+            json: ["payload": payload],
+            token: token
+        )
+    }
+
     private static func request<T: Decodable>(
         path: String,
         method: String,
         body: [String: String]?,
         token: String?
     ) async throws -> T {
-        let data = try await send(path: path, method: method, body: body, token: token)
+        try await request(path: path, method: method, json: body, token: token)
+    }
+
+    private static func request<T: Decodable>(
+        path: String,
+        method: String,
+        json: Any?,
+        token: String?
+    ) async throws -> T {
+        let data = try await send(path: path, method: method, json: json, token: token)
         do {
             return try JSONDecoder().decode(T.self, from: data)
         } catch {
@@ -168,6 +272,10 @@ enum SkyAuthClient {
     }
 
     private static func send(path: String, method: String, body: [String: String]?, token: String?) async throws -> Data {
+        try await send(path: path, method: method, json: body, token: token)
+    }
+
+    private static func send(path: String, method: String, json: Any?, token: String?) async throws -> Data {
         guard let url = SkyAuthConfig.endpoint(path) else {
             throw SkyAPIError(code: "not_configured", status: 0)
         }
@@ -178,9 +286,9 @@ enum SkyAuthClient {
         if let token, !token.isEmpty {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "authorization")
         }
-        if let body {
+        if let json {
             request.setValue("application/json", forHTTPHeaderField: "content-type")
-            request.httpBody = try JSONSerialization.data(withJSONObject: body)
+            request.httpBody = try JSONSerialization.data(withJSONObject: json)
         }
         let data: Data
         let response: URLResponse

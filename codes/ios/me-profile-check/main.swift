@@ -60,16 +60,21 @@ expectPassword(current: "    ", new: "12345678", confirm: "12345678", hasExistin
 
 check(MePasswordMode.resolve(usesLocalDirectory: true, hasPassword: true) == .localChange, "local change")
 check(MePasswordMode.resolve(usesLocalDirectory: true, hasPassword: false) == .localSet, "local set")
-check(MePasswordMode.resolve(usesLocalDirectory: false, hasPassword: true) == .remoteUnavailable, "remote with hash")
-check(MePasswordMode.resolve(usesLocalDirectory: false, hasPassword: false) == .remoteUnavailable, "remote without hash")
+check(MePasswordMode.resolve(usesLocalDirectory: false, hasPassword: true) == .remoteChange, "remote change")
+check(MePasswordMode.resolve(usesLocalDirectory: false, hasPassword: false) == .remoteUnavailable, "remote without email")
 check(MePasswordMode.localChange.rowValue == "已设置", "row set")
 check(MePasswordMode.localSet.rowValue == "未设置", "row unset")
-check(MePasswordMode.remoteUnavailable.rowValue == "即将开通", "row later")
+check(MePasswordMode.remoteChange.rowValue == "已设置", "remote row set")
+check(MePasswordMode.remoteUnavailable.rowValue == "需邮箱账号", "remote row later")
 check(MePasswordMode.localSet.saveTitle == "设置密码", "set title")
-check(!MePasswordMode.remoteUnavailable.screenNote.isEmpty, "remote note")
+check(MePasswordMode.remoteChange.showsCurrentField, "remote shows current")
+check(MePasswordMode.remoteChange.canSave, "remote can save")
+check(!MePasswordMode.remoteUnavailable.canSave, "unavailable cannot save")
+check(MePasswordMode.remoteChange.screenNote.contains("账号服务"), "remote note")
 check(MeProfileCopy.displayNameNote(usesLocalDirectory: true).contains("这台手机"), "local name note")
 check(MeProfileCopy.displayNameNote(usesLocalDirectory: false).contains("账号服务"), "remote name note")
-check(MeProfileCopy.avatarNote(usesLocalDirectory: false).contains("不会上传"), "avatar note")
+check(MeProfileCopy.avatarNote(usesLocalDirectory: false).contains("账号服务"), "avatar note")
+check(MeProfileError.passwordUnavailable.message.contains("邮箱"), "password unavailable copy")
 
 let suiteName = "me-profile-check-\(UUID().uuidString)"
 let defaults = UserDefaults(suiteName: suiteName)!
@@ -80,6 +85,12 @@ check(MeNotificationPreference.workout.isOn(defaults: defaults), "workout on")
 check(!MeNotificationPreference.health.isOn(defaults: defaults), "health stays off")
 let other = UserDefaults(suiteName: suiteName + "-other")!
 check(!MeNotificationPreference.workout.isOn(defaults: other), "other suite untouched")
+let payload = MeNotificationPreference.payload(defaults: defaults)
+check(payload["workout"] == true && payload["health"] == false, "payload mirrors defaults")
+let applySuite = UserDefaults(suiteName: suiteName + "-apply")!
+MeNotificationPreference.apply(payload: ["team": true, "workout": false], defaults: applySuite)
+check(MeNotificationPreference.team.isOn(defaults: applySuite), "apply team")
+check(!MeNotificationPreference.workout.isOn(defaults: applySuite), "apply workout off")
 
 check(MeSDKCatalog.services.map(\.id) == ["wechat", "google"], "service order")
 check(!MeSDKCatalog.embedsThirdPartyBinary, "no embedded sdk")
@@ -94,6 +105,12 @@ let copy = [
 ] + MeSDKCatalog.services.flatMap { [$0.name, $0.provider, $0.purpose, $0.data] }
     + MeSDKCatalog.appleFrameworks.flatMap { [$0.name, $0.provider, $0.purpose, $0.data] }
     + MeTrainingShareState.allCases.flatMap { [$0.title, $0.detail] }
+    + [
+        MePasswordMode.localChange.screenNote,
+        MePasswordMode.remoteChange.screenNote,
+        MePasswordMode.remoteUnavailable.screenNote,
+        MeProfileError.passwordUnavailable.message
+    ]
 check(copy.allSatisfy { !$0.contains("—") && !$0.contains("–") }, "no em dash in copy")
 
 if failures.isEmpty {
