@@ -280,13 +280,11 @@ struct WorkoutDetailView: View {
                         .allowsHitTesting(false)
                     summarySheet(workout, overlapsMap: true)
                 }
-                // Trailing guide is avatar-width from the stack’s leading edge, so
-                // the weather left edge matches the avatar left edge.
+                // Same geometry as the avatar overlay: an avatar-wide leading frame
+                // plus the trailing screen inset puts the stack’s left edge on the avatar’s.
                 weatherMapChip(workout)
                     .fixedSize()
-                    .alignmentGuide(.trailing) { dimensions in
-                        dimensions[.leading] + DetailHeroMetrics.avatar
-                    }
+                    .frame(width: DetailHeroMetrics.avatar, alignment: .leading)
                     .padding(.trailing, SkyTheme.Spacing.screenInset)
                     .padding(
                         .bottom,
