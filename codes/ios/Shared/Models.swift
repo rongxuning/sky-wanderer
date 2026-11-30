@@ -657,6 +657,9 @@ struct Account: Hashable, Identifiable {
     /// JPEG in app support. When the account service is configured, the same
     /// bytes are also stored under the avatar config record.
     var avatarFilename: String? = nil
+    /// True when the current avatar file is known to match the account service.
+    /// A local-only avatar (false) is uploaded instead of cleared on login.
+    var avatarSynced: Bool = false
     var createdAt: Date = Date()
     /// Set when this account was merged into an earlier one and must not be used.
     var retiredAt: Date?
@@ -668,7 +671,7 @@ struct Account: Hashable, Identifiable {
 
 extension Account: Codable {
     private enum CodingKeys: String, CodingKey {
-        case id, name, email, passwordHash, avatarFilename, createdAt, retiredAt, mergedIntoUserID, mergedFromUserIDs
+        case id, name, email, passwordHash, avatarFilename, avatarSynced, createdAt, retiredAt, mergedIntoUserID, mergedFromUserIDs
     }
 
     init(from decoder: Decoder) throws {
@@ -678,6 +681,7 @@ extension Account: Codable {
         email = try container.decodeIfPresent(String.self, forKey: .email) ?? ""
         passwordHash = try container.decodeIfPresent(String.self, forKey: .passwordHash) ?? ""
         avatarFilename = try container.decodeIfPresent(String.self, forKey: .avatarFilename)
+        avatarSynced = try container.decodeIfPresent(Bool.self, forKey: .avatarSynced) ?? false
         // Stored as a numeric timestamp so two accounts created in the same second
         // still merge toward the earlier one after the JSON file is reloaded.
         // Accounts saved before identities existed have no timestamp and sort first.
@@ -702,6 +706,7 @@ extension Account: Codable {
         try container.encode(email, forKey: .email)
         try container.encode(passwordHash, forKey: .passwordHash)
         try container.encodeIfPresent(avatarFilename, forKey: .avatarFilename)
+        try container.encode(avatarSynced, forKey: .avatarSynced)
         try container.encode(createdAt.timeIntervalSince1970, forKey: .createdAt)
         if let retiredAt {
             try container.encode(retiredAt.timeIntervalSince1970, forKey: .retiredAt)

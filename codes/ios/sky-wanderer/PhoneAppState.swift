@@ -582,9 +582,11 @@ final class PhoneAppState: ObservableObject {
             throw AuthFailure(message: "这张照片没法保存")
         }
         let previous = account.avatarFilename
+        let synced = !SkyAuthConfig.usesLocalDirectory
         mutate { database in
             guard let index = database.accounts.firstIndex(where: { $0.id == account.id && $0.retiredAt == nil }) else { return }
             database.accounts[index].avatarFilename = filename
+            database.accounts[index].avatarSynced = synced
         }
         guard self.account?.avatarFilename == filename else {
             removeStoredImage(filename)
@@ -631,33 +633,56 @@ final class PhoneAppState: ObservableObject {
         )
     }
 
-    /// Mirrors the server avatar: a missing remote avatar clears the local copy too.
-    /// A failed request leaves the local copy alone.
+    /// Reconciles the local avatar with the account service.
+    /// - Server has an avatar: it becomes the local copy.
+    /// - Server has none and the local copy was never synced: upload it.
+    /// - Server has none and the local copy was synced before: it was deleted elsewhere, so clear it.
+    /// A failed request, or an avatar change made while it was in flight, leaves local state alone.
     func refreshRemoteAvatar() async {
         guard !SkyAuthConfig.usesLocalDirectory, let accountID = account?.id, let token = try? requireToken() else { return }
+        let startedWith = account?.avatarFilename
         let remote: RemoteAvatar?
         do {
             remote = try await SkyAuthClient.getAvatar(token: token)
         } catch {
             return
         }
-        guard let current = account, current.id == accountID else { return }
-        let previous = current.avatarFilename
-        guard let remote else {
-            mutate { database in
-                guard let index = database.accounts.firstIndex(where: { $0.id == accountID && $0.retiredAt == nil }) else { return }
-                database.accounts[index].avatarFilename = nil
-            }
-            if let previous {
-                removeStoredImage(previous)
-            }
+        guard let current = account, current.id == accountID, current.avatarFilename == startedWith else { return }
+
+        if let remote {
+            guard let raw = Data(base64Encoded: remote.imageBase64),
+                  let filename = storeImage(raw) else { return }
+            setAvatarFile(filename, synced: true, accountID: accountID, expecting: startedWith)
             return
         }
-        guard let raw = Data(base64Encoded: remote.imageBase64),
-              let filename = storeImage(raw) else { return }
+
+        guard let local = current.avatarFilename else { return }
+        if current.avatarSynced {
+            setAvatarFile(nil, synced: false, accountID: accountID, expecting: local)
+            return
+        }
+        guard let url = try? AppFiles.file(local),
+              let data = try? Data(contentsOf: url),
+              let prepared = prepareAvatarJPEG(data) else { return }
+        do {
+            try await SkyAuthClient.setAvatar(
+                imageBase64: prepared.jpeg.base64EncodedString(),
+                contentType: "image/jpeg",
+                token: token
+            )
+        } catch {
+            return
+        }
+        setAvatarFile(local, synced: true, accountID: accountID, expecting: local)
+    }
+
+    private func setAvatarFile(_ filename: String?, synced: Bool, accountID: UUID, expecting: String?) {
+        guard let current = account, current.id == accountID, current.avatarFilename == expecting else { return }
+        let previous = current.avatarFilename
         mutate { database in
             guard let index = database.accounts.firstIndex(where: { $0.id == accountID && $0.retiredAt == nil }) else { return }
             database.accounts[index].avatarFilename = filename
+            database.accounts[index].avatarSynced = synced
         }
         if let previous, previous != filename {
             removeStoredImage(previous)
@@ -1057,6 +1082,7 @@ final class PhoneAppState: ObservableObject {
             if let index = database.accounts.firstIndex(where: { $0.id == userId }) {
                 account.passwordHash = database.accounts[index].passwordHash
                 account.avatarFilename = database.accounts[index].avatarFilename
+                account.avatarSynced = database.accounts[index].avatarSynced
                 database.accounts[index] = account
             } else {
                 database.accounts.append(account)
