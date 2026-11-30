@@ -4,14 +4,14 @@ import SwiftUI
 import UIKit
 
 /// Record detail. Map fills the first screen; the dark summary plate sits flush
-/// on the screen bottom. Weather is a vertical chip on the map, 4pt above the
-/// avatar, right edges aligned. The card title is distance (or energy for
-/// strength / mixed training), 8pt under the card top, bottom-aligned with the
-/// nickname. Date and place share the next row. Primary metrics stay under the
-/// hairline. Splits and charts sit below the fold; left tools jump to 分段信息,
-/// re-fit the track, or replay the route from the start. The route paints by
-/// pace (solid while replaying). Series that were never stored stay empty
-/// instead of drawing stand-in data.
+/// on the screen bottom. Weather is a vertical stack on the map, 4pt above the
+/// avatar, left edges aligned (no plate fill). The card title is distance (or
+/// energy for strength / mixed training), 8pt under the card top, bottom-aligned
+/// with the nickname. Date and place share the next row. Primary metrics stay
+/// under the hairline. Splits and charts sit below the fold; left tools jump to
+/// 分段信息, re-fit the track, or replay the route from the start. The route
+/// paints by pace (solid while replaying). Series that were never stored stay
+/// empty instead of drawing stand-in data.
 struct WorkoutDetailView: View {
     @EnvironmentObject private var app: PhoneAppState
     @Environment(\.dismiss) private var dismiss
@@ -280,7 +280,13 @@ struct WorkoutDetailView: View {
                         .allowsHitTesting(false)
                     summarySheet(workout, overlapsMap: true)
                 }
+                // Trailing guide is avatar-width from the stack’s leading edge, so
+                // the weather left edge matches the avatar left edge.
                 weatherMapChip(workout)
+                    .fixedSize()
+                    .alignmentGuide(.trailing) { dimensions in
+                        dimensions[.leading] + DetailHeroMetrics.avatar
+                    }
                     .padding(.trailing, SkyTheme.Spacing.screenInset)
                     .padding(
                         .bottom,
@@ -792,10 +798,10 @@ struct WorkoutDetailView: View {
     }
 
     /// Avatar’s vertical midpoint sits on the card’s top edge (half on the map).
-    /// Right inset matches `screenInset`, the same edge as the weather chip.
+    /// Right inset matches `screenInset`, the same edge as the weather stack.
     /// `showsWeather` is for share export (on-screen weather rides the map instead).
-    /// The chip’s bottom stays 4pt above the avatar, so the avatar does not drop
-    /// when the export stack includes weather.
+    /// The stack’s bottom stays 4pt above the avatar; left edges stay aligned so
+    /// the avatar does not shift when the export stack includes weather.
     private func profileOverlay(_ workout: WorkoutRecord, showsWeather: Bool = false) -> some View {
         let diameter = DetailHeroMetrics.avatar
         let inset = SkyTheme.Spacing.screenInset
@@ -803,9 +809,10 @@ struct WorkoutDetailView: View {
             .shadow(color: Color.black.opacity(0.16), radius: 6, y: 2)
             .accessibilityHidden(true)
             .allowsHitTesting(false)
-            .background(alignment: .topTrailing) {
+            .background(alignment: .topLeading) {
                 if showsWeather {
                     weatherMapChip(workout)
+                        .fixedSize()
                         .alignmentGuide(.top) { dimensions in
                             dimensions[.bottom] + DetailHeroMetrics.weatherAboveAvatarGap
                         }
@@ -816,7 +823,7 @@ struct WorkoutDetailView: View {
     }
 
     /// 72pt avatar. Half sits on the map. Nickname shares the title row’s bottom edge.
-    private enum DetailHeroMetrics {
+    fileprivate enum DetailHeroMetrics {
         static let avatar: CGFloat = 72
         /// Gap between the nickname and the avatar.
         static let avatarNameGap: CGFloat = 6
@@ -826,10 +833,13 @@ struct WorkoutDetailView: View {
         static let titleToDateSpacing: CGFloat = 4
         /// Summary title figure (公里 / 千卡 number).
         static let titleValueSize: CGFloat = 38
-        /// Gap between the weather chip’s bottom and the avatar’s top.
+        /// Gap between the weather stack’s bottom and the avatar’s top.
         static let weatherAboveAvatarGap: CGFloat = 4
-        /// Inter-row gap in the primary metrics grid. Stays put when the value size changes.
-        static let metricsGap: CGFloat = 6
+        /// Primary metrics figure size (was 24; −2 moves into `metricsGap`).
+        static let metricsValueSize: CGFloat = 22
+        /// Inter-row gap in the primary metrics grid. Gains the 2pt trimmed from
+        /// each value (3 rows → 6pt total → +3pt on each of the two gaps).
+        static let metricsGap: CGFloat = 9
         /// Last metrics row → card bottom edge.
         static let metricsBottomPad: CGFloat = 16
         /// Date / place row → white hairline.
@@ -855,7 +865,8 @@ struct WorkoutDetailView: View {
     private var profileNameRow: some View {
         if let name = accountName {
             Text(name)
-                .font(SkyTheme.Font.caption)
+                // Same size as the title unit（公里 / 千卡）.
+                .font(SkyTheme.Font.title3)
                 .foregroundStyle(SkyTheme.Color.onRecordTrackMuted)
                 .lineLimit(1)
                 .truncationMode(.tail)
@@ -885,11 +896,12 @@ struct WorkoutDetailView: View {
         return name.isEmpty ? nil : name
     }
 
-    /// Vertical weather block on the map. Its right edge lines up with the avatar’s
-    /// right edge; the block’s bottom is `weatherAboveAvatarGap` above the avatar.
+    /// Vertical weather stack on the map. Left-aligned; its left edge lines up
+    /// with the avatar’s left edge. No plate fill — sits directly on the map.
+    /// Bottom is `weatherAboveAvatarGap` above the avatar.
     private func weatherMapChip(_ workout: WorkoutRecord) -> some View {
         let conditions = workout.conditions
-        return VStack(alignment: .trailing, spacing: 4) {
+        return VStack(alignment: .leading, spacing: 4) {
             contextItem(
                 system: "thermometer.medium",
                 text: Format.celsius(conditions?.temperatureCelsius),
@@ -906,12 +918,6 @@ struct WorkoutDetailView: View {
                 label: "空气质量"
             )
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background(
-            SkyTheme.Color.starryGray.opacity(0.94),
-            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-        )
         .accessibilityElement(children: .contain)
     }
 
@@ -982,7 +988,9 @@ struct WorkoutDetailView: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
         }
-        .foregroundStyle(SkyTheme.Color.onRecordTrackMuted)
+        // Dark ink on the light map (no chip plate behind the stack).
+        .foregroundStyle(SkyTheme.Color.ink)
+        .shadow(color: Color.white.opacity(0.7), radius: 1.5, y: 0)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(label) \(text)")
     }
@@ -1217,7 +1225,7 @@ struct DetailScrollHintChevron: View {
 }
 
 /// Value above the label. Units live in the caption inside Chinese parentheses.
-/// Figure is title2 + 2pt (24). An em dash stays secondary.
+/// Figure is title2 (22). An em dash stays secondary.
 /// Content is centered in each equal column so the metrics block reads as one unit.
 private struct DetailMetric: View {
     var label: String
@@ -1228,7 +1236,7 @@ private struct DetailMetric: View {
     var body: some View {
         VStack(alignment: .center, spacing: 2) {
             Text(value)
-                .font(.system(size: 24, weight: .bold))
+                .font(.system(size: WorkoutDetailView.DetailHeroMetrics.metricsValueSize, weight: .bold))
                 .foregroundStyle(missing ? SkyTheme.Color.onRecordTrackMuted : SkyTheme.Color.onRecordTrack)
                 .monospacedDigit()
                 .lineLimit(1)
