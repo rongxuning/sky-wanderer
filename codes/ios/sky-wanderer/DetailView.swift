@@ -71,9 +71,8 @@ struct WorkoutDetailView: View {
                     // Same idea as the back button: fixed on screen, not in the card, not scrolling.
                     if workout != nil {
                         DetailScrollHintChevron()
-                            .frame(height: DetailHeroMetrics.scrollHintHeight)
+                            .frame(height: DetailHeroMetrics.metricsBottomPad)
                             .frame(maxWidth: .infinity)
-                            .padding(.bottom, max(DetailHeroMetrics.scrollHintBottomPad, bottom))
                             .allowsHitTesting(false)
                     }
                 }
@@ -209,7 +208,7 @@ struct WorkoutDetailView: View {
             mapHeader(workout, height: mapHeight, topInset: topInset)
                 .padding(.top, -topInset)
                 .id(DetailScrollID.top)
-            summarySheet(workout, overlapsMap: true, bottomInset: bottomInset)
+            summarySheet(workout, overlapsMap: true)
             charts(workout, bottomInset: bottomInset)
         }
     }
@@ -563,14 +562,10 @@ struct WorkoutDetailView: View {
     /// Dark summary plate only. Scroll hint is a fixed ScrollView overlay (like 返回).
     private func summarySheet(
         _ workout: WorkoutRecord,
-        overlapsMap: Bool,
-        bottomInset: CGFloat = 0
+        overlapsMap: Bool
     ) -> some View {
         let avatarLift = DetailHeroMetrics.avatar / 2
         let dividerPad = (DetailHeroMetrics.headerToMetricsGap - DetailHeroMetrics.summaryDividerHeight) / 2
-        // On screen: 18pt under the last metrics row, then the home-indicator band.
-        // Share export passes bottomInset 0 → plate ends 18pt under the metrics.
-        let plateBottomPad = DetailHeroMetrics.metricsBottomPad + bottomInset
         return VStack(alignment: .leading, spacing: 0) {
             summaryHeader(workout)
             Rectangle()
@@ -588,7 +583,8 @@ struct WorkoutDetailView: View {
         }
         // Same horizontal inset on both sides; each metric cell centers its content.
         .padding(.horizontal, SkyTheme.Spacing.screenInset)
-        .padding(.bottom, plateBottomPad)
+        // Last metrics row → plate bottom = 18pt (no safe-area pad).
+        .padding(.bottom, DetailHeroMetrics.metricsBottomPad)
         .frame(maxWidth: .infinity, alignment: .center)
         .background {
             UnevenRoundedRectangle(
@@ -730,9 +726,6 @@ struct WorkoutDetailView: View {
         static let headerToMetricsGap: CGFloat = 10
         /// White hairline centered in `headerToMetricsGap`.
         static let summaryDividerHeight: CGFloat = 1
-        /// Fixed scroll-hint overlay (same layering as the back button).
-        static let scrollHintHeight: CGFloat = 28
-        static let scrollHintBottomPad: CGFloat = 8
         static let nameLine: CGFloat = 16
         static let placeLine: CGFloat = 18
         /// Full trailing stack from the avatar’s top through the place row.
@@ -745,8 +738,8 @@ struct WorkoutDetailView: View {
             trailingBlockHeight - avatar / 2 + titleBandExtra
         }
         static let mapFloor: CGFloat = 240
-        /// Plate (metrics + 18pt + safe-area pad) before the first height measurement lands.
-        static let summaryFallback: CGFloat = 300
+        /// Plate (metrics + 18pt) before the first height measurement lands.
+        static let summaryFallback: CGFloat = 280
     }
 
     private enum DetailScrollID {

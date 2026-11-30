@@ -948,9 +948,8 @@ struct RouteDetailView: View {
                 .overlay(alignment: .bottom) {
                     if route != nil {
                         DetailScrollHintChevron()
-                            .frame(height: RouteSummaryMetrics.scrollHintHeight)
+                            .frame(height: RouteSummaryMetrics.metricsBottomPad)
                             .frame(maxWidth: .infinity)
-                            .padding(.bottom, max(RouteSummaryMetrics.scrollHintBottomPad, bottom))
                             .allowsHitTesting(false)
                     }
                 }
@@ -1057,7 +1056,7 @@ struct RouteDetailView: View {
             )
             .padding(.top, -topInset)
             .id(RouteDetailScrollID.top)
-            summarySheet(route, overlapsMap: true, bottomInset: bottomInset)
+            summarySheet(route, overlapsMap: true)
             modules(route, bottomInset: bottomInset)
         }
     }
@@ -1118,11 +1117,9 @@ struct RouteDetailView: View {
     /// Dark summary plate only. Scroll hint is a fixed ScrollView overlay (like 返回).
     private func summarySheet(
         _ route: SavedRoute,
-        overlapsMap: Bool,
-        bottomInset: CGFloat
+        overlapsMap: Bool
     ) -> some View {
         let totals = RouteFacts.displayTotals(route)
-        let plateBottomPad = RouteSummaryMetrics.metricsBottomPad + bottomInset
         return VStack(alignment: .leading, spacing: SkyTheme.Spacing.related) {
             HStack(alignment: .bottom, spacing: 12) {
                 Text(route.name)
@@ -1153,7 +1150,7 @@ struct RouteDetailView: View {
         }
         .padding(.horizontal, SkyTheme.Spacing.screenInset)
         .padding(.top, SkyTheme.Spacing.cardPadding)
-        .padding(.bottom, plateBottomPad)
+        .padding(.bottom, RouteSummaryMetrics.metricsBottomPad)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
             UnevenRoundedRectangle(
@@ -1180,11 +1177,9 @@ struct RouteDetailView: View {
         }
     }
 
-    /// Keep in sync with `DetailView.DetailHeroMetrics` fixed scroll hint.
+    /// Keep in sync with `DetailView.DetailHeroMetrics`.
     private enum RouteSummaryMetrics {
         static let metricsBottomPad: CGFloat = 18
-        static let scrollHintHeight: CGFloat = 28
-        static let scrollHintBottomPad: CGFloat = 8
     }
 
     private func modules(_ route: SavedRoute, bottomInset: CGFloat) -> some View {

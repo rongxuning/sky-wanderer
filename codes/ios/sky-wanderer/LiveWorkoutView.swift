@@ -194,7 +194,7 @@ private struct LiveBody: View {
                         .frame(maxWidth: .infinity)
                         .id(LiveScrollID.top)
 
-                        LiveSummarySheet(session: session, safeBottom: safeBottom)
+                        LiveSummarySheet(session: session)
                             .padding(.top, -SkyTheme.Radius.sheet)
                             .background {
                                 GeometryReader { proxy in
@@ -208,9 +208,8 @@ private struct LiveBody: View {
                 .scrollIndicators(.hidden)
                 .overlay(alignment: .bottom) {
                     DetailScrollHintChevron()
-                        .frame(height: LiveSheetMetrics.scrollHintHeight)
+                        .frame(height: LiveSheetMetrics.metricsBottomPad)
                         .frame(maxWidth: .infinity)
-                        .padding(.bottom, max(LiveSheetMetrics.scrollHintBottomPad, safeBottom))
                         .allowsHitTesting(false)
                 }
                 .onChange(of: scrollToTopTick) { _, tick in
@@ -302,16 +301,11 @@ private struct LiveBody: View {
 /// Scroll hint is a fixed ScrollView overlay (matching 记录详情 / 返回).
 private struct LiveSummarySheet: View {
     @ObservedObject var session: LiveSession
-    var safeBottom: CGFloat
-
-    private var plateBottomPad: CGFloat {
-        LiveSheetMetrics.metricsBottomPad + safeBottom
-    }
 
     var body: some View {
         sheetHeader
             .padding(.horizontal, SkyTheme.Spacing.screenInset)
-            .padding(.bottom, plateBottomPad)
+            .padding(.bottom, LiveSheetMetrics.metricsBottomPad)
             .frame(maxWidth: .infinity, alignment: .center)
             .background {
                 LiveSheetShape()
@@ -715,11 +709,9 @@ private enum LiveSheetMetrics {
     /// Keep in sync with `DetailView.DetailHeroMetrics` plate / fixed scroll hint.
     static let metricsGap: CGFloat = 8
     static let metricsBottomPad: CGFloat = 18
-    static let scrollHintHeight: CGFloat = 28
-    static let scrollHintBottomPad: CGFloat = 8
     static let mapFloor: CGFloat = 240
-    /// Plate (metrics + 18pt + safe-area pad) before the first height measurement lands.
-    static let summaryFallback: CGFloat = 220
+    /// Plate (metrics + 18pt) before the first height measurement lands.
+    static let summaryFallback: CGFloat = 200
 }
 
 private struct LiveMetricValue: View {
