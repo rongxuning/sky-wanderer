@@ -23,9 +23,50 @@ enum DetailShareKind: CaseIterable, Identifiable {
 
     var accessibilityHint: String {
         switch self {
-        case .screen: return "地图和这次的主要数据"
+        case .screen: return "地图和这次的主要数据，轨迹含起终点和公里点"
         case .full: return "地图、主要数据，以及下面的分段和图表"
-        case .custom: return "自选照片，叠距离、配速和训练时间"
+        case .custom: return "自选照片，预览后再叠距离、配速和训练时间"
+        }
+    }
+}
+
+enum DetailCustomShareLayout: String, CaseIterable, Identifiable {
+    case horizontal
+    case vertical
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .horizontal: return "水平"
+        case .vertical: return "垂直"
+        }
+    }
+}
+
+enum DetailCustomShareColor: String, CaseIterable, Identifiable {
+    case white
+    case black
+    case primary
+    case yellow
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .white: return "白"
+        case .black: return "黑"
+        case .primary: return "蓝"
+        case .yellow: return "黄"
+        }
+    }
+
+    var swatch: Color {
+        switch self {
+        case .white: return .white
+        case .black: return SkyTheme.Color.ink
+        case .primary: return SkyTheme.Color.primary
+        case .yellow: return Color(red: 1, green: 0.84, blue: 0.04)
         }
     }
 }
@@ -54,32 +95,52 @@ enum DetailPhotoLibrary {
 /// The map is the same `MKMapView` and `TrackOverlay` as the screen, drawn offscreen.
 /// The summary and charts are the SwiftUI views the page shows.
 enum DetailShareImage {
+    /// Width : height of the custom share canvas and its preview.
+    static let customAspect: CGFloat = 0.8
+    static let customCanvasWidth: CGFloat = 390
+
+    private static let canvasColor = UIColor(red: 245 / 255, green: 245 / 255, blue: 247 / 255, alpha: 1)
+
     @MainActor
     static func mapImage(
         route: [GeoPoint],
         size: CGSize
     ) async -> UIImage? {
         guard size.width > 1, size.height > 1 else { return nil }
+        if let first = await TrackMapImage.render(route: route, size: size, overlap: SkyTheme.Radius.sheet) {
+            return first
+        }
+        // Second pass: tiles sometimes miss the first paint window (solid black).
+        try? await Task.sleep(nanoseconds: 400_000_000)
         return await TrackMapImage.render(route: route, size: size, overlap: SkyTheme.Radius.sheet)
     }
 
+    /// Frame of the SwiftUI content. Without `backdrop` the frame stays transparent,
+    /// so the map shows through the summary’s rounded top corners when `assemble`
+    /// overlaps them. Charts pass the page canvas color so their unpainted layers
+    /// cannot come back black.
     @MainActor
-    static func render<Content: View>(_ content: Content, width: CGFloat) -> UIImage? {
+    static func render<Content: View>(
+        _ content: Content,
+        width: CGFloat,
+        backdrop: UIColor? = nil
+    ) -> UIImage? {
         let scale = currentScale
         guard width > 1 else { return nil }
-        let renderer = ImageRenderer(
-            content: content
-                .frame(width: width, alignment: .topLeading)
-                .fixedSize(horizontal: false, vertical: true)
-                .environment(\.colorScheme, .light)
-        )
-        renderer.scale = scale
-        renderer.isOpaque = false
-        renderer.proposedSize = ProposedViewSize(width: width, height: nil)
-        guard let image = renderer.uiImage, image.size.width > 1, image.size.height > 1 else {
-            return nil
+        let rooted = content
+            .frame(width: width, alignment: .topLeading)
+            .fixedSize(horizontal: false, vertical: true)
+            .background {
+                if let backdrop {
+                    Color(uiColor: backdrop)
+                }
+            }
+            .environment(\.colorScheme, .light)
+        if let image = renderWithImageRenderer(rooted, width: width, scale: scale, opaque: backdrop != nil),
+           isPaintedFrame(image) {
+            return image
         }
-        return image
+        return renderInWindow(rooted, width: width, scale: scale, backdrop: backdrop)
     }
 
     static func assemble(map: UIImage, summary: UIImage, charts: UIImage?, overlap: CGFloat) -> UIImage {
@@ -93,7 +154,7 @@ enum DetailShareImage {
         format.opaque = true
         let renderer = UIGraphicsImageRenderer(size: CGSize(width: width, height: height), format: format)
         return renderer.image { _ in
-            UIColor(red: 245 / 255, green: 245 / 255, blue: 247 / 255, alpha: 1).setFill()
+            canvasColor.setFill()
             UIBezierPath(rect: CGRect(x: 0, y: 0, width: width, height: height)).fill()
             map.draw(in: CGRect(x: 0, y: 0, width: width, height: map.size.height))
             let summaryY = map.size.height - overlapUsed
@@ -104,32 +165,35 @@ enum DetailShareImage {
         }
     }
 
-    /// Photo fill with distance / pace / time along the bottom edge.
+    /// Photo fill with the metrics chip at a normalized center (0…1 of the canvas).
     @MainActor
     static func assembleCustom(
         photo: UIImage,
         distance: String,
         pace: String,
         time: String,
-        width: CGFloat
+        layout: DetailCustomShareLayout,
+        color: DetailCustomShareColor,
+        normalizedCenter: CGPoint
     ) -> UIImage? {
-        guard width > 1 else { return nil }
+        let width = customCanvasWidth
         let scale = currentScale
-        let height = width * 1.25
-        let size = CGSize(width: width, height: height)
+        let size = CGSize(width: width, height: width / customAspect)
         let overlayRenderer = ImageRenderer(
             content: DetailCustomShareOverlay(
                 distance: distance,
                 pace: pace,
-                time: time
+                time: time,
+                layout: layout,
+                color: color.swatch,
+                fillsCanvas: false
             )
-            .frame(width: width, height: height)
+            .fixedSize()
             .environment(\.colorScheme, .light)
         )
         overlayRenderer.scale = scale
         overlayRenderer.isOpaque = false
-        overlayRenderer.proposedSize = ProposedViewSize(size)
-        let overlay = overlayRenderer.uiImage
+        guard let overlay = overlayRenderer.uiImage, overlay.size.width > 1 else { return nil }
         let format = UIGraphicsImageRendererFormat()
         format.scale = scale
         format.opaque = true
@@ -140,8 +204,112 @@ enum DetailShareImage {
             UIBezierPath(rect: bounds).fill()
             let fitted = aspectFillRect(for: photo.size, in: bounds.size)
             photo.draw(in: fitted)
-            overlay?.draw(in: bounds)
+            let origin = customOverlayOrigin(
+                center: CGPoint(x: normalizedCenter.x * size.width, y: normalizedCenter.y * size.height),
+                overlaySize: overlay.size,
+                canvas: size
+            )
+            overlay.draw(in: CGRect(origin: origin, size: overlay.size))
         }
+    }
+
+    /// Top-left of the chip when its center is `center`, kept fully inside the canvas.
+    /// The editor preview and the saved image both use this, so placement matches.
+    static func customOverlayOrigin(center: CGPoint, overlaySize: CGSize, canvas: CGSize) -> CGPoint {
+        var origin = CGPoint(
+            x: center.x - overlaySize.width / 2,
+            y: center.y - overlaySize.height / 2
+        )
+        origin.x = min(max(0, origin.x), max(0, canvas.width - overlaySize.width))
+        origin.y = min(max(0, origin.y), max(0, canvas.height - overlaySize.height))
+        return origin
+    }
+
+    private static func isPaintedFrame(_ image: UIImage) -> Bool {
+        guard let flat = flattened(image, over: canvasColor),
+              let stats = RecordListThumbnailQuality.lumaStats(flat)
+        else { return false }
+        return RecordListThumbnailQuality.isUsable(
+            meanLuma: stats.meanLuma,
+            darkPixelFraction: stats.darkPixelFraction,
+            lumaSpread: stats.lumaSpread
+        )
+    }
+
+    private static func flattened(_ image: UIImage, over color: UIColor) -> UIImage? {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = image.scale
+        format.opaque = true
+        let renderer = UIGraphicsImageRenderer(size: image.size, format: format)
+        return renderer.image { _ in
+            color.setFill()
+            UIBezierPath(rect: CGRect(origin: .zero, size: image.size)).fill()
+            image.draw(in: CGRect(origin: .zero, size: image.size))
+        }
+    }
+
+    private static func renderWithImageRenderer<Content: View>(
+        _ content: Content,
+        width: CGFloat,
+        scale: CGFloat,
+        opaque: Bool
+    ) -> UIImage? {
+        let renderer = ImageRenderer(content: content)
+        renderer.scale = scale
+        renderer.isOpaque = opaque
+        renderer.proposedSize = ProposedViewSize(width: width, height: nil)
+        guard let image = renderer.uiImage, image.size.width > 1, image.size.height > 1 else {
+            return nil
+        }
+        return image
+    }
+
+    /// Fallback when `ImageRenderer` comes back blank. The host sits in an
+    /// offscreen window, because Swift Charts and some SwiftUI layers only paint
+    /// once they are on screen.
+    @MainActor
+    private static func renderInWindow<Content: View>(
+        _ content: Content,
+        width: CGFloat,
+        scale: CGFloat,
+        backdrop: UIColor?
+    ) -> UIImage? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        guard let scene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first else {
+            return nil
+        }
+        let host = UIHostingController(rootView: content)
+        // Device insets would otherwise pad and clip the snapshot.
+        host.safeAreaRegions = []
+        host.view.backgroundColor = backdrop ?? .clear
+        let window = UIWindow(windowScene: scene)
+        window.windowLevel = UIWindow.Level(rawValue: UIWindow.Level.normal.rawValue - 1)
+        window.backgroundColor = .clear
+        window.isUserInteractionEnabled = false
+        window.rootViewController = host
+        window.isHidden = false
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        // Measure only after the host is attached, so the fit uses the same layout as the snapshot.
+        let fit = host.sizeThatFits(in: CGSize(width: width, height: CGFloat.greatestFiniteMagnitude))
+        let size = CGSize(width: width, height: max(ceil(fit.height), 1))
+        window.frame = CGRect(origin: .zero, size: size)
+        host.view.frame = CGRect(origin: .zero, size: size)
+        host.view.layoutIfNeeded()
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = scale
+        format.opaque = backdrop != nil
+        let renderer = UIGraphicsImageRenderer(size: size, format: format)
+        let image = renderer.image { context in
+            if let backdrop {
+                backdrop.setFill()
+                context.fill(CGRect(origin: .zero, size: size))
+            }
+            host.view.drawHierarchy(in: CGRect(origin: .zero, size: size), afterScreenUpdates: true)
+        }
+        return image.size.width > 1 ? image : nil
     }
 
     private static func aspectFillRect(for imageSize: CGSize, in canvas: CGSize) -> CGRect {
@@ -389,42 +557,249 @@ struct DetailShareKindDiagram: View {
     }
 }
 
-/// Burned into the custom photo share: distance · pace · time.
-private struct DetailCustomShareOverlay: View {
+private struct CustomChipSizeKey: PreferenceKey {
+    static var defaultValue: CGSize = .zero
+
+    static func reduce(value: inout CGSize, nextValue: () -> CGSize) {
+        value = nextValue()
+    }
+}
+
+/// Preview / edit custom share: drag metrics, pick color, horizontal or vertical.
+struct DetailCustomShareEditor: View {
+    var photo: UIImage
     var distance: String
     var pace: String
     var time: String
+    var onSave: (UIImage) -> Void
+    var onCancel: () -> Void
+
+    @State private var layout: DetailCustomShareLayout = .horizontal
+    @State private var color: DetailCustomShareColor = .white
+    /// Metrics block center as a fraction of the preview canvas.
+    @State private var normalizedCenter = CGPoint(x: 0.5, y: 0.82)
+    @State private var dragStartCenter = CGPoint(x: 0.5, y: 0.82)
+    @State private var chipSize: CGSize = .zero
+    @State private var isDragging = false
+    @State private var saving = false
+    @State private var errorMessage: String?
 
     var body: some View {
-        ZStack(alignment: .bottom) {
-            LinearGradient(
-                colors: [.clear, .black.opacity(0.55)],
-                startPoint: .center,
-                endPoint: .bottom
-            )
-            HStack(alignment: .bottom, spacing: 0) {
-                metric(distance, unit: "公里")
-                metric(pace, unit: "配速")
-                metric(time, unit: "时间")
+        NavigationStack {
+            VStack(spacing: 0) {
+                preview
+                    .frame(maxWidth: .infinity)
+                    .aspectRatio(DetailShareImage.customAspect, contentMode: .fit)
+                    .padding(.horizontal, SkyTheme.Spacing.screenInset)
+                    .padding(.top, SkyTheme.Spacing.related)
+                controls
+                    .padding(.horizontal, SkyTheme.Spacing.screenInset)
+                    .padding(.vertical, SkyTheme.Spacing.section)
+                Spacer(minLength: 0)
             }
-            .padding(.horizontal, SkyTheme.Spacing.screenInset)
-            .padding(.bottom, 28)
+            .background(SkyTheme.Color.grouped.ignoresSafeArea())
+            .navigationTitle("自定义分享")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消", action: onCancel)
+                        .disabled(saving)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(saving ? "保存中…" : "保存") {
+                        save()
+                    }
+                    .disabled(saving)
+                    .fontWeight(.semibold)
+                }
+            }
+            .alert(
+                errorMessage ?? "",
+                isPresented: Binding(
+                    get: { errorMessage != nil },
+                    set: { if !$0 { errorMessage = nil } }
+                )
+            ) {
+                Button("好", role: .cancel) {}
+            }
         }
     }
 
-    private func metric(_ value: String, unit: String) -> some View {
-        VStack(spacing: 2) {
+    private var preview: some View {
+        GeometryReader { geo in
+            let canvas = geo.size
+            let origin = DetailShareImage.customOverlayOrigin(
+                center: CGPoint(x: normalizedCenter.x * canvas.width, y: normalizedCenter.y * canvas.height),
+                overlaySize: chipSize,
+                canvas: canvas
+            )
+            ZStack {
+                Image(uiImage: photo)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: canvas.width, height: canvas.height)
+                    .clipped()
+                DetailCustomShareOverlay(
+                    distance: distance,
+                    pace: pace,
+                    time: time,
+                    layout: layout,
+                    color: color.swatch,
+                    fillsCanvas: false
+                )
+                .background {
+                    GeometryReader { proxy in
+                        Color.clear.preference(key: CustomChipSizeKey.self, value: proxy.size)
+                    }
+                }
+                .position(
+                    x: origin.x + chipSize.width / 2,
+                    y: origin.y + chipSize.height / 2
+                )
+                .gesture(
+                    DragGesture()
+                        .onChanged { value in
+                            if !isDragging {
+                                isDragging = true
+                                dragStartCenter = normalizedCenter
+                            }
+                            let proposed = CGPoint(
+                                x: dragStartCenter.x * canvas.width + value.translation.width,
+                                y: dragStartCenter.y * canvas.height + value.translation.height
+                            )
+                            let clamped = DetailShareImage.customOverlayOrigin(
+                                center: proposed,
+                                overlaySize: chipSize,
+                                canvas: canvas
+                            )
+                            normalizedCenter = CGPoint(
+                                x: (clamped.x + chipSize.width / 2) / max(canvas.width, 1),
+                                y: (clamped.y + chipSize.height / 2) / max(canvas.height, 1)
+                            )
+                        }
+                        .onEnded { _ in
+                            isDragging = false
+                        }
+                )
+            }
+            .clipShape(RoundedRectangle(cornerRadius: SkyTheme.Radius.card, style: .continuous))
+            .onPreferenceChange(CustomChipSizeKey.self) { chipSize = $0 }
+        }
+        .accessibilityLabel("预览图，拖动数据可调整位置")
+    }
+
+    private var controls: some View {
+        VStack(alignment: .leading, spacing: SkyTheme.Spacing.section) {
+            VStack(alignment: .leading, spacing: SkyTheme.Spacing.related) {
+                Text("颜色")
+                    .font(SkyTheme.Font.subheadline)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(SkyTheme.Color.ink)
+                HStack(spacing: SkyTheme.Spacing.related) {
+                    ForEach(DetailCustomShareColor.allCases) { option in
+                        Button {
+                            color = option
+                        } label: {
+                            Circle()
+                                .fill(option.swatch)
+                                .frame(width: 32, height: 32)
+                                .overlay {
+                                    Circle()
+                                        .stroke(SkyTheme.Color.ink.opacity(color == option ? 0.9 : 0.15), lineWidth: color == option ? 2.5 : 1)
+                                }
+                                .shadow(color: Color.black.opacity(0.12), radius: 2, y: 1)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(option.title)
+                        .accessibilityAddTraits(color == option ? .isSelected : [])
+                    }
+                }
+            }
+            VStack(alignment: .leading, spacing: SkyTheme.Spacing.related) {
+                Text("排列")
+                    .font(SkyTheme.Font.subheadline)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(SkyTheme.Color.ink)
+                Picker("排列", selection: $layout) {
+                    ForEach(DetailCustomShareLayout.allCases) { option in
+                        Text(option.title).tag(option)
+                    }
+                }
+                .pickerStyle(.segmented)
+            }
+            Text("按住数据拖到图片任意位置")
+                .font(SkyTheme.Font.caption)
+                .foregroundStyle(SkyTheme.Color.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func save() {
+        guard !saving else { return }
+        saving = true
+        guard let image = DetailShareImage.assembleCustom(
+            photo: photo,
+            distance: distance,
+            pace: pace,
+            time: time,
+            layout: layout,
+            color: color,
+            normalizedCenter: normalizedCenter
+        ) else {
+            saving = false
+            errorMessage = "图片没有生成"
+            return
+        }
+        onSave(image)
+    }
+}
+
+/// Burned into the custom photo share: distance · pace · time.
+struct DetailCustomShareOverlay: View {
+    var distance: String
+    var pace: String
+    var time: String
+    var layout: DetailCustomShareLayout = .horizontal
+    var color: Color = .white
+    /// When true, expands to fill the canvas (legacy bottom bar). Editor uses false.
+    var fillsCanvas: Bool = true
+
+    var body: some View {
+        Group {
+            if layout == .horizontal {
+                HStack(alignment: .bottom, spacing: 16) {
+                    metric(distance, unit: "公里")
+                    metric(pace, unit: "配速")
+                    metric(time, unit: "时间")
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 10) {
+                    metric(distance, unit: "公里", leading: true)
+                    metric(pace, unit: "配速", leading: true)
+                    metric(time, unit: "时间", leading: true)
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .background(Color.black.opacity(0.28), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .frame(maxWidth: fillsCanvas ? .infinity : nil, maxHeight: fillsCanvas ? .infinity : nil, alignment: .bottom)
+        .padding(.bottom, fillsCanvas ? 28 : 0)
+    }
+
+    private func metric(_ value: String, unit: String, leading: Bool = false) -> some View {
+        VStack(alignment: leading ? .leading : .center, spacing: 2) {
             Text(value)
                 .font(SkyTheme.Font.title3)
                 .fontWeight(.bold)
                 .monospacedDigit()
-                .foregroundStyle(Color.white)
+                .foregroundStyle(color)
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
             Text(unit)
                 .font(SkyTheme.Font.caption)
-                .foregroundStyle(Color.white.opacity(0.82))
+                .foregroundStyle(color.opacity(0.82))
         }
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: fillsCanvas && layout == .horizontal ? .infinity : nil)
     }
 }

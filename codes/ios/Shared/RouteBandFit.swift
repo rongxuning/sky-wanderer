@@ -21,6 +21,9 @@ enum RouteBandFit {
     /// Floor for a single point. Smaller than `GeoFit.region`'s 0.008°, which
     /// would leave a short route floating in the band.
     static let minimumDelta = 0.001
+    /// Map edge padding on the trailing side so checkpoint name callouts
+    /// (dot + label, see `RouteKilometerLabels.checkpointObstacle`) stay on-screen.
+    static let checkpointTrailingFitPad: Double = 100
 
     static func contentSpan(
         latitudes: [Double],

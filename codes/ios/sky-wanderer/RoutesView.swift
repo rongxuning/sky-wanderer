@@ -948,8 +948,8 @@ struct RouteDetailView: View {
                 .overlay(alignment: .bottom) {
                     if route != nil {
                         DetailScrollHintChevron()
-                            .frame(height: RouteSummaryMetrics.metricsBottomPad)
                             .frame(maxWidth: .infinity)
+                            .padding(.bottom, RouteSummaryMetrics.scrollHintBottomPad)
                             .allowsHitTesting(false)
                     }
                 }
@@ -1045,26 +1045,34 @@ struct RouteDetailView: View {
         topInset: CGFloat,
         bottomInset: CGFloat
     ) -> some View {
-        let mapHeight = firstScreenMapHeight(viewportHeight: viewportHeight, topInset: topInset)
+        let gap = RouteSummaryMetrics.plateScreenGap
+        let plate = summaryHeight > 1 ? summaryHeight : RouteDetailChrome.summaryFallback
+        let mapBody = max(RouteDetailChrome.mapFloor, viewportHeight - plate - gap)
+        let firstScreen = mapBody + plate + gap
         let layout = displayedLayout(route)
         return VStack(spacing: 0) {
-            mapHeader(
-                route,
-                layout: layout,
-                height: mapHeight,
-                topInset: topInset
-            )
-            .padding(.top, -topInset)
+            // Map fills the first screen; plate floats 20pt above the bottom.
+            ZStack(alignment: .bottom) {
+                mapHeader(
+                    route,
+                    layout: layout,
+                    height: firstScreen + topInset,
+                    topInset: topInset
+                )
+                .padding(.top, -topInset)
+                VStack(spacing: 0) {
+                    Color.clear
+                        .frame(height: mapBody)
+                        .allowsHitTesting(false)
+                    summarySheet(route, overlapsMap: true)
+                    Color.clear
+                        .frame(height: gap)
+                        .allowsHitTesting(false)
+                }
+            }
             .id(RouteDetailScrollID.top)
-            summarySheet(route, overlapsMap: true)
             modules(route, bottomInset: bottomInset)
         }
-    }
-
-    private func firstScreenMapHeight(viewportHeight: CGFloat, topInset: CGFloat) -> CGFloat {
-        let sheet = summaryHeight > 1 ? summaryHeight : RouteDetailChrome.summaryFallback
-        let body = max(RouteDetailChrome.mapFloor, viewportHeight - sheet)
-        return body + topInset
     }
 
     private func displayedLayout(_ route: SavedRoute) -> RouteCheckpointLayout {
@@ -1089,6 +1097,12 @@ struct RouteDetailView: View {
             CGFloat(StartMapChrome.toolLeading)
             + CGFloat(StartMapChrome.toolDiameter)
             + SkyTheme.Spacing.related
+        // Preference height is after `-Radius.sheet` padding; the drawn card still
+        // extends that radius above the layout frame, so add it back for 1× fit.
+        let plate = summaryHeight > 1 ? summaryHeight : RouteDetailChrome.summaryFallback
+        let bottomClearance = plate
+            + RouteSummaryMetrics.plateScreenGap
+            + SkyTheme.Radius.sheet
         return OfflineRouteMap(
             routeID: route.id,
             points: route.points,
@@ -1099,7 +1113,7 @@ struct RouteDetailView: View {
             basemapMode: basemap.mode,
             topContentInset: bandTop,
             leadingContentInset: toolClearance,
-            legalBottomInset: SkyTheme.Radius.sheet,
+            legalBottomInset: bottomClearance,
             fitToken: fitToken,
             onZoomChanged: { value in
                 guard !zoomArmed else { return }
@@ -1120,7 +1134,7 @@ struct RouteDetailView: View {
         overlapsMap: Bool
     ) -> some View {
         let totals = RouteFacts.displayTotals(route)
-        return VStack(alignment: .leading, spacing: SkyTheme.Spacing.related) {
+        return VStack(alignment: .leading, spacing: RouteSummaryMetrics.metricsGap) {
             HStack(alignment: .bottom, spacing: 12) {
                 Text(route.name)
                     .font(SkyTheme.Font.title3)
@@ -1133,30 +1147,34 @@ struct RouteDetailView: View {
                     editTarget = .totals
                 }
             }
-            summaryMetric("导入时间", importTime(route), SkyTheme.Color.onRecordTrack)
+            // Two columns × three rows: 导入时间|创建人, 距离|爬升, 最高海拔|下降.
+            HStack(alignment: .top, spacing: 10) {
+                summaryMetric("导入时间", importTime(route), SkyTheme.Color.onRecordTrack)
+                summaryMetric("创建人", route.creatorLabel, SkyTheme.Color.onRecordTrack)
+            }
             HStack(alignment: .top, spacing: 10) {
                 summaryMetric("距离", routeKilometers(totals.distanceMeters), SkyTheme.Color.primary)
-                summaryMetric("爬升", routeMeters(totals.ascentMeters), SkyTheme.Color.success)
+                summaryMetric("爬升", routeMeters(totals.ascentMeters), SkyTheme.Color.Metric.heartRate)
             }
             HStack(alignment: .top, spacing: 10) {
                 summaryMetric(
                     "最高海拔",
                     totals.maxElevationMeters.map(routeMeters) ?? "—",
-                    SkyTheme.Color.success
+                    SkyTheme.Color.primary
                 )
-                summaryMetric("下降", routeMeters(totals.descentMeters), SkyTheme.Color.success)
+                summaryMetric("下降", routeMeters(totals.descentMeters), SkyTheme.Color.Metric.elevation)
             }
-            summaryMetric("创建人", route.creatorLabel, SkyTheme.Color.onRecordTrack)
         }
         .padding(.horizontal, SkyTheme.Spacing.screenInset)
-        .padding(.top, SkyTheme.Spacing.cardPadding)
+        // Match training-detail distance figure → card top (~equal spacer ≈ 8pt).
+        .padding(.top, RouteSummaryMetrics.titleTopPad)
         .padding(.bottom, RouteSummaryMetrics.metricsBottomPad)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
             UnevenRoundedRectangle(
                 topLeadingRadius: SkyTheme.Radius.sheet,
-                bottomLeadingRadius: 0,
-                bottomTrailingRadius: 0,
+                bottomLeadingRadius: SkyTheme.Radius.card,
+                bottomTrailingRadius: SkyTheme.Radius.card,
                 topTrailingRadius: SkyTheme.Radius.sheet,
                 style: .continuous
             )
@@ -1179,7 +1197,12 @@ struct RouteDetailView: View {
 
     /// Keep in sync with `DetailView.DetailHeroMetrics`.
     private enum RouteSummaryMetrics {
+        /// Same as training-detail title band top spacer (`SkyTheme.Spacing.related`).
+        static let titleTopPad: CGFloat = 8
+        static let metricsGap: CGFloat = 10
         static let metricsBottomPad: CGFloat = 18
+        static let plateScreenGap: CGFloat = 20
+        static let scrollHintBottomPad: CGFloat = 10
     }
 
     private func modules(_ route: SavedRoute, bottomInset: CGFloat) -> some View {
@@ -1357,15 +1380,15 @@ struct RouteDetailView: View {
             .accessibilityElement(children: .combine)
             HStack(alignment: .top, spacing: 10) {
                 VStack(alignment: .leading, spacing: spacing) {
-                    factMetric("距离", routeKilometers(shown.segmentDistanceMeters), SkyTheme.Color.Metric.distance, label: label, valueSize: value)
-                    factMetric("爬升", routeMeters(shown.segmentAscentMeters), SkyTheme.Color.Metric.elevation, label: label, valueSize: value)
-                    factMetric("下降", routeMeters(shown.segmentDescentMeters), SkyTheme.Color.Metric.elevation, label: label, valueSize: value)
+                    factMetric("距离", routeKilometers(shown.segmentDistanceMeters), SkyTheme.Color.ink, label: label, valueSize: value)
+                    factMetric("爬升", routeMeters(shown.segmentAscentMeters), SkyTheme.Color.ink, label: label, valueSize: value)
+                    factMetric("下降", routeMeters(shown.segmentDescentMeters), SkyTheme.Color.ink, label: label, valueSize: value)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 VStack(alignment: .leading, spacing: spacing) {
-                    factMetric("累积距离", routeKilometers(shown.cumulativeDistanceMeters), SkyTheme.Color.Metric.distance, label: label, valueSize: value)
-                    factMetric("累积爬升", routeMeters(shown.cumulativeAscentMeters), SkyTheme.Color.Metric.elevation, label: label, valueSize: value)
-                    factMetric("累积下降", routeMeters(shown.cumulativeDescentMeters), SkyTheme.Color.Metric.elevation, label: label, valueSize: value)
+                    factMetric("累积距离", routeKilometers(shown.cumulativeDistanceMeters), SkyTheme.Color.ink, label: label, valueSize: value)
+                    factMetric("累积爬升", routeMeters(shown.cumulativeAscentMeters), SkyTheme.Color.ink, label: label, valueSize: value)
+                    factMetric("累积下降", routeMeters(shown.cumulativeDescentMeters), SkyTheme.Color.ink, label: label, valueSize: value)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -1460,7 +1483,12 @@ struct RouteDetailView: View {
         let extraHint: CGFloat = (showsKilometerMarkers && markerCount == 0) ? 22 + gap : 0
         let floor = topInset + SkyTheme.Spacing.related + SkyTheme.Spacing.touchMin
         let screenBottom = geo.size.height + geo.safeAreaInsets.bottom
-        let cardTop = screenBottom - (summaryHeight > 1 ? summaryHeight : RouteDetailChrome.summaryFallback)
+        let plate = summaryHeight > 1 ? summaryHeight : RouteDetailChrome.summaryFallback
+        // Clear the drawn card top (layout plate + sheet overlap + float gap).
+        let cardTop = screenBottom
+            - RouteSummaryMetrics.plateScreenGap
+            - plate
+            - SkyTheme.Radius.sheet
         let band = cardTop - SkyTheme.Spacing.related - floor
         let fixedHeight = CGFloat(4) * diameter + CGFloat(3) * gap + extraHint
         let sliderHeight = zoomArmed

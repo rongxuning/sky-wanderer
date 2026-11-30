@@ -3,13 +3,13 @@ import PhotosUI
 import SwiftUI
 import UIKit
 
-/// Record detail. Map fills the leftover first-screen space; the summary sheet
-/// sits flush with the screen bottom. The card title is distance (or energy for
-/// strength / mixed training); the remaining primary metrics sit under a
-/// half-raised avatar. Splits and charts sit below the fold; left tools jump to
-/// 分段信息, re-fit the track, or replay the route from the start. The route
-/// paints by pace (solid while replaying). Series that were never stored stay
-/// empty instead of drawing stand-in data.
+/// Record detail. Map fills the first screen; the summary plate floats 20pt
+/// above the screen bottom (map shows through). The card title is distance (or
+/// energy for strength / mixed training); the remaining primary metrics sit
+/// under a half-raised avatar. Splits and charts sit below the fold; left tools
+/// jump to 分段信息, re-fit the track, or replay the route from the start. The
+/// route paints by pace (solid while replaying). Series that were never stored
+/// stay empty instead of drawing stand-in data.
 struct WorkoutDetailView: View {
     @EnvironmentObject private var app: PhoneAppState
     @Environment(\.dismiss) private var dismiss
@@ -19,6 +19,8 @@ struct WorkoutDetailView: View {
     @State private var showShare = false
     @State private var showCustomPicker = false
     @State private var customPickerItem: PhotosPickerItem?
+    @State private var customEditorPhoto: UIImage?
+    @State private var showCustomEditor = false
     @ObservedObject private var basemap = SkyBasemapCenter.shared
     @State private var exporting = false
     @State private var saveMessage: String?
@@ -71,8 +73,8 @@ struct WorkoutDetailView: View {
                     // Same idea as the back button: fixed on screen, not in the card, not scrolling.
                     if workout != nil {
                         DetailScrollHintChevron()
-                            .frame(height: DetailHeroMetrics.metricsBottomPad)
                             .frame(maxWidth: .infinity)
+                            .padding(.bottom, DetailHeroMetrics.scrollHintBottomPad)
                             .allowsHitTesting(false)
                     }
                 }
@@ -157,7 +159,10 @@ struct WorkoutDetailView: View {
         )
         .onChange(of: customPickerItem) { _, item in
             guard let item else { return }
-            Task { await exportCustom(item) }
+            Task { await openCustomEditor(item) }
+        }
+        .fullScreenCover(isPresented: $showCustomEditor) {
+            customShareEditor
         }
         .alert(saveMessage ?? "", isPresented: saveAlertPresented) {
             Button("好", role: .cancel) {}
@@ -197,25 +202,62 @@ struct WorkoutDetailView: View {
         )
     }
 
+    @ViewBuilder
+    private var customShareEditor: some View {
+        if let photo = customEditorPhoto, let workout {
+            DetailCustomShareEditor(
+                photo: photo,
+                distance: Format.kilometers(workout.distanceMeters),
+                pace: Format.pace(workout.averagePaceSecPerKm),
+                time: Format.clock(workout.trainingDuration),
+                onSave: { image in
+                    showCustomEditor = false
+                    customEditorPhoto = nil
+                    Task { await finishShareSave(image) }
+                },
+                onCancel: {
+                    showCustomEditor = false
+                    customEditorPhoto = nil
+                }
+            )
+        } else {
+            Color.clear
+                .onAppear { showCustomEditor = false }
+        }
+    }
+
     private func detail(
         _ workout: WorkoutRecord,
         viewportHeight: CGFloat,
         topInset: CGFloat,
         bottomInset: CGFloat
     ) -> some View {
-        let mapHeight = firstScreenMapHeight(viewportHeight: viewportHeight, topInset: topInset)
+        let gap = DetailHeroMetrics.plateScreenGap
+        let plate = summaryHeight > 1 ? summaryHeight : DetailHeroMetrics.summaryFallback
+        let mapBody = max(DetailHeroMetrics.mapFloor, viewportHeight - plate - gap)
+        let firstScreen = mapBody + plate + gap
         return VStack(spacing: 0) {
-            mapHeader(workout, height: mapHeight, topInset: topInset)
-                .padding(.top, -topInset)
-                .id(DetailScrollID.top)
-            summarySheet(workout, overlapsMap: true)
+            // Map fills the first screen; the dark plate rides above a clear 20pt
+            // band (map shows through). The white chevron is a fixed overlay.
+            ZStack(alignment: .bottom) {
+                mapHeader(workout, height: firstScreen + topInset, topInset: topInset)
+                    .padding(.top, -topInset)
+                VStack(spacing: 0) {
+                    Color.clear
+                        .frame(height: mapBody)
+                        .allowsHitTesting(false)
+                    summarySheet(workout, overlapsMap: true)
+                    Color.clear
+                        .frame(height: gap)
+                        .allowsHitTesting(false)
+                }
+            }
+            .id(DetailScrollID.top)
             charts(workout, bottomInset: bottomInset)
         }
     }
 
-    /// Map fills leftover first-screen space so the summary plate’s bottom edge
-    /// sits on the physical screen bottom. `summaryHeight` is the plate only
-    /// (scroll hint is a fixed overlay, like the back button).
+    /// Map height for share export (plate only, no float gap under the plate).
     private func firstScreenMapHeight(viewportHeight: CGFloat, topInset: CGFloat) -> CGFloat {
         let sheet = summaryHeight > 1 ? summaryHeight : DetailHeroMetrics.summaryFallback
         let body = max(DetailHeroMetrics.mapFloor, viewportHeight - sheet)
@@ -291,7 +333,11 @@ struct WorkoutDetailView: View {
     }
 
     private func mapHeader(_ workout: WorkoutRecord, height: CGFloat, topInset: CGFloat) -> some View {
-        let band = obscuredMapBand(height: height, topInset: topInset)
+        let plate = summaryHeight > 1 ? summaryHeight : DetailHeroMetrics.summaryFallback
+        // Preference height is after `-Radius.sheet` padding; add the radius so the
+        // camera / credits clear the drawn card top, not just the layout frame.
+        let coveredBottom = plate + DetailHeroMetrics.plateScreenGap + SkyTheme.Radius.sheet
+        let band = obscuredMapBand(height: height, topInset: topInset, coveredBottom: coveredBottom)
         let route = app.routePoints(for: workout)
         let allKilometers = RouteKilometers.markers(along: route)
         let replaying = replayProgress != nil
@@ -323,11 +369,11 @@ struct WorkoutDetailView: View {
                 fitSource: route,
                 paintsPace: !replaying,
                 basemapMode: basemap.mode,
-                bottomInset: SkyTheme.Radius.sheet,
+                bottomInset: coveredBottom,
                 obscuredTopFraction: band.top,
                 obscuredBottomFraction: band.bottom,
                 fitToken: fitToken,
-                creditBottomInset: SkyTheme.Radius.sheet,
+                creditBottomInset: coveredBottom,
                 refitsOnChange: !replaying
             )
             .frame(maxWidth: .infinity)
@@ -341,20 +387,23 @@ struct WorkoutDetailView: View {
                     .padding(.vertical, 8)
                     .background(SkyTheme.Color.card.opacity(0.94), in: Capsule())
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                    .padding(.bottom, SkyTheme.Radius.sheet + 12)
+                    .padding(.bottom, coveredBottom + 12)
             }
         }
     }
 
     /// Clear band for the detail camera. Top is the back button’s bottom edge.
-    /// Bottom is the summary card overlap plus the avatar half that sits on the map.
-    private func obscuredMapBand(height: CGFloat, topInset: CGFloat) -> (top: Double, bottom: Double) {
+    /// Bottom is the drawn floating plate (layout height + sheet overlap + gap).
+    private func obscuredMapBand(
+        height: CGFloat,
+        topInset: CGFloat,
+        coveredBottom: CGFloat
+    ) -> (top: Double, bottom: Double) {
         guard height > 1 else { return (0, 0) }
         let toolbarBottom = topInset + SkyTheme.Spacing.related + SkyTheme.Spacing.touchMin
-        let bottomBand = SkyTheme.Radius.sheet + DetailHeroMetrics.avatar / 2
         return (
             max(0, Double(toolbarBottom / height)),
-            max(0, Double(bottomBand / height))
+            max(0, Double(coveredBottom / height))
         )
     }
 
@@ -394,7 +443,12 @@ struct WorkoutDetailView: View {
         let columnHeight = CGFloat(count) * diameter + CGFloat(max(0, count - 1)) * gap
         let floor = topInset + SkyTheme.Spacing.related + SkyTheme.Spacing.touchMin
         let screenBottom = geo.size.height + geo.safeAreaInsets.bottom
-        let cardTop = screenBottom - (summaryHeight > 1 ? summaryHeight : DetailHeroMetrics.summaryFallback)
+        let plate = summaryHeight > 1 ? summaryHeight : DetailHeroMetrics.summaryFallback
+        // Clear the drawn card top (layout plate + sheet overlap + float gap).
+        let cardTop = screenBottom
+            - DetailHeroMetrics.plateScreenGap
+            - plate
+            - SkyTheme.Radius.sheet
         let idealTop = geo.size.height / 2 - columnHeight / 2
         // Keep at least `related` (8pt) between the tool column and the summary card.
         let top = max(floor, min(idealTop, cardTop - columnHeight - SkyTheme.Spacing.related))
@@ -559,7 +613,8 @@ struct WorkoutDetailView: View {
         }
     }
 
-    /// Dark summary plate only. Scroll hint is a fixed ScrollView overlay (like 返回).
+    /// Dark summary plate only. Floats 20pt above the screen bottom; scroll hint
+    /// is a fixed ScrollView overlay (like 返回) with 10pt bottom inset.
     private func summarySheet(
         _ workout: WorkoutRecord,
         overlapsMap: Bool
@@ -589,8 +644,8 @@ struct WorkoutDetailView: View {
         .background {
             UnevenRoundedRectangle(
                 topLeadingRadius: SkyTheme.Radius.sheet,
-                bottomLeadingRadius: 0,
-                bottomTrailingRadius: 0,
+                bottomLeadingRadius: SkyTheme.Radius.card,
+                bottomTrailingRadius: SkyTheme.Radius.card,
                 topTrailingRadius: SkyTheme.Radius.sheet,
                 style: .continuous
             )
@@ -719,13 +774,17 @@ struct WorkoutDetailView: View {
         /// and below the kilometer title (symmetric spacers).
         static let titleBandExtra: CGFloat = 10
         /// Inter-row gap in the primary metrics grid.
-        static let metricsGap: CGFloat = 8
+        static let metricsGap: CGFloat = 10
         /// Last metrics row → plate bottom.
         static let metricsBottomPad: CGFloat = 18
         /// Weather / place row → metrics.
         static let headerToMetricsGap: CGFloat = 10
         /// White hairline centered in `headerToMetricsGap`.
         static let summaryDividerHeight: CGFloat = 1
+        /// Clear band under the plate to the physical screen bottom (map shows through).
+        static let plateScreenGap: CGFloat = 20
+        /// Fixed scroll-hint overlay: distance from the chevron to the screen bottom.
+        static let scrollHintBottomPad: CGFloat = 10
         static let nameLine: CGFloat = 16
         static let placeLine: CGFloat = 18
         /// Full trailing stack from the avatar’s top through the place row.
@@ -738,7 +797,7 @@ struct WorkoutDetailView: View {
             trailingBlockHeight - avatar / 2 + titleBandExtra
         }
         static let mapFloor: CGFloat = 240
-        /// Plate (metrics + 18pt) before the first height measurement lands.
+        /// Plate only (no float gap) before the first height measurement lands.
         static let summaryFallback: CGFloat = 280
     }
 
@@ -1016,7 +1075,7 @@ struct WorkoutDetailView: View {
             width: width
         )
         let chartImage = kind == .full
-            ? DetailShareImage.render(charts(workout), width: width)
+            ? DetailShareImage.render(charts(workout), width: width, backdrop: UIColor(SkyTheme.Color.grouped))
             : nil
         guard let summary else {
             saveMessage = "图片没有生成"
@@ -1043,13 +1102,8 @@ struct WorkoutDetailView: View {
     }
 
     @MainActor
-    private func exportCustom(_ item: PhotosPickerItem) async {
-        guard let workout, !exporting else { return }
-        exporting = true
-        defer {
-            exporting = false
-            customPickerItem = nil
-        }
+    private func openCustomEditor(_ item: PhotosPickerItem) async {
+        defer { customPickerItem = nil }
         do {
             guard let data = try await item.loadTransferable(type: Data.self),
                   let photo = UIImage(data: data)
@@ -1057,21 +1111,8 @@ struct WorkoutDetailView: View {
                 saveMessage = "没有读到这张照片"
                 return
             }
-            let width = viewport.width > 1 ? viewport.width : 390
-            let distance = Format.kilometers(workout.distanceMeters)
-            let pace = Format.pace(workout.averagePaceSecPerKm)
-            let time = Format.clock(workout.trainingDuration)
-            guard let image = DetailShareImage.assembleCustom(
-                photo: photo,
-                distance: distance,
-                pace: pace,
-                time: time,
-                width: width
-            ) else {
-                saveMessage = "图片没有生成"
-                return
-            }
-            await finishShareSave(image)
+            customEditorPhoto = photo
+            showCustomEditor = true
         } catch {
             saveMessage = "没有读到这张照片"
         }
