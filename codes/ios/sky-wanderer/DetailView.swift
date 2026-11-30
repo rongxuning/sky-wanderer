@@ -29,6 +29,9 @@ struct WorkoutDetailView: View {
     @State private var summaryHeight: CGFloat = 0
     @State private var showsCoordinates = false
     @State private var leftToolsExpanded = true
+    @State private var scrollOffsetY: CGFloat = 0
+    /// 回到轨迹 from below the first screen: refit once the scroll settles, so the zoom plays on the visible map.
+    @State private var fitPendingAfterScroll = false
     /// Nil when idle. 0…1 while the track is replaying.
     @State private var replayProgress: Double? = nil
     @State private var replayTask: Task<Void, Never>? = nil
@@ -59,6 +62,16 @@ struct WorkoutDetailView: View {
                 .scrollIndicators(.hidden)
                 .ignoresSafeArea(.container, edges: .bottom)
                 .skyCollapseLeftTools(expanded: $leftToolsExpanded)
+                .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                    geometry.contentOffset.y
+                } action: { _, offset in
+                    scrollOffsetY = offset
+                }
+                .onScrollPhaseChange { _, phase in
+                    guard phase == .idle, fitPendingAfterScroll else { return }
+                    fitPendingAfterScroll = false
+                    fitToken += 1
+                }
                 .background(SkyTheme.Color.grouped)
                 .overlay(alignment: .topLeading) {
                     // Fixed above the scroll view so it stays put while the map scrolls away.
@@ -84,17 +97,23 @@ struct WorkoutDetailView: View {
                             workout,
                             in: geo,
                             onSegments: {
+                                fitPendingAfterScroll = false
                                 withAnimation(.easeInOut(duration: 0.35)) {
                                     proxy.scrollTo(DetailScrollID.splits, anchor: .top)
                                 }
                             },
                             onFitTrack: {
-                                fitToken += 1
+                                if scrollOffsetY <= 1 {
+                                    fitToken += 1
+                                } else {
+                                    fitPendingAfterScroll = true
+                                }
                                 withAnimation(.easeInOut(duration: 0.35)) {
                                     proxy.scrollTo(DetailScrollID.top, anchor: .top)
                                 }
                             },
                             onReplayToggle: {
+                                fitPendingAfterScroll = false
                                 if replayProgress != nil {
                                     stopTrackReplay(resetProgress: true)
                                 } else {
@@ -128,6 +147,7 @@ struct WorkoutDetailView: View {
         .task(id: workoutID) {
             showsCoordinates = false
             leftToolsExpanded = true
+            fitPendingAfterScroll = false
             stopTrackReplay(resetProgress: true)
             await loadContextIfNeeded()
         }
