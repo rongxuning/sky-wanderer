@@ -1395,12 +1395,12 @@ struct RouteDetailView: View {
         String(format: "%.1f", multiplier) + "\u{2060}×"
     }
 
-    private var zoomScaleLine: some View {
+    private func zoomScaleLine(height: CGFloat) -> some View {
         let diameter = CGFloat(StartMapChrome.toolDiameter)
         return ZStack {
             Capsule()
                 .fill(SkyTheme.Color.primary)
-                .frame(width: 2, height: 128)
+                .frame(width: 2, height: height)
             Text(zoomScaleText)
                 .font(.system(size: 12, weight: .bold, design: .rounded))
                 .monospacedDigit()
@@ -1412,7 +1412,7 @@ struct RouteDetailView: View {
                 .background(SkyTheme.Color.starryGray.opacity(0.94), in: Capsule())
                 .fixedSize(horizontal: true, vertical: true)
         }
-        .frame(width: diameter, height: 128)
+        .frame(width: diameter, height: height)
         .contentShape(Rectangle())
         .gesture(zoomSlide)
         .accessibilityElement(children: .ignore)
@@ -1453,13 +1453,17 @@ struct RouteDetailView: View {
         let markerCount = RouteKilometers.markers(along: route.points).count
         let diameter = CGFloat(StartMapChrome.toolDiameter)
         let gap = CGFloat(StartMapChrome.toolGap)
-        let extraZoom: CGFloat = zoomArmed ? 128 + gap : 0
         let extraHint: CGFloat = (showsKilometerMarkers && markerCount == 0) ? 22 + gap : 0
-        let columnHeight =
-            CGFloat(4) * diameter + CGFloat(3) * gap + extraZoom + extraHint
         let floor = topInset + SkyTheme.Spacing.related + SkyTheme.Spacing.touchMin
         let screenBottom = geo.size.height + geo.safeAreaInsets.bottom
         let cardTop = screenBottom - (summaryHeight > 1 ? summaryHeight : RouteDetailChrome.summaryFallback)
+        let band = cardTop - SkyTheme.Spacing.related - floor
+        let fixedHeight = CGFloat(4) * diameter + CGFloat(3) * gap + extraHint
+        let sliderHeight = zoomArmed
+            ? min(RouteDetailChrome.zoomTrackHeight, max(RouteDetailChrome.zoomTrackMinHeight, band - fixedHeight - gap))
+            : 0
+        let extraZoom: CGFloat = zoomArmed ? sliderHeight + gap : 0
+        let columnHeight = fixedHeight + extraZoom
         let idealTop = geo.size.height / 2 - columnHeight / 2
         let top = max(floor, min(idealTop, cardTop - columnHeight - SkyTheme.Spacing.related))
         let midY = top + columnHeight / 2
@@ -1473,7 +1477,7 @@ struct RouteDetailView: View {
         ) {
             VStack(spacing: gap) {
                 if zoomArmed {
-                    zoomScaleLine
+                    zoomScaleLine(height: sliderHeight)
                 }
                 if showsKilometerMarkers, markerCount == 0 {
                     Text("不足 1 公里，没有路程点")
@@ -1612,6 +1616,9 @@ private enum RouteDetailChrome {
     static let summaryFallback: CGFloat = 280
     /// Curve + checkpoint callout band + distance axis.
     static let elevationChartHeight: CGFloat = 280
+    /// Armed zoom track. Shrinks toward the minimum on short screens so the tool column stays above the card.
+    static let zoomTrackHeight: CGFloat = 128
+    static let zoomTrackMinHeight: CGFloat = 64
 }
 
 private struct RouteSummaryHeightKey: PreferenceKey {
