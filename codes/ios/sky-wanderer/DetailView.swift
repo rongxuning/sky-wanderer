@@ -71,9 +71,8 @@ struct WorkoutDetailView: View {
                     // Same idea as the back button: fixed on screen, not in the card, not scrolling.
                     if workout != nil {
                         DetailScrollHintChevron()
-                            .frame(height: DetailHeroMetrics.scrollHintHeight)
+                            .frame(height: DetailHeroMetrics.metricsBottomPad)
                             .frame(maxWidth: .infinity)
-                            .padding(.bottom, max(DetailHeroMetrics.scrollHintBottomPad, bottom))
                             .allowsHitTesting(false)
                     }
                 }
@@ -727,9 +726,6 @@ struct WorkoutDetailView: View {
         static let headerToMetricsGap: CGFloat = 10
         /// White hairline centered in `headerToMetricsGap`.
         static let summaryDividerHeight: CGFloat = 1
-        /// Fixed scroll-hint overlay (same layering as the back button).
-        static let scrollHintHeight: CGFloat = 28
-        static let scrollHintBottomPad: CGFloat = 8
         static let nameLine: CGFloat = 16
         static let placeLine: CGFloat = 18
         /// Full trailing stack from the avatar’s top through the place row.

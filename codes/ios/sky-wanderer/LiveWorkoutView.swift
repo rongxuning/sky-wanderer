@@ -208,9 +208,8 @@ private struct LiveBody: View {
                 .scrollIndicators(.hidden)
                 .overlay(alignment: .bottom) {
                     DetailScrollHintChevron()
-                        .frame(height: LiveSheetMetrics.scrollHintHeight)
+                        .frame(height: LiveSheetMetrics.metricsBottomPad)
                         .frame(maxWidth: .infinity)
-                        .padding(.bottom, max(LiveSheetMetrics.scrollHintBottomPad, safeBottom))
                         .allowsHitTesting(false)
                 }
                 .onChange(of: scrollToTopTick) { _, tick in
@@ -710,8 +709,6 @@ private enum LiveSheetMetrics {
     /// Keep in sync with `DetailView.DetailHeroMetrics` plate / fixed scroll hint.
     static let metricsGap: CGFloat = 8
     static let metricsBottomPad: CGFloat = 18
-    static let scrollHintHeight: CGFloat = 28
-    static let scrollHintBottomPad: CGFloat = 8
     static let mapFloor: CGFloat = 240
     /// Plate (metrics + 18pt) before the first height measurement lands.
     static let summaryFallback: CGFloat = 200

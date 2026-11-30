@@ -948,9 +948,8 @@ struct RouteDetailView: View {
                 .overlay(alignment: .bottom) {
                     if route != nil {
                         DetailScrollHintChevron()
-                            .frame(height: RouteSummaryMetrics.scrollHintHeight)
+                            .frame(height: RouteSummaryMetrics.metricsBottomPad)
                             .frame(maxWidth: .infinity)
-                            .padding(.bottom, max(RouteSummaryMetrics.scrollHintBottomPad, bottom))
                             .allowsHitTesting(false)
                     }
                 }
@@ -1178,11 +1177,9 @@ struct RouteDetailView: View {
         }
     }
 
-    /// Keep in sync with `DetailView.DetailHeroMetrics` fixed scroll hint.
+    /// Keep in sync with `DetailView.DetailHeroMetrics`.
     private enum RouteSummaryMetrics {
         static let metricsBottomPad: CGFloat = 18
-        static let scrollHintHeight: CGFloat = 28
-        static let scrollHintBottomPad: CGFloat = 8
     }
 
     private func modules(_ route: SavedRoute, bottomInset: CGFloat) -> some View {
