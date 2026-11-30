@@ -248,6 +248,7 @@ enum DetailShareImage {
         }
     }
 
+    @MainActor
     private static func renderWithImageRenderer<Content: View>(
         _ content: Content,
         width: CGFloat,
