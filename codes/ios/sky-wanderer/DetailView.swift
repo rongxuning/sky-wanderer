@@ -89,9 +89,14 @@ struct WorkoutDetailView: View {
                                 }
                             },
                             onFitTrack: {
-                                fitToken += 1
                                 withAnimation(.easeInOut(duration: 0.35)) {
                                     proxy.scrollTo(DetailScrollID.top, anchor: .top)
+                                }
+                                // Wait for the page to settle near the top so the
+                                // map zoom-out / zoom-in is on screen, not mid-scroll.
+                                Task { @MainActor in
+                                    try? await Task.sleep(nanoseconds: 280_000_000)
+                                    fitToken += 1
                                 }
                             },
                             onReplayToggle: {
@@ -424,7 +429,7 @@ struct WorkoutDetailView: View {
     /// Top to bottom: 分享 → 分段 → 回到轨迹 → 轨迹回放. The column’s vertical
     /// midpoint aligns with the screen horizontal midline. It moves up only when
     /// the summary card would otherwise be covered; the back button is a floor.
-    /// After the page scrolls, the column collapses to a 5pt leading rail.
+    /// After the user scrolls by hand, the column collapses to a 5pt leading rail.
     private func detailToolColumn(
         _ workout: WorkoutRecord,
         in geo: GeometryProxy,

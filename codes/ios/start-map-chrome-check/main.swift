@@ -40,7 +40,7 @@ near(StartMapChrome.collapsedRailHeightFactor, 0.5, "collapsed rail height is ha
 near(StartMapChrome.collapsedRailHeight, 100, "standard collapsed rail is (4×44 + 3×8) × 0.5")
 near(StartMapChrome.collapsedRailHitWidth, 28, "collapsed rail hit strip is wider than the drawn rail")
 near(StartMapChrome.collapsedRailCenterX, 14, "collapsed rail centers on half the hit strip")
-near(StartMapChrome.collapseScrollThreshold, 8, "tools collapse after 8pt of scroll")
+near(StartMapChrome.collapseScrollThreshold, 8, "tools collapse after 8pt of user scroll")
 check(StartMapChrome.toolCount == 4, "one vertical column of four buttons")
 near(StartMapChrome.userLocateSpanDegrees, 0.008, "locate restores a street-level span")
 near(StartMapChrome.userSpanPreserveMinDegrees, 0.0004, "preserve band starts above a tiny delta")
