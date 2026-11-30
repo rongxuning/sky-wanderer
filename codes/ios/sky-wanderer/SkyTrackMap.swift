@@ -403,7 +403,13 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
             map.addOverlay(routeOverlay)
         }
         let tokenChanged = fitToken != lastFitToken
-        if tokenChanged { lastFitToken = fitToken }
+        if tokenChanged {
+            lastFitToken = fitToken
+            // Detail “回到轨迹” bumps fitToken; clear a held camera so the refit runs.
+            if fitToken > 0 {
+                holdCamera = false
+            }
+        }
         let locateJumped = locateToken != lastLocateToken
         if locateJumped {
             lastLocateToken = locateToken
@@ -427,7 +433,8 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
         guard !holdCamera else { return }
         let followContent = refitsOnChange && (routeDirty || plannedDirty || checkpointsDirty || fitSourceDirty)
         if modeChanged || tokenChanged || followContent || !didFit {
-            fit(on: map)
+            // Animate only when the user taps locate / 回到轨迹 (fitToken > 0).
+            fit(on: map, animated: tokenChanged && fitToken > 0)
         }
     }
 
@@ -763,13 +770,13 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
         ChinaCoordinate.display(fromStored: coordinate, basemap: mode)
     }
 
-    private func fit(on map: MKMapView) {
+    private func fit(on map: MKMapView, animated: Bool = false) {
         guard map.bounds.width > 40, map.bounds.height > 40 else { return }
         let hasLine = hasFramableLine
         if showsUser, !hasLine {
             // Custom start/live pucks keep `showsUserLocation` off, so `.follow`
             // never zooms. Always frame with an explicit street-level region.
-            centerUser(on: map, animated: false, forceDefaultSpan: false)
+            centerUser(on: map, animated: animated, forceDefaultSpan: false)
             return
         }
         if map.userTrackingMode != .none {
@@ -781,8 +788,11 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
         didFit = true
         if regionClose(map.region, to: region) { return }
         adjustingCamera = true
-        map.setRegion(region, animated: false)
-        releaseCameraAdjust()
+        map.setRegion(region, animated: animated)
+        // Animated camera clears `adjustingCamera` in regionDidChangeAnimated.
+        if !animated {
+            releaseCameraAdjust()
+        }
     }
 
     /// A full course to frame. `fitSource` covers track replay, where the drawn route is still partial.

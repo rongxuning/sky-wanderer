@@ -57,7 +57,7 @@ enum StartMapChrome {
     }
     /// Tappable strip wider than the drawn rail so the grip stays easy to hit.
     static let collapsedRailHitWidth: ChromeLength = 28
-    /// Scroll past this offset collapses the left tools into the rail.
+    /// User finger-scroll past this offset collapses the left tools into the rail.
     static let collapseScrollThreshold: ChromeLength = 8
 
     /// Horizontal center for `.position` when the left tools are collapsed.
