@@ -31,6 +31,9 @@ struct WorkoutDetailView: View {
     @State private var showsCoordinates = false
     @State private var leftToolsExpanded = true
     @State private var scrollOffsetY: CGFloat = 0
+    /// Scroll-hint chevron: visible on the first screen; fades out once the first
+    /// module title peeks into view, and back in when that title leaves again.
+    @State private var showsScrollHint = true
     /// 回到轨迹 from below the first screen: refit once the scroll settles, so the zoom plays on the visible map.
     @State private var fitPendingAfterScroll = false
     /// Nil when idle. 0…1 while the track is replaying.
@@ -67,6 +70,7 @@ struct WorkoutDetailView: View {
                     geometry.contentOffset.y
                 } action: { _, offset in
                     scrollOffsetY = offset
+                    updateScrollHintVisibility(offset: offset)
                 }
                 .onScrollPhaseChange { _, phase in
                     guard phase == .idle, fitPendingAfterScroll else { return }
@@ -86,7 +90,7 @@ struct WorkoutDetailView: View {
                 .overlay(alignment: .bottom) {
                     // Same idea as the back button: fixed on screen, not in the card, not scrolling.
                     if workout != nil {
-                        DetailScrollHintChevron()
+                        DetailScrollHintChevron(visible: showsScrollHint)
                             .frame(maxWidth: .infinity)
                             .padding(.bottom, DetailHeroMetrics.scrollHintBottomPad)
                             .allowsHitTesting(false)
@@ -149,8 +153,15 @@ struct WorkoutDetailView: View {
             showsCoordinates = false
             leftToolsExpanded = true
             fitPendingAfterScroll = false
+            showsScrollHint = true
             stopTrackReplay(resetProgress: true)
             await loadContextIfNeeded()
+        }
+        .onChange(of: summaryHeight) { _, _ in
+            updateScrollHintVisibility(offset: scrollOffsetY)
+        }
+        .onChange(of: viewport) { _, _ in
+            updateScrollHintVisibility(offset: scrollOffsetY)
         }
         .onDisappear {
             stopTrackReplay(resetProgress: true)
@@ -290,6 +301,22 @@ struct WorkoutDetailView: View {
         let sheet = summaryHeight > 1 ? summaryHeight : DetailHeroMetrics.summaryFallback
         let body = max(DetailHeroMetrics.mapFloor, viewportHeight - sheet)
         return body + topInset
+    }
+
+    /// Hide the chevron once the first below-fold module title enters the viewport;
+    /// show it again when that title scrolls fully out (back on the first screen).
+    private func updateScrollHintVisibility(offset: CGFloat) {
+        let viewportHeight = viewport.height
+        guard viewportHeight > 1 else { return }
+        let plate = summaryHeight > 1 ? summaryHeight : DetailHeroMetrics.summaryFallback
+        let firstScreen = max(DetailHeroMetrics.mapFloor, viewportHeight - plate) + plate
+        let moduleGap = SkyTheme.Spacing.section / 2
+        let revealOffset = max(0, firstScreen + moduleGap - viewportHeight)
+        let shouldShow = offset < revealOffset
+        guard shouldShow != showsScrollHint else { return }
+        withAnimation(.easeInOut(duration: 0.28)) {
+            showsScrollHint = shouldShow
+        }
     }
 
     private func charts(_ workout: WorkoutRecord, bottomInset: CGFloat = 0) -> some View {
@@ -1161,7 +1188,9 @@ struct WorkoutDetailView: View {
 }
 
 /// Fixed scroll hint (overlay like the back button). Breathes while more modules sit below.
+/// `visible` fades the chevron in/out without moving its fixed bottom overlay slot.
 struct DetailScrollHintChevron: View {
+    var visible: Bool = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var expanded = false
 
@@ -1170,10 +1199,11 @@ struct DetailScrollHintChevron: View {
             .font(SkyTheme.Font.title2)
             .fontWeight(.bold)
             .foregroundStyle(SkyTheme.Color.onRecordTrack)
-            .opacity(reduceMotion ? 0.9 : (expanded ? 1 : 0.45))
+            .opacity(visible ? (reduceMotion ? 0.9 : (expanded ? 1 : 0.45)) : 0)
             .scaleEffect(reduceMotion ? 1 : (expanded ? 1.08 : 0.92))
             .frame(maxWidth: .infinity)
             .accessibilityHidden(true)
+            .animation(.easeInOut(duration: 0.28), value: visible)
             .onAppear {
                 guard !reduceMotion else { return }
                 withAnimation(.easeInOut(duration: 1.2).repeatForever(autoreverses: true)) {
