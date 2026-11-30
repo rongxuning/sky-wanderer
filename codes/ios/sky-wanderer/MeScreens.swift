@@ -1,5 +1,6 @@
 import PhotosUI
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 private struct PickedPhoto: Transferable {
@@ -58,44 +59,68 @@ struct MeAvatarScreen: View {
     var body: some View {
         MePushScreen(title: "头像") {
             ScrollView {
-                VStack(spacing: SkyTheme.Spacing.section) {
-                    AccountAvatarFace(name: displayName, image: app.accountAvatar, diameter: 120)
-                        .padding(.top, SkyTheme.Spacing.section)
-                    PhotosPicker(selection: $pickerItem, matching: .images) {
-                        Text(app.account?.avatarFilename == nil ? "从相册选择" : "更换头像")
-                            .font(SkyTheme.Font.headline)
-                            .foregroundStyle(SkyTheme.Color.onPrimary)
-                            .frame(maxWidth: .infinity, minHeight: SkyTheme.Spacing.touchMin)
-                            .background(SkyTheme.Color.primary, in: Capsule())
+                VStack(spacing: SkyTheme.Spacing.section / 2) {
+                    AccountAvatarFace(
+                        name: displayName,
+                        image: app.accountAvatar,
+                        diameter: 120,
+                        ring: SkyTheme.Color.onRecordTrack.opacity(0.28)
+                    )
+                    .shadow(color: Color.black.opacity(0.16), radius: 6, y: 2)
+                    .padding(.top, SkyTheme.Spacing.section)
+                    .padding(.bottom, SkyTheme.Spacing.cardPadding)
+                    .frame(maxWidth: .infinity)
+                    .background {
+                        UnevenRoundedRectangle(
+                            topLeadingRadius: SkyTheme.Radius.sheet,
+                            bottomLeadingRadius: 0,
+                            bottomTrailingRadius: 0,
+                            topTrailingRadius: SkyTheme.Radius.sheet,
+                            style: .continuous
+                        )
+                        .fill(SkyTheme.Color.detailSummary)
+                        .shadow(color: Color.black.opacity(0.08), radius: 12, y: -2)
                     }
-                    .buttonStyle(.plain)
-                    .disabled(busy)
-                    .opacity(busy ? 0.72 : 1)
-                    .accessibilityLabel("从相册选择头像")
-                    if app.account?.avatarFilename != nil {
-                        Button("恢复文字头像", action: clear)
-                            .font(SkyTheme.Font.headline)
-                            .foregroundStyle(SkyTheme.Color.primary)
-                            .frame(minHeight: SkyTheme.Spacing.touchMin)
-                            .disabled(busy)
-                    }
-                    Text(MeProfileCopy.avatarNote(usesLocalDirectory: SkyAuthConfig.usesLocalDirectory))
-                        .font(SkyTheme.Font.footnote)
-                        .foregroundStyle(SkyTheme.Color.secondary)
-                        .multilineTextAlignment(.center)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if let notice {
-                        Text(notice.text)
+
+                    VStack(spacing: SkyTheme.Spacing.related) {
+                        PhotosPicker(selection: $pickerItem, matching: .images) {
+                            Text(app.account?.avatarFilename == nil ? "从相册选择" : "更换头像")
+                                .font(SkyTheme.Font.headline)
+                                .foregroundStyle(SkyTheme.Color.onPrimary)
+                                .frame(maxWidth: .infinity, minHeight: SkyTheme.Spacing.touchMin)
+                                .background(SkyTheme.Color.primary, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(busy)
+                        .opacity(busy ? 0.72 : 1)
+                        .accessibilityLabel("从相册选择头像")
+                        if app.account?.avatarFilename != nil {
+                            Button("恢复文字头像", action: clear)
+                                .font(SkyTheme.Font.headline)
+                                .foregroundStyle(SkyTheme.Color.primary)
+                                .frame(minHeight: SkyTheme.Spacing.touchMin)
+                                .disabled(busy)
+                        }
+                        Text(MeProfileCopy.avatarNote(usesLocalDirectory: SkyAuthConfig.usesLocalDirectory))
                             .font(SkyTheme.Font.footnote)
-                            .foregroundStyle(notice.color)
+                            .foregroundStyle(SkyTheme.Color.secondary)
                             .multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if let notice {
+                            Text(notice.text)
+                                .font(SkyTheme.Font.footnote)
+                                .foregroundStyle(notice.color)
+                                .multilineTextAlignment(.center)
+                        }
                     }
+                    .padding(SkyTheme.Spacing.cardPadding)
+                    .meModule()
                 }
-                .padding(.horizontal, SkyTheme.Spacing.screenInset)
+                .padding(.top, CGFloat(RecordListCardLayout.firstCardGap))
                 .padding(.bottom, SkyTheme.Spacing.section)
                 .frame(maxWidth: .infinity)
             }
-            .scrollIndicators(.hidden)
+            .meFlushScrollChrome()
         }
         .onChange(of: pickerItem) { _, item in
             guard let item else { return }
@@ -304,15 +329,19 @@ struct MeHealthScreen: View {
     @EnvironmentObject private var app: PhoneAppState
     @StateObject private var health = MeHealth()
 
+    private var moduleGap: CGFloat { SkyTheme.Spacing.section / 2 }
+
     var body: some View {
         MePushScreen(title: "健康") {
             ScrollView {
-                VStack(alignment: .leading, spacing: SkyTheme.Spacing.section) {
+                VStack(alignment: .leading, spacing: moduleGap) {
                     if !health.note.isEmpty {
                         Text(health.note)
                             .font(SkyTheme.Font.footnote)
                             .foregroundStyle(SkyTheme.Color.secondary)
                             .fixedSize(horizontal: false, vertical: true)
+                            .padding(.horizontal, SkyTheme.Spacing.cardPadding)
+                            .padding(.top, SkyTheme.Spacing.related)
                     }
                     HStack(alignment: .top, spacing: SkyTheme.Spacing.related) {
                         stat("心率", value: "\(Int(health.heartRate.rounded()))", unit: "次/分", sample: health.heartIsSample)
@@ -320,7 +349,7 @@ struct MeHealthScreen: View {
                         stat("步数", value: "\(health.steps)", unit: "步", sample: health.stepsAreSample)
                     }
                     .padding(SkyTheme.Spacing.cardPadding)
-                    .meCard()
+                    .meModule()
                     VStack(alignment: .leading, spacing: SkyTheme.Spacing.related) {
                         Text("训练估计，不是医疗建议")
                             .font(SkyTheme.Font.headline)
@@ -334,18 +363,19 @@ struct MeHealthScreen: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .padding(SkyTheme.Spacing.cardPadding)
-                    .meCard()
+                    .meModule()
                     Button("重新读取", action: reload)
                         .font(SkyTheme.Font.headline)
                         .foregroundStyle(SkyTheme.Color.primary)
-                        .frame(minHeight: SkyTheme.Spacing.touchMin)
+                        .frame(maxWidth: .infinity, minHeight: SkyTheme.Spacing.touchMin, alignment: .leading)
+                        .padding(.horizontal, SkyTheme.Spacing.cardPadding)
+                        .meModule()
                 }
-                .padding(.horizontal, SkyTheme.Spacing.screenInset)
-                .padding(.top, SkyTheme.Spacing.screenInset)
+                .padding(.top, CGFloat(RecordListCardLayout.firstCardGap))
                 .padding(.bottom, SkyTheme.Spacing.section)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .scrollIndicators(.hidden)
+            .meFlushScrollChrome()
         }
         .task { await health.refresh() }
     }
@@ -445,36 +475,55 @@ struct MeTrainingAuthorizationScreen: View {
 }
 
 struct MeNotificationScreen: View {
+    private var moduleGap: CGFloat { SkyTheme.Spacing.section / 2 }
+
     var body: some View {
         MePushScreen(title: "通知设置") {
-            List {
-                Section {
-                    ForEach(MeNotificationPreference.allCases) { kind in
-                        Toggle(isOn: binding(kind)) {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(kind.title)
-                                    .font(SkyTheme.Font.headline)
-                                    .foregroundStyle(SkyTheme.Color.ink)
-                                Text(kind.detail)
-                                    .font(SkyTheme.Font.footnote)
-                                    .foregroundStyle(SkyTheme.Color.secondary)
-                                    .fixedSize(horizontal: false, vertical: true)
+            ScrollView {
+                VStack(alignment: .leading, spacing: moduleGap) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(Array(MeNotificationPreference.allCases.enumerated()), id: \.element.id) { index, kind in
+                            if index > 0 {
+                                meHairline
                             }
-                            .padding(.vertical, 4)
+                            Toggle(isOn: binding(kind)) {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(kind.title)
+                                        .font(SkyTheme.Font.headline)
+                                        .foregroundStyle(SkyTheme.Color.ink)
+                                    Text(kind.detail)
+                                        .font(SkyTheme.Font.footnote)
+                                        .foregroundStyle(SkyTheme.Color.secondary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                                .padding(.vertical, 4)
+                            }
+                            .tint(SkyTheme.Color.primary)
+                            .padding(.horizontal, SkyTheme.Spacing.cardPadding)
+                            .padding(.vertical, SkyTheme.Spacing.related)
                         }
-                        .tint(SkyTheme.Color.primary)
-                        .meRow()
                     }
-                } footer: {
+                    .meModule()
+
                     Text(MeProfileCopy.notificationFootnote)
                         .font(SkyTheme.Font.footnote)
                         .foregroundStyle(SkyTheme.Color.secondary)
-                        .textCase(nil)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, SkyTheme.Spacing.cardPadding)
                 }
+                .padding(.top, CGFloat(RecordListCardLayout.firstCardGap))
+                .padding(.bottom, SkyTheme.Spacing.section)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .listStyle(.insetGrouped)
-            .scrollContentBackground(.hidden)
+            .meFlushScrollChrome()
         }
+    }
+
+    private var meHairline: some View {
+        Rectangle()
+            .fill(SkyTheme.Color.separator.opacity(0.55))
+            .frame(height: 1 / UIScreen.main.scale)
+            .padding(.leading, SkyTheme.Spacing.cardPadding)
     }
 
     private func binding(_ kind: MeNotificationPreference) -> Binding<Bool> {
@@ -486,41 +535,52 @@ struct MeNotificationScreen: View {
 }
 
 struct MeSDKListScreen: View {
+    private var moduleGap: CGFloat { SkyTheme.Spacing.section / 2 }
+
     var body: some View {
         MePushScreen(title: "第三方 SDK 清单") {
-            List {
-                Section {
+            ScrollView {
+                VStack(alignment: .leading, spacing: moduleGap) {
                     Text(MeSDKCatalog.intro)
                         .font(SkyTheme.Font.footnote)
                         .foregroundStyle(SkyTheme.Color.secondary)
                         .fixedSize(horizontal: false, vertical: true)
-                        .padding(.vertical, 4)
-                        .meRow()
-                }
-                Section {
-                    ForEach(MeSDKCatalog.services) { entry in
-                        sdkRow(entry, badge: entry.shipsBinary ? nil : "未嵌入")
+                        .padding(SkyTheme.Spacing.cardPadding)
+                        .meModule()
+
+                    sdkModule(title: "外部服务", entries: MeSDKCatalog.services) { entry in
+                        entry.shipsBinary ? nil : "未嵌入"
                     }
-                } header: {
-                    Text("外部服务")
-                        .font(SkyTheme.Font.footnote)
-                        .foregroundStyle(SkyTheme.Color.secondary)
-                        .textCase(nil)
-                }
-                Section {
-                    ForEach(MeSDKCatalog.appleFrameworks) { entry in
-                        sdkRow(entry, badge: "系统")
+                    sdkModule(title: "Apple 系统框架", entries: MeSDKCatalog.appleFrameworks) { _ in
+                        "系统"
                     }
-                } header: {
-                    Text("Apple 系统框架")
-                        .font(SkyTheme.Font.footnote)
-                        .foregroundStyle(SkyTheme.Color.secondary)
-                        .textCase(nil)
                 }
+                .padding(.top, CGFloat(RecordListCardLayout.firstCardGap))
+                .padding(.bottom, SkyTheme.Spacing.section)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .listStyle(.insetGrouped)
-            .scrollContentBackground(.hidden)
+            .meFlushScrollChrome()
         }
+    }
+
+    private func sdkModule(
+        title: String,
+        entries: [MeSDKEntry],
+        badge: (MeSDKEntry) -> String?
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            MeSectionTitle(title: title)
+            ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
+                if index > 0 {
+                    Rectangle()
+                        .fill(SkyTheme.Color.separator.opacity(0.55))
+                        .frame(height: 1 / UIScreen.main.scale)
+                        .padding(.leading, SkyTheme.Spacing.cardPadding)
+                }
+                sdkRow(entry, badge: badge(entry))
+            }
+        }
+        .meModule()
     }
 
     private func sdkRow(_ entry: MeSDKEntry, badge: String?) -> some View {
@@ -547,18 +607,9 @@ struct MeSDKListScreen: View {
                 .foregroundStyle(SkyTheme.Color.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.vertical, 6)
+        .padding(.horizontal, SkyTheme.Spacing.cardPadding)
+        .padding(.vertical, SkyTheme.Spacing.related)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
-        .meRow()
-    }
-}
-
-private extension View {
-    func meCard() -> some View {
-        background(SkyTheme.Color.card, in: RoundedRectangle(cornerRadius: SkyTheme.Radius.card, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: SkyTheme.Radius.card, style: .continuous)
-                    .stroke(SkyTheme.Color.cardBorder, lineWidth: 1)
-            }
     }
 }
