@@ -206,6 +206,13 @@ private struct LiveBody: View {
                     }
                 }
                 .scrollIndicators(.hidden)
+                .overlay(alignment: .bottom) {
+                    DetailScrollHintChevron()
+                        .frame(height: LiveSheetMetrics.scrollHintHeight)
+                        .frame(maxWidth: .infinity)
+                        .padding(.bottom, max(LiveSheetMetrics.scrollHintBottomPad, safeBottom))
+                        .allowsHitTesting(false)
+                }
                 .onChange(of: scrollToTopTick) { _, tick in
                     guard tick > 0 else { return }
                     withAnimation(.easeInOut(duration: 0.35)) {
@@ -291,41 +298,26 @@ private struct LiveBody: View {
     }
 }
 
-/// Dark summary card only — time, distance, live/avg grid.
-/// Scroll chevron floats under the plate (matching 记录详情). Charts sit below as modules.
+/// Dark summary plate only — time, distance, live/avg grid.
+/// Scroll hint is a fixed ScrollView overlay (matching 记录详情 / 返回).
 private struct LiveSummarySheet: View {
     @ObservedObject var session: LiveSession
     var safeBottom: CGFloat
 
-    /// Match 记录详情：last metrics row → plate bottom = `metricsBottomPad`.
-    private var plateBottomPad: CGFloat { LiveSheetMetrics.metricsBottomPad }
-    /// Match 记录详情：hint sits in the home-indicator band under the plate.
-    private var floatBottomPad: CGFloat {
-        max(LiveSheetMetrics.scrollHintBottomPad, safeBottom)
+    private var plateBottomPad: CGFloat {
+        LiveSheetMetrics.metricsBottomPad + safeBottom
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            sheetHeader
-                .padding(.horizontal, SkyTheme.Spacing.screenInset)
-                .padding(.bottom, plateBottomPad)
-                .frame(maxWidth: .infinity, alignment: .center)
-                .background {
-                    LiveSheetShape()
-                        .fill(SkyTheme.Color.detailSummary)
-                        .shadow(color: SkyTheme.Shadow.card.color.opacity(0.12), radius: 18, y: -6)
-                }
-
-            Image(systemName: "chevron.down.2")
-                .font(SkyTheme.Font.title2)
-                .fontWeight(.bold)
-                .foregroundStyle(SkyTheme.Color.onRecordTrack)
-                .frame(height: LiveSheetMetrics.scrollHintHeight)
-                .frame(maxWidth: .infinity)
-                .padding(.bottom, floatBottomPad)
-                .background(SkyTheme.Color.detailSummary)
-                .accessibilityHidden(true)
-        }
+        sheetHeader
+            .padding(.horizontal, SkyTheme.Spacing.screenInset)
+            .padding(.bottom, plateBottomPad)
+            .frame(maxWidth: .infinity, alignment: .center)
+            .background {
+                LiveSheetShape()
+                    .fill(SkyTheme.Color.detailSummary)
+                    .shadow(color: SkyTheme.Shadow.card.color.opacity(0.12), radius: 18, y: -6)
+            }
     }
 
     private var sheetHeader: some View {
@@ -720,13 +712,13 @@ private struct LiveDetailModules: View {
 }
 
 private enum LiveSheetMetrics {
-    /// Keep in sync with `DetailView.DetailHeroMetrics` plate / float chevron.
+    /// Keep in sync with `DetailView.DetailHeroMetrics` plate / fixed scroll hint.
     static let metricsGap: CGFloat = 8
     static let metricsBottomPad: CGFloat = 18
     static let scrollHintHeight: CGFloat = 28
     static let scrollHintBottomPad: CGFloat = 8
     static let mapFloor: CGFloat = 240
-    /// Time + 2×4 grid + floating chevron before the first height measurement lands.
+    /// Plate (metrics + 18pt + safe-area pad) before the first height measurement lands.
     static let summaryFallback: CGFloat = 220
 }
 
