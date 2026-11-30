@@ -23,9 +23,59 @@ enum DetailShareKind: CaseIterable, Identifiable {
 
     var accessibilityHint: String {
         switch self {
-        case .screen: return "地图和这次的主要数据"
+        case .screen: return "地图和这次的主要数据，轨迹含起终点和公里点"
         case .full: return "地图、主要数据，以及下面的分段和图表"
-        case .custom: return "自选照片，叠距离、配速和训练时间"
+        case .custom: return "自选照片，预览后再叠距离、配速和训练时间"
+        }
+    }
+}
+
+enum DetailCustomShareLayout: String, CaseIterable, Identifiable {
+    case horizontal
+    case vertical
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .horizontal: return "水平"
+        case .vertical: return "垂直"
+        }
+    }
+}
+
+enum DetailCustomShareColor: String, CaseIterable, Identifiable {
+    case white
+    case black
+    case primary
+    case yellow
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .white: return "白"
+        case .black: return "黑"
+        case .primary: return "蓝"
+        case .yellow: return "黄"
+        }
+    }
+
+    var swatch: Color {
+        switch self {
+        case .white: return .white
+        case .black: return SkyTheme.Color.ink
+        case .primary: return SkyTheme.Color.primary
+        case .yellow: return Color(red: 1, green: 0.84, blue: 0.04)
+        }
+    }
+
+    var uiColor: UIColor {
+        switch self {
+        case .white: return .white
+        case .black: return UIColor(red: 28 / 255, green: 28 / 255, blue: 30 / 255, alpha: 1)
+        case .primary: return UIColor(red: 0x1E / 255, green: 0x88 / 255, blue: 0xFE / 255, alpha: 1)
+        case .yellow: return UIColor(red: 1, green: 0.84, blue: 0.04, alpha: 1)
         }
     }
 }
@@ -60,6 +110,11 @@ enum DetailShareImage {
         size: CGSize
     ) async -> UIImage? {
         guard size.width > 1, size.height > 1 else { return nil }
+        if let first = await TrackMapImage.render(route: route, size: size, overlap: SkyTheme.Radius.sheet) {
+            return first
+        }
+        // Second pass: tiles sometimes miss the first paint window (solid black).
+        try? await Task.sleep(nanoseconds: 400_000_000)
         return await TrackMapImage.render(route: route, size: size, overlap: SkyTheme.Radius.sheet)
     }
 
@@ -67,19 +122,18 @@ enum DetailShareImage {
     static func render<Content: View>(_ content: Content, width: CGFloat) -> UIImage? {
         let scale = currentScale
         guard width > 1 else { return nil }
-        let renderer = ImageRenderer(
-            content: content
-                .frame(width: width, alignment: .topLeading)
-                .fixedSize(horizontal: false, vertical: true)
-                .environment(\.colorScheme, .light)
-        )
-        renderer.scale = scale
-        renderer.isOpaque = false
-        renderer.proposedSize = ProposedViewSize(width: width, height: nil)
-        guard let image = renderer.uiImage, image.size.width > 1, image.size.height > 1 else {
-            return nil
+        let rooted = content
+            .frame(width: width, alignment: .topLeading)
+            .fixedSize(horizontal: false, vertical: true)
+            .background(SkyTheme.Color.grouped)
+            .environment(\.colorScheme, .light)
+        if let image = renderWithImageRenderer(rooted, width: width, scale: scale),
+           RecordListThumbnailQuality.isUsable(image) || imageMeanLuma(image) > 0.2 {
+            return image
         }
-        return image
+        // Tall Chart stacks can come back solid black from ImageRenderer; fall back
+        // to a hosting-controller snapshot with an explicit light canvas.
+        return renderWithHostingController(rooted, width: width, scale: scale)
     }
 
     static func assemble(map: UIImage, summary: UIImage, charts: UIImage?, overlap: CGFloat) -> UIImage {
@@ -104,14 +158,18 @@ enum DetailShareImage {
         }
     }
 
-    /// Photo fill with distance / pace / time along the bottom edge.
+    /// Photo fill with distance / pace / time at a drag offset.
     @MainActor
     static func assembleCustom(
         photo: UIImage,
         distance: String,
         pace: String,
         time: String,
-        width: CGFloat
+        width: CGFloat,
+        layout: DetailCustomShareLayout,
+        color: DetailCustomShareColor,
+        /// Normalized center of the metrics block in the canvas (0…1).
+        normalizedCenter: CGPoint
     ) -> UIImage? {
         guard width > 1 else { return nil }
         let scale = currentScale
@@ -121,15 +179,17 @@ enum DetailShareImage {
             content: DetailCustomShareOverlay(
                 distance: distance,
                 pace: pace,
-                time: time
+                time: time,
+                layout: layout,
+                color: color.swatch,
+                fillsCanvas: false
             )
-            .frame(width: width, height: height)
+            .fixedSize()
             .environment(\.colorScheme, .light)
         )
         overlayRenderer.scale = scale
         overlayRenderer.isOpaque = false
-        overlayRenderer.proposedSize = ProposedViewSize(size)
-        let overlay = overlayRenderer.uiImage
+        guard let overlay = overlayRenderer.uiImage, overlay.size.width > 1 else { return nil }
         let format = UIGraphicsImageRendererFormat()
         format.scale = scale
         format.opaque = true
@@ -140,8 +200,61 @@ enum DetailShareImage {
             UIBezierPath(rect: bounds).fill()
             let fitted = aspectFillRect(for: photo.size, in: bounds.size)
             photo.draw(in: fitted)
-            overlay?.draw(in: bounds)
+            let center = CGPoint(
+                x: min(max(normalizedCenter.x, 0), 1) * size.width,
+                y: min(max(normalizedCenter.y, 0), 1) * size.height
+            )
+            let overlaySize = overlay.size
+            var origin = CGPoint(
+                x: center.x - overlaySize.width / 2,
+                y: center.y - overlaySize.height / 2
+            )
+            origin.x = min(max(0, origin.x), size.width - overlaySize.width)
+            origin.y = min(max(0, origin.y), size.height - overlaySize.height)
+            overlay.draw(in: CGRect(origin: origin, size: overlaySize))
         }
+    }
+
+    private static func renderWithImageRenderer<Content: View>(
+        _ content: Content,
+        width: CGFloat,
+        scale: CGFloat
+    ) -> UIImage? {
+        let renderer = ImageRenderer(content: content)
+        renderer.scale = scale
+        renderer.isOpaque = false
+        renderer.proposedSize = ProposedViewSize(width: width, height: nil)
+        guard let image = renderer.uiImage, image.size.width > 1, image.size.height > 1 else {
+            return nil
+        }
+        return image
+    }
+
+    @MainActor
+    private static func renderWithHostingController<Content: View>(
+        _ content: Content,
+        width: CGFloat,
+        scale: CGFloat
+    ) -> UIImage? {
+        let host = UIHostingController(rootView: content)
+        host.view.backgroundColor = UIColor(red: 245 / 255, green: 245 / 255, blue: 247 / 255, alpha: 1)
+        let fit = host.sizeThatFits(in: CGSize(width: width, height: CGFloat.greatestFiniteMagnitude))
+        let size = CGSize(width: width, height: max(fit.height, 1))
+        host.view.bounds = CGRect(origin: .zero, size: size)
+        host.view.layoutIfNeeded()
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = scale
+        format.opaque = true
+        let renderer = UIGraphicsImageRenderer(size: size, format: format)
+        return renderer.image { context in
+            UIColor(red: 245 / 255, green: 245 / 255, blue: 247 / 255, alpha: 1).setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+            host.view.drawHierarchy(in: CGRect(origin: .zero, size: size), afterScreenUpdates: true)
+        }
+    }
+
+    private static func imageMeanLuma(_ image: UIImage) -> Double {
+        RecordListThumbnailQuality.lumaStats(image)?.meanLuma ?? 0
     }
 
     private static func aspectFillRect(for imageSize: CGSize, in canvas: CGSize) -> CGRect {
@@ -389,42 +502,215 @@ struct DetailShareKindDiagram: View {
     }
 }
 
-/// Burned into the custom photo share: distance · pace · time.
-private struct DetailCustomShareOverlay: View {
+/// Preview / edit custom share: drag metrics, pick color, horizontal or vertical.
+struct DetailCustomShareEditor: View {
+    var photo: UIImage
     var distance: String
     var pace: String
     var time: String
+    var onSave: (UIImage) -> Void
+    var onCancel: () -> Void
+
+    @State private var layout: DetailCustomShareLayout = .horizontal
+    @State private var color: DetailCustomShareColor = .white
+    /// Normalized center of the metrics block (0…1 within the preview).
+    @State private var normalizedCenter = CGPoint(x: 0.5, y: 0.82)
+    @State private var dragStartCenter = CGPoint(x: 0.5, y: 0.82)
+    @State private var isDragging = false
+    @State private var saving = false
 
     var body: some View {
-        ZStack(alignment: .bottom) {
-            LinearGradient(
-                colors: [.clear, .black.opacity(0.55)],
-                startPoint: .center,
-                endPoint: .bottom
-            )
-            HStack(alignment: .bottom, spacing: 0) {
-                metric(distance, unit: "公里")
-                metric(pace, unit: "配速")
-                metric(time, unit: "时间")
+        NavigationStack {
+            VStack(spacing: 0) {
+                preview
+                    .frame(maxWidth: .infinity)
+                    .aspectRatio(0.8, contentMode: .fit)
+                    .padding(.horizontal, SkyTheme.Spacing.screenInset)
+                    .padding(.top, SkyTheme.Spacing.related)
+                controls
+                    .padding(.horizontal, SkyTheme.Spacing.screenInset)
+                    .padding(.vertical, SkyTheme.Spacing.section)
+                Spacer(minLength: 0)
             }
-            .padding(.horizontal, SkyTheme.Spacing.screenInset)
-            .padding(.bottom, 28)
+            .background(SkyTheme.Color.grouped.ignoresSafeArea())
+            .navigationTitle("自定义分享")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消", action: onCancel)
+                        .disabled(saving)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(saving ? "保存中…" : "保存") {
+                        save()
+                    }
+                    .disabled(saving)
+                    .fontWeight(.semibold)
+                }
+            }
         }
     }
 
-    private func metric(_ value: String, unit: String) -> some View {
-        VStack(spacing: 2) {
+    private var preview: some View {
+        GeometryReader { geo in
+            let size = geo.size
+            ZStack {
+                Image(uiImage: photo)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: size.width, height: size.height)
+                    .clipped()
+                DetailCustomShareOverlay(
+                    distance: distance,
+                    pace: pace,
+                    time: time,
+                    layout: layout,
+                    color: color.swatch,
+                    fillsCanvas: false
+                )
+                .position(
+                    x: normalizedCenter.x * size.width,
+                    y: normalizedCenter.y * size.height
+                )
+                .gesture(
+                    DragGesture()
+                        .onChanged { value in
+                            if !isDragging {
+                                isDragging = true
+                                dragStartCenter = normalizedCenter
+                            }
+                            let next = CGPoint(
+                                x: dragStartCenter.x + value.translation.width / max(size.width, 1),
+                                y: dragStartCenter.y + value.translation.height / max(size.height, 1)
+                            )
+                            normalizedCenter = CGPoint(
+                                x: min(max(next.x, 0.08), 0.92),
+                                y: min(max(next.y, 0.08), 0.92)
+                            )
+                        }
+                        .onEnded { _ in
+                            isDragging = false
+                        }
+                )
+            }
+            .clipShape(RoundedRectangle(cornerRadius: SkyTheme.Radius.card, style: .continuous))
+        }
+        .accessibilityLabel("预览图，拖动数据可调整位置")
+    }
+
+    private var controls: some View {
+        VStack(alignment: .leading, spacing: SkyTheme.Spacing.section) {
+            VStack(alignment: .leading, spacing: SkyTheme.Spacing.related) {
+                Text("颜色")
+                    .font(SkyTheme.Font.subheadline)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(SkyTheme.Color.ink)
+                HStack(spacing: SkyTheme.Spacing.related) {
+                    ForEach(DetailCustomShareColor.allCases) { option in
+                        Button {
+                            color = option
+                        } label: {
+                            Circle()
+                                .fill(option.swatch)
+                                .frame(width: 32, height: 32)
+                                .overlay {
+                                    Circle()
+                                        .stroke(SkyTheme.Color.ink.opacity(color == option ? 0.9 : 0.15), lineWidth: color == option ? 2.5 : 1)
+                                }
+                                .shadow(color: Color.black.opacity(0.12), radius: 2, y: 1)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(option.title)
+                        .accessibilityAddTraits(color == option ? .isSelected : [])
+                    }
+                }
+            }
+            VStack(alignment: .leading, spacing: SkyTheme.Spacing.related) {
+                Text("排列")
+                    .font(SkyTheme.Font.subheadline)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(SkyTheme.Color.ink)
+                Picker("排列", selection: $layout) {
+                    ForEach(DetailCustomShareLayout.allCases) { option in
+                        Text(option.title).tag(option)
+                    }
+                }
+                .pickerStyle(.segmented)
+            }
+            Text("按住数据拖到图片任意位置")
+                .font(SkyTheme.Font.caption)
+                .foregroundStyle(SkyTheme.Color.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func save() {
+        guard !saving else { return }
+        saving = true
+        let width: CGFloat = 390
+        guard let image = DetailShareImage.assembleCustom(
+            photo: photo,
+            distance: distance,
+            pace: pace,
+            time: time,
+            width: width,
+            layout: layout,
+            color: color,
+            normalizedCenter: normalizedCenter
+        ) else {
+            saving = false
+            return
+        }
+        onSave(image)
+    }
+}
+
+/// Burned into the custom photo share: distance · pace · time.
+struct DetailCustomShareOverlay: View {
+    var distance: String
+    var pace: String
+    var time: String
+    var layout: DetailCustomShareLayout = .horizontal
+    var color: Color = .white
+    /// When true, expands to fill the canvas (legacy bottom bar). Editor uses false.
+    var fillsCanvas: Bool = true
+
+    var body: some View {
+        Group {
+            if layout == .horizontal {
+                HStack(alignment: .bottom, spacing: 16) {
+                    metric(distance, unit: "公里")
+                    metric(pace, unit: "配速")
+                    metric(time, unit: "时间")
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 10) {
+                    metric(distance, unit: "公里", leading: true)
+                    metric(pace, unit: "配速", leading: true)
+                    metric(time, unit: "时间", leading: true)
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .background(Color.black.opacity(0.28), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .frame(maxWidth: fillsCanvas ? .infinity : nil, maxHeight: fillsCanvas ? .infinity : nil, alignment: .bottom)
+        .padding(.bottom, fillsCanvas ? 28 : 0)
+    }
+
+    private func metric(_ value: String, unit: String, leading: Bool = false) -> some View {
+        VStack(alignment: leading ? .leading : .center, spacing: 2) {
             Text(value)
                 .font(SkyTheme.Font.title3)
                 .fontWeight(.bold)
                 .monospacedDigit()
-                .foregroundStyle(Color.white)
+                .foregroundStyle(color)
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
             Text(unit)
                 .font(SkyTheme.Font.caption)
-                .foregroundStyle(Color.white.opacity(0.82))
+                .foregroundStyle(color.opacity(0.82))
         }
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: fillsCanvas && layout == .horizontal ? .infinity : nil)
     }
 }

@@ -19,6 +19,8 @@ struct WorkoutDetailView: View {
     @State private var showShare = false
     @State private var showCustomPicker = false
     @State private var customPickerItem: PhotosPickerItem?
+    @State private var customEditorPhoto: UIImage?
+    @State private var showCustomEditor = false
     @ObservedObject private var basemap = SkyBasemapCenter.shared
     @State private var exporting = false
     @State private var saveMessage: String?
@@ -157,7 +159,10 @@ struct WorkoutDetailView: View {
         )
         .onChange(of: customPickerItem) { _, item in
             guard let item else { return }
-            Task { await exportCustom(item) }
+            Task { await openCustomEditor(item) }
+        }
+        .fullScreenCover(isPresented: $showCustomEditor) {
+            customShareEditor
         }
         .alert(saveMessage ?? "", isPresented: saveAlertPresented) {
             Button("好", role: .cancel) {}
@@ -195,6 +200,30 @@ struct WorkoutDetailView: View {
             get: { saveMessage != nil },
             set: { if !$0 { saveMessage = nil } }
         )
+    }
+
+    @ViewBuilder
+    private var customShareEditor: some View {
+        if let photo = customEditorPhoto, let workout {
+            DetailCustomShareEditor(
+                photo: photo,
+                distance: Format.kilometers(workout.distanceMeters),
+                pace: Format.pace(workout.averagePaceSecPerKm),
+                time: Format.clock(workout.trainingDuration),
+                onSave: { image in
+                    showCustomEditor = false
+                    customEditorPhoto = nil
+                    Task { await finishShareSave(image) }
+                },
+                onCancel: {
+                    showCustomEditor = false
+                    customEditorPhoto = nil
+                }
+            )
+        } else {
+            Color.clear
+                .onAppear { showCustomEditor = false }
+        }
     }
 
     private func detail(
@@ -1069,13 +1098,8 @@ struct WorkoutDetailView: View {
     }
 
     @MainActor
-    private func exportCustom(_ item: PhotosPickerItem) async {
-        guard let workout, !exporting else { return }
-        exporting = true
-        defer {
-            exporting = false
-            customPickerItem = nil
-        }
+    private func openCustomEditor(_ item: PhotosPickerItem) async {
+        defer { customPickerItem = nil }
         do {
             guard let data = try await item.loadTransferable(type: Data.self),
                   let photo = UIImage(data: data)
@@ -1083,21 +1107,8 @@ struct WorkoutDetailView: View {
                 saveMessage = "没有读到这张照片"
                 return
             }
-            let width = viewport.width > 1 ? viewport.width : 390
-            let distance = Format.kilometers(workout.distanceMeters)
-            let pace = Format.pace(workout.averagePaceSecPerKm)
-            let time = Format.clock(workout.trainingDuration)
-            guard let image = DetailShareImage.assembleCustom(
-                photo: photo,
-                distance: distance,
-                pace: pace,
-                time: time,
-                width: width
-            ) else {
-                saveMessage = "图片没有生成"
-                return
-            }
-            await finishShareSave(image)
+            customEditorPhoto = photo
+            showCustomEditor = true
         } catch {
             saveMessage = "没有读到这张照片"
         }
