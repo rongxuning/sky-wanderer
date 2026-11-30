@@ -1173,11 +1173,12 @@ private enum PaceTrend {
     case faster
     case slower
 
-    /// 配速降低（更快）↘；配速升高（更慢）↗。
+    /// 箭头表示速度变化，不是配速数字：变快 ↗，变慢 ↘。
+    /// 配速秒数变大 = 更慢，因此用从左上到右下的下降箭头。
     var symbol: String {
         switch self {
-        case .faster: return "arrow.down.right"
-        case .slower: return "arrow.up.right"
+        case .faster: return "arrow.up.right"
+        case .slower: return "arrow.down.right"
         }
     }
 
