@@ -131,8 +131,67 @@ func TestProfilePasswordAvatarConfig(t *testing.T) {
 		if err := auth.PutConfig(ctx, token, "Avatar", map[string]any{"x": 1}); !codeIs(err, "invalid_config") {
 			t.Fatalf("%v", err)
 		}
-		if err := auth.PutConfig(ctx, token, RecordKindAvatar, map[string]any{"x": 1}); !codeIs(err, "invalid_config") {
+		if err := auth.PutConfig(ctx, token, "avatar", map[string]any{"x": 1}); !codeIs(err, "invalid_config") {
 			t.Fatalf("%v", err)
 		}
 	})
+}
+
+func TestMergeKeepsEarlierSettings(t *testing.T) {
+	repo := NewMemoryRepository(nil)
+	now := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
+	auth := NewService(ServiceOptions{
+		Repo: repo,
+		Demo: true,
+		Now:  func() time.Time { return now },
+	})
+	ctx := context.Background()
+
+	early, err := auth.LoginOrRegister(ctx, LoginInput{
+		Type: "wechat", ProviderSubject: "openid-merge-early", DisplayName: str("早"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	earlyAvatar := base64.StdEncoding.EncodeToString([]byte{0xff, 0xd8, 0xff, 0xd9})
+	if err := auth.SetAvatar(ctx, early.Session.Token, earlyAvatar, "image/jpeg"); err != nil {
+		t.Fatal(err)
+	}
+	if err := auth.PutConfig(ctx, early.Session.Token, "notifications", map[string]any{"workout": true}); err != nil {
+		t.Fatal(err)
+	}
+
+	now = now.Add(time.Second)
+	later, err := auth.LoginOrRegister(ctx, LoginInput{
+		Type: "phone", ProviderSubject: "13900139111", DemoCode: str(DemoCode), DisplayName: str("晚"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := auth.SetAvatar(ctx, later.Session.Token, base64.StdEncoding.EncodeToString([]byte{1, 2, 3}), "image/png"); err != nil {
+		t.Fatal(err)
+	}
+	if err := auth.PutConfig(ctx, later.Session.Token, "notifications", map[string]any{"workout": false, "team": true}); err != nil {
+		t.Fatal(err)
+	}
+
+	bound, err := auth.BindIdentity(ctx, BindInput{
+		LoginInput:   LoginInput{Type: "wechat", ProviderSubject: "openid-merge-early"},
+		SessionToken: later.Session.Token,
+	})
+	if err != nil {
+		t.Fatalf("merge failed: %v", err)
+	}
+	if !bound.Merged || bound.User.ID != early.User.ID {
+		t.Fatalf("merged %v user %s want %s", bound.Merged, bound.User.ID, early.User.ID)
+	}
+
+	avatar, err := auth.GetAvatar(ctx, bound.Session.Token)
+	if err != nil || avatar == nil || avatar.ImageBase64 != earlyAvatar {
+		t.Fatalf("avatar %v %#v", err, avatar)
+	}
+	settings, err := auth.GetConfig(ctx, bound.Session.Token, "notifications")
+	if err != nil || settings["workout"] != true || settings["team"] != nil {
+		t.Fatalf("config %v %#v", err, settings)
+	}
 }

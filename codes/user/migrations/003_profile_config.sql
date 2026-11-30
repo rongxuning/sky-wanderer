@@ -1,4 +1,4 @@
--- Avatar and notification/config payloads live in owned_records.
--- One kind per user (avatar, notifications, …).
-CREATE UNIQUE INDEX IF NOT EXISTS owned_records_user_kind_uidx
-  ON owned_records (user_id, kind);
+-- Singleton per-user settings (avatar, config) live in owned_records under the
+-- "setting:" kind prefix. One row per user and setting.
+CREATE UNIQUE INDEX IF NOT EXISTS owned_records_user_setting_uidx
+  ON owned_records (user_id, kind) WHERE kind LIKE 'setting:%';

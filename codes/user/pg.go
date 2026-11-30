@@ -298,15 +298,10 @@ func (r *pgRepo) FindRecordByUserKind(ctx context.Context, userID, kind string) 
 }
 
 func (r *pgRepo) UpsertRecordByUserKind(ctx context.Context, record OwnedRecord) error {
-	existing, err := r.FindRecordByUserKind(ctx, record.UserID, record.Kind)
-	if err != nil {
-		return err
-	}
-	if existing == nil {
-		return r.InsertRecord(ctx, record)
-	}
-	_, err = r.q.Exec(ctx, "UPDATE owned_records SET payload = $2::jsonb WHERE id = $1",
-		existing.ID, mustJSON(record.Payload))
+	_, err := r.q.Exec(ctx, `INSERT INTO owned_records (id, user_id, kind, payload) VALUES ($1, $2, $3, $4::jsonb)
+		ON CONFLICT (user_id, kind) WHERE kind LIKE 'setting:%'
+		DO UPDATE SET payload = EXCLUDED.payload`,
+		record.ID, record.UserID, record.Kind, mustJSON(record.Payload))
 	return err
 }
 
@@ -342,6 +337,12 @@ func (r *pgRepo) ListRecords(ctx context.Context) ([]OwnedRecord, error) {
 
 func (r *pgRepo) ReassignUserData(ctx context.Context, fromUserID, toUserID string) error {
 	if _, err := r.q.Exec(ctx, "UPDATE identities SET user_id = $2 WHERE user_id = $1", fromUserID, toUserID); err != nil {
+		return err
+	}
+	if _, err := r.q.Exec(ctx, `DELETE FROM owned_records AS loser
+		USING owned_records AS master
+		WHERE loser.user_id = $1 AND master.user_id = $2
+		AND loser.kind LIKE 'setting:%' AND master.kind = loser.kind`, fromUserID, toUserID); err != nil {
 		return err
 	}
 	if _, err := r.q.Exec(ctx, "UPDATE owned_records SET user_id = $2 WHERE user_id = $1", fromUserID, toUserID); err != nil {

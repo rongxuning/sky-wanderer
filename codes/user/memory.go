@@ -364,11 +364,23 @@ func (r *memoryRepo) ReassignUserData(_ context.Context, fromUserID, toUserID st
 				r.data.Identities[i].UserID = toUserID
 			}
 		}
-		for i := range r.data.Records {
-			if r.data.Records[i].UserID == fromUserID {
-				r.data.Records[i].UserID = toUserID
+		masterSettings := map[string]bool{}
+		for _, record := range r.data.Records {
+			if record.UserID == toUserID && isSettingKind(record.Kind) {
+				masterSettings[record.Kind] = true
 			}
 		}
+		kept := make([]OwnedRecord, 0, len(r.data.Records))
+		for _, record := range r.data.Records {
+			if record.UserID == fromUserID {
+				if isSettingKind(record.Kind) && masterSettings[record.Kind] {
+					continue
+				}
+				record.UserID = toUserID
+			}
+			kept = append(kept, record)
+		}
+		r.data.Records = kept
 		for i := range r.data.Sessions {
 			if r.data.Sessions[i].UserID == fromUserID {
 				r.data.Sessions[i].UserID = toUserID

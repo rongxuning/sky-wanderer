@@ -8,14 +8,22 @@ import (
 	"unicode/utf8"
 )
 
+// settingKindPrefix namespaces singleton per-user records (avatar, config).
+// Only these kinds have a unique (user_id, kind) index, so ordinary records
+// keep their existing behavior and merges can drop the loser's duplicate.
 const (
-	RecordKindAvatar        = "avatar"
+	settingKindPrefix       = "setting:"
+	avatarSettingKind       = settingKindPrefix + "avatar"
 	maxDisplayNameLength    = 24
 	maxAvatarBytes          = 200_000
 	maxConfigPayloadEntries = 64
 )
 
 var configKindPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
+
+func isSettingKind(kind string) bool {
+	return strings.HasPrefix(kind, settingKindPrefix)
+}
 
 type ChangePasswordInput struct {
 	SessionToken    string
@@ -104,7 +112,7 @@ func (s *Service) GetAvatar(ctx context.Context, sessionToken string) (*AvatarPa
 		if err != nil {
 			return err
 		}
-		record, err := tx.FindRecordByUserKind(ctx, user.ID, RecordKindAvatar)
+		record, err := tx.FindRecordByUserKind(ctx, user.ID, avatarSettingKind)
 		if err != nil {
 			return err
 		}
@@ -152,7 +160,7 @@ func (s *Service) SetAvatar(ctx context.Context, sessionToken, imageBase64, cont
 		return tx.UpsertRecordByUserKind(ctx, OwnedRecord{
 			ID:     s.newID(),
 			UserID: user.ID,
-			Kind:   RecordKindAvatar,
+			Kind:   avatarSettingKind,
 			Payload: map[string]any{
 				"imageBase64": encoded,
 				"contentType": ctype,
@@ -167,7 +175,7 @@ func (s *Service) ClearAvatar(ctx context.Context, sessionToken string) error {
 		if err != nil {
 			return err
 		}
-		return tx.DeleteRecordByUserKind(ctx, user.ID, RecordKindAvatar)
+		return tx.DeleteRecordByUserKind(ctx, user.ID, avatarSettingKind)
 	})
 }
 
@@ -182,7 +190,7 @@ func (s *Service) GetConfig(ctx context.Context, sessionToken, kind string) (map
 		if err != nil {
 			return err
 		}
-		record, err := tx.FindRecordByUserKind(ctx, user.ID, kind)
+		record, err := tx.FindRecordByUserKind(ctx, user.ID, settingKindPrefix+kind)
 		if err != nil {
 			return err
 		}
@@ -210,7 +218,7 @@ func (s *Service) PutConfig(ctx context.Context, sessionToken, kind string, payl
 	if len(payload) > maxConfigPayloadEntries {
 		return &AuthError{Code: "invalid_config", Message: "config payload is too large"}
 	}
-	if kind == RecordKindAvatar {
+	if kind == "avatar" {
 		return &AuthError{Code: "invalid_config", Message: "avatar uses the avatar routes"}
 	}
 	return s.repo.InTx(ctx, func(tx Repository) error {
@@ -221,7 +229,7 @@ func (s *Service) PutConfig(ctx context.Context, sessionToken, kind string, payl
 		return tx.UpsertRecordByUserKind(ctx, OwnedRecord{
 			ID:      s.newID(),
 			UserID:  user.ID,
-			Kind:    kind,
+			Kind:    settingKindPrefix + kind,
 			Payload: clonePayload(payload),
 		})
 	})
