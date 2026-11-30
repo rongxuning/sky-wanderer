@@ -1075,7 +1075,7 @@ struct WorkoutDetailView: View {
             width: width
         )
         let chartImage = kind == .full
-            ? DetailShareImage.render(charts(workout), width: width)
+            ? DetailShareImage.render(charts(workout), width: width, backdrop: UIColor(SkyTheme.Color.grouped))
             : nil
         guard let summary else {
             saveMessage = "图片没有生成"

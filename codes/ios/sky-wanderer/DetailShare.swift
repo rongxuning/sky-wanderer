@@ -115,21 +115,32 @@ enum DetailShareImage {
         return await TrackMapImage.render(route: route, size: size, overlap: SkyTheme.Radius.sheet)
     }
 
-    /// Transparent frame of the SwiftUI content, so the map shows through the
-    /// summary’s rounded top corners when `assemble` overlaps them.
+    /// Frame of the SwiftUI content. Without `backdrop` the frame stays transparent,
+    /// so the map shows through the summary’s rounded top corners when `assemble`
+    /// overlaps them. Charts pass the page canvas color so their unpainted layers
+    /// cannot come back black.
     @MainActor
-    static func render<Content: View>(_ content: Content, width: CGFloat) -> UIImage? {
+    static func render<Content: View>(
+        _ content: Content,
+        width: CGFloat,
+        backdrop: UIColor? = nil
+    ) -> UIImage? {
         let scale = currentScale
         guard width > 1 else { return nil }
         let rooted = content
             .frame(width: width, alignment: .topLeading)
             .fixedSize(horizontal: false, vertical: true)
+            .background {
+                if let backdrop {
+                    Color(uiColor: backdrop)
+                }
+            }
             .environment(\.colorScheme, .light)
-        if let image = renderWithImageRenderer(rooted, width: width, scale: scale),
+        if let image = renderWithImageRenderer(rooted, width: width, scale: scale, opaque: backdrop != nil),
            isPaintedFrame(image) {
             return image
         }
-        return renderInWindow(rooted, width: width, scale: scale)
+        return renderInWindow(rooted, width: width, scale: scale, backdrop: backdrop)
     }
 
     static func assemble(map: UIImage, summary: UIImage, charts: UIImage?, overlap: CGFloat) -> UIImage {
@@ -240,11 +251,12 @@ enum DetailShareImage {
     private static func renderWithImageRenderer<Content: View>(
         _ content: Content,
         width: CGFloat,
-        scale: CGFloat
+        scale: CGFloat,
+        opaque: Bool
     ) -> UIImage? {
         let renderer = ImageRenderer(content: content)
         renderer.scale = scale
-        renderer.isOpaque = false
+        renderer.isOpaque = opaque
         renderer.proposedSize = ProposedViewSize(width: width, height: nil)
         guard let image = renderer.uiImage, image.size.width > 1, image.size.height > 1 else {
             return nil
@@ -259,18 +271,18 @@ enum DetailShareImage {
     private static func renderInWindow<Content: View>(
         _ content: Content,
         width: CGFloat,
-        scale: CGFloat
+        scale: CGFloat,
+        backdrop: UIColor?
     ) -> UIImage? {
-        let host = UIHostingController(rootView: content)
-        host.view.backgroundColor = .clear
-        let fit = host.sizeThatFits(in: CGSize(width: width, height: CGFloat.greatestFiniteMagnitude))
-        let size = CGSize(width: width, height: max(ceil(fit.height), 1))
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         guard let scene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first else {
             return nil
         }
+        let host = UIHostingController(rootView: content)
+        // Device insets would otherwise pad and clip the snapshot.
+        host.safeAreaRegions = []
+        host.view.backgroundColor = backdrop ?? .clear
         let window = UIWindow(windowScene: scene)
-        window.frame = CGRect(origin: .zero, size: size)
         window.windowLevel = UIWindow.Level(rawValue: UIWindow.Level.normal.rawValue - 1)
         window.backgroundColor = .clear
         window.isUserInteractionEnabled = false
@@ -280,13 +292,21 @@ enum DetailShareImage {
             window.isHidden = true
             window.rootViewController = nil
         }
+        // Measure only after the host is attached, so the fit uses the same layout as the snapshot.
+        let fit = host.sizeThatFits(in: CGSize(width: width, height: CGFloat.greatestFiniteMagnitude))
+        let size = CGSize(width: width, height: max(ceil(fit.height), 1))
+        window.frame = CGRect(origin: .zero, size: size)
         host.view.frame = CGRect(origin: .zero, size: size)
         host.view.layoutIfNeeded()
         let format = UIGraphicsImageRendererFormat()
         format.scale = scale
-        format.opaque = false
+        format.opaque = backdrop != nil
         let renderer = UIGraphicsImageRenderer(size: size, format: format)
-        let image = renderer.image { _ in
+        let image = renderer.image { context in
+            if let backdrop {
+                backdrop.setFill()
+                context.fill(CGRect(origin: .zero, size: size))
+            }
             host.view.drawHierarchy(in: CGRect(origin: .zero, size: size), afterScreenUpdates: true)
         }
         return image.size.width > 1 ? image : nil
