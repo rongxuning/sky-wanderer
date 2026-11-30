@@ -735,7 +735,7 @@ struct WorkoutDetailView: View {
         /// and below the kilometer title (symmetric spacers).
         static let titleBandExtra: CGFloat = 10
         /// Inter-row gap in the primary metrics grid.
-        static let metricsGap: CGFloat = 8
+        static let metricsGap: CGFloat = 10
         /// Last metrics row → plate bottom.
         static let metricsBottomPad: CGFloat = 18
         /// Weather / place row → metrics.

@@ -717,7 +717,7 @@ private struct LiveDetailModules: View {
 
 private enum LiveSheetMetrics {
     /// Keep in sync with `DetailView.DetailHeroMetrics` plate / float gap / scroll hint.
-    static let metricsGap: CGFloat = 8
+    static let metricsGap: CGFloat = 10
     static let metricsBottomPad: CGFloat = 18
     static let plateScreenGap: CGFloat = 20
     static let scrollHintBottomPad: CGFloat = 10
