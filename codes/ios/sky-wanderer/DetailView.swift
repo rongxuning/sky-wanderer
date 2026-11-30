@@ -993,15 +993,13 @@ struct WorkoutDetailView: View {
         let average = workout.resolvedAverageHeartRate
         let peak = WorkoutDetailMath.extreme(points, fastest: false) ?? 0
         return ZoneSeriesCard(
-            title: "心率区间",
+            title: "心率区间（次/分）",
             points: points,
             leadingValue: Format.integer(average),
             leadingRaw: average,
-            leadingUnit: "次/分",
             leadingLabel: "平均",
             trailingValue: Format.integer(peak),
             trailingRaw: peak,
-            trailingUnit: "次/分",
             trailingLabel: "最大",
             accent: SkyTheme.Color.Metric.heartRate,
             bands: WorkoutDetailMath.heartBands,
@@ -1785,12 +1783,12 @@ private struct ElevationChartCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            DetailSectionTitle(title: "爬升高度")
+            DetailSectionTitle(title: "爬升高度（米）")
             VStack(alignment: .leading, spacing: 12) {
                 if climb != "—" || peak != "—" {
                     HStack(alignment: .top, spacing: 8) {
-                        MetricHeadline(value: climb, unit: "米", label: "累计爬升", color: SkyTheme.Color.Metric.elevation)
-                        MetricHeadline(value: peak, unit: "米", label: "最高海拔", color: SkyTheme.Color.Metric.elevation)
+                        MetricHeadline(value: climb, label: "累计爬升", color: SkyTheme.Color.Metric.elevation)
+                        MetricHeadline(value: peak, label: "最高海拔", color: SkyTheme.Color.Metric.elevation)
                     }
                 }
                 if showsChart {
