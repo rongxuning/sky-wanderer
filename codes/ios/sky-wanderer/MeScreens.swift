@@ -120,7 +120,7 @@ struct MeAvatarScreen: View {
                 .padding(.bottom, SkyTheme.Spacing.section)
                 .frame(maxWidth: .infinity)
             }
-            .scrollIndicators(.hidden)
+            .meFlushScrollChrome()
         }
         .onChange(of: pickerItem) { _, item in
             guard let item else { return }
@@ -375,7 +375,7 @@ struct MeHealthScreen: View {
                 .padding(.bottom, SkyTheme.Spacing.section)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .scrollIndicators(.hidden)
+            .meFlushScrollChrome()
         }
         .task { await health.refresh() }
     }
@@ -515,7 +515,7 @@ struct MeNotificationScreen: View {
                 .padding(.bottom, SkyTheme.Spacing.section)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .scrollIndicators(.hidden)
+            .meFlushScrollChrome()
         }
     }
 
@@ -559,7 +559,7 @@ struct MeSDKListScreen: View {
                 .padding(.bottom, SkyTheme.Spacing.section)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .scrollIndicators(.hidden)
+            .meFlushScrollChrome()
         }
     }
 

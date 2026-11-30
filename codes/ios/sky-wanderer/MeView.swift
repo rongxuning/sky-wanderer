@@ -367,6 +367,14 @@ extension View {
             .background(SkyTheme.Color.card)
     }
 
+    /// Top edge matches `MeView`: no iOS 26 fade over the dark header or extra scroll-content inset.
+    func meFlushScrollChrome() -> some View {
+        scrollIndicators(.hidden)
+            .scrollEdgeEffectStyle(.hard, for: .top)
+            .scrollEdgeEffectHidden(true, for: .top)
+            .contentMargins(.top, 0, for: .scrollContent)
+    }
+
     func meRow() -> some View {
         listRowBackground(SkyTheme.Color.card)
             .listRowSeparatorTint(SkyTheme.Color.separator)
