@@ -69,15 +69,6 @@ enum DetailCustomShareColor: String, CaseIterable, Identifiable {
         case .yellow: return Color(red: 1, green: 0.84, blue: 0.04)
         }
     }
-
-    var uiColor: UIColor {
-        switch self {
-        case .white: return .white
-        case .black: return UIColor(red: 28 / 255, green: 28 / 255, blue: 30 / 255, alpha: 1)
-        case .primary: return UIColor(red: 0x1E / 255, green: 0x88 / 255, blue: 0xFE / 255, alpha: 1)
-        case .yellow: return UIColor(red: 1, green: 0.84, blue: 0.04, alpha: 1)
-        }
-    }
 }
 
 enum DetailPhotoSaveResult {
@@ -104,6 +95,12 @@ enum DetailPhotoLibrary {
 /// The map is the same `MKMapView` and `TrackOverlay` as the screen, drawn offscreen.
 /// The summary and charts are the SwiftUI views the page shows.
 enum DetailShareImage {
+    /// Width : height of the custom share canvas and its preview.
+    static let customAspect: CGFloat = 0.8
+    static let customCanvasWidth: CGFloat = 390
+
+    private static let canvasColor = UIColor(red: 245 / 255, green: 245 / 255, blue: 247 / 255, alpha: 1)
+
     @MainActor
     static func mapImage(
         route: [GeoPoint],
@@ -118,6 +115,8 @@ enum DetailShareImage {
         return await TrackMapImage.render(route: route, size: size, overlap: SkyTheme.Radius.sheet)
     }
 
+    /// Transparent frame of the SwiftUI content, so the map shows through the
+    /// summary’s rounded top corners when `assemble` overlaps them.
     @MainActor
     static func render<Content: View>(_ content: Content, width: CGFloat) -> UIImage? {
         let scale = currentScale
@@ -125,15 +124,12 @@ enum DetailShareImage {
         let rooted = content
             .frame(width: width, alignment: .topLeading)
             .fixedSize(horizontal: false, vertical: true)
-            .background(SkyTheme.Color.grouped)
             .environment(\.colorScheme, .light)
         if let image = renderWithImageRenderer(rooted, width: width, scale: scale),
-           RecordListThumbnailQuality.isUsable(image) || imageMeanLuma(image) > 0.2 {
+           isPaintedFrame(image) {
             return image
         }
-        // Tall Chart stacks can come back solid black from ImageRenderer; fall back
-        // to a hosting-controller snapshot with an explicit light canvas.
-        return renderWithHostingController(rooted, width: width, scale: scale)
+        return renderInWindow(rooted, width: width, scale: scale)
     }
 
     static func assemble(map: UIImage, summary: UIImage, charts: UIImage?, overlap: CGFloat) -> UIImage {
@@ -147,7 +143,7 @@ enum DetailShareImage {
         format.opaque = true
         let renderer = UIGraphicsImageRenderer(size: CGSize(width: width, height: height), format: format)
         return renderer.image { _ in
-            UIColor(red: 245 / 255, green: 245 / 255, blue: 247 / 255, alpha: 1).setFill()
+            canvasColor.setFill()
             UIBezierPath(rect: CGRect(x: 0, y: 0, width: width, height: height)).fill()
             map.draw(in: CGRect(x: 0, y: 0, width: width, height: map.size.height))
             let summaryY = map.size.height - overlapUsed
@@ -158,23 +154,20 @@ enum DetailShareImage {
         }
     }
 
-    /// Photo fill with distance / pace / time at a drag offset.
+    /// Photo fill with the metrics chip at a normalized center (0…1 of the canvas).
     @MainActor
     static func assembleCustom(
         photo: UIImage,
         distance: String,
         pace: String,
         time: String,
-        width: CGFloat,
         layout: DetailCustomShareLayout,
         color: DetailCustomShareColor,
-        /// Normalized center of the metrics block in the canvas (0…1).
         normalizedCenter: CGPoint
     ) -> UIImage? {
-        guard width > 1 else { return nil }
+        let width = customCanvasWidth
         let scale = currentScale
-        let height = width * 1.25
-        let size = CGSize(width: width, height: height)
+        let size = CGSize(width: width, height: width / customAspect)
         let overlayRenderer = ImageRenderer(
             content: DetailCustomShareOverlay(
                 distance: distance,
@@ -200,18 +193,47 @@ enum DetailShareImage {
             UIBezierPath(rect: bounds).fill()
             let fitted = aspectFillRect(for: photo.size, in: bounds.size)
             photo.draw(in: fitted)
-            let center = CGPoint(
-                x: min(max(normalizedCenter.x, 0), 1) * size.width,
-                y: min(max(normalizedCenter.y, 0), 1) * size.height
+            let origin = customOverlayOrigin(
+                center: CGPoint(x: normalizedCenter.x * size.width, y: normalizedCenter.y * size.height),
+                overlaySize: overlay.size,
+                canvas: size
             )
-            let overlaySize = overlay.size
-            var origin = CGPoint(
-                x: center.x - overlaySize.width / 2,
-                y: center.y - overlaySize.height / 2
-            )
-            origin.x = min(max(0, origin.x), size.width - overlaySize.width)
-            origin.y = min(max(0, origin.y), size.height - overlaySize.height)
-            overlay.draw(in: CGRect(origin: origin, size: overlaySize))
+            overlay.draw(in: CGRect(origin: origin, size: overlay.size))
+        }
+    }
+
+    /// Top-left of the chip when its center is `center`, kept fully inside the canvas.
+    /// The editor preview and the saved image both use this, so placement matches.
+    static func customOverlayOrigin(center: CGPoint, overlaySize: CGSize, canvas: CGSize) -> CGPoint {
+        var origin = CGPoint(
+            x: center.x - overlaySize.width / 2,
+            y: center.y - overlaySize.height / 2
+        )
+        origin.x = min(max(0, origin.x), max(0, canvas.width - overlaySize.width))
+        origin.y = min(max(0, origin.y), max(0, canvas.height - overlaySize.height))
+        return origin
+    }
+
+    private static func isPaintedFrame(_ image: UIImage) -> Bool {
+        guard let flat = flattened(image, over: canvasColor),
+              let stats = RecordListThumbnailQuality.lumaStats(flat)
+        else { return false }
+        return RecordListThumbnailQuality.isUsable(
+            meanLuma: stats.meanLuma,
+            darkPixelFraction: stats.darkPixelFraction,
+            lumaSpread: stats.lumaSpread
+        )
+    }
+
+    private static func flattened(_ image: UIImage, over color: UIColor) -> UIImage? {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = image.scale
+        format.opaque = true
+        let renderer = UIGraphicsImageRenderer(size: image.size, format: format)
+        return renderer.image { _ in
+            color.setFill()
+            UIBezierPath(rect: CGRect(origin: .zero, size: image.size)).fill()
+            image.draw(in: CGRect(origin: .zero, size: image.size))
         }
     }
 
@@ -230,31 +252,44 @@ enum DetailShareImage {
         return image
     }
 
+    /// Fallback when `ImageRenderer` comes back blank. The host sits in an
+    /// offscreen window, because Swift Charts and some SwiftUI layers only paint
+    /// once they are on screen.
     @MainActor
-    private static func renderWithHostingController<Content: View>(
+    private static func renderInWindow<Content: View>(
         _ content: Content,
         width: CGFloat,
         scale: CGFloat
     ) -> UIImage? {
         let host = UIHostingController(rootView: content)
-        host.view.backgroundColor = UIColor(red: 245 / 255, green: 245 / 255, blue: 247 / 255, alpha: 1)
+        host.view.backgroundColor = .clear
         let fit = host.sizeThatFits(in: CGSize(width: width, height: CGFloat.greatestFiniteMagnitude))
-        let size = CGSize(width: width, height: max(fit.height, 1))
-        host.view.bounds = CGRect(origin: .zero, size: size)
+        let size = CGSize(width: width, height: max(ceil(fit.height), 1))
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        guard let scene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first else {
+            return nil
+        }
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(origin: .zero, size: size)
+        window.windowLevel = UIWindow.Level(rawValue: UIWindow.Level.normal.rawValue - 1)
+        window.backgroundColor = .clear
+        window.isUserInteractionEnabled = false
+        window.rootViewController = host
+        window.isHidden = false
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        host.view.frame = CGRect(origin: .zero, size: size)
         host.view.layoutIfNeeded()
         let format = UIGraphicsImageRendererFormat()
         format.scale = scale
-        format.opaque = true
+        format.opaque = false
         let renderer = UIGraphicsImageRenderer(size: size, format: format)
-        return renderer.image { context in
-            UIColor(red: 245 / 255, green: 245 / 255, blue: 247 / 255, alpha: 1).setFill()
-            context.fill(CGRect(origin: .zero, size: size))
+        let image = renderer.image { _ in
             host.view.drawHierarchy(in: CGRect(origin: .zero, size: size), afterScreenUpdates: true)
         }
-    }
-
-    private static func imageMeanLuma(_ image: UIImage) -> Double {
-        RecordListThumbnailQuality.lumaStats(image)?.meanLuma ?? 0
+        return image.size.width > 1 ? image : nil
     }
 
     private static func aspectFillRect(for imageSize: CGSize, in canvas: CGSize) -> CGRect {
@@ -502,6 +537,14 @@ struct DetailShareKindDiagram: View {
     }
 }
 
+private struct CustomChipSizeKey: PreferenceKey {
+    static var defaultValue: CGSize = .zero
+
+    static func reduce(value: inout CGSize, nextValue: () -> CGSize) {
+        value = nextValue()
+    }
+}
+
 /// Preview / edit custom share: drag metrics, pick color, horizontal or vertical.
 struct DetailCustomShareEditor: View {
     var photo: UIImage
@@ -513,18 +556,20 @@ struct DetailCustomShareEditor: View {
 
     @State private var layout: DetailCustomShareLayout = .horizontal
     @State private var color: DetailCustomShareColor = .white
-    /// Normalized center of the metrics block (0…1 within the preview).
+    /// Metrics block center as a fraction of the preview canvas.
     @State private var normalizedCenter = CGPoint(x: 0.5, y: 0.82)
     @State private var dragStartCenter = CGPoint(x: 0.5, y: 0.82)
+    @State private var chipSize: CGSize = .zero
     @State private var isDragging = false
     @State private var saving = false
+    @State private var errorMessage: String?
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
                 preview
                     .frame(maxWidth: .infinity)
-                    .aspectRatio(0.8, contentMode: .fit)
+                    .aspectRatio(DetailShareImage.customAspect, contentMode: .fit)
                     .padding(.horizontal, SkyTheme.Spacing.screenInset)
                     .padding(.top, SkyTheme.Spacing.related)
                 controls
@@ -548,17 +593,31 @@ struct DetailCustomShareEditor: View {
                     .fontWeight(.semibold)
                 }
             }
+            .alert(
+                errorMessage ?? "",
+                isPresented: Binding(
+                    get: { errorMessage != nil },
+                    set: { if !$0 { errorMessage = nil } }
+                )
+            ) {
+                Button("好", role: .cancel) {}
+            }
         }
     }
 
     private var preview: some View {
         GeometryReader { geo in
-            let size = geo.size
+            let canvas = geo.size
+            let origin = DetailShareImage.customOverlayOrigin(
+                center: CGPoint(x: normalizedCenter.x * canvas.width, y: normalizedCenter.y * canvas.height),
+                overlaySize: chipSize,
+                canvas: canvas
+            )
             ZStack {
                 Image(uiImage: photo)
                     .resizable()
                     .scaledToFill()
-                    .frame(width: size.width, height: size.height)
+                    .frame(width: canvas.width, height: canvas.height)
                     .clipped()
                 DetailCustomShareOverlay(
                     distance: distance,
@@ -568,9 +627,14 @@ struct DetailCustomShareEditor: View {
                     color: color.swatch,
                     fillsCanvas: false
                 )
+                .background {
+                    GeometryReader { proxy in
+                        Color.clear.preference(key: CustomChipSizeKey.self, value: proxy.size)
+                    }
+                }
                 .position(
-                    x: normalizedCenter.x * size.width,
-                    y: normalizedCenter.y * size.height
+                    x: origin.x + chipSize.width / 2,
+                    y: origin.y + chipSize.height / 2
                 )
                 .gesture(
                     DragGesture()
@@ -579,13 +643,18 @@ struct DetailCustomShareEditor: View {
                                 isDragging = true
                                 dragStartCenter = normalizedCenter
                             }
-                            let next = CGPoint(
-                                x: dragStartCenter.x + value.translation.width / max(size.width, 1),
-                                y: dragStartCenter.y + value.translation.height / max(size.height, 1)
+                            let proposed = CGPoint(
+                                x: dragStartCenter.x * canvas.width + value.translation.width,
+                                y: dragStartCenter.y * canvas.height + value.translation.height
+                            )
+                            let clamped = DetailShareImage.customOverlayOrigin(
+                                center: proposed,
+                                overlaySize: chipSize,
+                                canvas: canvas
                             )
                             normalizedCenter = CGPoint(
-                                x: min(max(next.x, 0.08), 0.92),
-                                y: min(max(next.y, 0.08), 0.92)
+                                x: (clamped.x + chipSize.width / 2) / max(canvas.width, 1),
+                                y: (clamped.y + chipSize.height / 2) / max(canvas.height, 1)
                             )
                         }
                         .onEnded { _ in
@@ -594,6 +663,7 @@ struct DetailCustomShareEditor: View {
                 )
             }
             .clipShape(RoundedRectangle(cornerRadius: SkyTheme.Radius.card, style: .continuous))
+            .onPreferenceChange(CustomChipSizeKey.self) { chipSize = $0 }
         }
         .accessibilityLabel("预览图，拖动数据可调整位置")
     }
@@ -647,18 +717,17 @@ struct DetailCustomShareEditor: View {
     private func save() {
         guard !saving else { return }
         saving = true
-        let width: CGFloat = 390
         guard let image = DetailShareImage.assembleCustom(
             photo: photo,
             distance: distance,
             pace: pace,
             time: time,
-            width: width,
             layout: layout,
             color: color,
             normalizedCenter: normalizedCenter
         ) else {
             saving = false
+            errorMessage = "图片没有生成"
             return
         }
         onSave(image)
