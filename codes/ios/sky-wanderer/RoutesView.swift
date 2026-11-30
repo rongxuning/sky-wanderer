@@ -148,7 +148,7 @@ struct RoutesLibraryView: View {
         }
     }
 
-    /// Search above import. Import top edge stays on the screen midline.
+    /// Search above import. Search (first button) top sits on the shared 40% line.
     /// Searching hides import and docks the field 12pt above the keyboard.
     /// After the list scrolls, the column collapses to a 5pt leading rail.
     private func leftToolsChrome(in geo: GeometryProxy) -> some View {
@@ -1496,7 +1496,12 @@ struct RouteDetailView: View {
             : 0
         let extraZoom: CGFloat = zoomArmed ? sliderHeight + gap : 0
         let columnHeight = fixedHeight + extraZoom
-        let idealTop = geo.size.height / 2 - columnHeight / 2
+        // First tool button top on the shared 40% line; optional chrome above it shifts the column up.
+        let aboveFirstButton = extraZoom + extraHint
+        let idealFirstButtonTop = CGFloat(
+            StartMapChrome.toolColumnOriginY(screenHeight: ChromeLength(geo.size.height))
+        )
+        let idealTop = idealFirstButtonTop - aboveFirstButton
         let top = max(floor, min(idealTop, cardTop - columnHeight - SkyTheme.Spacing.related))
         let midY = top + columnHeight / 2
         return SkyCollapsibleLeftTools(

@@ -506,8 +506,8 @@ struct WorkoutDetailView: View {
         let plate = summaryHeight > 1 ? summaryHeight : DetailHeroMetrics.summaryFallback
         // Clear the drawn card top (layout plate + sheet overlap).
         let cardTop = screenBottom - plate - SkyTheme.Radius.sheet
-        // Top edge of the first button = screen vertical midpoint.
-        let idealTop = geo.size.height / 2
+        // Top edge of the first button = shared 40% line (`StartMapChrome.toolColumnOriginY`).
+        let idealTop = CGFloat(StartMapChrome.toolColumnOriginY(screenHeight: ChromeLength(geo.size.height)))
         // Keep at least `related` (8pt) between the tool column and the summary card.
         let top = max(floor, min(idealTop, cardTop - columnHeight - SkyTheme.Spacing.related))
         let midY = top + columnHeight / 2
