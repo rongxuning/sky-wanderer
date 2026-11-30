@@ -93,17 +93,20 @@ struct AnalysisBoard: View {
             periodHeader
             ScrollView {
                 VStack(spacing: moduleGap) {
+                    // Year-card row keeps its own horizontal scroll; period swipe
+                    // lives on the modules below (and on calendar grids).
                     periodBody
+                        .simultaneousGesture(calendarPeriodSwipeGesture)
                     statsCard(stats)
+                        .simultaneousGesture(periodSwipeGesture)
                     AnalysisScoreCardView(model: scoreModel)
+                        .simultaneousGesture(periodSwipeGesture)
                     AnalysisTrendsCard(model: scoreModel)
+                        .simultaneousGesture(periodSwipeGesture)
                 }
                 .padding(.top, CGFloat(RecordListCardLayout.firstCardGap))
                 .padding(.bottom, SkyTheme.Spacing.section)
                 .frame(maxWidth: .infinity)
-                // Whole page surface: left/right pages 周 ↔ 月 ↔ 年 ↔ 总.
-                .contentShape(Rectangle())
-                .simultaneousGesture(periodSwipeGesture)
             }
             .scrollIndicators(.hidden)
             .scrollEdgeEffectStyle(.hard, for: .top)
@@ -138,6 +141,15 @@ struct AnalysisBoard: View {
     private var periodSwipeGesture: some Gesture {
         DragGesture(minimumDistance: 40)
             .onEnded(handlePeriodSwipe)
+    }
+
+    /// Same paging swipe, but ignored in 总 so year-card horizontal scrolling wins.
+    private var calendarPeriodSwipeGesture: some Gesture {
+        DragGesture(minimumDistance: 40)
+            .onEnded { value in
+                guard window != .all else { return }
+                handlePeriodSwipe(value)
+            }
     }
 
     private func handlePeriodSwipe(_ value: DragGesture.Value) {
@@ -370,20 +382,17 @@ private struct AnalysisYearMonthsModule: View {
     }
 }
 
-/// Total mode: year cards in two columns at half the prior full-bleed width —
-/// 本年度 first (top-leading), older years follow (newest → oldest). Each card
-/// stacks year / distance / time / energy as four rows. Tap opens 年 for that year.
+/// Total mode: year cards in one horizontal row — 本年度 leftmost, older years
+/// to the right (newest → oldest). Each card stacks year / distance / time /
+/// energy as four rows. Swipe sideways when there is more than one. Tap opens
+/// 年 for that year.
 private struct AnalysisYearSummariesModule: View {
     var summaries: [AnalysisYearSummary]
     var onSelectYear: (Int) -> Void
 
+    /// Leave a sliver of the next card so the row reads as scrollable.
+    private static let peekRatio: CGFloat = 0.88
     private static let cardGap = SkyTheme.Spacing.section / 2
-    private var columns: [GridItem] {
-        Array(
-            repeating: GridItem(.flexible(), spacing: Self.cardGap),
-            count: RecordListCardLayout.analysisYearCardColumns
-        )
-    }
 
     var body: some View {
         if summaries.isEmpty {
@@ -393,17 +402,37 @@ private struct AnalysisYearSummariesModule: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .analysisCardSurface()
         } else {
-            LazyVGrid(columns: columns, spacing: Self.cardGap) {
-                ForEach(summaries) { summary in
-                    Button {
-                        onSelectYear(summary.year)
-                    } label: {
-                        yearCard(summary)
+            ScrollView(.horizontal) {
+                HStack(spacing: Self.cardGap) {
+                    ForEach(summaries) { summary in
+                        Button {
+                            onSelectYear(summary.year)
+                        } label: {
+                            yearCard(summary)
+                        }
+                        .buttonStyle(.plain)
+                        .containerRelativeFrame(.horizontal) { length, _ in
+                            summaries.count == 1
+                                ? length
+                                : length * Self.peekRatio
+                        }
+                        .accessibilityHint("打开年视图")
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityHint("打开年视图")
+                    if summaries.count > 1 {
+                        // Lets the oldest card reach the same leading snap as the others.
+                        Color.clear
+                            .frame(height: 0)
+                            .containerRelativeFrame(.horizontal) { length, _ in
+                                max(length * (1 - Self.peekRatio) - Self.cardGap, 0)
+                            }
+                            .accessibilityHidden(true)
+                    }
                 }
+                .scrollTargetLayout()
             }
+            .scrollIndicators(.hidden)
+            .scrollEdgeEffectHidden(true, for: .horizontal)
+            .scrollTargetBehavior(.viewAligned)
             .accessibilityElement(children: .contain)
         }
     }

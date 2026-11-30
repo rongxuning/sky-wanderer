@@ -73,10 +73,6 @@ enum RecordListCardLayout {
     static let analysisYearValueFont = 15.0
     /// Label size on 总-mode year cards — 4pt under the value.
     static let analysisYearLabelFont = analysisYearValueFont - 4.0
-    /// 总-mode year cards share the row in this many equal columns — half the
-    /// prior full-bleed width, and no nested horizontal scroll so the page can
-    /// own left/right swipes for 周/月/年/总.
-    static let analysisYearCardColumns = 2
     /// Top inset of an in-list year-month label. Half of `SkyTheme.Spacing.section`.
     static let monthSectionTop = 12.0
     /// Bottom inset under an in-list year-month label before the first card.
