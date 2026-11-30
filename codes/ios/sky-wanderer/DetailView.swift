@@ -3,13 +3,14 @@ import PhotosUI
 import SwiftUI
 import UIKit
 
-/// Record detail. Map fills the first screen; the summary plate floats 20pt
-/// above the screen bottom (map shows through). The card title is distance (or
-/// energy for strength / mixed training); the remaining primary metrics sit
-/// under a half-raised avatar. Splits and charts sit below the fold; left tools
-/// jump to 分段信息, re-fit the track, or replay the route from the start. The
-/// route paints by pace (solid while replaying). Series that were never stored
-/// stay empty instead of drawing stand-in data.
+/// Record detail. Map fills the first screen; the dark summary plate sits flush
+/// on the screen bottom. Weather floats on the map above the half-raised avatar.
+/// The card title is distance (or energy for strength / mixed training); nickname
+/// sits left of the avatar; date and place share one row. Primary metrics stay
+/// under the hairline. Splits and charts sit below the fold; left tools jump to
+/// 分段信息, re-fit the track, or replay the route from the start. The route
+/// paints by pace (solid while replaying). Series that were never stored stay
+/// empty instead of drawing stand-in data.
 struct WorkoutDetailView: View {
     @EnvironmentObject private var app: PhoneAppState
     @Environment(\.dismiss) private var dismiss
@@ -252,13 +253,12 @@ struct WorkoutDetailView: View {
         topInset: CGFloat,
         bottomInset: CGFloat
     ) -> some View {
-        let gap = DetailHeroMetrics.plateScreenGap
         let plate = summaryHeight > 1 ? summaryHeight : DetailHeroMetrics.summaryFallback
-        let mapBody = max(DetailHeroMetrics.mapFloor, viewportHeight - plate - gap)
-        let firstScreen = mapBody + plate + gap
+        let mapBody = max(DetailHeroMetrics.mapFloor, viewportHeight - plate)
+        let firstScreen = mapBody + plate
         return VStack(spacing: 0) {
-            // Map fills the first screen; the dark plate rides above a clear 20pt
-            // band (map shows through). The white chevron is a fixed overlay.
+            // Map fills the first screen; the dark plate sits flush on the bottom.
+            // Weather floats on the map just above the half-raised avatar.
             ZStack(alignment: .bottom) {
                 mapHeader(workout, height: firstScreen + topInset, topInset: topInset)
                     .padding(.top, -topInset)
@@ -266,11 +266,19 @@ struct WorkoutDetailView: View {
                     Color.clear
                         .frame(height: mapBody)
                         .allowsHitTesting(false)
-                    summarySheet(workout, overlapsMap: true)
-                    Color.clear
-                        .frame(height: gap)
-                        .allowsHitTesting(false)
+                    summarySheet(workout, overlapsMap: true, bottomInset: bottomInset)
                 }
+                weatherMapChip(workout)
+                    .padding(.trailing, SkyTheme.Spacing.screenInset)
+                    .padding(
+                        .bottom,
+                        plate
+                            + SkyTheme.Radius.sheet
+                            + DetailHeroMetrics.avatar / 2
+                            + DetailHeroMetrics.weatherAboveAvatarGap
+                    )
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .allowsHitTesting(false)
             }
             .id(DetailScrollID.top)
             charts(workout, bottomInset: bottomInset)
@@ -356,7 +364,7 @@ struct WorkoutDetailView: View {
         let plate = summaryHeight > 1 ? summaryHeight : DetailHeroMetrics.summaryFallback
         // Preference height is after `-Radius.sheet` padding; add the radius so the
         // camera / credits clear the drawn card top, not just the layout frame.
-        let coveredBottom = plate + DetailHeroMetrics.plateScreenGap + SkyTheme.Radius.sheet
+        let coveredBottom = plate + SkyTheme.Radius.sheet
         let band = obscuredMapBand(height: height, topInset: topInset, coveredBottom: coveredBottom)
         let route = app.routePoints(for: workout)
         let allKilometers = RouteKilometers.markers(along: route)
@@ -464,11 +472,8 @@ struct WorkoutDetailView: View {
         let floor = topInset + SkyTheme.Spacing.related + SkyTheme.Spacing.touchMin
         let screenBottom = geo.size.height + geo.safeAreaInsets.bottom
         let plate = summaryHeight > 1 ? summaryHeight : DetailHeroMetrics.summaryFallback
-        // Clear the drawn card top (layout plate + sheet overlap + float gap).
-        let cardTop = screenBottom
-            - DetailHeroMetrics.plateScreenGap
-            - plate
-            - SkyTheme.Radius.sheet
+        // Clear the drawn card top (layout plate + sheet overlap).
+        let cardTop = screenBottom - plate - SkyTheme.Radius.sheet
         let idealTop = geo.size.height / 2 - columnHeight / 2
         // Keep at least `related` (8pt) between the tool column and the summary card.
         let top = max(floor, min(idealTop, cardTop - columnHeight - SkyTheme.Spacing.related))
@@ -633,14 +638,17 @@ struct WorkoutDetailView: View {
         }
     }
 
-    /// Dark summary plate only. Floats 20pt above the screen bottom; scroll hint
-    /// is a fixed ScrollView overlay (like 返回) with 10pt bottom inset.
+    /// Dark summary plate only. Sits flush on the screen bottom when overlapping
+    /// the map; scroll hint is a fixed ScrollView overlay (like 返回).
     private func summarySheet(
         _ workout: WorkoutRecord,
-        overlapsMap: Bool
+        overlapsMap: Bool,
+        bottomInset: CGFloat = 0
     ) -> some View {
         let avatarLift = DetailHeroMetrics.avatar / 2
         let dividerPad = (DetailHeroMetrics.headerToMetricsGap - DetailHeroMetrics.summaryDividerHeight) / 2
+        let bottomPad = DetailHeroMetrics.metricsBottomPad + (overlapsMap ? bottomInset : 0)
+        let bottomRadius: CGFloat = overlapsMap ? 0 : SkyTheme.Radius.card
         return VStack(alignment: .leading, spacing: 0) {
             summaryHeader(workout)
             Rectangle()
@@ -658,14 +666,14 @@ struct WorkoutDetailView: View {
         }
         // Same horizontal inset on both sides; each metric cell centers its content.
         .padding(.horizontal, SkyTheme.Spacing.screenInset)
-        // Last metrics row → plate bottom = 18pt (no safe-area pad).
-        .padding(.bottom, DetailHeroMetrics.metricsBottomPad)
+        // Last metrics row → plate bottom; home-indicator bleed when flush on screen.
+        .padding(.bottom, bottomPad)
         .frame(maxWidth: .infinity, alignment: .center)
         .background {
             UnevenRoundedRectangle(
                 topLeadingRadius: SkyTheme.Radius.sheet,
-                bottomLeadingRadius: SkyTheme.Radius.card,
-                bottomTrailingRadius: SkyTheme.Radius.card,
+                bottomLeadingRadius: bottomRadius,
+                bottomTrailingRadius: bottomRadius,
                 topTrailingRadius: SkyTheme.Radius.sheet,
                 style: .continuous
             )
@@ -673,7 +681,7 @@ struct WorkoutDetailView: View {
             .shadow(color: Color.black.opacity(0.08), radius: 12, y: -2)
         }
         .overlay(alignment: .topTrailing) {
-            profileOverlay(workout)
+            profileOverlay(workout, showsWeather: !overlapsMap)
         }
         .padding(.top, overlapsMap ? -(SkyTheme.Radius.sheet) : avatarLift)
         .background {
@@ -689,39 +697,37 @@ struct WorkoutDetailView: View {
         }
     }
 
-    /// Hero metric / time / weather on the left. Weather shares a bottom edge with the
-    /// place row in `profileOverlay`. Above the white hairline: equal pad from the card
-    /// top to the title and from the title to the date; date→weather is 2pt tighter.
-    /// Title shows distance (or energy for strength / mixed) instead of the sport name.
+    /// Distance (or energy) title on the left; trailing clearance for name + avatar.
+    /// Date left / place right share the meta row under the title.
     /// The figure is 38pt in map-track blue (`primary`); the unit stays title3 white.
     private func summaryHeader(_ workout: WorkoutRecord) -> some View {
-        HStack(alignment: .bottom, spacing: 12) {
-            VStack(alignment: .leading, spacing: 0) {
-                Spacer(minLength: 0)
-                HStack(alignment: .firstTextBaseline, spacing: SkyTheme.Spacing.related) {
-                    summaryTitleLabel(workout)
-                    if let badge = originBadge(workout) {
-                        Text(badge)
-                            .font(SkyTheme.Font.caption)
-                            .fontWeight(.semibold)
-                            .foregroundStyle(SkyTheme.Color.onRecordTrack)
-                            .lineLimit(1)
-                    }
+        VStack(alignment: .leading, spacing: DetailHeroMetrics.headerRowSpacing) {
+            HStack(alignment: .firstTextBaseline, spacing: SkyTheme.Spacing.related) {
+                summaryTitleLabel(workout)
+                if let badge = originBadge(workout) {
+                    Text(badge)
+                        .font(SkyTheme.Font.caption)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(SkyTheme.Color.onRecordTrack)
+                        .lineLimit(1)
                 }
-                Spacer(minLength: 0)
+                Spacer(minLength: 8)
+                Color.clear
+                    .frame(width: DetailHeroMetrics.trailingColumn)
+            }
+            .padding(.top, DetailHeroMetrics.titleTopPad)
+
+            HStack(alignment: .center, spacing: 8) {
                 Text(Format.dateSpan(from: workout.start, to: workout.end))
                     .font(SkyTheme.Font.footnote)
                     .foregroundStyle(SkyTheme.Color.onRecordTrackMuted)
-                    .lineLimit(2)
-                weatherRow(workout)
-                    .padding(.top, DetailHeroMetrics.dateToWeatherSpacing)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                placeRow(workout)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            Color.clear
-                .frame(width: DetailHeroMetrics.trailingColumn)
+            .frame(height: DetailHeroMetrics.placeLine)
         }
-        .frame(height: DetailHeroMetrics.headerHeight, alignment: .bottom)
     }
 
     /// Distance / energy figure: number is 38pt track blue; unit is title3 white.
@@ -754,71 +760,57 @@ struct WorkoutDetailView: View {
         .accessibilityLabel("\(workout.sport.title)，\(title)")
     }
 
-    /// Avatar / name / place trail the card. Right inset matches the left text’s
-    /// `screenInset`. Name is 6pt under the avatar; place is 6pt under the name.
-    /// Sized to the trailing column only so the place “?” stays tappable (a full-card
-    /// GeometryReader with hit-testing off used to swallow the button).
-    private func profileOverlay(_ workout: WorkoutRecord) -> some View {
+    /// Nickname left of avatar. Avatar’s vertical midpoint sits on the card’s top
+    /// edge (half on the map). Right inset matches `screenInset`.
+    /// `showsWeather` is for share export (on-screen weather rides the map instead).
+    private func profileOverlay(_ workout: WorkoutRecord, showsWeather: Bool = false) -> some View {
         let diameter = DetailHeroMetrics.avatar
-        let column = DetailHeroMetrics.trailingColumn
         let inset = SkyTheme.Spacing.screenInset
-        return profileBlock(workout)
-            .frame(width: column, alignment: .trailing)
-            .padding(.trailing, inset)
-            // Match the taller title band so place stays level with weather.
-            .offset(y: -diameter / 2 + DetailHeroMetrics.titleBandExtra)
-    }
-
-    private func profileBlock(_ workout: WorkoutRecord) -> some View {
-        VStack(alignment: .trailing, spacing: DetailHeroMetrics.headerRowSpacing) {
-            profileAvatar
-                .shadow(color: Color.black.opacity(0.16), radius: 6, y: 2)
-                .accessibilityHidden(true)
-                .allowsHitTesting(false)
-            profileNameRow
-                .allowsHitTesting(false)
-            placeRow(workout)
+        return VStack(alignment: .trailing, spacing: DetailHeroMetrics.weatherAboveAvatarGap) {
+            if showsWeather {
+                weatherMapChip(workout)
+            }
+            HStack(alignment: .bottom, spacing: DetailHeroMetrics.avatarNameGap) {
+                profileNameRow
+                    .allowsHitTesting(false)
+                profileAvatar
+                    .shadow(color: Color.black.opacity(0.16), radius: 6, y: 2)
+                    .accessibilityHidden(true)
+                    .allowsHitTesting(false)
+            }
         }
+        .padding(.trailing, inset)
+        .offset(y: -diameter / 2)
     }
 
-    /// 72pt avatar (1.2× the previous 60). Half sits on the map.
+    /// 72pt avatar. Half sits on the map; nickname sits to its left on the card.
     private enum DetailHeroMetrics {
         static let avatar: CGFloat = 72
-        static let trailingColumn: CGFloat = 108
+        /// Nickname + gap + avatar. Clears the title row’s trailing edge.
+        static let trailingColumn: CGFloat = 150
+        static let avatarNameGap: CGFloat = 6
         static let headerRowSpacing: CGFloat = 6
-        /// Date → weather / place. 2pt tighter than `headerRowSpacing`.
-        static let dateToWeatherSpacing: CGFloat = 4
-        /// Summary title figure (公里 / 千卡 number). Was 32; +6pt with the taller card.
+        /// Pad from the card’s drawn top to the kilometer title.
+        static let titleTopPad: CGFloat = 8
+        /// Summary title figure (公里 / 千卡 number).
         static let titleValueSize: CGFloat = 38
-        /// Extra header height for the taller title band: +6pt figure, +2pt pad above
-        /// and below the kilometer title (symmetric spacers).
-        static let titleBandExtra: CGFloat = 10
+        /// Gap between the weather chip’s bottom and the avatar’s top on the map.
+        static let weatherAboveAvatarGap: CGFloat = 8
         /// Inter-row gap in the primary metrics grid.
         static let metricsGap: CGFloat = 10
-        /// Last metrics row → plate bottom.
+        /// Last metrics row → plate content bottom (home-indicator bleed added separately).
         static let metricsBottomPad: CGFloat = 18
-        /// Weather / place row → metrics.
+        /// Meta row → metrics.
         static let headerToMetricsGap: CGFloat = 10
         /// White hairline centered in `headerToMetricsGap`.
         static let summaryDividerHeight: CGFloat = 1
-        /// Clear band under the plate to the physical screen bottom (map shows through).
-        static let plateScreenGap: CGFloat = 20
         /// Fixed scroll-hint overlay: distance from the chevron to the screen bottom.
         static let scrollHintBottomPad: CGFloat = 10
         static let nameLine: CGFloat = 16
         static let placeLine: CGFloat = 18
-        /// Full trailing stack from the avatar’s top through the place row.
-        static var trailingBlockHeight: CGFloat {
-            avatar + headerRowSpacing + nameLine + headerRowSpacing + placeLine
-        }
-        /// Header row height: from the card top to the shared bottom edge (place row),
-        /// plus `titleBandExtra` so the kilometer title can grow without eating its pads.
-        static var headerHeight: CGFloat {
-            trailingBlockHeight - avatar / 2 + titleBandExtra
-        }
         static let mapFloor: CGFloat = 240
-        /// Plate only (no float gap) before the first height measurement lands.
-        static let summaryFallback: CGFloat = 280
+        /// Plate only before the first height measurement lands.
+        static let summaryFallback: CGFloat = 260
     }
 
     private enum DetailScrollID {
@@ -835,13 +827,11 @@ struct WorkoutDetailView: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .multilineTextAlignment(.trailing)
-                .frame(maxWidth: .infinity, alignment: .trailing)
                 .frame(height: DetailHeroMetrics.nameLine)
+                .frame(maxWidth: DetailHeroMetrics.trailingColumn - DetailHeroMetrics.avatar - DetailHeroMetrics.avatarNameGap, alignment: .trailing)
                 .accessibilityLabel(name)
         } else {
-            Color.clear
-                .frame(height: DetailHeroMetrics.nameLine)
-                .accessibilityHidden(true)
+            EmptyView()
         }
     }
 
@@ -866,9 +856,10 @@ struct WorkoutDetailView: View {
         return name.isEmpty ? nil : name
     }
 
-    private func weatherRow(_ workout: WorkoutRecord) -> some View {
+    /// Dark translucent chip on the map, stacked above the half-raised avatar.
+    private func weatherMapChip(_ workout: WorkoutRecord) -> some View {
         let conditions = workout.conditions
-        return HStack(spacing: 14) {
+        return HStack(spacing: 10) {
             contextItem(
                 system: "thermometer.medium",
                 text: Format.celsius(conditions?.temperatureCelsius),
@@ -884,8 +875,14 @@ struct WorkoutDetailView: View {
                 text: Format.airQuality(index: conditions?.airQualityIndex, grade: conditions?.airQualityGrade),
                 label: "空气质量"
             )
-            Spacer(minLength: 0)
         }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(
+            SkyTheme.Color.starryGray.opacity(0.94),
+            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+        )
+        .accessibilityElement(children: .contain)
     }
 
     private func placeRow(_ workout: WorkoutRecord) -> some View {
@@ -909,7 +906,7 @@ struct WorkoutDetailView: View {
             }
         }
         .foregroundStyle(SkyTheme.Color.onRecordTrackMuted)
-        .frame(maxWidth: .infinity, alignment: .trailing)
+        .fixedSize(horizontal: true, vertical: false)
         .frame(height: DetailHeroMetrics.placeLine)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(coords.map { "起点 \(label)，坐标 \($0)" } ?? "起点 \(label)")
