@@ -561,59 +561,66 @@ final class PhoneAppState: ObservableObject {
         }
     }
 
+    /// Server avatar writes run one at a time, in request order. Each step updates
+    /// local state itself, so the next step always sees the result of the previous one.
+    private var avatarWriteQueue: Task<Void, Never>?
+
+    private func serializeAvatarWrite(_ work: @escaping @MainActor () async throws -> Void) async throws {
+        let previous = avatarWriteQueue
+        let job = Task { @MainActor () async throws -> Void in
+            _ = await previous?.value
+            try await work()
+        }
+        avatarWriteQueue = Task { @MainActor in _ = try? await job.value }
+        try await job.value
+    }
+
     func setAvatarImage(_ data: Data) async throws {
-        guard let account else {
+        guard let accountID = account?.id else {
             throw AuthFailure(message: MeProfileError.notSignedIn.message)
         }
         guard let prepared = prepareAvatarJPEG(data) else {
             throw AuthFailure(message: "这张照片没法保存")
         }
-        if !SkyAuthConfig.usesLocalDirectory {
-            let token = try requireToken()
-            try await catching {
-                try await SkyAuthClient.setAvatar(
-                    imageBase64: prepared.jpeg.base64EncodedString(),
-                    contentType: "image/jpeg",
-                    token: token
-                )
-            }
-        }
-        guard let filename = storeJPEG(prepared.jpeg) else {
-            throw AuthFailure(message: "这张照片没法保存")
-        }
-        let previous = account.avatarFilename
         let synced = !SkyAuthConfig.usesLocalDirectory
-        mutate { database in
-            guard let index = database.accounts.firstIndex(where: { $0.id == account.id && $0.retiredAt == nil }) else { return }
-            database.accounts[index].avatarFilename = filename
-            database.accounts[index].avatarSynced = synced
-        }
-        guard self.account?.avatarFilename == filename else {
-            removeStoredImage(filename)
-            throw AuthFailure(message: MeProfileError.notSignedIn.message)
-        }
-        if let previous, previous != filename {
-            removeStoredImage(previous)
+        let token: String? = try synced ? requireToken() : nil
+        try await serializeAvatarWrite { () async throws -> Void in
+            if let token {
+                try await self.catching {
+                    try await SkyAuthClient.setAvatar(
+                        imageBase64: prepared.jpeg.base64EncodedString(),
+                        contentType: "image/jpeg",
+                        token: token
+                    )
+                }
+            }
+            guard let filename = self.storeJPEG(prepared.jpeg) else {
+                throw AuthFailure(message: "这张照片没法保存")
+            }
+            let previous = self.account?.avatarFilename
+            self.setAvatarFile(filename, synced: synced, accountID: accountID, expecting: previous)
+            guard self.account?.avatarFilename == filename else {
+                self.removeStoredImage(filename)
+                throw AuthFailure(message: MeProfileError.notSignedIn.message)
+            }
         }
     }
 
     func clearAvatar() async throws {
-        guard let account else {
+        guard let accountID = account?.id else {
             throw AuthFailure(message: MeProfileError.notSignedIn.message)
         }
-        let previous = account.avatarFilename
-        if !SkyAuthConfig.usesLocalDirectory {
-            let token = try requireToken()
-            try await catching {
-                try await SkyAuthClient.clearAvatar(token: token)
+        let synced = !SkyAuthConfig.usesLocalDirectory
+        let token: String? = try synced ? requireToken() : nil
+        try await serializeAvatarWrite { () async throws -> Void in
+            if let token {
+                try await self.catching {
+                    try await SkyAuthClient.clearAvatar(token: token)
+                }
             }
-        }
-        mutate { database in
-            guard let index = database.accounts.firstIndex(where: { $0.id == account.id && $0.retiredAt == nil }) else { return }
-            database.accounts[index].avatarFilename = nil
-        }
-        if let previous {
-            removeStoredImage(previous)
+            if let local = self.account?.avatarFilename {
+                self.setAvatarFile(nil, synced: false, accountID: accountID, expecting: local)
+            }
         }
     }
 
@@ -664,16 +671,19 @@ final class PhoneAppState: ObservableObject {
         guard let url = try? AppFiles.file(local),
               let data = try? Data(contentsOf: url),
               let prepared = prepareAvatarJPEG(data) else { return }
-        do {
-            try await SkyAuthClient.setAvatar(
-                imageBase64: prepared.jpeg.base64EncodedString(),
-                contentType: "image/jpeg",
-                token: token
-            )
-        } catch {
-            return
+        _ = try? await serializeAvatarWrite { () async throws -> Void in
+            guard self.account?.id == accountID,
+                  self.account?.avatarFilename == local,
+                  self.account?.avatarSynced == false else { return }
+            try await self.catching {
+                try await SkyAuthClient.setAvatar(
+                    imageBase64: prepared.jpeg.base64EncodedString(),
+                    contentType: "image/jpeg",
+                    token: token
+                )
+            }
+            self.setAvatarFile(local, synced: true, accountID: accountID, expecting: local)
         }
-        setAvatarFile(local, synced: true, accountID: accountID, expecting: local)
     }
 
     private func setAvatarFile(_ filename: String?, synced: Bool, accountID: UUID, expecting: String?) {
