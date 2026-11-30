@@ -1142,8 +1142,8 @@ struct WorkoutDetailView: View {
     }
 }
 
-/// Scroll hint under the summary plate (not inside the rounded card). Breathes while more modules sit below.
-private struct DetailScrollHintChevron: View {
+/// Scroll hint under a dark summary plate (record detail / route detail). Breathes while more modules sit below.
+struct DetailScrollHintChevron: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var expanded = false
 
