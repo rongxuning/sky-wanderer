@@ -898,6 +898,7 @@ struct WorkoutDetailView: View {
 
     /// Vertical weather stack on the map. Left-aligned; its left edge lines up
     /// with the avatar’s left edge. No plate fill — sits directly on the map.
+    /// Icon and value share the band color from `WeatherConditionScale`.
     /// Bottom is `weatherAboveAvatarGap` above the avatar.
     private func weatherMapChip(_ workout: WorkoutRecord) -> some View {
         let conditions = workout.conditions
@@ -905,17 +906,26 @@ struct WorkoutDetailView: View {
             contextItem(
                 system: "thermometer.medium",
                 text: Format.celsius(conditions?.temperatureCelsius),
-                label: "气温"
+                label: "气温",
+                color: SkyTheme.Color.weatherReading(
+                    WeatherConditionScale.temperatureHex(conditions?.temperatureCelsius)
+                )
             )
             contextItem(
                 system: "humidity.fill",
                 text: Format.humidity(conditions?.relativeHumidityPercent),
-                label: "湿度"
+                label: "湿度",
+                color: SkyTheme.Color.weatherReading(
+                    WeatherConditionScale.humidityHex(conditions?.relativeHumidityPercent)
+                )
             )
             contextItem(
                 system: "aqi.medium",
                 text: Format.airQuality(index: conditions?.airQualityIndex, grade: conditions?.airQualityGrade),
-                label: "空气质量"
+                label: "空气质量",
+                color: SkyTheme.Color.weatherReading(
+                    WeatherConditionScale.airQualityHex(index: conditions?.airQualityIndex)
+                )
             )
         }
         .accessibilityElement(children: .contain)
@@ -978,7 +988,7 @@ struct WorkoutDetailView: View {
         .accessibilityHint("点击任意位置后隐藏")
     }
 
-    private func contextItem(system: String, text: String, label: String) -> some View {
+    private func contextItem(system: String, text: String, label: String, color: Color) -> some View {
         HStack(spacing: 4) {
             Image(systemName: system)
                 .font(.system(size: 12, weight: .semibold))
@@ -988,9 +998,9 @@ struct WorkoutDetailView: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
         }
-        // Dark ink on the light map (no chip plate behind the stack).
-        .foregroundStyle(SkyTheme.Color.ink)
-        .shadow(color: Color.white.opacity(0.7), radius: 1.5, y: 0)
+        // Band color on the light map (no chip plate); light halo keeps pale yellows readable.
+        .foregroundStyle(color)
+        .shadow(color: Color.white.opacity(0.75), radius: 1.5, y: 0)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(label) \(text)")
     }
