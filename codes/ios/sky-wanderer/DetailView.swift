@@ -613,7 +613,7 @@ struct WorkoutDetailView: View {
     /// place row in `profileOverlay`. Above the white hairline: equal pad from the card
     /// top to the title and from the title to the date; date→weather is 2pt tighter.
     /// Title shows distance (or energy for strength / mixed) instead of the sport name.
-    /// The figure is title3 + 8pt in map-track blue (`primary`); the unit stays title3 white.
+    /// The figure is 38pt in map-track blue (`primary`); the unit stays title3 white.
     private func summaryHeader(_ workout: WorkoutRecord) -> some View {
         HStack(alignment: .bottom, spacing: 12) {
             VStack(alignment: .leading, spacing: 0) {
@@ -644,7 +644,7 @@ struct WorkoutDetailView: View {
         .frame(height: DetailHeroMetrics.headerHeight, alignment: .bottom)
     }
 
-    /// Distance / energy figure: number is 32pt track blue; unit is title3 white.
+    /// Distance / energy figure: number is 38pt track blue; unit is title3 white.
     @ViewBuilder
     private func summaryTitleLabel(_ workout: WorkoutRecord) -> some View {
         let title = DetailPrimaryMetricKind.summaryTitle(for: workout)
@@ -685,7 +685,8 @@ struct WorkoutDetailView: View {
         return profileBlock(workout)
             .frame(width: column, alignment: .trailing)
             .padding(.trailing, inset)
-            .offset(y: -diameter / 2)
+            // Match the taller title band so place stays level with weather.
+            .offset(y: -diameter / 2 + DetailHeroMetrics.titleBandExtra)
     }
 
     private func profileBlock(_ workout: WorkoutRecord) -> some View {
@@ -707,8 +708,11 @@ struct WorkoutDetailView: View {
         static let headerRowSpacing: CGFloat = 6
         /// Date → weather / place. 2pt tighter than `headerRowSpacing`.
         static let dateToWeatherSpacing: CGFloat = 4
-        /// Summary title figure (公里 / 千卡 number).
-        static let titleValueSize: CGFloat = 32
+        /// Summary title figure (公里 / 千卡 number). Was 32; +6pt with the taller card.
+        static let titleValueSize: CGFloat = 38
+        /// Extra header height for the taller title band: +6pt figure, +2pt pad above
+        /// and below the kilometer title (symmetric spacers).
+        static let titleBandExtra: CGFloat = 10
         /// Inter-row gap in the primary metrics grid. Raised so the card reads taller.
         static let metricsGap: CGFloat = 8
         /// Metrics → scroll-hint gap.
@@ -726,13 +730,14 @@ struct WorkoutDetailView: View {
         static var trailingBlockHeight: CGFloat {
             avatar + headerRowSpacing + nameLine + headerRowSpacing + placeLine
         }
-        /// Header row height: from the card top to the shared bottom edge (place row).
+        /// Header row height: from the card top to the shared bottom edge (place row),
+        /// plus `titleBandExtra` so the kilometer title can grow without eating its pads.
         static var headerHeight: CGFloat {
-            trailingBlockHeight - avatar / 2
+            trailingBlockHeight - avatar / 2 + titleBandExtra
         }
         static let mapFloor: CGFloat = 240
         /// Three-column metrics (3 rows after title promotion) plus header, scroll hint, and pad.
-        static let summaryFallback: CGFloat = 300
+        static let summaryFallback: CGFloat = 310
     }
 
     private enum DetailScrollID {
