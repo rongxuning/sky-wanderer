@@ -1175,6 +1175,7 @@ private enum PaceTrend {
 
     /// 箭头表示速度变化，不是配速数字：变快 ↗，变慢 ↘。
     /// 配速秒数变大 = 更慢，因此用从左上到右下的下降箭头。
+    /// 颜色：红 = 更快，绿 = 更慢。
     var symbol: String {
         switch self {
         case .faster: return "arrow.up.right"
@@ -1184,8 +1185,8 @@ private enum PaceTrend {
 
     var color: Color {
         switch self {
-        case .faster: return SkyTheme.Color.Metric.elevation
-        case .slower: return SkyTheme.Color.Metric.heartRate
+        case .faster: return SkyTheme.Color.Metric.heartRate
+        case .slower: return SkyTheme.Color.Metric.elevation
         }
     }
 
