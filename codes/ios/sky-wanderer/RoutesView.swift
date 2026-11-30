@@ -945,6 +945,15 @@ struct RouteDetailView: View {
                         .padding(.top, SkyTheme.Spacing.related)
                         .zIndex(3)
                 }
+                .overlay(alignment: .bottom) {
+                    if route != nil {
+                        DetailScrollHintChevron()
+                            .frame(height: RouteSummaryMetrics.scrollHintHeight)
+                            .frame(maxWidth: .infinity)
+                            .padding(.bottom, max(RouteSummaryMetrics.scrollHintBottomPad, bottom))
+                            .allowsHitTesting(false)
+                    }
+                }
                 .overlay(alignment: .topLeading) {
                     if let route {
                         toolColumn(
@@ -1037,38 +1046,26 @@ struct RouteDetailView: View {
         topInset: CGFloat,
         bottomInset: CGFloat
     ) -> some View {
-        let floatChrome = RouteSummaryMetrics.floatChrome(bottomInset: bottomInset)
-        let plate = summaryHeight > 1 ? summaryHeight : RouteDetailChrome.summaryFallback
-        let mapBody = max(RouteDetailChrome.mapFloor, viewportHeight - plate - floatChrome)
-        let firstScreen = mapBody + plate + floatChrome
+        let mapHeight = firstScreenMapHeight(viewportHeight: viewportHeight, topInset: topInset)
         let layout = displayedLayout(route)
         return VStack(spacing: 0) {
-            ZStack(alignment: .bottom) {
-                mapHeader(
-                    route,
-                    layout: layout,
-                    height: firstScreen + topInset,
-                    topInset: topInset
-                )
-                .padding(.top, -topInset)
-                VStack(spacing: 0) {
-                    Color.clear
-                        .frame(height: mapBody)
-                        .allowsHitTesting(false)
-                    summarySheet(route, overlapsMap: true)
-                    Color.clear
-                        .frame(height: floatChrome)
-                        .allowsHitTesting(false)
-                }
-                DetailScrollHintChevron()
-                    .frame(height: RouteSummaryMetrics.scrollHintHeight)
-                    .frame(maxWidth: .infinity)
-                    .padding(.bottom, max(RouteSummaryMetrics.scrollHintBottomPad, bottomInset))
-                    .allowsHitTesting(false)
-            }
+            mapHeader(
+                route,
+                layout: layout,
+                height: mapHeight,
+                topInset: topInset
+            )
+            .padding(.top, -topInset)
             .id(RouteDetailScrollID.top)
+            summarySheet(route, overlapsMap: true, bottomInset: bottomInset)
             modules(route, bottomInset: bottomInset)
         }
+    }
+
+    private func firstScreenMapHeight(viewportHeight: CGFloat, topInset: CGFloat) -> CGFloat {
+        let sheet = summaryHeight > 1 ? summaryHeight : RouteDetailChrome.summaryFallback
+        let body = max(RouteDetailChrome.mapFloor, viewportHeight - sheet)
+        return body + topInset
     }
 
     private func displayedLayout(_ route: SavedRoute) -> RouteCheckpointLayout {
@@ -1118,12 +1115,14 @@ struct RouteDetailView: View {
         .clipped()
     }
 
-    /// Dark summary plate only. Scroll chevron floats under it in `detail`’s ZStack.
+    /// Dark summary plate only. Scroll hint is a fixed ScrollView overlay (like 返回).
     private func summarySheet(
         _ route: SavedRoute,
-        overlapsMap: Bool
+        overlapsMap: Bool,
+        bottomInset: CGFloat
     ) -> some View {
         let totals = RouteFacts.displayTotals(route)
+        let plateBottomPad = RouteSummaryMetrics.metricsBottomPad + bottomInset
         return VStack(alignment: .leading, spacing: SkyTheme.Spacing.related) {
             HStack(alignment: .bottom, spacing: 12) {
                 Text(route.name)
@@ -1154,13 +1153,13 @@ struct RouteDetailView: View {
         }
         .padding(.horizontal, SkyTheme.Spacing.screenInset)
         .padding(.top, SkyTheme.Spacing.cardPadding)
-        .padding(.bottom, RouteSummaryMetrics.metricsBottomPad)
+        .padding(.bottom, plateBottomPad)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
             UnevenRoundedRectangle(
                 topLeadingRadius: SkyTheme.Radius.sheet,
-                bottomLeadingRadius: SkyTheme.Radius.card,
-                bottomTrailingRadius: SkyTheme.Radius.card,
+                bottomLeadingRadius: 0,
+                bottomTrailingRadius: 0,
                 topTrailingRadius: SkyTheme.Radius.sheet,
                 style: .continuous
             )
@@ -1181,14 +1180,11 @@ struct RouteDetailView: View {
         }
     }
 
-    /// Keep in sync with `DetailView.DetailHeroMetrics` plate / float chevron.
+    /// Keep in sync with `DetailView.DetailHeroMetrics` fixed scroll hint.
     private enum RouteSummaryMetrics {
         static let metricsBottomPad: CGFloat = 18
         static let scrollHintHeight: CGFloat = 28
         static let scrollHintBottomPad: CGFloat = 8
-        static func floatChrome(bottomInset: CGFloat) -> CGFloat {
-            scrollHintHeight + max(scrollHintBottomPad, bottomInset)
-        }
     }
 
     private func modules(_ route: SavedRoute, bottomInset: CGFloat) -> some View {
@@ -1469,9 +1465,7 @@ struct RouteDetailView: View {
         let extraHint: CGFloat = (showsKilometerMarkers && markerCount == 0) ? 22 + gap : 0
         let floor = topInset + SkyTheme.Spacing.related + SkyTheme.Spacing.touchMin
         let screenBottom = geo.size.height + geo.safeAreaInsets.bottom
-        let floatChrome = RouteSummaryMetrics.floatChrome(bottomInset: geo.safeAreaInsets.bottom)
-        let plate = summaryHeight > 1 ? summaryHeight : RouteDetailChrome.summaryFallback
-        let cardTop = screenBottom - floatChrome - plate
+        let cardTop = screenBottom - (summaryHeight > 1 ? summaryHeight : RouteDetailChrome.summaryFallback)
         let band = cardTop - SkyTheme.Spacing.related - floor
         let fixedHeight = CGFloat(4) * diameter + CGFloat(3) * gap + extraHint
         let sliderHeight = zoomArmed
