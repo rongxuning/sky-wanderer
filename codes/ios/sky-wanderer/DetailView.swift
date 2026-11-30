@@ -476,9 +476,9 @@ struct WorkoutDetailView: View {
     }
 
     /// Starry-gray circular tools (same language as the records-list filter).
-    /// Top to bottom: 分享 → 分段 → 回到轨迹 → 轨迹回放. The column’s vertical
-    /// midpoint aligns with the screen horizontal midline. It moves up only when
-    /// the summary card would otherwise be covered; the back button is a floor.
+    /// Top to bottom: 分享 → 分段 → 回到轨迹 → 轨迹回放. The top of the first
+    /// button sits on the screen’s vertical midpoint. It moves up only when the
+    /// summary card would otherwise cover it; the back button is a floor.
     /// After the user scrolls by hand, the column collapses to a 5pt leading rail.
     private func detailToolColumn(
         _ workout: WorkoutRecord,
@@ -501,7 +501,8 @@ struct WorkoutDetailView: View {
         let plate = summaryHeight > 1 ? summaryHeight : DetailHeroMetrics.summaryFallback
         // Clear the drawn card top (layout plate + sheet overlap).
         let cardTop = screenBottom - plate - SkyTheme.Radius.sheet
-        let idealTop = geo.size.height / 2 - columnHeight / 2
+        // Top edge of the first button = screen vertical midpoint.
+        let idealTop = geo.size.height / 2
         // Keep at least `related` (8pt) between the tool column and the summary card.
         let top = max(floor, min(idealTop, cardTop - columnHeight - SkyTheme.Spacing.related))
         let midY = top + columnHeight / 2
@@ -673,7 +674,6 @@ struct WorkoutDetailView: View {
         bottomInset: CGFloat = 0
     ) -> some View {
         let avatarLift = DetailHeroMetrics.avatar / 2
-        let dividerPad = (DetailHeroMetrics.headerToMetricsGap - DetailHeroMetrics.summaryDividerHeight) / 2
         let bottomPad = DetailHeroMetrics.metricsBottomPad + (overlapsMap ? bottomInset : 0)
         let bottomRadius: CGFloat = overlapsMap ? 0 : SkyTheme.Radius.card
         return VStack(alignment: .leading, spacing: 0) {
@@ -682,7 +682,8 @@ struct WorkoutDetailView: View {
                 .fill(Color.white)
                 .frame(height: DetailHeroMetrics.summaryDividerHeight)
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, dividerPad)
+                .padding(.top, DetailHeroMetrics.dateToDividerSpacing)
+                .padding(.bottom, DetailHeroMetrics.dividerToMetricsSpacing)
                 .accessibilityHidden(true)
             VStack(spacing: DetailHeroMetrics.metricsGap) {
                 ForEach(DetailPrimaryMetricKind.rows(in: workout, climbMeters: displayedClimbMeters(workout)), id: \.self) { row in
@@ -823,13 +824,15 @@ struct WorkoutDetailView: View {
         static let titleValueSize: CGFloat = 38
         /// Gap between the weather chip’s bottom and the avatar’s top on the map.
         static let weatherAboveAvatarGap: CGFloat = 8
-        /// Inter-row gap in the primary metrics grid.
-        static let metricsGap: CGFloat = 10
+        /// Inter-row gap in the primary metrics grid (tightened to shorten the plate).
+        static let metricsGap: CGFloat = 6
         /// Last metrics row → plate content bottom (home-indicator bleed added separately).
-        static let metricsBottomPad: CGFloat = 18
-        /// Meta row → metrics.
-        static let headerToMetricsGap: CGFloat = 10
-        /// White hairline centered in `headerToMetricsGap`.
+        static let metricsBottomPad: CGFloat = 16
+        /// Date / place row → white hairline.
+        static let dateToDividerSpacing: CGFloat = 4
+        /// White hairline → first metrics row.
+        static let dividerToMetricsSpacing: CGFloat = 6
+        /// White hairline thickness.
         static let summaryDividerHeight: CGFloat = 1
         /// Fixed scroll-hint overlay: distance from the chevron to the screen bottom.
         static let scrollHintBottomPad: CGFloat = 10
@@ -837,7 +840,7 @@ struct WorkoutDetailView: View {
         static let placeLine: CGFloat = 18
         static let mapFloor: CGFloat = 240
         /// Plate only before the first height measurement lands.
-        static let summaryFallback: CGFloat = 260
+        static let summaryFallback: CGFloat = 240
     }
 
     private enum DetailScrollID {
