@@ -71,8 +71,8 @@ Sky 是户外运动数据应用。信息结构参考 Strava：运动动态、活
 | `metric.duration` | `#A16207` | 训练时间、经过时间。列表时长用 `secondary` 浅灰 |
 | `metric.distance` | `#0277BD` | 详情距离。列表距离用 `recordDistance` |
 | `metric.pace` | `#0B7F7A` | 配速、步频、步幅 |
-| `metric.heartRate` | `#D13924` | 心率。分段里变慢的箭头也用它 |
-| `metric.elevation` | `#15803D` | 爬升、海拔。分段里变快的箭头也用它 |
+| `metric.heartRate` | `#D13924` | 心率。分段里变快的箭头也用它 |
+| `metric.elevation` | `#15803D` | 爬升、海拔。分段里变慢的箭头也用它 |
 | `metric.energy` | `#C2183B` | 详情能量。列表消耗数字用 `ink` |
 | `metric.load` | `#6D28D9` | 训练负荷 |
 | `metric.score` | `#1E88FE` | 训练评分，等于 `primary` |

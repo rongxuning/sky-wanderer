@@ -201,7 +201,12 @@ struct WorkoutDetailView: View {
         bottomInset: CGFloat
     ) -> some View {
         VStack(spacing: 0) {
-            summarySheet(workout, overlapsMap: overlapsMap, bottomInset: bottomInset)
+            summarySheet(
+                workout,
+                overlapsMap: overlapsMap,
+                bottomInset: bottomInset,
+                showsScrollHint: showsCharts
+            )
             if showsCharts {
                 charts(workout, bottomInset: bottomInset)
             }
@@ -548,13 +553,14 @@ struct WorkoutDetailView: View {
     private func summarySheet(
         _ workout: WorkoutRecord,
         overlapsMap: Bool,
-        bottomInset: CGFloat
+        bottomInset: CGFloat,
+        showsScrollHint: Bool = false
     ) -> some View {
         let avatarLift = DetailHeroMetrics.avatar / 2
-        // Sheet fills through the home-indicator band; trim leftover plate under the chevron.
-        let bottomPad = max(0, DetailHeroMetrics.metricsGap + bottomInset - DetailHeroMetrics.bottomPadTrim)
+        let bottomPad = showsScrollHint
+            ? bottomInset + DetailHeroMetrics.scrollHintBottomPad
+            : max(0, DetailHeroMetrics.metricsGap + bottomInset - DetailHeroMetrics.bottomPadTrim)
         let dividerPad = (DetailHeroMetrics.headerToMetricsGap - DetailHeroMetrics.summaryDividerHeight) / 2
-        // Header → white hairline → metrics → card-centered scroll chevron.
         return VStack(alignment: .leading, spacing: 0) {
             summaryHeader(workout)
             Rectangle()
@@ -569,13 +575,11 @@ struct WorkoutDetailView: View {
                 }
             }
             .frame(maxWidth: .infinity)
-            Image(systemName: "chevron.down.2")
-                .font(SkyTheme.Font.title2)
-                .fontWeight(.bold)
-                .foregroundStyle(SkyTheme.Color.onRecordTrack)
-                .frame(maxWidth: .infinity)
-                .padding(.top, DetailHeroMetrics.sheetStackGap)
-                .accessibilityHidden(true)
+            if showsScrollHint {
+                DetailScrollHintChevron()
+                    .frame(height: DetailHeroMetrics.scrollHintHeight)
+                    .padding(.top, DetailHeroMetrics.metricsGap)
+            }
         }
         // Same horizontal inset on both sides; each metric cell centers its content.
         .padding(.horizontal, SkyTheme.Spacing.screenInset)
@@ -701,9 +705,9 @@ struct WorkoutDetailView: View {
         }
     }
 
-    /// 60pt avatar (1.5× the previous 40). Half sits on the map.
+    /// 72pt avatar (1.2× the previous 60). Half sits on the map.
     private enum DetailHeroMetrics {
-        static let avatar: CGFloat = 60
+        static let avatar: CGFloat = 72
         static let trailingColumn: CGFloat = 108
         static let headerRowSpacing: CGFloat = 6
         /// Date → weather / place. 2pt tighter than `headerRowSpacing`.
@@ -713,17 +717,17 @@ struct WorkoutDetailView: View {
         /// Extra header height for the taller title band: +6pt figure, +2pt pad above
         /// and below the kilometer title (symmetric spacers).
         static let titleBandExtra: CGFloat = 10
-        /// Inter-row gap in the primary metrics grid. Raised so the card reads taller.
-        static let metricsGap: CGFloat = 8
-        /// Metrics → scroll-hint gap.
-        static let sheetStackGap: CGFloat = 8
+        /// Inter-row gap in the primary metrics grid. Wider after the scroll hint floated out of flow.
+        static let metricsGap: CGFloat = 18
         /// Weather / place row → metrics.
         static let headerToMetricsGap: CGFloat = 10
         /// White hairline centered in `headerToMetricsGap`.
         static let summaryDividerHeight: CGFloat = 1
-        /// Trim leftover plate under the scroll chevron (above the home indicator).
-        /// With `metricsGap` 8: was effectively `bottomInset − 14`; −6pt → `bottomInset − 20`.
+        /// Trim for cards without the scroll hint (share image).
         static let bottomPadTrim: CGFloat = 28
+        /// Scroll hint row below the metrics, and the gap between it and the home-indicator band.
+        static let scrollHintHeight: CGFloat = 28
+        static let scrollHintBottomPad: CGFloat = 8
         static let nameLine: CGFloat = 16
         static let placeLine: CGFloat = 18
         /// Full trailing stack from the avatar’s top through the place row.
@@ -736,8 +740,8 @@ struct WorkoutDetailView: View {
             trailingBlockHeight - avatar / 2 + titleBandExtra
         }
         static let mapFloor: CGFloat = 240
-        /// Three-column metrics (3 rows after title promotion) plus header, scroll hint, and pad.
-        static let summaryFallback: CGFloat = 310
+        /// Three-column metrics (3 rows after title promotion) plus header and bottom pad.
+        static let summaryFallback: CGFloat = 320
     }
 
     private enum DetailScrollID {
@@ -1093,6 +1097,29 @@ struct WorkoutDetailView: View {
     }
 }
 
+/// Floating scroll hint on the summary card. Breathes while more modules sit below.
+private struct DetailScrollHintChevron: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var expanded = false
+
+    var body: some View {
+        Image(systemName: "chevron.down.2")
+            .font(SkyTheme.Font.title2)
+            .fontWeight(.bold)
+            .foregroundStyle(SkyTheme.Color.onRecordTrack)
+            .opacity(reduceMotion ? 0.9 : (expanded ? 1 : 0.45))
+            .scaleEffect(reduceMotion ? 1 : (expanded ? 1.08 : 0.92))
+            .frame(maxWidth: .infinity)
+            .accessibilityHidden(true)
+            .onAppear {
+                guard !reduceMotion else { return }
+                withAnimation(.easeInOut(duration: 1.2).repeatForever(autoreverses: true)) {
+                    expanded = true
+                }
+            }
+    }
+}
+
 /// Value above the label. Units live in the caption inside Chinese parentheses.
 /// Font is title3 + 2pt (title2). An em dash stays secondary.
 /// Content is centered in each equal column so the metrics block reads as one unit.
@@ -1173,18 +1200,20 @@ private enum PaceTrend {
     case faster
     case slower
 
-    /// 配速降低（更快）↘；配速升高（更慢）↗。
+    /// 箭头表示速度变化，不是配速数字：变快 ↗，变慢 ↘。
+    /// 配速秒数变大 = 更慢，因此用从左上到右下的下降箭头。
+    /// 颜色：红 = 更快，绿 = 更慢。
     var symbol: String {
         switch self {
-        case .faster: return "arrow.down.right"
-        case .slower: return "arrow.up.right"
+        case .faster: return "arrow.up.right"
+        case .slower: return "arrow.down.right"
         }
     }
 
     var color: Color {
         switch self {
-        case .faster: return SkyTheme.Color.Metric.elevation
-        case .slower: return SkyTheme.Color.Metric.heartRate
+        case .faster: return SkyTheme.Color.Metric.heartRate
+        case .slower: return SkyTheme.Color.Metric.elevation
         }
     }
 
