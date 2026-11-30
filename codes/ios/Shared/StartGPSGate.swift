@@ -36,6 +36,8 @@ enum StartGPSGate {
     }
 
     /// Combined ring when a watch is also acquiring. Phone-only when `watchRequired` is false.
+    /// When a watch is required but has not reported yet, keep the phone ring so GPS
+    /// calibrate stays visible; readiness still waits on the watch (or the give-up timer).
     static func combinedProgress(
         phoneAccuracyMeters: Double?,
         watchAccuracyMeters: Double?,
@@ -44,6 +46,7 @@ enum StartGPSGate {
     ) -> Double {
         let phone = progress(accuracyMeters: phoneAccuracyMeters, readyMeters: readyMeters)
         guard watchRequired else { return phone }
+        guard watchAccuracyMeters != nil else { return phone }
         let watch = progress(accuracyMeters: watchAccuracyMeters, readyMeters: readyMeters)
         return min(phone, watch)
     }

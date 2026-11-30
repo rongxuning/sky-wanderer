@@ -84,12 +84,19 @@ final class StartGPSController: ObservableObject {
     private func recompute() {
         // Once GO is shown it stays shown until the user starts or leaves the page.
         guard phase == .acquiring else { return }
-        guard watchResolved else {
-            progress = 0
-            return
-        }
         let readyMeters = StartGPSGate.readyMeters(outdoor: outdoor)
         let elapsed = startedAt.map { Date().timeIntervalSince($0) } ?? 0
+        // Paired-watch check still running — keep the phone GPS ring moving; never arm GO yet.
+        guard watchResolved else {
+            progress = livingProgress(
+                measured: StartGPSGate.progress(
+                    accuracyMeters: phoneAccuracy,
+                    readyMeters: readyMeters
+                ),
+                elapsed: elapsed
+            )
+            return
+        }
         let ready = StartGPSGate.isCombinedReady(
             phoneAccuracyMeters: phoneAccuracy,
             watchAccuracyMeters: watchAccuracy,
@@ -104,11 +111,20 @@ final class StartGPSController: ObservableObject {
             tickTask = nil
             return
         }
-        progress = StartGPSGate.combinedProgress(
-            phoneAccuracyMeters: phoneAccuracy,
-            watchAccuracyMeters: watchAccuracy,
-            watchRequired: watchRequired,
-            readyMeters: readyMeters
+        progress = livingProgress(
+            measured: StartGPSGate.combinedProgress(
+                phoneAccuracyMeters: phoneAccuracy,
+                watchAccuracyMeters: watchAccuracy,
+                watchRequired: watchRequired,
+                readyMeters: readyMeters
+            ),
+            elapsed: elapsed
         )
+    }
+
+    /// Soft crawl while the first usable fix is still missing, so the ring never sits blank.
+    private func livingProgress(measured: Double, elapsed: TimeInterval) -> Double {
+        let crawl = min(0.12, max(0, elapsed) / 10)
+        return max(measured, crawl)
     }
 }

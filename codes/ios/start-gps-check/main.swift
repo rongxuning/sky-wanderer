@@ -52,6 +52,28 @@ near(
     0.001,
     "phone-only ignores a missing watch"
 )
+near(
+    StartGPSGate.combinedProgress(
+        phoneAccuracyMeters: 62.5,
+        watchAccuracyMeters: nil,
+        watchRequired: true,
+        readyMeters: 25
+    ),
+    0.5,
+    0.02,
+    "watch required but silent still shows phone GPS progress"
+)
+near(
+    StartGPSGate.combinedProgress(
+        phoneAccuracyMeters: 20,
+        watchAccuracyMeters: nil,
+        watchRequired: true,
+        readyMeters: 25
+    ),
+    1,
+    0.001,
+    "ready phone keeps a full ring while waiting on the watch"
+)
 
 check(
     StartGPSGate.isCombinedReady(
