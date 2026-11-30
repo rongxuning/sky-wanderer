@@ -131,7 +131,8 @@ private struct LiveBody: View {
                 .overlay(alignment: .topLeading) {
                     mapToolColumn
                         .padding(.leading, CGFloat(StartMapChrome.toolLeading))
-                        .padding(.top, toolColumnTop(total: total, sheetHeight: sheetHeight(total: total), safeTop: geo.safeAreaInsets.top))
+                        // Same full-screen mid column as 训练页 `StartMapChrome.toolColumnOriginY`.
+                        .padding(.top, CGFloat(StartMapChrome.toolColumnOriginY(screenHeight: ChromeLength(total))))
                 }
 
                 if hasPlan {
@@ -219,18 +220,6 @@ private struct LiveBody: View {
         .accessibilityLabel("结束")
     }
 
-    private func sheetHeight(total: CGFloat) -> CGFloat {
-        LiveSheetMetrics.height(total: total, expanded: expanded, dragTranslation: dragTranslation)
-    }
-
-    /// Center of the map-tool column in the band above the sheet, kept below the status bar.
-    private func toolColumnTop(total: CGFloat, sheetHeight: CGFloat, safeTop: CGFloat) -> CGFloat {
-        let diameter = CGFloat(StartMapChrome.toolDiameter)
-        let gap = CGFloat(StartMapChrome.toolGap)
-        let columnHeight = diameter * 3 + gap * 2
-        let visibleMid = max(0, total - sheetHeight) / 2
-        return max(safeTop + 8, visibleMid - columnHeight / 2)
-    }
 }
 
 private struct LiveDataSheet: View {
@@ -247,6 +236,11 @@ private struct LiveDataSheet: View {
 
     private var snap: Animation? {
         reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.86)
+    }
+
+    /// Match 记录详情底卡：`metricsGap + safeBottom − bottomPadTrim`.
+    private var sheetBottomPad: CGFloat {
+        max(0, LiveSheetMetrics.metricsGap + safeBottom - LiveSheetMetrics.bottomPadTrim)
     }
 
     var body: some View {
@@ -269,9 +263,10 @@ private struct LiveDataSheet: View {
                 }
             }
             .frame(maxHeight: .infinity)
+            expandChevron
         }
         .padding(.horizontal, SkyTheme.Spacing.screenInset)
-        .padding(.bottom, max(safeBottom, 8))
+        .padding(.bottom, sheetBottomPad)
         .frame(maxWidth: .infinity, alignment: .top)
         .frame(height: sheetHeight, alignment: .top)
         .background {
@@ -283,35 +278,16 @@ private struct LiveDataSheet: View {
 
     private var sheetHeader: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Capsule()
-                .fill(SkyTheme.Color.onRecordTrackMuted)
-                .frame(width: 36, height: 5)
-                .frame(maxWidth: .infinity)
-                .padding(.top, 8)
-                .padding(.bottom, 2)
-                .contentShape(Rectangle())
-                .onTapGesture { toggleSheet() }
-                .accessibilityLabel(expanded ? "收起运动数据" : "展开运动数据")
-                .accessibilityHint("上下拖动")
-                .accessibilityAddTraits(.isButton)
-            HStack(alignment: .top, spacing: 12) {
-                VStack(alignment: .leading, spacing: 0) {
-                    Text("总时间")
-                        .font(SkyTheme.Font.caption)
-                        .foregroundStyle(SkyTheme.Color.onRecordTrackMuted)
-                    Text(Format.clock(session.elapsed))
-                        .font(SkyTheme.Font.largeTitle)
-                        .monospacedDigit()
-                        .foregroundStyle(SkyTheme.Color.primary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.5)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityElement(children: .combine)
-                VStack(alignment: .leading, spacing: 0) {
-                    Text("总距离")
-                        .font(SkyTheme.Font.caption)
-                        .foregroundStyle(SkyTheme.Color.onRecordTrackMuted)
+            HStack(alignment: .bottom, spacing: 12) {
+                Text(Format.hms(session.elapsed))
+                    .font(SkyTheme.Font.largeTitle)
+                    .monospacedDigit()
+                    .foregroundStyle(SkyTheme.Color.primary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.5)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityLabel("总时间 \(Format.hms(session.elapsed))")
+                HStack(alignment: .bottom, spacing: 4) {
                     Text(Format.kilometers(session.distanceMeters))
                         .font(SkyTheme.Font.largeTitle)
                         .monospacedDigit()
@@ -321,36 +297,86 @@ private struct LiveDataSheet: View {
                     Text("公里")
                         .font(SkyTheme.Font.caption)
                         .foregroundStyle(SkyTheme.Color.onRecordTrackMuted)
+                        .padding(.bottom, 4)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityElement(children: .combine)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("总距离 \(Format.kilometers(session.distanceMeters)) 公里")
             }
+            .padding(.top, 12)
             if !session.statusText.isEmpty {
                 Text(session.statusText)
                     .font(SkyTheme.Font.footnote)
                     .foregroundStyle(SkyTheme.Color.onRecordTrackMuted)
                     .lineLimit(2)
             }
-            HStack(alignment: .top, spacing: 8) {
-                LiveMetricCell(title: "当前配速", value: Format.pace(session.paceSecPerKm), unit: "每公里")
-                LiveMetricCell(
-                    title: "当前心率",
-                    value: Format.integer(session.heartRate),
-                    unit: heartUnit
-                )
-                LiveMetricCell(title: "当前步频", value: Format.integer(session.cadence), unit: "步/分")
-            }
-            HStack(alignment: .top, spacing: 8) {
-                LiveMetricCell(title: "平均配速", value: Format.pace(averagePaceSecPerKm), unit: "每公里")
-                LiveMetricCell(
-                    title: "平均心率",
-                    value: Format.integer(averageHeartRate),
-                    unit: "次/分"
-                )
-                LiveMetricCell(title: "平均步频", value: Format.integer(averageCadence), unit: "步/分")
-            }
+            metricsGrid
         }
         .padding(.bottom, 4)
+    }
+
+    /// Two rows × four columns: 指标类型 | 配速 | 心率 | 步频. Equal side insets via sheet padding.
+    private var metricsGrid: some View {
+        VStack(spacing: LiveSheetMetrics.metricsGap) {
+            metricRow(
+                kind: "实时",
+                pace: Format.pace(session.paceSecPerKm),
+                heart: Format.integer(session.heartRate),
+                heartNote: heartUnavailable ? "无来源" : nil,
+                cadence: Format.integer(session.cadence)
+            )
+            metricRow(
+                kind: "平均",
+                pace: Format.pace(averagePaceSecPerKm),
+                heart: Format.integer(averageHeartRate),
+                heartNote: nil,
+                cadence: Format.integer(averageCadence)
+            )
+        }
+        .frame(maxWidth: .infinity, alignment: .center)
+    }
+
+    private func metricRow(
+        kind: String,
+        pace: String,
+        heart: String,
+        heartNote: String?,
+        cadence: String
+    ) -> some View {
+        HStack(alignment: .center, spacing: 0) {
+            Text(kind)
+                .font(SkyTheme.Font.caption)
+                .fontWeight(.medium)
+                .foregroundStyle(SkyTheme.Color.onRecordTrackMuted)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .frame(maxWidth: .infinity, alignment: .center)
+                .accessibilityHidden(true)
+            LiveMetricValue(value: pace)
+                .accessibilityLabel("\(kind)配速 \(pace)")
+            LiveMetricValue(value: heart, note: heartNote)
+                .accessibilityLabel(
+                    heartNote.map { "\(kind)心率 \($0)" } ?? "\(kind)心率 \(heart)"
+                )
+            LiveMetricValue(value: cadence)
+                .accessibilityLabel("\(kind)步频 \(cadence)")
+        }
+        .frame(maxWidth: .infinity, alignment: .center)
+        .accessibilityElement(children: .contain)
+    }
+
+    private var expandChevron: some View {
+        Image(systemName: "chevron.down.2")
+            .font(SkyTheme.Font.title2)
+            .fontWeight(.bold)
+            .foregroundStyle(SkyTheme.Color.onRecordTrack)
+            .frame(maxWidth: .infinity)
+            .padding(.top, LiveSheetMetrics.sheetStackGap)
+            .contentShape(Rectangle())
+            .onTapGesture { toggleSheet() }
+            .accessibilityLabel(expanded ? "收起运动数据" : "展开运动数据")
+            .accessibilityHint("上下拖动")
+            .accessibilityAddTraits(.isButton)
     }
 
     /// Same formula as `WorkoutRecord.averagePaceSecPerKm`: moving time ÷ kilometres.
@@ -423,10 +449,6 @@ private struct LiveDataSheet: View {
         if session.heartSource == .none { return true }
         // Mirror wait is ~20s; give HealthKit a little longer before declaring no source.
         return session.elapsed > 35
-    }
-
-    private var heartUnit: String {
-        heartUnavailable ? "无来源" : "次/分"
     }
 
     private var displayedSplits: [KilometerSplit] {
@@ -660,33 +682,38 @@ private enum LiveSheetMetrics {
         let base = expanded ? expandedHeight : collapsed
         return min(max(base - dragTranslation, collapsed), expandedHeight)
     }
+
+    /// Keep in sync with `DetailView.DetailHeroMetrics` chevron / bottom pad.
+    static let metricsGap: CGFloat = 8
+    static let sheetStackGap: CGFloat = 8
+    static let bottomPadTrim: CGFloat = 28
 }
 
-private struct LiveMetricCell: View {
-    var title: String
+private struct LiveMetricValue: View {
     var value: String
-    var unit: String
+    var note: String? = nil
+
+    private var missing: Bool { value == "—" }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text(title)
-                .font(SkyTheme.Font.caption)
-                .foregroundStyle(SkyTheme.Color.onRecordTrackMuted)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
+        VStack(alignment: .center, spacing: 1) {
             Text(value)
                 .font(SkyTheme.Font.title3)
                 .fontWeight(.bold)
                 .monospacedDigit()
-                .foregroundStyle(SkyTheme.Color.onRecordTrack)
+                .foregroundStyle(missing ? SkyTheme.Color.onRecordTrackMuted : SkyTheme.Color.onRecordTrack)
                 .lineLimit(1)
                 .minimumScaleFactor(0.5)
-            Text(unit)
-                .font(SkyTheme.Font.caption)
-                .foregroundStyle(SkyTheme.Color.onRecordTrackMuted)
-                .lineLimit(1)
+                .multilineTextAlignment(.center)
+            if let note {
+                Text(note)
+                    .font(SkyTheme.Font.caption)
+                    .foregroundStyle(SkyTheme.Color.onRecordTrackMuted)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+            }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .center)
         .accessibilityElement(children: .combine)
     }
 }
