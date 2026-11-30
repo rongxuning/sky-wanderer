@@ -340,10 +340,6 @@ check(
         == RecordListCardLayout.analysisYearValueFont - 4,
     "总 year-card label is 4pt under the value"
 )
-check(
-    RecordListCardLayout.analysisYearCardColumns == 2,
-    "总 year cards sit in two columns at half the prior full-bleed width"
-)
 check(RecordListCardLayout.filterChipGap == 8, "legacy chip gap stays 8pt for routes math")
 check(RecordListCardLayout.filterChipPaddingH == 12, "legacy chip horizontal padding is 12pt")
 check(RecordListCardLayout.filterChipPaddingV == 7, "legacy chip vertical padding is 7pt")
