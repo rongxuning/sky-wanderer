@@ -24,6 +24,9 @@ enum RouteBandFit {
     /// Map edge padding on the trailing side so checkpoint name callouts
     /// (dot + label, see `RouteKilometerLabels.checkpointObstacle`) stay on-screen.
     static let checkpointTrailingFitPad: Double = 100
+    /// Workout-detail band fit: shift the track down within the visible band
+    /// (fraction of visible height; 0 = centered between title chrome and card).
+    static let detailContentVerticalBias = 0.08
 
     static func contentSpan(
         latitudes: [Double],
@@ -57,14 +60,16 @@ enum RouteBandFit {
     /// the top or the bottom. Fractions are of the map view's height.
     ///
     /// MapKit aspect-fits a region to the whole view, so latitude grows until that
-    /// band contains `content`, and the content center lands on the band's center.
+    /// band contains `content`. With `verticalBias` 0 the content center lands on
+    /// the band's center; positive bias (0…1 of visible height) shifts it down.
     /// This is the body of `GeoFit.visibleRegion`.
     static func visibleRegion(
         content: RouteSpan,
         viewWidth: Double,
         viewHeight: Double,
         topFraction: Double,
-        bottomFraction: Double
+        bottomFraction: Double,
+        verticalBias: Double = 0
     ) -> RouteSpan {
         var top = max(topFraction, 0)
         var bottom = max(bottomFraction, 0)
@@ -77,20 +82,23 @@ enum RouteBandFit {
             obscured = 0.85
         }
         let visible = 1 - obscured
+        let bias = min(max(verticalBias, 0), 0.45)
         guard viewWidth > 1, viewHeight > 1 else {
-            return latitudeShift(content, top: top, bottom: bottom, visible: visible)
+            return latitudeShift(content, top: top, bottom: bottom, visible: visible, bias: bias)
         }
         let aspect = viewWidth / viewHeight
         let cosine = cos(content.centerLatitude * Double.pi / 180)
         guard cosine > 0.2 else {
-            return latitudeShift(content, top: top, bottom: bottom, visible: visible)
+            return latitudeShift(content, top: top, bottom: bottom, visible: visible, bias: bias)
         }
         let secant = 1 / cosine
         let latitudeForBand = content.latitudeDelta / visible
         let latitudeForWidth = content.longitudeDelta / (aspect * secant)
         let latitudeDelta = max(latitudeForBand, latitudeForWidth)
         let longitudeDelta = latitudeDelta * aspect * secant
-        let centerLatitude = content.centerLatitude - latitudeDelta * (bottom - top) / 2
+        // Northward camera shift places the track lower on screen.
+        let centerLatitude = content.centerLatitude
+            - latitudeDelta * ((bottom - top) / 2 + visible * bias)
         return RouteSpan(
             centerLatitude: min(85, max(-85, centerLatitude)),
             centerLongitude: content.centerLongitude,
@@ -104,11 +112,13 @@ enum RouteBandFit {
         _ content: RouteSpan,
         top: Double,
         bottom: Double,
-        visible: Double
+        visible: Double,
+        bias: Double
     ) -> RouteSpan {
         let latitudeDelta = content.latitudeDelta / visible
         return RouteSpan(
-            centerLatitude: content.centerLatitude - latitudeDelta * (bottom - top) / 2,
+            centerLatitude: content.centerLatitude
+                - latitudeDelta * ((bottom - top) / 2 + visible * bias),
             centerLongitude: content.centerLongitude,
             latitudeDelta: latitudeDelta,
             longitudeDelta: content.longitudeDelta

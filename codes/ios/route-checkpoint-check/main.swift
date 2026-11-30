@@ -1768,6 +1768,27 @@ near(tallBand.north - tallBand.south, tallContent.latitudeDelta, 0.000001, "a ta
 near((tallBand.south + tallBand.north) / 2, tallContent.centerLatitude, 0.000001, "a tall route is centered between the title and the card")
 check(tallCamera.longitudeDelta > tallContent.longitudeDelta, "a tall route keeps horizontal room")
 
+// Workout detail: positive bias shifts the track down within the same band.
+check(
+    RouteBandFit.detailContentVerticalBias > 0 && RouteBandFit.detailContentVerticalBias < 0.2,
+    "detail bias is a small downward nudge"
+)
+let biasedCamera = RouteBandFit.visibleRegion(
+    content: wideContent,
+    viewWidth: 390,
+    viewHeight: 844,
+    topFraction: wideTop,
+    bottomFraction: wideBottom,
+    verticalBias: RouteBandFit.detailContentVerticalBias
+)
+check(biasedCamera.centerLatitude > wideCamera.centerLatitude, "downward bias moves the camera north")
+let biasedBand = bandEdges(biasedCamera, top: wideTop, bottom: wideBottom)
+near(biasedBand.north - biasedBand.south, wideBand.north - wideBand.south, 0.000001, "bias keeps the same band height")
+check(
+    (biasedBand.south + biasedBand.north) / 2 > wideContent.centerLatitude,
+    "biased content center sits below the band midpoint"
+)
+
 let unknownSize = RouteBandFit.visibleRegion(
     content: wideContent,
     viewWidth: 0,

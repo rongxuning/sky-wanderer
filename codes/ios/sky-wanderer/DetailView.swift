@@ -453,7 +453,9 @@ struct WorkoutDetailView: View {
     }
 
     /// Clear band for the detail camera. Top is the back button’s bottom edge.
-    /// Bottom is the drawn floating plate (layout height + sheet overlap + gap).
+    /// Bottom is the drawn summary plate (layout height + sheet overlap).
+    /// `SkyTrackMap` fits the route into this band with `RouteBandFit` (1.2× pad
+    /// + a slight downward bias), matching the tighter framing on route detail.
     private func obscuredMapBand(
         height: CGFloat,
         topInset: CGFloat,
