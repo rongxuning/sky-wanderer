@@ -1,7 +1,8 @@
 import Foundation
 
-/// Local rules for the Me screens. The account service has no profile or password route,
-/// so these checks stay on the device. `codes/ios/me-profile-check` exercises them.
+/// Local rules for the Me screens. Remote password, profile, avatar, and config
+/// go through `codes/user` when `SkyAuthConfig` points at the account service.
+/// `codes/ios/me-profile-check` exercises the on-device checks.
 enum MeProfileRules {
     static let maxNameLength = 24
     static let minPasswordLength = 8
@@ -41,6 +42,7 @@ enum MeProfileError: Error, Equatable {
     case passwordMismatch
     case currentPasswordRequired
     case notSignedIn
+    case passwordUnavailable
 
     var message: String {
         switch self {
@@ -56,6 +58,8 @@ enum MeProfileError: Error, Equatable {
             return "请填写当前密码"
         case .notSignedIn:
             return "请先登录"
+        case .passwordUnavailable:
+            return "当前账号没有邮箱密码，请先用邮箱注册或绑定邮箱"
         }
     }
 }
@@ -63,18 +67,23 @@ enum MeProfileError: Error, Equatable {
 enum MePasswordMode: Equatable {
     case localChange
     case localSet
+    case remoteChange
     case remoteUnavailable
 
+    /// `hasPassword` is a local hash for the on-device directory, or an email
+    /// identity on the account service.
     static func resolve(usesLocalDirectory: Bool, hasPassword: Bool) -> MePasswordMode {
-        guard usesLocalDirectory else { return .remoteUnavailable }
-        return hasPassword ? .localChange : .localSet
+        if usesLocalDirectory {
+            return hasPassword ? .localChange : .localSet
+        }
+        return hasPassword ? .remoteChange : .remoteUnavailable
     }
 
     var rowValue: String {
         switch self {
-        case .localChange: return "已设置"
+        case .localChange, .remoteChange: return "已设置"
         case .localSet: return "未设置"
-        case .remoteUnavailable: return "即将开通"
+        case .remoteUnavailable: return "需邮箱账号"
         }
     }
 
@@ -84,16 +93,29 @@ enum MePasswordMode: Equatable {
             return "需要当前密码。新密码至少 \(MeProfileRules.minPasswordLength) 位，只保存在这台手机上。"
         case .localSet:
             return "这个登录方式还没有密码。设置后只保存在这台手机上，至少 \(MeProfileRules.minPasswordLength) 位。"
+        case .remoteChange:
+            return "需要当前密码。新密码至少 \(MeProfileRules.minPasswordLength) 位，会同步到账号服务。"
         case .remoteUnavailable:
-            return "修改密码还没有接到账号服务。线上账号的密码不会在这里改变。"
+            return "修改密码需要邮箱登录方式。用邮箱注册或绑定邮箱后，才能在这里改密码。"
         }
     }
 
     var saveTitle: String {
         switch self {
         case .localSet: return "设置密码"
-        case .localChange, .remoteUnavailable: return "保存新密码"
+        case .localChange, .remoteChange, .remoteUnavailable: return "保存新密码"
         }
+    }
+
+    var showsCurrentField: Bool {
+        switch self {
+        case .localChange, .remoteChange: return true
+        case .localSet, .remoteUnavailable: return false
+        }
+    }
+
+    var canSave: Bool {
+        self != .remoteUnavailable
     }
 }
 
@@ -102,17 +124,17 @@ enum MeProfileCopy {
         if usesLocalDirectory {
             return "用户名保存在这台手机上。"
         }
-        return "用户名先改在这台手机上。账号服务还没有修改资料的接口，下次从服务器登录时会回到服务器上的名字。"
+        return "用户名会同步到账号服务。"
     }
 
     static func avatarNote(usesLocalDirectory: Bool) -> String {
         if usesLocalDirectory {
             return "头像只保存在这台手机上，不会上传。"
         }
-        return "头像只保存在这台手机上。账号服务还没有头像接口，所以不会上传。"
+        return "头像会同步到账号服务，并保存在这台手机上。"
     }
 
-    static let notificationFootnote = "开关只保存在这台手机上。推送还没有接通，打开后也不会收到通知。"
+    static let notificationFootnote = "开关先保存在这台手机上。已登录账号服务时，会同步一份到服务器。推送还没有接通，打开后也不会收到通知。"
 }
 
 /// Write permission for workouts. Read access stays opaque; HealthKit does not report it.
@@ -177,6 +199,18 @@ enum MeNotificationPreference: String, CaseIterable, Identifiable {
 
     func setOn(_ on: Bool, defaults: UserDefaults = .standard) {
         defaults.set(on, forKey: key)
+    }
+
+    static func payload(defaults: UserDefaults = .standard) -> [String: Bool] {
+        Dictionary(uniqueKeysWithValues: allCases.map { ($0.rawValue, $0.isOn(defaults: defaults)) })
+    }
+
+    static func apply(payload: [String: Bool], defaults: UserDefaults = .standard) {
+        for kind in allCases {
+            if let value = payload[kind.rawValue] {
+                kind.setOn(value, defaults: defaults)
+            }
+        }
     }
 }
 

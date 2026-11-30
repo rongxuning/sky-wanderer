@@ -29,7 +29,7 @@ func TestAuthMigrationsSplit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(entries) < 2 {
+	if len(entries) < 3 {
 		t.Fatalf("migrations %d", len(entries))
 	}
 	for _, entry := range entries {
