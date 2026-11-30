@@ -83,6 +83,14 @@ final class PhoneAppState: ObservableObject {
         return database.identities.filter { $0.userId == id }
     }
 
+    /// Local hash for the on-device directory, or an email identity on the account service.
+    var hasAccountPassword: Bool {
+        if SkyAuthConfig.usesLocalDirectory {
+            return !(account?.passwordHash.isEmpty ?? true)
+        }
+        return identities.contains { $0.type == .email }
+    }
+
     var isLoggedIn: Bool { account != nil }
 
     var workouts: [WorkoutRecord] {
@@ -475,9 +483,8 @@ final class PhoneAppState: ObservableObject {
         logout(revokeRemote: true)
     }
 
-    /// Writes the display name on this device. There is no account-service profile route,
-    /// so the next server login replaces it with that response's `displayName`.
-    func updateDisplayName(_ raw: String) throws {
+    /// Writes the display name locally, and on the account service when configured.
+    func updateDisplayName(_ raw: String) async throws {
         guard let account else {
             throw AuthFailure(message: MeProfileError.notSignedIn.message)
         }
@@ -488,12 +495,24 @@ final class PhoneAppState: ObservableObject {
         case .success(let value):
             name = value
         }
-        if database.accounts.contains(where: {
-            $0.id != account.id
-                && $0.retiredAt == nil
-                && $0.name.compare(name, options: .caseInsensitive) == .orderedSame
-        }) {
-            throw AuthFailure(message: "这个用户名已经有人使用")
+        if SkyAuthConfig.usesLocalDirectory {
+            if database.accounts.contains(where: {
+                $0.id != account.id
+                    && $0.retiredAt == nil
+                    && $0.name.compare(name, options: .caseInsensitive) == .orderedSame
+            }) {
+                throw AuthFailure(message: "这个用户名已经有人使用")
+            }
+        } else {
+            let token = try requireToken()
+            let remote = try await catching {
+                try await SkyAuthClient.updateProfile(displayName: name, token: token)
+            }
+            mutate { database in
+                guard let index = database.accounts.firstIndex(where: { $0.id == account.id && $0.retiredAt == nil }) else { return }
+                database.accounts[index].name = remote.displayName
+            }
+            return
         }
         mutate { database in
             guard let index = database.accounts.firstIndex(where: { $0.id == account.id && $0.retiredAt == nil }) else { return }
@@ -501,16 +520,12 @@ final class PhoneAppState: ObservableObject {
         }
     }
 
-    /// Local directory only. A configured API has no password route, so this refuses instead of
-    /// writing a hash the server will never check.
-    func changePassword(current: String, newPassword: String, confirm: String) throws {
-        guard SkyAuthConfig.usesLocalDirectory else {
-            throw AuthFailure(message: MePasswordMode.remoteUnavailable.screenNote)
-        }
+    /// Local directory writes a device hash. Account service updates the email identity password.
+    func changePassword(current: String, newPassword: String, confirm: String) async throws {
         guard let account else {
             throw AuthFailure(message: MeProfileError.notSignedIn.message)
         }
-        let hasPassword = !account.passwordHash.isEmpty
+        let hasPassword = hasAccountPassword
         let password: String
         switch MeProfileRules.validatePasswordChange(
             current: current,
@@ -523,20 +538,47 @@ final class PhoneAppState: ObservableObject {
         case .success(let value):
             password = value
         }
-        if hasPassword, Self.hash(current) != account.passwordHash {
-            throw AuthFailure(message: "当前密码不正确")
+        if SkyAuthConfig.usesLocalDirectory {
+            if hasPassword, Self.hash(current) != account.passwordHash {
+                throw AuthFailure(message: "当前密码不正确")
+            }
+            mutate { database in
+                guard let index = database.accounts.firstIndex(where: { $0.id == account.id && $0.retiredAt == nil }) else { return }
+                database.accounts[index].passwordHash = Self.hash(password)
+            }
+            return
         }
-        mutate { database in
-            guard let index = database.accounts.firstIndex(where: { $0.id == account.id && $0.retiredAt == nil }) else { return }
-            database.accounts[index].passwordHash = Self.hash(password)
+        guard hasPassword else {
+            throw AuthFailure(message: MeProfileError.passwordUnavailable.message)
+        }
+        let token = try requireToken()
+        try await catching {
+            try await SkyAuthClient.changePassword(
+                currentPassword: current,
+                newPassword: password,
+                token: token
+            )
         }
     }
 
-    func setAvatarImage(_ data: Data) throws {
+    func setAvatarImage(_ data: Data) async throws {
         guard let account else {
             throw AuthFailure(message: MeProfileError.notSignedIn.message)
         }
-        guard let filename = storeImage(data) else {
+        guard let prepared = prepareAvatarJPEG(data) else {
+            throw AuthFailure(message: "这张照片没法保存")
+        }
+        if !SkyAuthConfig.usesLocalDirectory {
+            let token = try requireToken()
+            try await catching {
+                try await SkyAuthClient.setAvatar(
+                    imageBase64: prepared.jpeg.base64EncodedString(),
+                    contentType: "image/jpeg",
+                    token: token
+                )
+            }
+        }
+        guard let filename = storeJPEG(prepared.jpeg) else {
             throw AuthFailure(message: "这张照片没法保存")
         }
         let previous = account.avatarFilename
@@ -553,13 +595,50 @@ final class PhoneAppState: ObservableObject {
         }
     }
 
-    func clearAvatar() {
-        guard let account, let previous = account.avatarFilename else { return }
+    func clearAvatar() async {
+        guard let account else { return }
+        let previous = account.avatarFilename
+        if !SkyAuthConfig.usesLocalDirectory, let token = try? requireToken() {
+            _ = try? await SkyAuthClient.clearAvatar(token: token)
+        }
         mutate { database in
             guard let index = database.accounts.firstIndex(where: { $0.id == account.id && $0.retiredAt == nil }) else { return }
             database.accounts[index].avatarFilename = nil
         }
-        removeStoredImage(previous)
+        if let previous {
+            removeStoredImage(previous)
+        }
+    }
+
+    func refreshNotificationConfig() async {
+        guard !SkyAuthConfig.usesLocalDirectory, let token = try? requireToken() else { return }
+        guard let payload = try? await SkyAuthClient.getConfig(kind: "notifications", token: token) else { return }
+        MeNotificationPreference.apply(payload: payload)
+        objectWillChange.send()
+    }
+
+    func syncNotificationConfig() async {
+        guard !SkyAuthConfig.usesLocalDirectory, let token = try? requireToken() else { return }
+        _ = try? await SkyAuthClient.putConfig(
+            kind: "notifications",
+            payload: MeNotificationPreference.payload(),
+            token: token
+        )
+    }
+
+    func refreshRemoteAvatar() async {
+        guard !SkyAuthConfig.usesLocalDirectory, let account, let token = try? requireToken() else { return }
+        guard let remote = try? await SkyAuthClient.getAvatar(token: token),
+              let raw = Data(base64Encoded: remote.imageBase64),
+              let filename = storeImage(raw) else { return }
+        let previous = account.avatarFilename
+        mutate { database in
+            guard let index = database.accounts.firstIndex(where: { $0.id == account.id && $0.retiredAt == nil }) else { return }
+            database.accounts[index].avatarFilename = filename
+        }
+        if let previous, previous != filename {
+            removeStoredImage(previous)
+        }
     }
 
     var accountAvatar: UIImage? {
@@ -970,6 +1049,10 @@ final class PhoneAppState: ObservableObject {
             database.sessionAccountID = userId
         }
         banner = ""
+        Task { @MainActor in
+            await refreshRemoteAvatar()
+            await refreshNotificationConfig()
+        }
         return IdentityAuthResult(account: account, session: session, created: payload.created ?? false, merged: payload.merged ?? false)
     }
 
@@ -1008,9 +1091,38 @@ final class PhoneAppState: ObservableObject {
     }
 
     private func storeImage(_ data: Data?) -> String? {
-        guard let data, let image = UIImage(data: data), let jpeg = image.jpegData(compressionQuality: 0.82) else {
-            return nil
+        guard let prepared = prepareAvatarJPEG(data) else { return nil }
+        return storeJPEG(prepared.jpeg)
+    }
+
+    private struct PreparedAvatar {
+        var jpeg: Data
+    }
+
+    /// Downscales for the 200KB account-service limit while keeping a usable local copy.
+    private func prepareAvatarJPEG(_ data: Data?) -> PreparedAvatar? {
+        guard let data, let image = UIImage(data: data) else { return nil }
+        let maxEdge: CGFloat = 512
+        let scaled: UIImage
+        if max(image.size.width, image.size.height) > maxEdge {
+            let ratio = maxEdge / max(image.size.width, image.size.height)
+            let size = CGSize(width: image.size.width * ratio, height: image.size.height * ratio)
+            let renderer = UIGraphicsImageRenderer(size: size)
+            scaled = renderer.image { _ in image.draw(in: CGRect(origin: .zero, size: size)) }
+        } else {
+            scaled = image
         }
+        var quality: CGFloat = 0.82
+        var jpeg = scaled.jpegData(compressionQuality: quality)
+        while let bytes = jpeg, bytes.count > 180_000, quality > 0.4 {
+            quality -= 0.1
+            jpeg = scaled.jpegData(compressionQuality: quality)
+        }
+        guard let jpeg, !jpeg.isEmpty, jpeg.count <= 200_000 else { return nil }
+        return PreparedAvatar(jpeg: jpeg)
+    }
+
+    private func storeJPEG(_ jpeg: Data) -> String? {
         let name = UUID().uuidString + ".jpg"
         guard let url = try? AppFiles.file(name) else { return nil }
         do {

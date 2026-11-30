@@ -654,7 +654,8 @@ struct Account: Hashable, Identifiable {
     var name: String
     var email: String
     var passwordHash: String
-    /// JPEG in app support. The account service does not store this file.
+    /// JPEG in app support. When the account service is configured, the same
+    /// bytes are also stored under the avatar config record.
     var avatarFilename: String? = nil
     var createdAt: Date = Date()
     /// Set when this account was merged into an earlier one and must not be used.

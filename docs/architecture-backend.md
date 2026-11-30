@@ -5,7 +5,7 @@
 | 目录 | 现在做什么 | 以后 |
 | --- | --- | --- |
 | `codes/core` | 进程入口 `codes/core/cmd/api`。监听 `PORT`（没设则 `8787`）。`GET /health`。把 `codes/user` 的登录路由挂上来。 | `codes/core/sport` 增加运动、轨迹、路线。网关启动时读取 `sport.Routes()`。 |
-| `codes/user` | 手机号、微信、Google、邮箱密码。同一个用户可以有多种身份。绑定一个已经属于别人的身份时，合并进**更早创建**的账号，较新的账号作废（`retiredAt`），不物理删除。邮箱密码只存 bcrypt 哈希。 | 保持账号边界。不放分析任务。 |
+| `codes/user` | 手机号、微信、Google、邮箱密码；资料、改密、头像、配置记录。同一个用户可以有多种身份。绑定一个已经属于别人的身份时，合并进**更早创建**的账号，较新的账号作废（`retiredAt`），不物理删除。邮箱密码只存 bcrypt 哈希。头像和配置写在 `owned_records`。 | 保持账号边界。不放分析任务。 |
 | `codes/analytics` | 只有说明。 | AI 与数据分析。由 core 在进程内调用，不单独对 iOS 暴露第二套登录。 |
 
 临时部署是 Vercel + Neon，不是同机 `/opt/sky-wanderer`。同机 compose 和 Nginx 暂缓，见 [deploy-sky.md](deploy-sky.md)。
@@ -47,6 +47,13 @@ iPhone 的 `SKY_API_BASE_URL` 临时指向 `https://sky-wanderer.vercel.app`。`
 | `GET` | `/v1/auth/identities` | 当前账号的身份 |
 | `DELETE` | `/v1/auth/identities` | body 带 `type` 和 `providerSubject`。最后一种不能删 |
 | `POST` | `/v1/auth/logout` | 204，作废当前 token |
+| `PATCH` | `/v1/auth/profile` | `Authorization: Bearer`。`{"displayName"}`。用户名最多 24 个字 |
+| `POST` | `/v1/auth/password` | `Authorization: Bearer`。`{"currentPassword","newPassword"}`。仅邮箱身份可改；成功 204 |
+| `GET` | `/v1/auth/avatar` | 当前头像，没有时 `{"avatar":null}` |
+| `PUT` | `/v1/auth/avatar` | `{"imageBase64","contentType"}`。JPEG / PNG / WebP，解码后不超过 200KB。成功 204 |
+| `DELETE` | `/v1/auth/avatar` | 清除头像。成功 204 |
+| `GET` | `/v1/auth/config/{kind}` | 读取配置记录。`kind` 为小写字母开头的标识，例如 `notifications` |
+| `PUT` | `/v1/auth/config/{kind}` | `{"payload":{…}}`。按用户和 kind 覆盖写入 |
 | `GET` | `/v1/auth/wechat/callback` | 302 到 `skywanderer://auth/wechat` |
 | `GET` | `/v1/auth/google/callback` | 302 到 `skywanderer://auth/google` |
 
