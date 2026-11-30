@@ -3,13 +3,13 @@ import PhotosUI
 import SwiftUI
 import UIKit
 
-/// Record detail. Map fills the leftover first-screen space; the summary sheet
-/// sits flush with the screen bottom. The card title is distance (or energy for
-/// strength / mixed training); the remaining primary metrics sit under a
-/// half-raised avatar. Splits and charts sit below the fold; left tools jump to
-/// 分段信息, re-fit the track, or replay the route from the start. The route
-/// paints by pace (solid while replaying). Series that were never stored stay
-/// empty instead of drawing stand-in data.
+/// Record detail. Map fills the first screen; the summary plate floats 20pt
+/// above the screen bottom (map shows through). The card title is distance (or
+/// energy for strength / mixed training); the remaining primary metrics sit
+/// under a half-raised avatar. Splits and charts sit below the fold; left tools
+/// jump to 分段信息, re-fit the track, or replay the route from the start. The
+/// route paints by pace (solid while replaying). Series that were never stored
+/// stay empty instead of drawing stand-in data.
 struct WorkoutDetailView: View {
     @EnvironmentObject private var app: PhoneAppState
     @Environment(\.dismiss) private var dismiss
@@ -71,8 +71,8 @@ struct WorkoutDetailView: View {
                     // Same idea as the back button: fixed on screen, not in the card, not scrolling.
                     if workout != nil {
                         DetailScrollHintChevron()
-                            .frame(height: DetailHeroMetrics.metricsBottomPad)
                             .frame(maxWidth: .infinity)
+                            .padding(.bottom, DetailHeroMetrics.scrollHintBottomPad)
                             .allowsHitTesting(false)
                     }
                 }
@@ -203,19 +203,32 @@ struct WorkoutDetailView: View {
         topInset: CGFloat,
         bottomInset: CGFloat
     ) -> some View {
-        let mapHeight = firstScreenMapHeight(viewportHeight: viewportHeight, topInset: topInset)
+        let gap = DetailHeroMetrics.plateScreenGap
+        let plate = summaryHeight > 1 ? summaryHeight : DetailHeroMetrics.summaryFallback
+        let mapBody = max(DetailHeroMetrics.mapFloor, viewportHeight - plate - gap)
+        let firstScreen = mapBody + plate + gap
         return VStack(spacing: 0) {
-            mapHeader(workout, height: mapHeight, topInset: topInset)
-                .padding(.top, -topInset)
-                .id(DetailScrollID.top)
-            summarySheet(workout, overlapsMap: true)
+            // Map fills the first screen; the dark plate rides above a clear 20pt
+            // band (map shows through). The white chevron is a fixed overlay.
+            ZStack(alignment: .bottom) {
+                mapHeader(workout, height: firstScreen + topInset, topInset: topInset)
+                    .padding(.top, -topInset)
+                VStack(spacing: 0) {
+                    Color.clear
+                        .frame(height: mapBody)
+                        .allowsHitTesting(false)
+                    summarySheet(workout, overlapsMap: true)
+                    Color.clear
+                        .frame(height: gap)
+                        .allowsHitTesting(false)
+                }
+            }
+            .id(DetailScrollID.top)
             charts(workout, bottomInset: bottomInset)
         }
     }
 
-    /// Map fills leftover first-screen space so the summary plate’s bottom edge
-    /// sits on the physical screen bottom. `summaryHeight` is the plate only
-    /// (scroll hint is a fixed overlay, like the back button).
+    /// Map height for share export (plate only, no float gap under the plate).
     private func firstScreenMapHeight(viewportHeight: CGFloat, topInset: CGFloat) -> CGFloat {
         let sheet = summaryHeight > 1 ? summaryHeight : DetailHeroMetrics.summaryFallback
         let body = max(DetailHeroMetrics.mapFloor, viewportHeight - sheet)
@@ -394,7 +407,9 @@ struct WorkoutDetailView: View {
         let columnHeight = CGFloat(count) * diameter + CGFloat(max(0, count - 1)) * gap
         let floor = topInset + SkyTheme.Spacing.related + SkyTheme.Spacing.touchMin
         let screenBottom = geo.size.height + geo.safeAreaInsets.bottom
-        let cardTop = screenBottom - (summaryHeight > 1 ? summaryHeight : DetailHeroMetrics.summaryFallback)
+        let plate = summaryHeight > 1 ? summaryHeight : DetailHeroMetrics.summaryFallback
+        // Plate sits above the clear float band; tools clear the plate top.
+        let cardTop = screenBottom - DetailHeroMetrics.plateScreenGap - plate
         let idealTop = geo.size.height / 2 - columnHeight / 2
         // Keep at least `related` (8pt) between the tool column and the summary card.
         let top = max(floor, min(idealTop, cardTop - columnHeight - SkyTheme.Spacing.related))
@@ -559,7 +574,8 @@ struct WorkoutDetailView: View {
         }
     }
 
-    /// Dark summary plate only. Scroll hint is a fixed ScrollView overlay (like 返回).
+    /// Dark summary plate only. Floats 20pt above the screen bottom; scroll hint
+    /// is a fixed ScrollView overlay (like 返回) with 10pt bottom inset.
     private func summarySheet(
         _ workout: WorkoutRecord,
         overlapsMap: Bool
@@ -589,8 +605,8 @@ struct WorkoutDetailView: View {
         .background {
             UnevenRoundedRectangle(
                 topLeadingRadius: SkyTheme.Radius.sheet,
-                bottomLeadingRadius: 0,
-                bottomTrailingRadius: 0,
+                bottomLeadingRadius: SkyTheme.Radius.card,
+                bottomTrailingRadius: SkyTheme.Radius.card,
                 topTrailingRadius: SkyTheme.Radius.sheet,
                 style: .continuous
             )
@@ -726,6 +742,10 @@ struct WorkoutDetailView: View {
         static let headerToMetricsGap: CGFloat = 10
         /// White hairline centered in `headerToMetricsGap`.
         static let summaryDividerHeight: CGFloat = 1
+        /// Clear band under the plate to the physical screen bottom (map shows through).
+        static let plateScreenGap: CGFloat = 20
+        /// Fixed scroll-hint overlay: distance from the chevron to the screen bottom.
+        static let scrollHintBottomPad: CGFloat = 10
         static let nameLine: CGFloat = 16
         static let placeLine: CGFloat = 18
         /// Full trailing stack from the avatar’s top through the place row.
@@ -738,7 +758,7 @@ struct WorkoutDetailView: View {
             trailingBlockHeight - avatar / 2 + titleBandExtra
         }
         static let mapFloor: CGFloat = 240
-        /// Plate (metrics + 18pt) before the first height measurement lands.
+        /// Plate only (no float gap) before the first height measurement lands.
         static let summaryFallback: CGFloat = 280
     }
 
