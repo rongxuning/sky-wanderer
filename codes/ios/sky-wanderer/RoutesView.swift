@@ -1112,57 +1112,59 @@ struct RouteDetailView: View {
         bottomInset: CGFloat
     ) -> some View {
         let totals = RouteFacts.displayTotals(route)
-        // Same first-screen pattern as record detail: dark fill reaches the home indicator.
-        let bottomPad = max(SkyTheme.Spacing.related, bottomInset - 20)
-        return VStack(alignment: .leading, spacing: SkyTheme.Spacing.related) {
-            HStack(alignment: .bottom, spacing: 12) {
-                Text(route.name)
-                    .font(SkyTheme.Font.title3)
-                    .fontWeight(.bold)
-                    .foregroundStyle(SkyTheme.Color.onRecordTrack)
-                    .lineLimit(2)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityAddTraits(.isHeader)
-                editModuleButton(label: "编辑总数据", light: true, iconAlignment: .bottom) {
-                    editTarget = .totals
+        // Match record detail: last row → plate bottom 18pt; hint floats under the plate.
+        let plateBottomPad = RouteSummaryMetrics.metricsBottomPad
+        let floatBottomPad = max(RouteSummaryMetrics.scrollHintBottomPad, bottomInset)
+        return VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: SkyTheme.Spacing.related) {
+                HStack(alignment: .bottom, spacing: 12) {
+                    Text(route.name)
+                        .font(SkyTheme.Font.title3)
+                        .fontWeight(.bold)
+                        .foregroundStyle(SkyTheme.Color.onRecordTrack)
+                        .lineLimit(2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityAddTraits(.isHeader)
+                    editModuleButton(label: "编辑总数据", light: true, iconAlignment: .bottom) {
+                        editTarget = .totals
+                    }
                 }
+                summaryMetric("导入时间", importTime(route), SkyTheme.Color.onRecordTrack)
+                HStack(alignment: .top, spacing: 10) {
+                    summaryMetric("距离", routeKilometers(totals.distanceMeters), SkyTheme.Color.primary)
+                    summaryMetric("爬升", routeMeters(totals.ascentMeters), SkyTheme.Color.success)
+                }
+                HStack(alignment: .top, spacing: 10) {
+                    summaryMetric(
+                        "最高海拔",
+                        totals.maxElevationMeters.map(routeMeters) ?? "—",
+                        SkyTheme.Color.success
+                    )
+                    summaryMetric("下降", routeMeters(totals.descentMeters), SkyTheme.Color.success)
+                }
+                summaryMetric("创建人", route.creatorLabel, SkyTheme.Color.onRecordTrack)
             }
-            summaryMetric("导入时间", importTime(route), SkyTheme.Color.onRecordTrack)
-            HStack(alignment: .top, spacing: 10) {
-                summaryMetric("距离", routeKilometers(totals.distanceMeters), SkyTheme.Color.primary)
-                summaryMetric("爬升", routeMeters(totals.ascentMeters), SkyTheme.Color.success)
-            }
-            HStack(alignment: .top, spacing: 10) {
-                summaryMetric(
-                    "最高海拔",
-                    totals.maxElevationMeters.map(routeMeters) ?? "—",
-                    SkyTheme.Color.success
+            .padding(.horizontal, SkyTheme.Spacing.screenInset)
+            .padding(.top, SkyTheme.Spacing.cardPadding)
+            .padding(.bottom, plateBottomPad)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background {
+                UnevenRoundedRectangle(
+                    topLeadingRadius: SkyTheme.Radius.sheet,
+                    bottomLeadingRadius: 0,
+                    bottomTrailingRadius: 0,
+                    topTrailingRadius: SkyTheme.Radius.sheet,
+                    style: .continuous
                 )
-                summaryMetric("下降", routeMeters(totals.descentMeters), SkyTheme.Color.success)
+                .fill(SkyTheme.Color.detailSummary)
+                .shadow(color: Color.black.opacity(0.08), radius: 12, y: -2)
             }
-            summaryMetric("创建人", route.creatorLabel, SkyTheme.Color.onRecordTrack)
-            Image(systemName: "chevron.down.2")
-                .font(SkyTheme.Font.title2)
-                .fontWeight(.bold)
-                .foregroundStyle(SkyTheme.Color.onRecordTrack)
+
+            DetailScrollHintChevron()
+                .frame(height: RouteSummaryMetrics.scrollHintHeight)
                 .frame(maxWidth: .infinity)
-                .padding(.top, 2)
-                .accessibilityHidden(true)
-        }
-        .padding(.horizontal, SkyTheme.Spacing.screenInset)
-        .padding(.top, SkyTheme.Spacing.cardPadding)
-        .padding(.bottom, bottomPad)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background {
-            UnevenRoundedRectangle(
-                topLeadingRadius: SkyTheme.Radius.sheet,
-                bottomLeadingRadius: 0,
-                bottomTrailingRadius: 0,
-                topTrailingRadius: SkyTheme.Radius.sheet,
-                style: .continuous
-            )
-            .fill(SkyTheme.Color.detailSummary)
-            .shadow(color: Color.black.opacity(0.08), radius: 12, y: -2)
+                .padding(.bottom, floatBottomPad)
+                .background(SkyTheme.Color.detailSummary)
         }
         .padding(.top, overlapsMap ? -(SkyTheme.Radius.sheet) : 0)
         .background {
@@ -1176,6 +1178,13 @@ struct RouteDetailView: View {
             guard overlapsMap, abs(height - summaryHeight) > 0.5 else { return }
             summaryHeight = height
         }
+    }
+
+    /// Keep in sync with `DetailView.DetailHeroMetrics` plate / float chevron.
+    private enum RouteSummaryMetrics {
+        static let metricsBottomPad: CGFloat = 18
+        static let scrollHintHeight: CGFloat = 28
+        static let scrollHintBottomPad: CGFloat = 8
     }
 
     private func modules(_ route: SavedRoute, bottomInset: CGFloat) -> some View {
