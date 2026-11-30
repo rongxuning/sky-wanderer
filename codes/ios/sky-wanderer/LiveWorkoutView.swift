@@ -235,7 +235,7 @@ private struct LiveBody: View {
                 mapToolColumn
                     .disabled(reviewing)
                     .padding(.leading, CGFloat(StartMapChrome.toolLeading))
-                    // Same full-screen mid column as 训练页 `StartMapChrome.toolColumnOriginY`.
+                    // Same first-button 40% line as 训练页 `StartMapChrome.toolColumnOriginY`.
                     .padding(.top, CGFloat(StartMapChrome.toolColumnOriginY(screenHeight: ChromeLength(total))))
             }
             .onPreferenceChange(PlannedStripHeightKey.self) { height in

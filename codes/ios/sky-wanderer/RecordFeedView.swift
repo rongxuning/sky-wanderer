@@ -3,7 +3,7 @@ import UIKit
 
 /// Records tab. Month title stays fixed at the top. Sport filter is a left
 /// compass tool (same roulette as training), with 全部 prepended. Docked, the
-/// tool’s center sits on the screen horizontal midline.
+/// tool’s top edge sits on the shared 40% line (`StartMapChrome.toolColumnOriginY`).
 struct RecordFeedView: View {
     var isActive: Bool = true
     @Binding var peripheralChromeVisible: Bool
@@ -131,9 +131,9 @@ struct RecordFeedView: View {
     }
 
     private func filterToolChrome(in geo: GeometryProxy) -> some View {
-        // Docked: center on the screen horizontal midline. Flight ends at
-        // screen center so the roulette arc midline matches. After scroll,
-        // the docked tool collapses to a 5pt leading rail until tapped open.
+        // Docked: top edge on the shared 40% line. Flight ends at screen center
+        // so the roulette arc midline matches. After scroll, the docked tool
+        // collapses to a 5pt leading rail until tapped open.
         let point = StartMapChrome.filterToolPosition(
             progress: ChromeLength(filterToolFlight),
             screenWidth: ChromeLength(geo.size.width),
