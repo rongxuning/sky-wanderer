@@ -96,9 +96,9 @@ enum RouteBandFit {
         let latitudeForWidth = content.longitudeDelta / (aspect * secant)
         let latitudeDelta = max(latitudeForBand, latitudeForWidth)
         let longitudeDelta = latitudeDelta * aspect * secant
-        // Northward camera shift places the track lower on screen.
+        // A southward camera center pushes the track up the screen; positive bias moves it down.
         let centerLatitude = content.centerLatitude
-            - latitudeDelta * ((bottom - top) / 2 + visible * bias)
+            - latitudeDelta * ((bottom - top) / 2 - visible * bias)
         return RouteSpan(
             centerLatitude: min(85, max(-85, centerLatitude)),
             centerLongitude: content.centerLongitude,
@@ -118,7 +118,7 @@ enum RouteBandFit {
         let latitudeDelta = content.latitudeDelta / visible
         return RouteSpan(
             centerLatitude: content.centerLatitude
-                - latitudeDelta * ((bottom - top) / 2 + visible * bias),
+                - latitudeDelta * ((bottom - top) / 2 - visible * bias),
             centerLongitude: content.centerLongitude,
             latitudeDelta: latitudeDelta,
             longitudeDelta: content.longitudeDelta
