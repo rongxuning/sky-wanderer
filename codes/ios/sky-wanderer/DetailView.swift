@@ -334,8 +334,9 @@ struct WorkoutDetailView: View {
 
     private func mapHeader(_ workout: WorkoutRecord, height: CGFloat, topInset: CGFloat) -> some View {
         let plate = summaryHeight > 1 ? summaryHeight : DetailHeroMetrics.summaryFallback
-        // Map spans the full first screen; keep the camera / credits above the floating plate.
-        let coveredBottom = plate + DetailHeroMetrics.plateScreenGap
+        // Preference height is after `-Radius.sheet` padding; add the radius so the
+        // camera / credits clear the drawn card top, not just the layout frame.
+        let coveredBottom = plate + DetailHeroMetrics.plateScreenGap + SkyTheme.Radius.sheet
         let band = obscuredMapBand(height: height, topInset: topInset, coveredBottom: coveredBottom)
         let route = app.routePoints(for: workout)
         let allKilometers = RouteKilometers.markers(along: route)
@@ -392,7 +393,7 @@ struct WorkoutDetailView: View {
     }
 
     /// Clear band for the detail camera. Top is the back button’s bottom edge.
-    /// Bottom is the floating summary plate (plus the 20pt gap under it).
+    /// Bottom is the drawn floating plate (layout height + sheet overlap + gap).
     private func obscuredMapBand(
         height: CGFloat,
         topInset: CGFloat,
@@ -443,8 +444,11 @@ struct WorkoutDetailView: View {
         let floor = topInset + SkyTheme.Spacing.related + SkyTheme.Spacing.touchMin
         let screenBottom = geo.size.height + geo.safeAreaInsets.bottom
         let plate = summaryHeight > 1 ? summaryHeight : DetailHeroMetrics.summaryFallback
-        // Plate sits above the clear float band; tools clear the plate top.
-        let cardTop = screenBottom - DetailHeroMetrics.plateScreenGap - plate
+        // Clear the drawn card top (layout plate + sheet overlap + float gap).
+        let cardTop = screenBottom
+            - DetailHeroMetrics.plateScreenGap
+            - plate
+            - SkyTheme.Radius.sheet
         let idealTop = geo.size.height / 2 - columnHeight / 2
         // Keep at least `related` (8pt) between the tool column and the summary card.
         let top = max(floor, min(idealTop, cardTop - columnHeight - SkyTheme.Spacing.related))

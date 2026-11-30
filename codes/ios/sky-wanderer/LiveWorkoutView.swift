@@ -149,8 +149,9 @@ private struct LiveBody: View {
             let mapBody = max(LiveSheetMetrics.mapFloor, total - plate - gap)
             let firstScreen = mapBody + plate + gap
             let strip = hasPlan ? stripHeight : 0
-            // Plate + float band cover the map bottom; strip sits just above the plate.
-            let covered = plate + gap + strip
+            // Preference height is after `-Radius.sheet` padding; add the radius so
+            // credits / obscured band clear the drawn card top.
+            let covered = plate + gap + SkyTheme.Radius.sheet + strip
             let fraction = min(0.72, Double(covered / max(firstScreen, 1)))
             ScrollViewReader { proxy in
                 ScrollView {
@@ -204,9 +205,9 @@ private struct LiveBody: View {
                                             Color.clear.preference(key: PlannedStripHeightKey.self, value: proxy.size.height)
                                         }
                                     }
-                                    // Sit just above the dark plate (plate height already
-                                    // includes the -Radius.sheet overlap measurement).
-                                    .padding(.bottom, plate + gap)
+                                    // Sit just above the drawn card top (layout plate +
+                                    // sheet overlap + float gap).
+                                    .padding(.bottom, plate + gap + SkyTheme.Radius.sheet)
                             }
                         }
                         .frame(height: firstScreen)

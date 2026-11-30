@@ -1097,12 +1097,12 @@ struct RouteDetailView: View {
             CGFloat(StartMapChrome.toolLeading)
             + CGFloat(StartMapChrome.toolDiameter)
             + SkyTheme.Spacing.related
-        // 1× band ends at the floating plate (plate + 20pt gap − sheet overlap).
+        // Preference height is after `-Radius.sheet` padding; the drawn card still
+        // extends that radius above the layout frame, so add it back for 1× fit.
         let plate = summaryHeight > 1 ? summaryHeight : RouteDetailChrome.summaryFallback
-        let bottomClearance = max(
-            SkyTheme.Radius.sheet,
-            plate + RouteSummaryMetrics.plateScreenGap - SkyTheme.Radius.sheet
-        )
+        let bottomClearance = plate
+            + RouteSummaryMetrics.plateScreenGap
+            + SkyTheme.Radius.sheet
         return OfflineRouteMap(
             routeID: route.id,
             points: route.points,
@@ -1484,7 +1484,11 @@ struct RouteDetailView: View {
         let floor = topInset + SkyTheme.Spacing.related + SkyTheme.Spacing.touchMin
         let screenBottom = geo.size.height + geo.safeAreaInsets.bottom
         let plate = summaryHeight > 1 ? summaryHeight : RouteDetailChrome.summaryFallback
-        let cardTop = screenBottom - RouteSummaryMetrics.plateScreenGap - plate
+        // Clear the drawn card top (layout plate + sheet overlap + float gap).
+        let cardTop = screenBottom
+            - RouteSummaryMetrics.plateScreenGap
+            - plate
+            - SkyTheme.Radius.sheet
         let band = cardTop - SkyTheme.Spacing.related - floor
         let fixedHeight = CGFloat(4) * diameter + CGFloat(3) * gap + extraHint
         let sliderHeight = zoomArmed
