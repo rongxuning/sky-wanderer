@@ -11,6 +11,7 @@ struct EndWorkoutSheet: View {
     var averageCadence: Double
     var elevationGainMeters: Double
     var canKeepRoute: Bool
+    var isSaving: Bool
     var onReturn: () -> Void
     var onComplete: (Bool) -> Void
 
@@ -78,19 +79,21 @@ struct EndWorkoutSheet: View {
                         }
                 }
                 .buttonStyle(.plain)
+                .disabled(isSaving)
                 .accessibilityLabel("返回训练")
                 .accessibilityHint("结束浮层关闭，训练保持暂停")
 
                 Button {
                     onComplete(keepRoute && canKeepRoute)
                 } label: {
-                    Text("完成")
+                    Text(isSaving ? "保存中" : "完成")
                         .font(SkyTheme.Font.headline)
                         .foregroundStyle(SkyTheme.Color.onPrimary)
                         .frame(maxWidth: .infinity, minHeight: SkyTheme.Spacing.touchMin)
                         .background(SkyTheme.Color.primary, in: Capsule())
                 }
                 .buttonStyle(.plain)
+                .disabled(isSaving)
             }
         }
         .padding(SkyTheme.Spacing.screenInset)

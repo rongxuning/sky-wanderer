@@ -20,6 +20,7 @@ struct LiveWorkoutView: View {
                 LiveBody(
                     session: session,
                     scrollToTopTick: scrollToTopTick,
+                    reviewing: showEndReview || completing,
                     onRequestEnd: beginEndReview
                 )
             }
@@ -57,11 +58,11 @@ struct LiveWorkoutView: View {
                 averageCadence: TrainingSeriesMath.displayAverage(stored: 0, points: session.cadenceSeries),
                 elevationGainMeters: session.elevationGainMeters,
                 canKeepRoute: session.route.count >= 2,
-                onReturn: {
-                    // Gap while the sheet was open already counted as pause.
-                    showEndReview = false
-                },
+                isSaving: completing,
+                onReturn: returnToTraining,
                 onComplete: { keepRoute in
+                    guard !completing else { return }
+                    completing = true
                     Task { await completeWorkout(keepRoute: keepRoute) }
                 }
             )
@@ -71,8 +72,8 @@ struct LiveWorkoutView: View {
 
     /// Pause first (sheet time is paused time), scroll to the map top, then open the half sheet.
     private func beginEndReview() {
-        guard let session, session.phase == .running, !showEndReview, !completing else { return }
-        session.pause()
+        guard let session, session.phase == .running, !showEndReview, !completing, !session.reviewHold else { return }
+        session.holdForReview()
         scrollToTopTick += 1
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 380_000_000)
@@ -81,9 +82,13 @@ struct LiveWorkoutView: View {
         }
     }
 
+    private func returnToTraining() {
+        session?.releaseReviewHold()
+        showEndReview = false
+    }
+
     private func completeWorkout(keepRoute: Bool) async {
-        guard let session, !completing else { return }
-        completing = true
+        guard let session else { return }
         let record = await session.stop()
         var saved = record
         saved.plannedRouteID = TrainingRouteDraft.libraryRouteID(
@@ -123,6 +128,7 @@ private enum LiveScrollID {
 private struct LiveBody: View {
     @ObservedObject var session: LiveSession
     var scrollToTopTick: Int
+    var reviewing: Bool
     var onRequestEnd: () -> Void
     @EnvironmentObject private var app: PhoneAppState
     @State private var stripHeight: CGFloat = PlannedRouteStrip.occupiedHeight
@@ -209,6 +215,7 @@ private struct LiveBody: View {
             }
             .overlay(alignment: .topLeading) {
                 mapToolColumn
+                    .disabled(reviewing)
                     .padding(.leading, CGFloat(StartMapChrome.toolLeading))
                     // Same full-screen mid column as 训练页 `StartMapChrome.toolColumnOriginY`.
                     .padding(.top, CGFloat(StartMapChrome.toolColumnOriginY(screenHeight: ChromeLength(total))))

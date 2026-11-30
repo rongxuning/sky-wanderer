@@ -39,6 +39,8 @@ final class LiveSession: ObservableObject {
 
     @Published var phase: Phase = .idle
     @Published var paused = false
+    /// True while the end-review sheet is up. `resume()` is refused until it is released.
+    @Published private(set) var reviewHold = false
     @Published var simulating = false
     @Published var statusText = ""
     @Published var elapsed: TimeInterval = 0
@@ -408,8 +410,19 @@ final class LiveSession: ObservableObject {
         publishLive()
     }
 
+    /// Pauses the clock and keeps it paused until the end review is answered.
+    func holdForReview() {
+        pause()
+        reviewHold = true
+    }
+
+    /// 返回训练 leaves the workout paused; the user resumes it explicitly.
+    func releaseReviewHold() {
+        reviewHold = false
+    }
+
     func resume() {
-        guard phase == .running, paused else { return }
+        guard phase == .running, paused, !reviewHold else { return }
         runningSince = Date()
         paused = false
         if usedApple { recorder.resume() }
