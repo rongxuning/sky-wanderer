@@ -7,15 +7,21 @@ struct LiveWorkoutView: View {
     @EnvironmentObject private var draft: WorkoutDraft
     @Environment(\.scenePhase) private var scenePhase
     @State private var session: LiveSession?
-    @State private var confirmEnd = false
-    @State private var finished: WorkoutRecord?
+    /// Bumps so `LiveBody` scrolls to the map top before the end sheet appears.
+    @State private var scrollToTopTick = 0
+    @State private var showEndReview = false
+    @State private var completing = false
     @State private var started = false
 
     var body: some View {
         ZStack {
             SkyTheme.Color.grouped
             if let session {
-                LiveBody(session: session, confirmEnd: $confirmEnd)
+                LiveBody(
+                    session: session,
+                    scrollToTopTick: scrollToTopTick,
+                    onRequestEnd: beginEndReview
+                )
             }
         }
         .navigationBarHidden(true)
@@ -34,33 +40,68 @@ struct LiveWorkoutView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { session?.catchUp() }
         }
-        .alert("结束这次运动？", isPresented: $confirmEnd) {
-            Button("取消", role: .cancel) {}
-            Button("结束", role: .destructive) {
-                Task { await finish() }
-            }
+        .sheet(isPresented: $showEndReview) {
+            endReviewSheet
         }
-        .sheet(item: $finished) { record in
-            EndWorkoutSheet(record: record) { keepRoute in
-                var saved = record
-                saved.plannedRouteID = TrainingRouteDraft.libraryRouteID(
-                    routeID: draft.routeID,
-                    saved: app.savedRoutes
-                )
-                app.addWorkout(saved)
-                if keepRoute {
-                    saveTrackAsRoute(saved)
+    }
+
+    @ViewBuilder
+    private var endReviewSheet: some View {
+        if let session {
+            EndWorkoutSheet(
+                sportTitle: session.sport.title,
+                duration: session.elapsed,
+                distanceMeters: session.distanceMeters,
+                averagePaceSecPerKm: averagePaceSecPerKm(session),
+                averageHeartRate: TrainingSeriesMath.displayAverage(stored: 0, points: session.heartSeries),
+                averageCadence: TrainingSeriesMath.displayAverage(stored: 0, points: session.cadenceSeries),
+                elevationGainMeters: session.elevationGainMeters,
+                canKeepRoute: session.route.count >= 2,
+                onReturn: {
+                    // Gap while the sheet was open already counted as pause.
+                    showEndReview = false
+                },
+                onComplete: { keepRoute in
+                    Task { await completeWorkout(keepRoute: keepRoute) }
                 }
-                finished = nil
-                app.noteFinished()
-            }
+            )
             .interactiveDismissDisabled(true)
         }
     }
 
-    private func finish() async {
-        guard let session else { return }
-        finished = await session.stop()
+    /// Pause first (sheet time is paused time), scroll to the map top, then open the half sheet.
+    private func beginEndReview() {
+        guard let session, session.phase == .running, !showEndReview, !completing else { return }
+        session.pause()
+        scrollToTopTick += 1
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 380_000_000)
+            guard session.phase == .running else { return }
+            showEndReview = true
+        }
+    }
+
+    private func completeWorkout(keepRoute: Bool) async {
+        guard let session, !completing else { return }
+        completing = true
+        let record = await session.stop()
+        var saved = record
+        saved.plannedRouteID = TrainingRouteDraft.libraryRouteID(
+            routeID: draft.routeID,
+            saved: app.savedRoutes
+        )
+        app.addWorkout(saved)
+        if keepRoute {
+            saveTrackAsRoute(saved)
+        }
+        showEndReview = false
+        completing = false
+        app.noteFinished()
+    }
+
+    private func averagePaceSecPerKm(_ session: LiveSession) -> Double {
+        guard session.distanceMeters > 1, session.elapsed > 0 else { return 0 }
+        return session.elapsed / (session.distanceMeters / 1000)
     }
 
     /// Checked on the end sheet. Reuses the GPX route store; an unchecked end does not call this.
@@ -75,9 +116,14 @@ struct LiveWorkoutView: View {
     }
 }
 
+private enum LiveScrollID {
+    static let top = "live-top"
+}
+
 private struct LiveBody: View {
     @ObservedObject var session: LiveSession
-    @Binding var confirmEnd: Bool
+    var scrollToTopTick: Int
+    var onRequestEnd: () -> Void
     @EnvironmentObject private var app: PhoneAppState
     @State private var stripHeight: CGFloat = PlannedRouteStrip.occupiedHeight
     @State private var summaryHeight: CGFloat = 0
@@ -98,60 +144,69 @@ private struct LiveBody: View {
             // Sheet overlaps the map by the corner radius; strip sits just above that.
             let covered = SkyTheme.Radius.sheet + strip
             let fraction = min(0.72, Double(covered / max(mapHeight, 1)))
-            ScrollView {
-                VStack(spacing: 0) {
-                    ZStack(alignment: .bottom) {
-                        SkyTrackMap(
-                            route: session.route,
-                            planned: session.plannedRoute,
-                            teammates: session.teammates,
-                            kilometers: session.kilometerMarks,
-                            showsUser: !session.simulating,
-                            userCoordinate: session.userFix?.coordinate,
-                            userAccuracyMeters: session.accuracyMeters,
-                            liveUserMarker: true,
-                            userCourseDegrees: session.courseDegrees,
-                            userName: app.account?.name ?? "",
-                            userAvatar: app.accountAvatar,
-                            basemapMode: basemap.mode,
-                            bottomInset: 8,
-                            obscuredBottomFraction: fraction,
-                            creditBottomInset: covered,
-                            refitsOnChange: !followUser && !userMovedCamera,
-                            suspendRefitAfterGesture: true,
-                            followsUser: followUser,
-                            locateToken: locateToken,
-                            onUserCameraChange: {
-                                followUser = false
-                                userMovedCamera = true
-                            }
-                        )
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        if hasPlan {
-                            PlannedRouteStrip(session: session)
-                                .background {
-                                    GeometryReader { proxy in
-                                        Color.clear.preference(key: PlannedStripHeightKey.self, value: proxy.size.height)
-                                    }
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(spacing: 0) {
+                        ZStack(alignment: .bottom) {
+                            SkyTrackMap(
+                                route: session.route,
+                                planned: session.plannedRoute,
+                                teammates: session.teammates,
+                                kilometers: session.kilometerMarks,
+                                showsUser: !session.simulating,
+                                userCoordinate: session.userFix?.coordinate,
+                                userAccuracyMeters: session.accuracyMeters,
+                                liveUserMarker: true,
+                                userCourseDegrees: session.courseDegrees,
+                                userName: app.account?.name ?? "",
+                                userAvatar: app.accountAvatar,
+                                basemapMode: basemap.mode,
+                                bottomInset: 8,
+                                obscuredBottomFraction: fraction,
+                                creditBottomInset: covered,
+                                refitsOnChange: !followUser && !userMovedCamera,
+                                suspendRefitAfterGesture: true,
+                                followsUser: followUser,
+                                locateToken: locateToken,
+                                onUserCameraChange: {
+                                    followUser = false
+                                    userMovedCamera = true
                                 }
-                                .padding(.bottom, SkyTheme.Radius.sheet)
-                        }
-                    }
-                    .frame(height: mapHeight)
-                    .frame(maxWidth: .infinity)
-
-                    LiveSummarySheet(session: session, safeBottom: safeBottom)
-                        .padding(.top, -SkyTheme.Radius.sheet)
-                        .background {
-                            GeometryReader { proxy in
-                                Color.clear.preference(key: LiveSummaryHeightKey.self, value: proxy.size.height)
+                            )
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            if hasPlan {
+                                PlannedRouteStrip(session: session)
+                                    .background {
+                                        GeometryReader { proxy in
+                                            Color.clear.preference(key: PlannedStripHeightKey.self, value: proxy.size.height)
+                                        }
+                                    }
+                                    .padding(.bottom, SkyTheme.Radius.sheet)
                             }
                         }
+                        .frame(height: mapHeight)
+                        .frame(maxWidth: .infinity)
+                        .id(LiveScrollID.top)
 
-                    LiveDetailModules(session: session, safeBottom: safeBottom)
+                        LiveSummarySheet(session: session, safeBottom: safeBottom)
+                            .padding(.top, -SkyTheme.Radius.sheet)
+                            .background {
+                                GeometryReader { proxy in
+                                    Color.clear.preference(key: LiveSummaryHeightKey.self, value: proxy.size.height)
+                                }
+                            }
+
+                        LiveDetailModules(session: session, safeBottom: safeBottom)
+                    }
+                }
+                .scrollIndicators(.hidden)
+                .onChange(of: scrollToTopTick) { _, tick in
+                    guard tick > 0 else { return }
+                    withAnimation(.easeInOut(duration: 0.35)) {
+                        proxy.scrollTo(LiveScrollID.top, anchor: .top)
+                    }
                 }
             }
-            .scrollIndicators(.hidden)
             .overlay(alignment: .topLeading) {
                 mapToolColumn
                     .padding(.leading, CGFloat(StartMapChrome.toolLeading))
@@ -215,9 +270,7 @@ private struct LiveBody: View {
     }
 
     private var endButton: some View {
-        Button {
-            confirmEnd = true
-        } label: {
+        Button(action: onRequestEnd) {
             Image(systemName: "stop.fill")
                 .font(.system(size: 17, weight: .semibold))
                 .foregroundStyle(SkyTheme.Color.onPrimary)
