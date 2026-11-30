@@ -144,12 +144,14 @@ private struct LiveBody: View {
             let total = geo.size.height
             let safeBottom = geo.safeAreaInsets.bottom
             let hasPlan = session.plannedRoute.count >= 2
-            let sheet = summaryHeight > 1 ? summaryHeight : LiveSheetMetrics.summaryFallback
-            let mapHeight = max(LiveSheetMetrics.mapFloor, total - sheet)
+            let floatChrome = LiveSheetMetrics.floatChrome(bottomInset: safeBottom)
+            let plate = summaryHeight > 1 ? summaryHeight : LiveSheetMetrics.summaryFallback
+            let mapBody = max(LiveSheetMetrics.mapFloor, total - plate - floatChrome)
+            let firstScreen = mapBody + plate + floatChrome
             let strip = hasPlan ? stripHeight : 0
-            // Sheet overlaps the map by the corner radius; strip sits just above that.
-            let covered = SkyTheme.Radius.sheet + strip
-            let fraction = min(0.72, Double(covered / max(mapHeight, 1)))
+            // Plate + float band cover the map bottom; strip sits just above the plate.
+            let covered = plate + floatChrome + strip
+            let fraction = min(0.72, Double(covered / max(firstScreen, 1)))
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(spacing: 0) {
@@ -180,6 +182,21 @@ private struct LiveBody: View {
                                 }
                             )
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            VStack(spacing: 0) {
+                                Color.clear
+                                    .frame(height: mapBody)
+                                    .allowsHitTesting(false)
+                                LiveSummarySheet(session: session)
+                                    .padding(.top, -SkyTheme.Radius.sheet)
+                                    .background {
+                                        GeometryReader { proxy in
+                                            Color.clear.preference(key: LiveSummaryHeightKey.self, value: proxy.size.height)
+                                        }
+                                    }
+                                Color.clear
+                                    .frame(height: floatChrome)
+                                    .allowsHitTesting(false)
+                            }
                             if hasPlan {
                                 PlannedRouteStrip(session: session)
                                     .background {
@@ -187,20 +204,18 @@ private struct LiveBody: View {
                                             Color.clear.preference(key: PlannedStripHeightKey.self, value: proxy.size.height)
                                         }
                                     }
-                                    .padding(.bottom, SkyTheme.Radius.sheet)
+                                    // Sit just above the dark plate (plate + float band under it).
+                                    .padding(.bottom, plate + floatChrome - SkyTheme.Radius.sheet)
                             }
+                            DetailScrollHintChevron()
+                                .frame(height: LiveSheetMetrics.scrollHintHeight)
+                                .frame(maxWidth: .infinity)
+                                .padding(.bottom, max(LiveSheetMetrics.scrollHintBottomPad, safeBottom))
+                                .allowsHitTesting(false)
                         }
-                        .frame(height: mapHeight)
+                        .frame(height: firstScreen)
                         .frame(maxWidth: .infinity)
                         .id(LiveScrollID.top)
-
-                        LiveSummarySheet(session: session, safeBottom: safeBottom)
-                            .padding(.top, -SkyTheme.Radius.sheet)
-                            .background {
-                                GeometryReader { proxy in
-                                    Color.clear.preference(key: LiveSummaryHeightKey.self, value: proxy.size.height)
-                                }
-                            }
 
                         LiveDetailModules(session: session, safeBottom: safeBottom)
                     }
@@ -291,41 +306,21 @@ private struct LiveBody: View {
     }
 }
 
-/// Dark summary card only — time, distance, live/avg grid.
-/// Scroll chevron floats under the plate (matching 记录详情). Charts sit below as modules.
+/// Dark summary plate only — time, distance, live/avg grid.
+/// Scroll chevron floats under the plate in `LiveBody` (matching 记录详情).
 private struct LiveSummarySheet: View {
     @ObservedObject var session: LiveSession
-    var safeBottom: CGFloat
-
-    /// Match 记录详情：last metrics row → plate bottom = `metricsBottomPad`.
-    private var plateBottomPad: CGFloat { LiveSheetMetrics.metricsBottomPad }
-    /// Match 记录详情：hint sits in the home-indicator band under the plate.
-    private var floatBottomPad: CGFloat {
-        max(LiveSheetMetrics.scrollHintBottomPad, safeBottom)
-    }
 
     var body: some View {
-        VStack(spacing: 0) {
-            sheetHeader
-                .padding(.horizontal, SkyTheme.Spacing.screenInset)
-                .padding(.bottom, plateBottomPad)
-                .frame(maxWidth: .infinity, alignment: .center)
-                .background {
-                    LiveSheetShape()
-                        .fill(SkyTheme.Color.detailSummary)
-                        .shadow(color: SkyTheme.Shadow.card.color.opacity(0.12), radius: 18, y: -6)
-                }
-
-            Image(systemName: "chevron.down.2")
-                .font(SkyTheme.Font.title2)
-                .fontWeight(.bold)
-                .foregroundStyle(SkyTheme.Color.onRecordTrack)
-                .frame(height: LiveSheetMetrics.scrollHintHeight)
-                .frame(maxWidth: .infinity)
-                .padding(.bottom, floatBottomPad)
-                .background(SkyTheme.Color.detailSummary)
-                .accessibilityHidden(true)
-        }
+        sheetHeader
+            .padding(.horizontal, SkyTheme.Spacing.screenInset)
+            .padding(.bottom, LiveSheetMetrics.metricsBottomPad)
+            .frame(maxWidth: .infinity, alignment: .center)
+            .background {
+                LiveSheetShape()
+                    .fill(SkyTheme.Color.detailSummary)
+                    .shadow(color: SkyTheme.Shadow.card.color.opacity(0.12), radius: 18, y: -6)
+            }
     }
 
     private var sheetHeader: some View {
@@ -725,9 +720,12 @@ private enum LiveSheetMetrics {
     static let metricsBottomPad: CGFloat = 18
     static let scrollHintHeight: CGFloat = 28
     static let scrollHintBottomPad: CGFloat = 8
+    static func floatChrome(bottomInset: CGFloat) -> CGFloat {
+        scrollHintHeight + max(scrollHintBottomPad, bottomInset)
+    }
     static let mapFloor: CGFloat = 240
-    /// Time + 2×4 grid + floating chevron before the first height measurement lands.
-    static let summaryFallback: CGFloat = 220
+    /// Plate only before the first height measurement lands.
+    static let summaryFallback: CGFloat = 200
 }
 
 private struct LiveMetricValue: View {
@@ -793,8 +791,8 @@ private struct LiveSheetShape: Shape {
     func path(in rect: CGRect) -> Path {
         UnevenRoundedRectangle(
             topLeadingRadius: SkyTheme.Radius.sheet,
-            bottomLeadingRadius: 0,
-            bottomTrailingRadius: 0,
+            bottomLeadingRadius: SkyTheme.Radius.card,
+            bottomTrailingRadius: SkyTheme.Radius.card,
             topTrailingRadius: SkyTheme.Radius.sheet,
             style: .continuous
         ).path(in: rect)
