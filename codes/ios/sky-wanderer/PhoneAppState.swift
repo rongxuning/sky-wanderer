@@ -595,11 +595,16 @@ final class PhoneAppState: ObservableObject {
         }
     }
 
-    func clearAvatar() async {
-        guard let account else { return }
+    func clearAvatar() async throws {
+        guard let account else {
+            throw AuthFailure(message: MeProfileError.notSignedIn.message)
+        }
         let previous = account.avatarFilename
-        if !SkyAuthConfig.usesLocalDirectory, let token = try? requireToken() {
-            _ = try? await SkyAuthClient.clearAvatar(token: token)
+        if !SkyAuthConfig.usesLocalDirectory {
+            let token = try requireToken()
+            try await catching {
+                try await SkyAuthClient.clearAvatar(token: token)
+            }
         }
         mutate { database in
             guard let index = database.accounts.firstIndex(where: { $0.id == account.id && $0.retiredAt == nil }) else { return }
@@ -626,14 +631,32 @@ final class PhoneAppState: ObservableObject {
         )
     }
 
+    /// Mirrors the server avatar: a missing remote avatar clears the local copy too.
+    /// A failed request leaves the local copy alone.
     func refreshRemoteAvatar() async {
-        guard !SkyAuthConfig.usesLocalDirectory, let account, let token = try? requireToken() else { return }
-        guard let remote = try? await SkyAuthClient.getAvatar(token: token),
-              let raw = Data(base64Encoded: remote.imageBase64),
+        guard !SkyAuthConfig.usesLocalDirectory, let accountID = account?.id, let token = try? requireToken() else { return }
+        let remote: RemoteAvatar?
+        do {
+            remote = try await SkyAuthClient.getAvatar(token: token)
+        } catch {
+            return
+        }
+        guard let current = account, current.id == accountID else { return }
+        let previous = current.avatarFilename
+        guard let remote else {
+            mutate { database in
+                guard let index = database.accounts.firstIndex(where: { $0.id == accountID && $0.retiredAt == nil }) else { return }
+                database.accounts[index].avatarFilename = nil
+            }
+            if let previous {
+                removeStoredImage(previous)
+            }
+            return
+        }
+        guard let raw = Data(base64Encoded: remote.imageBase64),
               let filename = storeImage(raw) else { return }
-        let previous = account.avatarFilename
         mutate { database in
-            guard let index = database.accounts.firstIndex(where: { $0.id == account.id && $0.retiredAt == nil }) else { return }
+            guard let index = database.accounts.firstIndex(where: { $0.id == accountID && $0.retiredAt == nil }) else { return }
             database.accounts[index].avatarFilename = filename
         }
         if let previous, previous != filename {

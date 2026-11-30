@@ -129,8 +129,14 @@ struct MeAvatarScreen: View {
 
     private func clear() {
         Task {
-            await app.clearAvatar()
-            notice = .success("已改回文字头像")
+            do {
+                try await app.clearAvatar()
+                notice = .success("已改回文字头像")
+            } catch let error as AuthFailure {
+                notice = .failure(error.message)
+            } catch {
+                notice = .failure("头像没有清除")
+            }
         }
     }
 }
