@@ -1057,7 +1057,7 @@ struct RouteDetailView: View {
             )
             .padding(.top, -topInset)
             .id(RouteDetailScrollID.top)
-            summarySheet(route, overlapsMap: true, bottomInset: bottomInset)
+            summarySheet(route, overlapsMap: true)
             modules(route, bottomInset: bottomInset)
         }
     }
@@ -1118,11 +1118,9 @@ struct RouteDetailView: View {
     /// Dark summary plate only. Scroll hint is a fixed ScrollView overlay (like 返回).
     private func summarySheet(
         _ route: SavedRoute,
-        overlapsMap: Bool,
-        bottomInset: CGFloat
+        overlapsMap: Bool
     ) -> some View {
         let totals = RouteFacts.displayTotals(route)
-        let plateBottomPad = RouteSummaryMetrics.metricsBottomPad + bottomInset
         return VStack(alignment: .leading, spacing: SkyTheme.Spacing.related) {
             HStack(alignment: .bottom, spacing: 12) {
                 Text(route.name)
@@ -1153,7 +1151,7 @@ struct RouteDetailView: View {
         }
         .padding(.horizontal, SkyTheme.Spacing.screenInset)
         .padding(.top, SkyTheme.Spacing.cardPadding)
-        .padding(.bottom, plateBottomPad)
+        .padding(.bottom, RouteSummaryMetrics.metricsBottomPad)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
             UnevenRoundedRectangle(
