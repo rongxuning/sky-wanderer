@@ -903,6 +903,7 @@ struct RouteDetailView: View {
     @State private var zoomArmed = false
     @State private var multiplier = 1.0
     @State private var zoomDragBase: Double?
+    @State private var fitToken = 0
     @State private var showsKilometerMarkers = false
     @State private var editTarget: RouteFactEditTarget?
     @State private var summaryHeight: CGFloat = 0
@@ -953,6 +954,15 @@ struct RouteDetailView: View {
                                 withAnimation(.easeInOut(duration: 0.35)) {
                                     proxy.scrollTo(RouteDetailScrollID.segments, anchor: .top)
                                 }
+                            },
+                            onLocate: {
+                                zoomDragBase = nil
+                                zoomArmed = false
+                                multiplier = 1
+                                fitToken += 1
+                                withAnimation(.easeInOut(duration: 0.35)) {
+                                    proxy.scrollTo(RouteDetailScrollID.top, anchor: .top)
+                                }
                             }
                         )
                     }
@@ -976,12 +986,14 @@ struct RouteDetailView: View {
             multiplier = 1
             zoomArmed = false
             zoomDragBase = nil
+            fitToken = 0
             leftToolsExpanded = true
         }
         .onChange(of: basemap.mode) { _, _ in
             multiplier = 1
             zoomArmed = false
             zoomDragBase = nil
+            fitToken += 1
         }
         .sheet(item: $editTarget) { target in
             RouteFactEditSheet(routeID: routeID, target: target)
@@ -1080,6 +1092,7 @@ struct RouteDetailView: View {
             topContentInset: bandTop,
             leadingContentInset: toolClearance,
             legalBottomInset: SkyTheme.Radius.sheet,
+            fitToken: fitToken,
             onZoomChanged: { value in
                 guard !zoomArmed else { return }
                 multiplier = value
@@ -1434,7 +1447,8 @@ struct RouteDetailView: View {
     private func toolColumn(
         _ route: SavedRoute,
         in geo: GeometryProxy,
-        onSegments: @escaping () -> Void
+        onSegments: @escaping () -> Void,
+        onLocate: @escaping () -> Void
     ) -> some View {
         let markerCount = RouteKilometers.markers(along: route.points).count
         let diameter = CGFloat(StartMapChrome.toolDiameter)
@@ -1442,7 +1456,7 @@ struct RouteDetailView: View {
         let extraZoom: CGFloat = zoomArmed ? 128 + gap : 0
         let extraHint: CGFloat = (showsKilometerMarkers && markerCount == 0) ? 22 + gap : 0
         let columnHeight =
-            CGFloat(3) * diameter + CGFloat(2) * gap + extraZoom + extraHint
+            CGFloat(4) * diameter + CGFloat(3) * gap + extraZoom + extraHint
         let floor = topInset + SkyTheme.Spacing.related + SkyTheme.Spacing.touchMin
         let screenBottom = geo.size.height + geo.safeAreaInsets.bottom
         let cardTop = screenBottom - (summaryHeight > 1 ? summaryHeight : RouteDetailChrome.summaryFallback)
@@ -1498,6 +1512,14 @@ struct RouteDetailView: View {
                     showsKilometerMarkers.toggle()
                 }
                 .accessibilityValue(kilometerValue(markerCount))
+                toolButton(
+                    system: "location.viewfinder",
+                    label: "定位",
+                    hint: "回到顶部并重新框住整条轨迹",
+                    active: false
+                ) {
+                    onLocate()
+                }
             }
         }
         .position(
@@ -1931,17 +1953,21 @@ private struct ElevationProfileChart: View {
                 Self.checkpointTopPad
                 + CGFloat(item.lane) * Self.checkpointLaneHeight
             let labelBottom = laneTop + Self.checkpointLaneHeight - 6
-            var leader = Path()
-            leader.move(to: CGPoint(x: labelX, y: labelBottom))
-            if abs(labelX - anchor.x) > 1 {
-                leader.addLine(to: CGPoint(x: anchor.x, y: min(labelBottom + 8, anchor.y - 6)))
+            // Start / end callouts sit on the chart edges; a dogleg leader reads as a
+            // stray diagonal dashed line, so keep the label and dot without the stroke.
+            if !ElevationProfileAxis.hidesLeader(for: mark) {
+                var leader = Path()
+                leader.move(to: CGPoint(x: labelX, y: labelBottom))
+                if abs(labelX - anchor.x) > 1 {
+                    leader.addLine(to: CGPoint(x: anchor.x, y: min(labelBottom + 8, anchor.y - 6)))
+                }
+                leader.addLine(to: CGPoint(x: anchor.x, y: anchor.y - 6))
+                context.stroke(
+                    leader,
+                    with: .color(SkyTheme.Color.primary.opacity(0.55)),
+                    style: StrokeStyle(lineWidth: 1, dash: [3, 3])
+                )
             }
-            leader.addLine(to: CGPoint(x: anchor.x, y: anchor.y - 6))
-            context.stroke(
-                leader,
-                with: .color(SkyTheme.Color.primary.opacity(0.55)),
-                style: StrokeStyle(lineWidth: 1, dash: [3, 3])
-            )
             let dot = Path(ellipseIn: CGRect(x: anchor.x - 3.5, y: anchor.y - 3.5, width: 7, height: 7))
             context.fill(dot, with: .color(SkyTheme.Color.primary))
             context.stroke(dot, with: .color(Color.white), style: StrokeStyle(lineWidth: 1.5))

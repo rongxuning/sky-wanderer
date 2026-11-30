@@ -1452,6 +1452,12 @@ enum ElevationProfileAxis {
         return marks
     }
 
+    /// Start / finish callouts: their labels sit on the chart edges, so a leader
+    /// stroke becomes a diagonal dashed artifact. Intermediate CPs keep the stroke.
+    static func hidesLeader(for mark: ElevationCheckpointMark) -> Bool {
+        mark.id == "finish" || mark.fraction <= 0.001 || mark.fraction >= 0.999
+    }
+
     /// Segment cards in track order: real waypoints, then synthetic 终点 when present.
     static func checkpoints(for route: SavedRoute) -> [ElevationCheckpointMark] {
         let points = route.points
