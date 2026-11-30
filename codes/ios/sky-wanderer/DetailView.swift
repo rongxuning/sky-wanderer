@@ -89,14 +89,9 @@ struct WorkoutDetailView: View {
                                 }
                             },
                             onFitTrack: {
+                                fitToken += 1
                                 withAnimation(.easeInOut(duration: 0.35)) {
                                     proxy.scrollTo(DetailScrollID.top, anchor: .top)
-                                }
-                                // Wait for the page to settle near the top so the
-                                // map zoom-out / zoom-in is on screen, not mid-scroll.
-                                Task { @MainActor in
-                                    try? await Task.sleep(nanoseconds: 280_000_000)
-                                    fitToken += 1
                                 }
                             },
                             onReplayToggle: {

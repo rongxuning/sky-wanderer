@@ -58,7 +58,14 @@ private struct SkyCollapseLeftToolsModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
             .onScrollPhaseChange { _, phase in
-                userScrolling = phase == .interacting
+                switch phase {
+                case .tracking, .interacting, .decelerating:
+                    userScrolling = true
+                case .idle, .animating:
+                    userScrolling = false
+                @unknown default:
+                    userScrolling = false
+                }
             }
             .onScrollGeometryChange(for: CGFloat.self) { geometry in
                 geometry.contentOffset.y
