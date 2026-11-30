@@ -1,4 +1,5 @@
 import Charts
+import PhotosUI
 import SwiftUI
 import UIKit
 
@@ -16,6 +17,8 @@ struct WorkoutDetailView: View {
 
     @State private var fitToken = 0
     @State private var showShare = false
+    @State private var showCustomPicker = false
+    @State private var customPickerItem: PhotosPickerItem?
     @ObservedObject private var basemap = SkyBasemapCenter.shared
     @State private var exporting = false
     @State private var saveMessage: String?
@@ -121,10 +124,31 @@ struct WorkoutDetailView: View {
             stopTrackReplay(resetProgress: true)
         }
         .sheet(isPresented: $showShare) {
-            shareSheet
-                .presentationDetents([.height(220)])
-                .presentationDragIndicator(.visible)
-                .presentationBackground(SkyTheme.Color.background)
+            DetailSharePickerSheet(exporting: exporting) { kind in
+                if kind == .custom {
+                    showShare = false
+                    // Let the half sheet finish dismissing before the system picker.
+                    Task { @MainActor in
+                        try? await Task.sleep(nanoseconds: 320_000_000)
+                        showCustomPicker = true
+                    }
+                } else {
+                    Task { await export(kind) }
+                }
+            }
+            .presentationDetents([.height(268)])
+            .presentationDragIndicator(.visible)
+            .presentationBackground(SkyTheme.Color.background)
+        }
+        .photosPicker(
+            isPresented: $showCustomPicker,
+            selection: $customPickerItem,
+            matching: .images,
+            photoLibrary: .shared()
+        )
+        .onChange(of: customPickerItem) { _, item in
+            guard let item else { return }
+            Task { await exportCustom(item) }
         }
         .alert(saveMessage ?? "", isPresented: saveAlertPresented) {
             Button("好", role: .cancel) {}
@@ -399,7 +423,7 @@ struct WorkoutDetailView: View {
             }
         ) {
             VStack(spacing: gap) {
-                detailToolButton(system: "square.and.arrow.up", label: "分享", hint: "导出训练图片") {
+                detailToolButton(system: "square.and.arrow.up", label: "分享", hint: "选择首屏、全图或自定义分享图") {
                     showShare = true
                 }
                 .disabled(exporting)
@@ -1017,41 +1041,10 @@ struct WorkoutDetailView: View {
         return ElevationChartCard(points: profile.points, climb: climbText, peak: peakText)
     }
 
-    private var shareSheet: some View {
-        VStack(spacing: 0) {
-            shareChoice(title: "首屏", subtitle: "地图和这次的主要数据", kind: .screen)
-            shareChoice(title: "全数据长图", subtitle: "地图、主要数据，以及下面的分段和图表", kind: .full)
-        }
-        .padding(.horizontal, SkyTheme.Spacing.screenInset)
-        .padding(.top, SkyTheme.Spacing.related)
-        .padding(.bottom, SkyTheme.Spacing.screenInset)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(SkyTheme.Color.background)
-    }
-
-    private func shareChoice(title: String, subtitle: String, kind: DetailShareKind) -> some View {
-        Button {
-            Task { await export(kind) }
-        } label: {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(SkyTheme.Font.headline)
-                    .foregroundStyle(SkyTheme.Color.ink)
-                Text(subtitle)
-                    .font(SkyTheme.Font.footnote)
-                    .foregroundStyle(SkyTheme.Color.secondary)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .frame(minHeight: SkyTheme.Spacing.listRowMin)
-        }
-        .buttonStyle(.plain)
-        .disabled(exporting)
-        .accessibilityLabel(title)
-    }
-
     @MainActor
     private func export(_ kind: DetailShareKind) async {
         guard let workout, !exporting else { return }
+        guard kind != .custom else { return }
         exporting = true
         showShare = false
         defer { exporting = false }
@@ -1086,6 +1079,46 @@ struct WorkoutDetailView: View {
             charts: chartImage,
             overlap: SkyTheme.Radius.sheet
         )
+        await finishShareSave(image)
+    }
+
+    @MainActor
+    private func exportCustom(_ item: PhotosPickerItem) async {
+        guard let workout, !exporting else { return }
+        exporting = true
+        defer {
+            exporting = false
+            customPickerItem = nil
+        }
+        do {
+            guard let data = try await item.loadTransferable(type: Data.self),
+                  let photo = UIImage(data: data)
+            else {
+                saveMessage = "没有读到这张照片"
+                return
+            }
+            let width = viewport.width > 1 ? viewport.width : 390
+            let distance = Format.kilometers(workout.distanceMeters)
+            let pace = Format.pace(workout.averagePaceSecPerKm)
+            let time = Format.clock(workout.trainingDuration)
+            guard let image = DetailShareImage.assembleCustom(
+                photo: photo,
+                distance: distance,
+                pace: pace,
+                time: time,
+                width: width
+            ) else {
+                saveMessage = "图片没有生成"
+                return
+            }
+            await finishShareSave(image)
+        } catch {
+            saveMessage = "没有读到这张照片"
+        }
+    }
+
+    @MainActor
+    private func finishShareSave(_ image: UIImage) async {
         switch await DetailPhotoLibrary.save(image) {
         case .saved:
             saveMessage = "已保存到相册"
