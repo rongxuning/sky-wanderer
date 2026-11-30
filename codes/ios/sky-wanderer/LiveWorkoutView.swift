@@ -79,10 +79,8 @@ private struct LiveBody: View {
     @ObservedObject var session: LiveSession
     @Binding var confirmEnd: Bool
     @EnvironmentObject private var app: PhoneAppState
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var expanded = false
-    @State private var dragTranslation: CGFloat = 0
     @State private var stripHeight: CGFloat = PlannedRouteStrip.occupiedHeight
+    @State private var summaryHeight: CGFloat = 0
     /// Live training keeps the blue dot in the middle of the map above the sheet.
     @State private var followUser = true
     @State private var userMovedCamera = false
@@ -92,73 +90,85 @@ private struct LiveBody: View {
     var body: some View {
         GeometryReader { geo in
             let total = geo.size.height
+            let safeBottom = geo.safeAreaInsets.bottom
             let hasPlan = session.plannedRoute.count >= 2
-            let collapsed = LiveSheetMetrics.collapsedHeight(total: total)
+            let sheet = summaryHeight > 1 ? summaryHeight : LiveSheetMetrics.summaryFallback
+            let mapHeight = max(LiveSheetMetrics.mapFloor, total - sheet)
             let strip = hasPlan ? stripHeight : 0
-            let covered = collapsed + strip
-            let fraction = min(0.72, Double(covered / max(total, 1)))
-            ZStack(alignment: .bottom) {
-                SkyTrackMap(
-                    route: session.route,
-                    planned: session.plannedRoute,
-                    teammates: session.teammates,
-                    kilometers: session.kilometerMarks,
-                    showsUser: !session.simulating,
-                    userCoordinate: session.userFix?.coordinate,
-                    userAccuracyMeters: session.accuracyMeters,
-                    liveUserMarker: true,
-                    userCourseDegrees: session.courseDegrees,
-                    userName: app.account?.name ?? "",
-                    userAvatar: app.accountAvatar,
-                    basemapMode: basemap.mode,
-                    // Keep layoutMargins small so MapKit does not also inset the
-                    // camera; `obscuredBottomFraction` alone places the user/route
-                    // in the band above the sheet. Credit still clears the sheet.
-                    bottomInset: 8,
-                    obscuredBottomFraction: fraction,
-                    creditBottomInset: covered,
-                    refitsOnChange: !followUser && !userMovedCamera,
-                    suspendRefitAfterGesture: true,
-                    followsUser: followUser,
-                    locateToken: locateToken,
-                    onUserCameraChange: {
-                        followUser = false
-                        userMovedCamera = true
+            // Sheet overlaps the map by the corner radius; strip sits just above that.
+            let covered = SkyTheme.Radius.sheet + strip
+            let fraction = min(0.72, Double(covered / max(mapHeight, 1)))
+            ScrollView {
+                VStack(spacing: 0) {
+                    ZStack(alignment: .bottom) {
+                        SkyTrackMap(
+                            route: session.route,
+                            planned: session.plannedRoute,
+                            teammates: session.teammates,
+                            kilometers: session.kilometerMarks,
+                            showsUser: !session.simulating,
+                            userCoordinate: session.userFix?.coordinate,
+                            userAccuracyMeters: session.accuracyMeters,
+                            liveUserMarker: true,
+                            userCourseDegrees: session.courseDegrees,
+                            userName: app.account?.name ?? "",
+                            userAvatar: app.accountAvatar,
+                            basemapMode: basemap.mode,
+                            bottomInset: 8,
+                            obscuredBottomFraction: fraction,
+                            creditBottomInset: covered,
+                            refitsOnChange: !followUser && !userMovedCamera,
+                            suspendRefitAfterGesture: true,
+                            followsUser: followUser,
+                            locateToken: locateToken,
+                            onUserCameraChange: {
+                                followUser = false
+                                userMovedCamera = true
+                            }
+                        )
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        if hasPlan {
+                            PlannedRouteStrip(session: session)
+                                .background {
+                                    GeometryReader { proxy in
+                                        Color.clear.preference(key: PlannedStripHeightKey.self, value: proxy.size.height)
+                                    }
+                                }
+                                .padding(.bottom, SkyTheme.Radius.sheet)
+                        }
                     }
-                )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .ignoresSafeArea()
-                .overlay(alignment: .topLeading) {
-                    mapToolColumn
-                        .padding(.leading, CGFloat(StartMapChrome.toolLeading))
-                        // Same full-screen mid column as 训练页 `StartMapChrome.toolColumnOriginY`.
-                        .padding(.top, CGFloat(StartMapChrome.toolColumnOriginY(screenHeight: ChromeLength(total))))
-                }
+                    .frame(height: mapHeight)
+                    .frame(maxWidth: .infinity)
 
-                if hasPlan {
-                    PlannedRouteStrip(session: session)
+                    LiveSummarySheet(session: session, safeBottom: safeBottom)
+                        .padding(.top, -SkyTheme.Radius.sheet)
                         .background {
                             GeometryReader { proxy in
-                                Color.clear.preference(key: PlannedStripHeightKey.self, value: proxy.size.height)
+                                Color.clear.preference(key: LiveSummaryHeightKey.self, value: proxy.size.height)
                             }
                         }
-                        .padding(.bottom, collapsed)
+
+                    LiveDetailModules(session: session, safeBottom: safeBottom)
                 }
-                LiveDataSheet(
-                    session: session,
-                    expanded: $expanded,
-                    dragTranslation: $dragTranslation,
-                    totalHeight: total,
-                    safeBottom: geo.safeAreaInsets.bottom,
-                    reduceMotion: reduceMotion
-                )
+            }
+            .scrollIndicators(.hidden)
+            .overlay(alignment: .topLeading) {
+                mapToolColumn
+                    .padding(.leading, CGFloat(StartMapChrome.toolLeading))
+                    // Same full-screen mid column as 训练页 `StartMapChrome.toolColumnOriginY`.
+                    .padding(.top, CGFloat(StartMapChrome.toolColumnOriginY(screenHeight: ChromeLength(total))))
             }
             .onPreferenceChange(PlannedStripHeightKey.self) { height in
                 guard height > 1, height < 360, abs(height - stripHeight) > 0.5 else { return }
                 stripHeight = height
             }
+            .onPreferenceChange(LiveSummaryHeightKey.self) { height in
+                guard height > 1, abs(height - summaryHeight) > 0.5 else { return }
+                summaryHeight = height
+            }
         }
         .ignoresSafeArea()
+        .background(SkyTheme.Color.grouped)
     }
 
     private var mapToolColumn: some View {
@@ -219,24 +229,13 @@ private struct LiveBody: View {
         .contentShape(Circle())
         .accessibilityLabel("结束")
     }
-
 }
 
-private struct LiveDataSheet: View {
+/// Dark summary card only — time, distance, live/avg grid, scroll chevron.
+/// Charts sit below as independent modules, matching 记录详情.
+private struct LiveSummarySheet: View {
     @ObservedObject var session: LiveSession
-    @Binding var expanded: Bool
-    @Binding var dragTranslation: CGFloat
-    var totalHeight: CGFloat
     var safeBottom: CGFloat
-    var reduceMotion: Bool
-
-    private var sheetHeight: CGFloat {
-        LiveSheetMetrics.height(total: totalHeight, expanded: expanded, dragTranslation: dragTranslation)
-    }
-
-    private var snap: Animation? {
-        reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.86)
-    }
 
     /// Match 记录详情底卡：`metricsGap + safeBottom − bottomPadTrim`.
     private var sheetBottomPad: CGFloat {
@@ -246,29 +245,17 @@ private struct LiveDataSheet: View {
     var body: some View {
         VStack(spacing: 0) {
             sheetHeader
-                .contentShape(Rectangle())
-                .gesture(drag)
-                .layoutPriority(1)
-            ZStack(alignment: .top) {
-                detailScroll
-                    .opacity(expanded ? 1 : 0)
-                    .allowsHitTesting(expanded)
-                    .accessibilityHidden(!expanded)
-                if !expanded {
-                    Color.clear
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .contentShape(Rectangle())
-                        .gesture(drag)
-                        .accessibilityHidden(true)
-                }
-            }
-            .frame(maxHeight: .infinity)
-            expandChevron
+            Image(systemName: "chevron.down.2")
+                .font(SkyTheme.Font.title2)
+                .fontWeight(.bold)
+                .foregroundStyle(SkyTheme.Color.onRecordTrack)
+                .frame(maxWidth: .infinity)
+                .padding(.top, LiveSheetMetrics.sheetStackGap)
+                .accessibilityHidden(true)
         }
         .padding(.horizontal, SkyTheme.Spacing.screenInset)
         .padding(.bottom, sheetBottomPad)
-        .frame(maxWidth: .infinity, alignment: .top)
-        .frame(height: sheetHeight, alignment: .top)
+        .frame(maxWidth: .infinity, alignment: .center)
         .background {
             LiveSheetShape()
                 .fill(SkyTheme.Color.detailSummary)
@@ -315,7 +302,7 @@ private struct LiveDataSheet: View {
         .padding(.bottom, 4)
     }
 
-    /// Two rows × four columns: 指标类型 | 配速 | 心率 | 步频. Equal side insets via sheet padding.
+    /// Two rows × four columns: 指标类型 | 配速 | 心率 | 步频.
     private var metricsGrid: some View {
         VStack(spacing: LiveSheetMetrics.metricsGap) {
             metricRow(
@@ -365,20 +352,6 @@ private struct LiveDataSheet: View {
         .accessibilityElement(children: .contain)
     }
 
-    private var expandChevron: some View {
-        Image(systemName: "chevron.down.2")
-            .font(SkyTheme.Font.title2)
-            .fontWeight(.bold)
-            .foregroundStyle(SkyTheme.Color.onRecordTrack)
-            .frame(maxWidth: .infinity)
-            .padding(.top, LiveSheetMetrics.sheetStackGap)
-            .contentShape(Rectangle())
-            .onTapGesture { toggleSheet() }
-            .accessibilityLabel(expanded ? "收起运动数据" : "展开运动数据")
-            .accessibilityHint("上下拖动")
-            .accessibilityAddTraits(.isButton)
-    }
-
     /// Same formula as `WorkoutRecord.averagePaceSecPerKm`: moving time ÷ kilometres.
     private var averagePaceSecPerKm: Double {
         guard session.distanceMeters > 1, session.elapsed > 0 else { return 0 }
@@ -393,62 +366,45 @@ private struct LiveDataSheet: View {
         TrainingSeriesMath.displayAverage(stored: 0, points: session.cadenceSeries)
     }
 
-    private var detailScroll: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: SkyTheme.Spacing.screenInset) {
-                splitsCard
-                heartCard
-                cadenceCard
-                elevationCard
-                if !session.teammates.isEmpty {
-                    Text(teammateNote)
-                        .font(SkyTheme.Font.subheadline)
-                        .foregroundStyle(SkyTheme.Color.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .liveCard()
-                }
-            }
-            .padding(.top, 4)
-            .padding(.bottom, 12)
-        }
-        .scrollDisabled(!expanded)
-    }
-
-    private var drag: some Gesture {
-        DragGesture(minimumDistance: 12)
-            .onChanged { value in
-                var transaction = Transaction()
-                transaction.disablesAnimations = true
-                withTransaction(transaction) {
-                    dragTranslation = value.translation.height
-                }
-            }
-            .onEnded { value in
-                let collapsed = LiveSheetMetrics.collapsedHeight(total: totalHeight)
-                let expandedHeight = LiveSheetMetrics.expandedHeight(total: totalHeight)
-                let base = expanded ? expandedHeight : collapsed
-                let predicted = min(max(base - value.predictedEndTranslation.height, collapsed), expandedHeight)
-                withAnimation(snap) {
-                    expanded = predicted > (collapsed + expandedHeight) / 2
-                    dragTranslation = 0
-                }
-            }
-    }
-
-    private func toggleSheet() {
-        withAnimation(snap) {
-            expanded.toggle()
-            dragTranslation = 0
-        }
-    }
-
     /// Phone has no heart-rate sensor. Wait for the watch / strap / HealthKit probe
     /// before labeling the dash as 「无来源」.
     private var heartUnavailable: Bool {
         guard !session.simulating, session.heartRate <= 0 else { return false }
         if session.heartSource == .none { return true }
-        // Mirror wait is ~20s; give HealthKit a little longer before declaring no source.
         return session.elapsed > 35
+    }
+}
+
+/// Full-bleed white modules below the dark summary — same pattern as 记录详情.
+private struct LiveDetailModules: View {
+    @ObservedObject var session: LiveSession
+    var safeBottom: CGFloat
+
+    private var moduleGap: CGFloat { SkyTheme.Spacing.section / 2 }
+    private var contentInset: CGFloat { SkyTheme.Spacing.cardPadding }
+
+    var body: some View {
+        VStack(spacing: moduleGap) {
+            splitsCard
+            heartCard
+            cadenceCard
+            if session.teammates.isEmpty {
+                elevationCard
+                    .liveModuleBottomBleed(safeBottom)
+            } else {
+                elevationCard
+                Text(teammateNote)
+                    .font(SkyTheme.Font.subheadline)
+                    .foregroundStyle(SkyTheme.Color.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, contentInset)
+                    .liveCard()
+                    .liveModuleBottomBleed(safeBottom)
+            }
+        }
+        .padding(.top, moduleGap)
+        .frame(maxWidth: .infinity)
+        .background(SkyTheme.Color.grouped)
     }
 
     private var displayedSplits: [KilometerSplit] {
@@ -465,22 +421,40 @@ private struct LiveDataSheet: View {
         return "队友 \(names)，本地模拟，位置在地图上"
     }
 
+    private var heartUnavailable: Bool {
+        guard !session.simulating, session.heartRate <= 0 else { return false }
+        if session.heartSource == .none { return true }
+        return session.elapsed > 35
+    }
+
     private var splitsCard: some View {
         VStack(alignment: .leading, spacing: 12) {
-            LiveSectionTitle(title: "每公里分段", trailing: "配速 · 心率 · 步频 · 消耗")
-            splitRow(index: "公里", pace: "配速", heart: "心率", cadence: "步频", energy: "千卡", header: true, partial: false)
-            ForEach(displayedSplits) { split in
-                splitRow(
-                    index: "\(split.index)",
-                    pace: Format.pace(split.paceSecPerKm),
-                    heart: Format.integer(split.heartRate),
-                    cadence: Format.integer(split.cadence),
-                    energy: energyText(split.energyKilocalories),
-                    header: false,
-                    partial: split.partial
-                )
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(splitLabel(split))
+            LiveSectionTitle(title: "分段信息", trailing: displayedSplits.isEmpty ? nil : "每公里")
+            if displayedSplits.isEmpty {
+                Text("分段还在采集")
+                    .font(SkyTheme.Font.subheadline)
+                    .foregroundStyle(SkyTheme.Color.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, contentInset)
+                    .padding(.vertical, SkyTheme.Spacing.related)
+            } else {
+                VStack(spacing: 0) {
+                    splitRow(index: "公里", pace: "配速", heart: "心率", cadence: "步频", energy: "千卡", header: true, partial: false)
+                    ForEach(displayedSplits) { split in
+                        splitRow(
+                            index: "\(split.index)",
+                            pace: Format.pace(split.paceSecPerKm),
+                            heart: Format.integer(split.heartRate),
+                            cadence: Format.integer(split.cadence),
+                            energy: energyText(split.energyKilocalories),
+                            header: false,
+                            partial: split.partial
+                        )
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(splitLabel(split))
+                    }
+                }
+                .padding(.horizontal, contentInset)
             }
         }
         .liveCard()
@@ -522,6 +496,7 @@ private struct LiveDataSheet: View {
         .lineLimit(1)
         .minimumScaleFactor(0.6)
         .monospacedDigit()
+        .padding(.vertical, 4)
     }
 
     private func splitLabel(_ split: KilometerSplit) -> String {
@@ -534,19 +509,24 @@ private struct LiveDataSheet: View {
         let average = TrainingSeriesMath.displayAverage(stored: 0, points: session.heartSeries)
         return VStack(alignment: .leading, spacing: 12) {
             LiveSectionTitle(title: "心率", trailing: "次/分")
-            if samples.count >= 2 {
-                statLine("当前 \(Format.integer(session.heartRate))", "平均 \(Format.integer(average))")
-                LiveTimeChart(samples: samples)
-                    .frame(height: 150)
-                    .accessibilityHidden(true)
-                LiveHeartZoneList(points: session.heartSeries)
-            } else {
-                Text(heartUnavailable ? "没有心率来源" : "心率还在采集")
-                    .font(SkyTheme.Font.subheadline)
-                    .foregroundStyle(SkyTheme.Color.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.vertical, SkyTheme.Spacing.related)
+            Group {
+                if samples.count >= 2 {
+                    VStack(alignment: .leading, spacing: 12) {
+                        statLine("当前 \(Format.integer(session.heartRate))", "平均 \(Format.integer(average))")
+                        LiveTimeChart(samples: samples)
+                            .frame(height: 150)
+                            .accessibilityHidden(true)
+                        LiveHeartZoneList(points: session.heartSeries)
+                    }
+                } else {
+                    Text(heartUnavailable ? "没有心率来源" : "心率还在采集")
+                        .font(SkyTheme.Font.subheadline)
+                        .foregroundStyle(SkyTheme.Color.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, SkyTheme.Spacing.related)
+                }
             }
+            .padding(.horizontal, contentInset)
         }
         .liveCard()
         .accessibilityElement(children: .contain)
@@ -557,18 +537,23 @@ private struct LiveDataSheet: View {
         let average = TrainingSeriesMath.displayAverage(stored: 0, points: session.cadenceSeries)
         return VStack(alignment: .leading, spacing: 12) {
             LiveSectionTitle(title: "步频", trailing: "步/分")
-            if samples.count >= 2 {
-                statLine("当前 \(Format.integer(session.cadence))", "平均 \(Format.integer(average))")
-                LiveTimeChart(samples: samples)
-                    .frame(height: 150)
-                    .accessibilityHidden(true)
-            } else {
-                Text("步频还在采集")
-                    .font(SkyTheme.Font.subheadline)
-                    .foregroundStyle(SkyTheme.Color.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.vertical, SkyTheme.Spacing.related)
+            Group {
+                if samples.count >= 2 {
+                    VStack(alignment: .leading, spacing: 12) {
+                        statLine("当前 \(Format.integer(session.cadence))", "平均 \(Format.integer(average))")
+                        LiveTimeChart(samples: samples)
+                            .frame(height: 150)
+                            .accessibilityHidden(true)
+                    }
+                } else {
+                    Text("步频还在采集")
+                        .font(SkyTheme.Font.subheadline)
+                        .foregroundStyle(SkyTheme.Color.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, SkyTheme.Spacing.related)
+                }
             }
+            .padding(.horizontal, contentInset)
         }
         .liveCard()
     }
@@ -582,7 +567,6 @@ private struct LiveDataSheet: View {
         }
     }
 
-    /// Planned profile for the whole route, plus the climb and drop of the GPS track.
     private var plannedElevationCard: some View {
         let samples = PlannedRouteProgress.profileSamples(session.plannedRoute)
         let fix = PlannedRouteProgress.locate(athlete: session.route.last, on: session.plannedRoute)
@@ -590,50 +574,55 @@ private struct LiveDataSheet: View {
         let drop = Int(session.elevationLossMeters.rounded())
         return VStack(alignment: .leading, spacing: 12) {
             LiveSectionTitle(title: "爬升下降", trailing: "米")
-            Text("爬升 \(climb) 米 · 下降 \(drop) 米")
-                .font(SkyTheme.Font.subheadline)
-                .fontWeight(.semibold)
-                .foregroundStyle(SkyTheme.Color.ink)
-            if samples.count >= 2 {
-                LiveElevationChart(
-                    samples: samples,
-                    markerKilometers: fix.progressedKilometers,
-                    lineColor: SkyTheme.Color.chartNeutral
-                )
-                .frame(height: 150)
-                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 12) {
+                Text("爬升 \(climb) 米 · 下降 \(drop) 米")
+                    .font(SkyTheme.Font.subheadline)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(SkyTheme.Color.ink)
+                if samples.count >= 2 {
+                    LiveElevationChart(
+                        samples: samples,
+                        markerKilometers: fix.progressedKilometers,
+                        lineColor: SkyTheme.Color.chartNeutral
+                    )
+                    .frame(height: 150)
+                    .accessibilityHidden(true)
+                }
             }
+            .padding(.horizontal, contentInset)
         }
         .liveCard()
         .accessibilityElement(children: .combine)
         .accessibilityLabel("爬升 \(climb) 米，下降 \(drop) 米，已跑 \(Format.kilometers(fix.progressedMeters)) 公里")
     }
 
-    /// Free run. Elevation comes from the GPS track and stays behind the swipe-up sheet.
     private var trackedElevationCard: some View {
         let samples = RouteStats.profile(session.route)
         return VStack(alignment: .leading, spacing: 12) {
             LiveSectionTitle(title: "爬升下降", trailing: "米")
-            if let summary = climbSummary {
-                Text(summary)
-                    .font(SkyTheme.Font.subheadline)
-                    .fontWeight(.semibold)
-                    .foregroundStyle(SkyTheme.Color.ink)
+            VStack(alignment: .leading, spacing: 12) {
+                if let summary = climbSummary {
+                    Text(summary)
+                        .font(SkyTheme.Font.subheadline)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(SkyTheme.Color.ink)
+                }
+                if showsElevation(samples) {
+                    LiveElevationChart(samples: samples)
+                        .frame(height: 150)
+                        .accessibilityHidden(true)
+                    Text("横轴公里 · 向上爬升 · 向下下降")
+                        .font(SkyTheme.Font.caption)
+                        .foregroundStyle(SkyTheme.Color.secondary)
+                } else {
+                    Text(climbSummary == nil ? "海拔还在采集" : "曲线还不明显")
+                        .font(SkyTheme.Font.subheadline)
+                        .foregroundStyle(SkyTheme.Color.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, SkyTheme.Spacing.related)
+                }
             }
-            if showsElevation(samples) {
-                LiveElevationChart(samples: samples)
-                    .frame(height: 150)
-                    .accessibilityHidden(true)
-                Text("横轴公里 · 向上爬升 · 向下下降")
-                    .font(SkyTheme.Font.caption)
-                    .foregroundStyle(SkyTheme.Color.secondary)
-            } else {
-                Text(climbSummary == nil ? "海拔还在采集" : "曲线还不明显")
-                    .font(SkyTheme.Font.subheadline)
-                    .foregroundStyle(SkyTheme.Color.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.vertical, SkyTheme.Spacing.related)
-            }
+            .padding(.horizontal, contentInset)
         }
         .liveCard()
     }
@@ -647,11 +636,9 @@ private struct LiveDataSheet: View {
 
     private func showsElevation(_ samples: [ElevationSample]) -> Bool {
         guard samples.count >= 2 else { return false }
-        // Need a short walk before the relative chart means anything.
         guard (samples.last?.distanceKilometers ?? 0) > 0.05 else { return false }
         let values = samples.map(\.changeMeters)
         guard let high = values.max(), let low = values.min() else { return false }
-        // Match the live GPS step so standing-still flutter does not open the chart.
         return high - low >= ElevationNoise.gpsStepMeters
     }
 
@@ -672,21 +659,13 @@ private struct LiveDataSheet: View {
 }
 
 private enum LiveSheetMetrics {
-    /// Time/distance + current + average rows; pause/end live on the map tool column.
-    static func collapsedHeight(total: CGFloat) -> CGFloat { total * 0.34 }
-    static func expandedHeight(total: CGFloat) -> CGFloat { total * 2 / 3 }
-
-    static func height(total: CGFloat, expanded: Bool, dragTranslation: CGFloat) -> CGFloat {
-        let collapsed = collapsedHeight(total: total)
-        let expandedHeight = expandedHeight(total: total)
-        let base = expanded ? expandedHeight : collapsed
-        return min(max(base - dragTranslation, collapsed), expandedHeight)
-    }
-
     /// Keep in sync with `DetailView.DetailHeroMetrics` chevron / bottom pad.
     static let metricsGap: CGFloat = 8
     static let sheetStackGap: CGFloat = 8
     static let bottomPadTrim: CGFloat = 28
+    static let mapFloor: CGFloat = 240
+    /// Time + 2×4 grid + chevron before the first height measurement lands.
+    static let summaryFallback: CGFloat = 220
 }
 
 private struct LiveMetricValue: View {
@@ -723,6 +702,7 @@ private struct LiveSectionTitle: View {
     var trailing: String? = nil
 
     var body: some View {
+        // Leading mark sits on the screen edge; title and trailing keep card padding.
         HStack(spacing: SkyTheme.Spacing.related) {
             RoundedRectangle(cornerRadius: 2, style: .continuous)
                 .fill(SkyTheme.Color.primary)
@@ -740,6 +720,7 @@ private struct LiveSectionTitle: View {
                     .foregroundStyle(SkyTheme.Color.secondary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
+                    .padding(.trailing, SkyTheme.Spacing.cardPadding)
             }
         }
         .accessibilityAddTraits(.isHeader)
@@ -1040,17 +1021,17 @@ private struct LiveHeartZoneList: View {
 }
 
 private extension View {
+    /// Full-bleed white module, matching 记录详情 `detailCard`.
     func liveCard() -> some View {
-        padding(SkyTheme.Spacing.cardPadding)
+        padding(.vertical, SkyTheme.Spacing.cardPadding)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                SkyTheme.Color.card,
-                in: RoundedRectangle(cornerRadius: SkyTheme.Radius.card, style: .continuous)
-            )
-            .overlay {
-                RoundedRectangle(cornerRadius: SkyTheme.Radius.card, style: .continuous)
-                    .stroke(SkyTheme.Color.cardBorder, lineWidth: 1)
-            }
+            .background(SkyTheme.Color.card)
+    }
+
+    /// Extends the last module’s white fill through the home-indicator band.
+    func liveModuleBottomBleed(_ bottomInset: CGFloat) -> some View {
+        padding(.bottom, bottomInset)
+            .background(SkyTheme.Color.card)
     }
 }
 
@@ -1120,6 +1101,14 @@ private struct PlannedStripHeightKey: PreferenceKey {
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
         let next = nextValue()
         if next > 0 { value = next }
+    }
+}
+
+private struct LiveSummaryHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
     }
 }
 
