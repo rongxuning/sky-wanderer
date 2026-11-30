@@ -1571,10 +1571,30 @@ near(axisCheckpoints[0].nextDistanceMeters ?? -1, midRows[1].distanceMeters - mi
 near(axisCheckpoints[1].nextDistanceMeters ?? -1, wholeDistance - midRows[1].distanceMeters, 0.01, "CP2 next distance reaches the finish")
 check(axisCheckpoints.last?.nextDistanceMeters == nil, "the finish has no next station")
 check(ElevationProfileAxis.checkpoints(for: bareRoute).isEmpty, "no waypoints means no checkpoint callouts")
+check(
+    !ElevationProfileAxis.hidesLeader(for: axisCheckpoints[0]),
+    "mid-route CP1 keeps its elevation leader"
+)
+check(
+    !ElevationProfileAxis.hidesLeader(for: axisCheckpoints[1]),
+    "mid-route CP2 keeps its elevation leader"
+)
+check(
+    ElevationProfileAxis.hidesLeader(for: axisCheckpoints[2]),
+    "synthetic finish hides the elevation leader"
+)
 
 let endedCheckpoints = ElevationProfileAxis.checkpoints(for: endedRoute)
 check(endedCheckpoints.map(\.name) == ["CP1", "终点站"], "an ending waypoint is a normal callout \(endedCheckpoints.map(\.name))")
 check(endedCheckpoints.last?.nextDistanceMeters == nil, "the last real waypoint has no next station when it is the end")
+check(
+    ElevationProfileAxis.hidesLeader(for: endedCheckpoints[1]),
+    "a waypoint on the track end hides the elevation leader"
+)
+check(
+    !ElevationProfileAxis.hidesLeader(for: endedCheckpoints[0]),
+    "a mid-route waypoint on an ending route keeps its leader"
+)
 
 // Equirectangular meters at the equator: longitude degrees = meters / 111_320.
 func axisLongitude(_ meters: Double) -> Double { meters / 111_320 }
@@ -1607,6 +1627,23 @@ check(edgeTicks.last?.name == Format.kilometers(edgeTotal), "the short finish ti
 let edgeCheckpoints = ElevationProfileAxis.checkpoints(for: edgeRoute)
 check(edgeCheckpoints.count == 5, "every snapped waypoint becomes a callout")
 check(edgeCheckpoints.map(\.name).contains("中间"), "callouts keep waypoint names")
+check(
+    ElevationProfileAxis.hidesLeader(for: edgeCheckpoints[0]),
+    "start callout hides the elevation leader"
+)
+check(
+    !ElevationProfileAxis.hidesLeader(for: edgeCheckpoints[1]),
+    "four meters from the start still keeps its elevation leader"
+)
+check(
+    !ElevationProfileAxis.hidesLeader(for: edgeCheckpoints[3]),
+    "middle callout keeps its elevation leader"
+)
+check(
+    !ElevationProfileAxis.hidesLeader(for: edgeCheckpoints[4]),
+    "four meters short of the end keeps its elevation leader"
+)
+near(edgeCheckpoints[4].fraction, 0.996, 0.001, "almost-end fraction stays under the hide threshold")
 
 let sparseMarks = [
     ElevationAxisMark(id: "a", name: "甲", distanceMeters: 20, fraction: 0.2),

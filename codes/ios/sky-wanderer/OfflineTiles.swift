@@ -65,6 +65,8 @@ struct OfflineRouteMap: UIViewRepresentable {
     var leadingContentInset: CGFloat = 0
     /// Clears the floating card, and is the bottom of the 1× band.
     var legalBottomInset: CGFloat = 0
+    /// Bumps when locate is tapped so a pan / zoom snaps back to the 1× band fit.
+    var fitToken: Int = 0
     var onZoomChanged: (Double) -> Void
     var onZoomDrag: (ZoomDragPhase) -> Void
 
@@ -118,6 +120,10 @@ struct OfflineRouteMap: UIViewRepresentable {
         map.isRotateEnabled = false
         map.isPitchEnabled = false
         let checkpointKey = checkpoints.map { "\($0.id):\($0.name):\($0.latitude):\($0.longitude)" }.joined(separator: "|")
+        let locateJumped = fitToken != coordinator.fitToken
+        if locateJumped {
+            coordinator.fitToken = fitToken
+        }
         if coordinator.routeID != routeID {
             coordinator.install(
                 routeID: routeID,
@@ -138,10 +144,14 @@ struct OfflineRouteMap: UIViewRepresentable {
             if !modeChanged, coordinator.showsKilometers != showsKilometerMarkers {
                 coordinator.setKilometers(showsKilometerMarkers, points: points, on: map)
             }
-            if abs(coordinator.appliedMultiplier - zoomMultiplier) > 0.02 {
-                coordinator.apply(multiplier: zoomMultiplier, map: map, fromTool: true)
+            if locateJumped, fitToken > 0 {
+                coordinator.resetToInitialFit(on: map)
+            } else {
+                if abs(coordinator.appliedMultiplier - zoomMultiplier) > 0.02 {
+                    coordinator.apply(multiplier: zoomMultiplier, map: map, fromTool: true)
+                }
+                coordinator.requestFit(on: map)
             }
-            coordinator.requestFit(on: map)
         }
         if wasArmed, !zoomArmed {
             coordinator.flushPendingFit(on: map)
@@ -173,6 +183,7 @@ final class OfflineRouteMapCoordinator: NSObject, MKMapViewDelegate {
     var topInset: CGFloat = 0
     var leadingInset: CGFloat = 0
     var bottomInset: CGFloat = 0
+    var fitToken = 0
 
     /// Camera region at 1×: the whole route inside the band, aspect-fit to the view.
     private var fitted: MKCoordinateRegion?
@@ -251,6 +262,18 @@ final class OfflineRouteMapCoordinator: NSObject, MKMapViewDelegate {
             return
         }
         commitFit(on: map)
+    }
+
+    /// Locate tool: clear any pan / zoom hold and restore the opening 1× band fit.
+    func resetToInitialFit(on map: MKMapView) {
+        userAdjusted = false
+        userAdjusting = false
+        pendingFit = false
+        fitted = nil
+        fittedInputs = nil
+        appliedMultiplier = 1
+        commitFit(on: map)
+        onZoomChanged?(1)
     }
 
     func flushPendingFit(on map: MKMapView) {
