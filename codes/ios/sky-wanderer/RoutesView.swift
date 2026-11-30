@@ -1097,6 +1097,12 @@ struct RouteDetailView: View {
             CGFloat(StartMapChrome.toolLeading)
             + CGFloat(StartMapChrome.toolDiameter)
             + SkyTheme.Spacing.related
+        // 1× band ends at the floating plate (plate + 20pt gap − sheet overlap).
+        let plate = summaryHeight > 1 ? summaryHeight : RouteDetailChrome.summaryFallback
+        let bottomClearance = max(
+            SkyTheme.Radius.sheet,
+            plate + RouteSummaryMetrics.plateScreenGap - SkyTheme.Radius.sheet
+        )
         return OfflineRouteMap(
             routeID: route.id,
             points: route.points,
@@ -1107,7 +1113,7 @@ struct RouteDetailView: View {
             basemapMode: basemap.mode,
             topContentInset: bandTop,
             leadingContentInset: toolClearance,
-            legalBottomInset: SkyTheme.Radius.sheet,
+            legalBottomInset: bottomClearance,
             fitToken: fitToken,
             onZoomChanged: { value in
                 guard !zoomArmed else { return }
@@ -1128,7 +1134,7 @@ struct RouteDetailView: View {
         overlapsMap: Bool
     ) -> some View {
         let totals = RouteFacts.displayTotals(route)
-        return VStack(alignment: .leading, spacing: SkyTheme.Spacing.related) {
+        return VStack(alignment: .leading, spacing: RouteSummaryMetrics.metricsGap) {
             HStack(alignment: .bottom, spacing: 12) {
                 Text(route.name)
                     .font(SkyTheme.Font.title3)
@@ -1141,23 +1147,27 @@ struct RouteDetailView: View {
                     editTarget = .totals
                 }
             }
-            summaryMetric("导入时间", importTime(route), SkyTheme.Color.onRecordTrack)
+            // Two columns × three rows: 导入时间|创建人, 距离|爬升, 最高海拔|下降.
+            HStack(alignment: .top, spacing: 10) {
+                summaryMetric("导入时间", importTime(route), SkyTheme.Color.onRecordTrack)
+                summaryMetric("创建人", route.creatorLabel, SkyTheme.Color.onRecordTrack)
+            }
             HStack(alignment: .top, spacing: 10) {
                 summaryMetric("距离", routeKilometers(totals.distanceMeters), SkyTheme.Color.primary)
-                summaryMetric("爬升", routeMeters(totals.ascentMeters), SkyTheme.Color.success)
+                summaryMetric("爬升", routeMeters(totals.ascentMeters), SkyTheme.Color.Metric.heartRate)
             }
             HStack(alignment: .top, spacing: 10) {
                 summaryMetric(
                     "最高海拔",
                     totals.maxElevationMeters.map(routeMeters) ?? "—",
-                    SkyTheme.Color.success
+                    SkyTheme.Color.primary
                 )
-                summaryMetric("下降", routeMeters(totals.descentMeters), SkyTheme.Color.success)
+                summaryMetric("下降", routeMeters(totals.descentMeters), SkyTheme.Color.Metric.elevation)
             }
-            summaryMetric("创建人", route.creatorLabel, SkyTheme.Color.onRecordTrack)
         }
         .padding(.horizontal, SkyTheme.Spacing.screenInset)
-        .padding(.top, SkyTheme.Spacing.cardPadding)
+        // Match training-detail distance figure → card top (~equal spacer ≈ 8pt).
+        .padding(.top, RouteSummaryMetrics.titleTopPad)
         .padding(.bottom, RouteSummaryMetrics.metricsBottomPad)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
@@ -1187,6 +1197,9 @@ struct RouteDetailView: View {
 
     /// Keep in sync with `DetailView.DetailHeroMetrics`.
     private enum RouteSummaryMetrics {
+        /// Same as training-detail title band top spacer (`SkyTheme.Spacing.related`).
+        static let titleTopPad: CGFloat = 8
+        static let metricsGap: CGFloat = 10
         static let metricsBottomPad: CGFloat = 18
         static let plateScreenGap: CGFloat = 20
         static let scrollHintBottomPad: CGFloat = 10

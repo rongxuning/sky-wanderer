@@ -449,13 +449,16 @@ final class OfflineRouteMapCoordinator: NSObject, MKMapViewDelegate {
         let padX = max(track.size.width * ((RouteBandFit.contentSpanScale - 1) / 2), 1)
         let padY = max(track.size.height * ((RouteBandFit.contentSpanScale - 1) / 2), 1)
         track = track.insetBy(dx: -padX, dy: -padY)
-        // Left clears the tool column; keep a matching trailing air so 1× reads smaller.
+        // Left clears the tool column. Trailing must fit checkpoint name callouts
+        // (label sits to the right of the dot, up to ~160pt); was leading×0.35 and
+        // clipped names on the right edge while leaving empty air beside the tools.
         let leading = max(max(leadingInset, 0), 16)
+        let trailingCallout = CGFloat(RouteBandFit.checkpointTrailingFitPad)
         let edge = UIEdgeInsets(
             top: max(topInset, 0) + 8,
             left: leading,
             bottom: max(bottomInset, 0) + 8,
-            right: max(16, leading * 0.35)
+            right: max(trailingCallout, leading)
         )
         applyingCamera = true
         map.setVisibleMapRect(track, edgePadding: edge, animated: false)
