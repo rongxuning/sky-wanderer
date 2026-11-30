@@ -718,7 +718,8 @@ private struct LiveDetailModules: View {
 }
 
 private enum LiveSheetMetrics {
-    /// Keep in sync with `DetailView.DetailHeroMetrics` plate / float gap / scroll hint.
+    /// Live sheet still floats above the home indicator. Record detail’s plate is flush
+    /// (`plateScreenGap` 0); keep the scroll-hint pad aligned with detail.
     static let metricsGap: CGFloat = 10
     static let metricsBottomPad: CGFloat = 18
     static let plateScreenGap: CGFloat = 20
