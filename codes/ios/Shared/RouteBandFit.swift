@@ -18,6 +18,9 @@ enum RouteBandFit {
     /// Modest pad around the track. Each side is about 8% of the limiting edge.
     /// `GeoFit.region` stays at 1.6× for the other maps.
     static let contentSpanScale = 1.2
+    /// Workout detail: tighter than route-detail `contentSpanScale` so the track
+    /// fills more of the band (less empty map on the trailing and bottom edges).
+    static let detailContentSpanScale = 1.08
     /// Floor for a single point. Smaller than `GeoFit.region`'s 0.008°, which
     /// would leave a short route floating in the band.
     static let minimumDelta = 0.001
@@ -26,7 +29,7 @@ enum RouteBandFit {
     static let checkpointTrailingFitPad: Double = 100
     /// Workout-detail band fit: shift the track down within the visible band
     /// (fraction of visible height; 0 = centered between title chrome and card).
-    static let detailContentVerticalBias = 0.08
+    static let detailContentVerticalBias = 0.14
 
     static func contentSpan(
         latitudes: [Double],
