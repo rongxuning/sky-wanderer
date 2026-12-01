@@ -219,10 +219,12 @@ private struct LiveBody: View {
                 }
                 .scrollIndicators(.hidden)
                 .overlay(alignment: .bottom) {
+                    // 8pt from the physical screen bottom — no home-indicator safe-area inset.
                     DetailScrollHintChevron()
                         .frame(maxWidth: .infinity)
-                        .padding(.bottom, LiveSheetMetrics.scrollHintBottomPad)
+                        .padding(.bottom, DetailScrollHintChevron.bottomPad)
                         .allowsHitTesting(false)
+                        .ignoresSafeArea(.container, edges: .bottom)
                 }
                 .onChange(of: scrollToTopTick) { _, tick in
                     guard tick > 0 else { return }
@@ -719,11 +721,10 @@ private struct LiveDetailModules: View {
 
 private enum LiveSheetMetrics {
     /// Live sheet still floats above the home indicator. Record detail’s plate is flush
-    /// (`plateScreenGap` 0); keep the scroll-hint pad aligned with detail.
+    /// (`plateScreenGap` 0). Scroll-hint pad is `DetailScrollHintChevron.bottomPad`.
     static let metricsGap: CGFloat = 10
     static let metricsBottomPad: CGFloat = 18
     static let plateScreenGap: CGFloat = 20
-    static let scrollHintBottomPad: CGFloat = 10
     static let mapFloor: CGFloat = 240
     /// Plate only (no float gap) before the first height measurement lands.
     static let summaryFallback: CGFloat = 200

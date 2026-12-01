@@ -946,11 +946,13 @@ struct RouteDetailView: View {
                         .zIndex(3)
                 }
                 .overlay(alignment: .bottom) {
+                    // 8pt from the physical screen bottom — no home-indicator safe-area inset.
                     if route != nil {
                         DetailScrollHintChevron()
                             .frame(maxWidth: .infinity)
-                            .padding(.bottom, RouteSummaryMetrics.scrollHintBottomPad)
+                            .padding(.bottom, DetailScrollHintChevron.bottomPad)
                             .allowsHitTesting(false)
+                            .ignoresSafeArea(.container, edges: .bottom)
                     }
                 }
                 .overlay(alignment: .topLeading) {
@@ -1202,7 +1204,6 @@ struct RouteDetailView: View {
         static let metricsGap: CGFloat = 10
         static let metricsBottomPad: CGFloat = 18
         static let plateScreenGap: CGFloat = 20
-        static let scrollHintBottomPad: CGFloat = 10
     }
 
     private func modules(_ route: SavedRoute, bottomInset: CGFloat) -> some View {

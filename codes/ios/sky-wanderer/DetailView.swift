@@ -90,11 +90,13 @@ struct WorkoutDetailView: View {
                 }
                 .overlay(alignment: .bottom) {
                     // Same idea as the back button: fixed on screen, not in the card, not scrolling.
+                    // 8pt from the physical screen bottom — no home-indicator safe-area inset.
                     if workout != nil {
                         DetailScrollHintChevron(visible: showsScrollHint)
                             .frame(maxWidth: .infinity)
-                            .padding(.bottom, DetailHeroMetrics.scrollHintBottomPad)
+                            .padding(.bottom, DetailScrollHintChevron.bottomPad)
                             .allowsHitTesting(false)
+                            .ignoresSafeArea(.container, edges: .bottom)
                     }
                 }
                 .overlay(alignment: .topLeading) {
@@ -848,8 +850,6 @@ struct WorkoutDetailView: View {
         static let dividerToMetricsSpacing: CGFloat = 4
         /// White hairline thickness.
         static let summaryDividerHeight: CGFloat = 1
-        /// Fixed scroll-hint overlay: chevron bottom → screen bottom.
-        static let scrollHintBottomPad: CGFloat = 8
         static let placeLine: CGFloat = 18
         static let mapFloor: CGFloat = 240
         /// Plate only before the first height measurement lands.
@@ -1210,7 +1210,13 @@ struct WorkoutDetailView: View {
 
 /// Fixed scroll hint (overlay like the back button). Breathes while more modules sit below.
 /// `visible` fades the chevron in/out without moving its fixed bottom overlay slot.
+/// Pin with `bottomPad` from the physical screen edge (no safe-area inset).
 struct DetailScrollHintChevron: View {
+    /// Chevron tip → physical screen bottom. Shared by 训练详情 / 路线详情 / 实时页.
+    static let bottomPad: CGFloat = 8
+    /// Optical height so the glyph tip sits on the layout bottom (SF Symbol leading trimmed).
+    private static let glyphHeight: CGFloat = 16
+
     var visible: Bool = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var expanded = false
@@ -1221,7 +1227,8 @@ struct DetailScrollHintChevron: View {
             .fontWeight(.bold)
             .foregroundStyle(SkyTheme.Color.onRecordTrack)
             .opacity(visible ? (reduceMotion ? 0.9 : (expanded ? 1 : 0.45)) : 0)
-            .scaleEffect(reduceMotion ? 1 : (expanded ? 1.08 : 0.92))
+            .scaleEffect(reduceMotion ? 1 : (expanded ? 1.08 : 0.92), anchor: .bottom)
+            .frame(height: Self.glyphHeight, alignment: .bottom)
             .frame(maxWidth: .infinity)
             .accessibilityHidden(true)
             .animation(.easeInOut(duration: 0.28), value: visible)
