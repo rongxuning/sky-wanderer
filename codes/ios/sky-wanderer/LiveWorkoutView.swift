@@ -218,13 +218,16 @@ private struct LiveBody: View {
                     }
                 }
                 .scrollIndicators(.hidden)
-                .overlay(alignment: .bottom) {
-                    // 8pt from the physical screen bottom — no home-indicator safe-area inset.
-                    DetailScrollHintChevron()
-                        .frame(maxWidth: .infinity)
-                        .padding(.bottom, DetailScrollHintChevron.bottomPad)
-                        .allowsHitTesting(false)
-                        .ignoresSafeArea(.container, edges: .bottom)
+                .overlay {
+                    // Tip → physical bottom = bottomPad, no safe-area inset.
+                    VStack(spacing: 0) {
+                        Spacer(minLength: 0)
+                        DetailScrollHintChevron()
+                            .padding(.bottom, DetailScrollHintChevron.bottomPad)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .ignoresSafeArea(.container, edges: .bottom)
+                    .allowsHitTesting(false)
                 }
                 .onChange(of: scrollToTopTick) { _, tick in
                     guard tick > 0 else { return }

@@ -88,15 +88,17 @@ struct WorkoutDetailView: View {
                     .padding(.top, SkyTheme.Spacing.related)
                     .zIndex(3)
                 }
-                .overlay(alignment: .bottom) {
-                    // Same idea as the back button: fixed on screen, not in the card, not scrolling.
-                    // 8pt from the physical screen bottom — no home-indicator safe-area inset.
+                .overlay {
+                    // Fixed on screen like 返回: tip → physical bottom = bottomPad, no safe-area inset.
                     if workout != nil {
-                        DetailScrollHintChevron(visible: showsScrollHint)
-                            .frame(maxWidth: .infinity)
-                            .padding(.bottom, DetailScrollHintChevron.bottomPad)
-                            .allowsHitTesting(false)
-                            .ignoresSafeArea(.container, edges: .bottom)
+                        VStack(spacing: 0) {
+                            Spacer(minLength: 0)
+                            DetailScrollHintChevron(visible: showsScrollHint)
+                                .padding(.bottom, DetailScrollHintChevron.bottomPad)
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .ignoresSafeArea(.container, edges: .bottom)
+                        .allowsHitTesting(false)
                     }
                 }
                 .overlay(alignment: .topLeading) {
@@ -1214,26 +1216,29 @@ struct WorkoutDetailView: View {
 }
 
 /// Fixed scroll hint (overlay like the back button). Breathes while more modules sit below.
-/// `visible` fades the chevron in/out without moving its fixed bottom overlay slot.
-/// Pin with `bottomPad` from the physical screen edge (no safe-area inset).
+/// `visible` fades the mark in/out without moving its fixed bottom overlay slot.
+/// Custom double-chevron (not SF Symbol) so the drawn tip sits on the layout bottom;
+/// pin with `bottomPad` from the physical screen edge (no safe-area inset).
 struct DetailScrollHintChevron: View {
-    /// Chevron tip → physical screen bottom. Shared by 训练详情 / 路线详情 / 实时页.
+    /// Drawn tip → physical screen bottom. Shared by 训练详情 / 路线详情 / 实时页.
     static let bottomPad: CGFloat = 8
-    /// Optical height so the glyph tip sits on the layout bottom (SF Symbol leading trimmed).
-    private static let glyphHeight: CGFloat = 16
+    private static let markWidth: CGFloat = 20
+    private static let markHeight: CGFloat = 12
+    private static let strokeWidth: CGFloat = 2.4
 
     var visible: Bool = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var expanded = false
 
     var body: some View {
-        Image(systemName: "chevron.down.2")
-            .font(SkyTheme.Font.title2)
-            .fontWeight(.bold)
-            .foregroundStyle(SkyTheme.Color.onRecordTrack)
+        ScrollHintDoubleChevron()
+            .stroke(
+                SkyTheme.Color.onRecordTrack,
+                style: StrokeStyle(lineWidth: Self.strokeWidth, lineCap: .round, lineJoin: .round)
+            )
+            .frame(width: Self.markWidth, height: Self.markHeight)
             .opacity(visible ? (reduceMotion ? 0.9 : (expanded ? 1 : 0.45)) : 0)
-            .scaleEffect(reduceMotion ? 1 : (expanded ? 1.08 : 0.92), anchor: .bottom)
-            .frame(height: Self.glyphHeight, alignment: .bottom)
+            .scaleEffect(reduceMotion ? 1 : (expanded ? 1.1 : 0.92), anchor: .bottom)
             .frame(maxWidth: .infinity)
             .accessibilityHidden(true)
             .animation(.easeInOut(duration: 0.28), value: visible)
@@ -1243,6 +1248,26 @@ struct DetailScrollHintChevron: View {
                     expanded = true
                 }
             }
+    }
+}
+
+/// Two open chevrons; the lower tip lands on the rect’s bottom edge (stroke sits on that line).
+private struct ScrollHintDoubleChevron: Shape {
+    func path(in rect: CGRect) -> Path {
+        let insetX = rect.width * 0.06
+        let midX = rect.midX
+        let upperTop = rect.minY + rect.height * 0.04
+        let upperTip = rect.minY + rect.height * 0.46
+        let lowerTop = rect.minY + rect.height * 0.42
+        let lowerTip = rect.maxY
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX + insetX, y: upperTop))
+        path.addLine(to: CGPoint(x: midX, y: upperTip))
+        path.addLine(to: CGPoint(x: rect.maxX - insetX, y: upperTop))
+        path.move(to: CGPoint(x: rect.minX + insetX, y: lowerTop))
+        path.addLine(to: CGPoint(x: midX, y: lowerTip))
+        path.addLine(to: CGPoint(x: rect.maxX - insetX, y: lowerTop))
+        return path
     }
 }
 
