@@ -4,14 +4,14 @@ import SwiftUI
 import UIKit
 
 /// Record detail. Map fills the first screen; the dark summary plate sits flush
-/// on the screen bottom. Weather is a vertical stack on the map, 4pt above the
-/// avatar, left edges aligned (no plate fill). The card title is distance (or
-/// energy for strength / mixed training), 8pt under the card top, bottom-aligned
-/// with the nickname. Date and place share the next row. Primary metrics stay
-/// under the hairline. Splits and charts sit below the fold; left tools jump to
-/// 分段信息, re-fit the track, or replay the route from the start. The route
-/// paints by pace (solid while replaying). Series that were never stored stay
-/// empty instead of drawing stand-in data.
+/// on the screen bottom. Weather is a vertical stack on the map, 8pt above the
+/// avatar, left edges aligned, on the same `detailSummary` fill as the plate.
+/// The card title is distance (or energy for strength / mixed training), 8pt
+/// under the card top, bottom-aligned with the nickname. Date and place share
+/// the next row. Primary metrics stay under the hairline. Splits and charts sit
+/// below the fold; left tools jump to 分段信息, re-fit the track, or replay the
+/// route from the start. The route paints by pace (solid while replaying).
+/// Series that were never stored stay empty instead of drawing stand-in data.
 struct WorkoutDetailView: View {
     @EnvironmentObject private var app: PhoneAppState
     @Environment(\.dismiss) private var dismiss
@@ -802,8 +802,8 @@ struct WorkoutDetailView: View {
     /// Avatar’s vertical midpoint sits on the card’s top edge (half on the map).
     /// Right inset matches `screenInset`, the same edge as the weather stack.
     /// `showsWeather` is for share export (on-screen weather rides the map instead).
-    /// The stack’s bottom stays 4pt above the avatar; left edges stay aligned so
-    /// the avatar does not shift when the export stack includes weather.
+    /// The stack’s bottom stays `weatherAboveAvatarGap` above the avatar; left
+    /// edges stay aligned so the avatar does not shift when export includes weather.
     private func profileOverlay(_ workout: WorkoutRecord, showsWeather: Bool = false) -> some View {
         let diameter = DetailHeroMetrics.avatar
         let inset = SkyTheme.Spacing.screenInset
@@ -836,7 +836,7 @@ struct WorkoutDetailView: View {
         /// Summary title figure (公里 / 千卡 number).
         static let titleValueSize: CGFloat = 38
         /// Gap between the weather stack’s bottom and the avatar’s top.
-        static let weatherAboveAvatarGap: CGFloat = 4
+        static let weatherAboveAvatarGap: CGFloat = 8
         /// Primary metrics figure size (was 24; −2 moves into `metricsGap`).
         static let metricsValueSize: CGFloat = 22
         /// Inter-row gap in the primary metrics grid. Gains the 2pt trimmed from
@@ -897,7 +897,7 @@ struct WorkoutDetailView: View {
     }
 
     /// Vertical weather stack on the map. Left-aligned; its left edge lines up
-    /// with the avatar’s left edge. No plate fill — sits directly on the map.
+    /// with the avatar’s left edge. Same `detailSummary` fill as the bottom plate.
     /// Icon and value share the band color from `WeatherConditionScale`.
     /// Bottom is `weatherAboveAvatarGap` above the avatar.
     private func weatherMapChip(_ workout: WorkoutRecord) -> some View {
@@ -928,6 +928,12 @@ struct WorkoutDetailView: View {
                 )
             )
         }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(
+            SkyTheme.Color.detailSummary,
+            in: RoundedRectangle(cornerRadius: SkyTheme.Radius.chip, style: .continuous)
+        )
         .accessibilityElement(children: .contain)
     }
 
@@ -998,9 +1004,8 @@ struct WorkoutDetailView: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
         }
-        // Band color on the light map (no chip plate); light halo keeps pale yellows readable.
+        // Band color on the dark weather plate (same fill as the summary card).
         .foregroundStyle(color)
-        .shadow(color: Color.white.opacity(0.75), radius: 1.5, y: 0)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(label) \(text)")
     }
