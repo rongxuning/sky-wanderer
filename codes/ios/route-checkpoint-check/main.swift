@@ -1788,7 +1788,7 @@ near(tallBand.north - tallBand.south, tallContent.latitudeDelta, 0.000001, "a ta
 near((tallBand.south + tallBand.north) / 2, tallContent.centerLatitude, 0.000001, "a tall route is centered between the title and the card")
 check(tallCamera.longitudeDelta > tallContent.longitudeDelta, "a tall route keeps horizontal room")
 
-// Workout detail: positive bias shifts the track down within the same band.
+// Workout detail: positive bias shifts the track down within spare band room.
 check(
     RouteBandFit.detailContentVerticalBias > 0.08 && RouteBandFit.detailContentVerticalBias < 0.25,
     "detail bias sits the track nearer the summary card"
@@ -1807,6 +1807,27 @@ near(biasedBand.north - biasedBand.south, wideBand.north - wideBand.south, 0.000
 check(
     (biasedBand.south + biasedBand.north) / 2 > wideContent.centerLatitude,
     "biased content center sits below the band midpoint"
+)
+check(
+    wideContentSouth >= biasedBand.south - 0.0000001,
+    "biased wide route still clears the summary card"
+)
+
+// Tall routes already fill the band: bias must not slide them under the card.
+let tallBiased = RouteBandFit.visibleRegion(
+    content: tallContent,
+    viewWidth: 390,
+    viewHeight: 844,
+    topFraction: wideTop,
+    bottomFraction: wideBottom,
+    verticalBias: RouteBandFit.detailContentVerticalBias
+)
+near(tallBiased.centerLatitude, tallCamera.centerLatitude, 0.000001, "tall routes ignore unused downward bias")
+let tallBiasedBand = bandEdges(tallBiased, top: wideTop, bottom: wideBottom)
+let tallContentSouth = tallContent.centerLatitude - tallContent.latitudeDelta / 2
+check(
+    tallContentSouth >= tallBiasedBand.south - 0.0000001,
+    "biased tall route stays above the summary card"
 )
 
 let unknownSize = RouteBandFit.visibleRegion(

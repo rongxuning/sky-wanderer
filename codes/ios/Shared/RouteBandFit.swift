@@ -64,7 +64,8 @@ enum RouteBandFit {
     ///
     /// MapKit aspect-fits a region to the whole view, so latitude grows until that
     /// band contains `content`. With `verticalBias` 0 the content center lands on
-    /// the band's center; positive bias (0…1 of visible height) shifts it down.
+    /// the band's center; positive bias (0…1 of visible height) shifts it down,
+    /// but only through spare room below a centered fit — never past the band floor.
     /// This is the body of `GeoFit.visibleRegion`.
     static func visibleRegion(
         content: RouteSpan,
@@ -85,20 +86,26 @@ enum RouteBandFit {
             obscured = 0.85
         }
         let visible = 1 - obscured
-        let bias = min(max(verticalBias, 0), 0.45)
         guard viewWidth > 1, viewHeight > 1 else {
-            return latitudeShift(content, top: top, bottom: bottom, visible: visible, bias: bias)
+            // Size unknown: content fills the band, so no spare room for bias.
+            return latitudeShift(content, top: top, bottom: bottom, visible: visible, bias: 0)
         }
         let aspect = viewWidth / viewHeight
         let cosine = cos(content.centerLatitude * Double.pi / 180)
         guard cosine > 0.2 else {
-            return latitudeShift(content, top: top, bottom: bottom, visible: visible, bias: bias)
+            return latitudeShift(content, top: top, bottom: bottom, visible: visible, bias: 0)
         }
         let secant = 1 / cosine
         let latitudeForBand = content.latitudeDelta / visible
         let latitudeForWidth = content.longitudeDelta / (aspect * secant)
         let latitudeDelta = max(latitudeForBand, latitudeForWidth)
         let longitudeDelta = latitudeDelta * aspect * secant
+        // Fraction of the full view occupied by content; spare below a centered
+        // fit is what bias may consume (tall routes that fill the band get 0).
+        let contentFractionOfView = content.latitudeDelta / max(latitudeDelta, 0.0000001)
+        let spareBelowBand = max(0, (visible - contentFractionOfView) / 2)
+        let maxBias = spareBelowBand / max(visible, 0.0000001)
+        let bias = min(max(verticalBias, 0), maxBias, 0.45)
         // A southward camera center pushes the track up the screen; positive bias moves it down.
         let centerLatitude = content.centerLatitude
             - latitudeDelta * ((bottom - top) / 2 - visible * bias)
