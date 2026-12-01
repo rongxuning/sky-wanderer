@@ -1231,7 +1231,7 @@ struct DetailScrollHintChevron: View {
     @State private var expanded = false
 
     var body: some View {
-        ScrollHintDoubleChevron()
+        ScrollHintDoubleChevron(strokeWidth: Self.strokeWidth)
             .stroke(
                 SkyTheme.Color.onRecordTrack,
                 style: StrokeStyle(lineWidth: Self.strokeWidth, lineCap: .round, lineJoin: .round)
@@ -1251,22 +1251,27 @@ struct DetailScrollHintChevron: View {
     }
 }
 
-/// Two open chevrons; the lower tip lands on the rect’s bottom edge (stroke sits on that line).
+/// Two open chevrons. The path is inset by half the stroke so the round-joined
+/// lower tip’s outer edge lands on the rect’s bottom edge.
 private struct ScrollHintDoubleChevron: Shape {
+    var strokeWidth: CGFloat
+
     func path(in rect: CGRect) -> Path {
-        let insetX = rect.width * 0.06
-        let midX = rect.midX
-        let upperTop = rect.minY + rect.height * 0.04
-        let upperTip = rect.minY + rect.height * 0.46
-        let lowerTop = rect.minY + rect.height * 0.42
-        let lowerTip = rect.maxY
+        let half = strokeWidth / 2
+        let r = rect.insetBy(dx: half, dy: half)
+        let insetX = r.width * 0.06
+        let midX = r.midX
+        let upperTop = r.minY + r.height * 0.04
+        let upperTip = r.minY + r.height * 0.46
+        let lowerTop = r.minY + r.height * 0.42
+        let lowerTip = r.maxY
         var path = Path()
-        path.move(to: CGPoint(x: rect.minX + insetX, y: upperTop))
+        path.move(to: CGPoint(x: r.minX + insetX, y: upperTop))
         path.addLine(to: CGPoint(x: midX, y: upperTip))
-        path.addLine(to: CGPoint(x: rect.maxX - insetX, y: upperTop))
-        path.move(to: CGPoint(x: rect.minX + insetX, y: lowerTop))
+        path.addLine(to: CGPoint(x: r.maxX - insetX, y: upperTop))
+        path.move(to: CGPoint(x: r.minX + insetX, y: lowerTop))
         path.addLine(to: CGPoint(x: midX, y: lowerTip))
-        path.addLine(to: CGPoint(x: rect.maxX - insetX, y: lowerTop))
+        path.addLine(to: CGPoint(x: r.maxX - insetX, y: lowerTop))
         return path
     }
 }
