@@ -945,14 +945,17 @@ struct RouteDetailView: View {
                         .padding(.top, SkyTheme.Spacing.related)
                         .zIndex(3)
                 }
-                .overlay(alignment: .bottom) {
-                    // 8pt from the physical screen bottom — no home-indicator safe-area inset.
+                .overlay {
+                    // Tip → physical bottom = bottomPad, no safe-area inset.
                     if route != nil {
-                        DetailScrollHintChevron()
-                            .frame(maxWidth: .infinity)
-                            .padding(.bottom, DetailScrollHintChevron.bottomPad)
-                            .allowsHitTesting(false)
-                            .ignoresSafeArea(.container, edges: .bottom)
+                        VStack(spacing: 0) {
+                            Spacer(minLength: 0)
+                            DetailScrollHintChevron()
+                                .padding(.bottom, DetailScrollHintChevron.bottomPad)
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .ignoresSafeArea(.container, edges: .bottom)
+                        .allowsHitTesting(false)
                     }
                 }
                 .overlay(alignment: .topLeading) {
