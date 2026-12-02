@@ -1050,13 +1050,13 @@ struct RouteDetailView: View {
         topInset: CGFloat,
         bottomInset: CGFloat
     ) -> some View {
-        let gap = RouteSummaryMetrics.plateScreenGap
         let plate = summaryHeight > 1 ? summaryHeight : RouteDetailChrome.summaryFallback
-        let mapBody = max(RouteDetailChrome.mapFloor, viewportHeight - plate - gap)
-        let firstScreen = mapBody + plate + gap
+        let mapBody = max(RouteDetailChrome.mapFloor, viewportHeight - plate)
+        let firstScreen = mapBody + plate
         let layout = displayedLayout(route)
         return VStack(spacing: 0) {
-            // Map fills the first screen; plate floats 20pt above the bottom.
+            // Map fills the first screen; the dark plate sits flush on the bottom
+            // (same seating as workout detail — no float gap under the card).
             ZStack(alignment: .bottom) {
                 mapHeader(
                     route,
@@ -1070,9 +1070,6 @@ struct RouteDetailView: View {
                         .frame(height: mapBody)
                         .allowsHitTesting(false)
                     summarySheet(route, overlapsMap: true)
-                    Color.clear
-                        .frame(height: gap)
-                        .allowsHitTesting(false)
                 }
             }
             .id(RouteDetailScrollID.top)
@@ -1105,9 +1102,7 @@ struct RouteDetailView: View {
         // Preference height is after `-Radius.sheet` padding; the drawn card still
         // extends that radius above the layout frame, so add it back for 1× fit.
         let plate = summaryHeight > 1 ? summaryHeight : RouteDetailChrome.summaryFallback
-        let bottomClearance = plate
-            + RouteSummaryMetrics.plateScreenGap
-            + SkyTheme.Radius.sheet
+        let bottomClearance = plate + SkyTheme.Radius.sheet
         return OfflineRouteMap(
             routeID: route.id,
             points: route.points,
@@ -1133,12 +1128,14 @@ struct RouteDetailView: View {
         .clipped()
     }
 
-    /// Dark summary plate only. Scroll hint is a fixed ScrollView overlay (like 返回).
+    /// Dark summary plate only. Sits flush on the screen bottom when overlapping
+    /// the map; scroll hint is a fixed ScrollView overlay (like 返回).
     private func summarySheet(
         _ route: SavedRoute,
         overlapsMap: Bool
     ) -> some View {
         let totals = RouteFacts.displayTotals(route)
+        let bottomRadius: CGFloat = overlapsMap ? 0 : SkyTheme.Radius.card
         return VStack(alignment: .leading, spacing: RouteSummaryMetrics.metricsGap) {
             HStack(alignment: .bottom, spacing: 12) {
                 Text(route.name)
@@ -1178,8 +1175,8 @@ struct RouteDetailView: View {
         .background {
             UnevenRoundedRectangle(
                 topLeadingRadius: SkyTheme.Radius.sheet,
-                bottomLeadingRadius: SkyTheme.Radius.card,
-                bottomTrailingRadius: SkyTheme.Radius.card,
+                bottomLeadingRadius: bottomRadius,
+                bottomTrailingRadius: bottomRadius,
                 topTrailingRadius: SkyTheme.Radius.sheet,
                 style: .continuous
             )
@@ -1204,9 +1201,10 @@ struct RouteDetailView: View {
     private enum RouteSummaryMetrics {
         /// Same as training-detail title band top spacer (`SkyTheme.Spacing.related`).
         static let titleTopPad: CGFloat = 8
-        static let metricsGap: CGFloat = 10
-        static let metricsBottomPad: CGFloat = 18
-        static let plateScreenGap: CGFloat = 20
+        /// Match workout-detail primary metrics row gap.
+        static let metricsGap: CGFloat = 9
+        /// Last metrics row → card bottom edge (same as workout detail).
+        static let metricsBottomPad: CGFloat = 16
     }
 
     private func modules(_ route: SavedRoute, bottomInset: CGFloat) -> some View {
@@ -1488,11 +1486,8 @@ struct RouteDetailView: View {
         let floor = topInset + SkyTheme.Spacing.related + SkyTheme.Spacing.touchMin
         let screenBottom = geo.size.height + geo.safeAreaInsets.bottom
         let plate = summaryHeight > 1 ? summaryHeight : RouteDetailChrome.summaryFallback
-        // Clear the drawn card top (layout plate + sheet overlap + float gap).
-        let cardTop = screenBottom
-            - RouteSummaryMetrics.plateScreenGap
-            - plate
-            - SkyTheme.Radius.sheet
+        // Clear the drawn card top (layout plate + sheet overlap). Same seating as workout detail.
+        let cardTop = screenBottom - plate - SkyTheme.Radius.sheet
         let band = cardTop - SkyTheme.Spacing.related - floor
         let fixedHeight = CGFloat(4) * diameter + CGFloat(3) * gap + extraHint
         let sliderHeight = zoomArmed
@@ -1500,12 +1495,14 @@ struct RouteDetailView: View {
             : 0
         let extraZoom: CGFloat = zoomArmed ? sliderHeight + gap : 0
         let columnHeight = fixedHeight + extraZoom
-        // First tool button top on the shared 40% line; optional chrome above it shifts the column up.
+        // First tool button top on the shared 40% line (same as workout detail /
+        // `StartMapChrome.toolColumnOriginY`); optional chrome above it shifts the column up.
         let aboveFirstButton = extraZoom + extraHint
         let idealFirstButtonTop = CGFloat(
             StartMapChrome.toolColumnOriginY(screenHeight: ChromeLength(geo.size.height))
         )
         let idealTop = idealFirstButtonTop - aboveFirstButton
+        // Keep at least `related` (8pt) between the tool column and the summary card.
         let top = max(floor, min(idealTop, cardTop - columnHeight - SkyTheme.Spacing.related))
         let midY = top + columnHeight / 2
         return SkyCollapsibleLeftTools(
@@ -1654,7 +1651,8 @@ private enum RouteDetailScrollID {
 
 private enum RouteDetailChrome {
     static let mapFloor: CGFloat = 240
-    static let summaryFallback: CGFloat = 280
+    /// Plate only before the first height measurement lands (flush card, no float gap).
+    static let summaryFallback: CGFloat = 240
     /// Curve + checkpoint callout band + distance axis.
     static let elevationChartHeight: CGFloat = 280
     /// Armed zoom track. Shrinks toward the minimum on short screens so the tool column stays above the card.
