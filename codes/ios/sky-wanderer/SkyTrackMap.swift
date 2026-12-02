@@ -919,12 +919,13 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
         if showsUser, let userCoordinate, !coordinates.isEmpty {
             coordinates.append(displayed(userCoordinate))
         }
-        // Workout detail (title chrome + summary card): same 1.2× band fit as route
-        // detail, then a slight downward bias so the track sits nearer the card.
+        // Workout detail (title chrome + summary card): tighter than route-detail
+        // 1.2×, plus a downward bias so the track sits nearer the card.
         if obscuredTopFraction > 0.02 {
             guard let content = RouteBandFit.contentSpan(
                 latitudes: coordinates.map(\.latitude),
-                longitudes: coordinates.map(\.longitude)
+                longitudes: coordinates.map(\.longitude),
+                padding: RouteBandFit.detailContentSpanScale
             ) else { return nil }
             let span = RouteBandFit.visibleRegion(
                 content: content,

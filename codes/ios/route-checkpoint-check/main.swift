@@ -1688,6 +1688,11 @@ near(ElevationProfileLayout.contentWidth(totalKilometers: 32, viewport: 300), 32
 near(ElevationProfileLayout.contentWidth(totalKilometers: 0, viewport: 0), 1, 0.001, "empty viewport still has a floor")
 
 check(RouteBandFit.contentSpanScale > 1 && RouteBandFit.contentSpanScale < 1.6, "band padding is tighter than the full-screen 1.6× box")
+check(
+    RouteBandFit.detailContentSpanScale > 1
+        && RouteBandFit.detailContentSpanScale < RouteBandFit.contentSpanScale,
+    "detail padding is tighter than the shared band scale"
+)
 check(RouteBandFit.contentSpan(latitudes: [], longitudes: []) == nil, "no span without points")
 let onePoint = RouteBandFit.contentSpan(latitudes: [31.2], longitudes: [121.5])
 check(onePoint?.latitudeDelta == RouteBandFit.minimumDelta, "a point keeps the small floor")
@@ -1707,6 +1712,21 @@ if let padded {
     near(padded.centerLatitude, 31.0 + trackLat / 2, 0.0000001, "content is centered on the track")
     near(padded.centerLongitude, 121.0 + trackLon / 2, 0.0000001, "content longitude is centered")
     check(padded.latitudeDelta < trackLat * 1.6, "this fit is tighter than GeoFit.region")
+}
+let detailPadded = RouteBandFit.contentSpan(
+    latitudes: [31.0, 31.0 + trackLat],
+    longitudes: [121.0, 121.0 + trackLon],
+    padding: RouteBandFit.detailContentSpanScale
+)
+check(detailPadded != nil, "detail padding still spans the track")
+if let detailPadded, let padded {
+    near(
+        detailPadded.latitudeDelta,
+        trackLat * RouteBandFit.detailContentSpanScale,
+        0.0000001,
+        "detail latitude pad uses the tighter scale"
+    )
+    check(detailPadded.latitudeDelta < padded.latitudeDelta, "detail span is smaller than route-detail span")
 }
 
 let untouched = RouteSpan(centerLatitude: 31, centerLongitude: 121, latitudeDelta: 0.02, longitudeDelta: 0.05)
@@ -1768,10 +1788,10 @@ near(tallBand.north - tallBand.south, tallContent.latitudeDelta, 0.000001, "a ta
 near((tallBand.south + tallBand.north) / 2, tallContent.centerLatitude, 0.000001, "a tall route is centered between the title and the card")
 check(tallCamera.longitudeDelta > tallContent.longitudeDelta, "a tall route keeps horizontal room")
 
-// Workout detail: positive bias shifts the track down within the same band.
+// Workout detail: positive bias shifts the track down within spare band room.
 check(
-    RouteBandFit.detailContentVerticalBias > 0 && RouteBandFit.detailContentVerticalBias < 0.2,
-    "detail bias is a small downward nudge"
+    RouteBandFit.detailContentVerticalBias > 0.08 && RouteBandFit.detailContentVerticalBias < 0.25,
+    "detail bias sits the track nearer the summary card"
 )
 let biasedCamera = RouteBandFit.visibleRegion(
     content: wideContent,
@@ -1787,6 +1807,27 @@ near(biasedBand.north - biasedBand.south, wideBand.north - wideBand.south, 0.000
 check(
     (biasedBand.south + biasedBand.north) / 2 > wideContent.centerLatitude,
     "biased content center sits below the band midpoint"
+)
+check(
+    wideContentSouth >= biasedBand.south - 0.0000001,
+    "biased wide route still clears the summary card"
+)
+
+// Tall routes already fill the band: bias must not slide them under the card.
+let tallBiased = RouteBandFit.visibleRegion(
+    content: tallContent,
+    viewWidth: 390,
+    viewHeight: 844,
+    topFraction: wideTop,
+    bottomFraction: wideBottom,
+    verticalBias: RouteBandFit.detailContentVerticalBias
+)
+near(tallBiased.centerLatitude, tallCamera.centerLatitude, 0.000001, "tall routes ignore unused downward bias")
+let tallBiasedBand = bandEdges(tallBiased, top: wideTop, bottom: wideBottom)
+let tallContentSouth = tallContent.centerLatitude - tallContent.latitudeDelta / 2
+check(
+    tallContentSouth >= tallBiasedBand.south - 0.0000001,
+    "biased tall route stays above the summary card"
 )
 
 let unknownSize = RouteBandFit.visibleRegion(
