@@ -837,6 +837,8 @@ struct WorkoutDetailView: View {
         static let titleValueSize: CGFloat = 38
         /// Gap between the weather stack’s bottom and the avatar’s top.
         static let weatherAboveAvatarGap: CGFloat = 8
+        /// Fixed width for weather SF Symbols so values share one left edge.
+        static let weatherIconColumn: CGFloat = 14
         /// Primary metrics figure size (was 24; −2 moves into `metricsGap`).
         static let metricsValueSize: CGFloat = 22
         /// Inter-row gap in the primary metrics grid. Gains the 2pt trimmed from
@@ -898,6 +900,7 @@ struct WorkoutDetailView: View {
 
     /// Vertical weather stack on the map. Left-aligned; its left edge lines up
     /// with the avatar’s left edge. Same `detailSummary` fill as the bottom plate.
+    /// Icons share a fixed leading column; values share a left-aligned column.
     /// Icon and value share the band color from `WeatherConditionScale`.
     /// Bottom is `weatherAboveAvatarGap` above the avatar.
     private func weatherMapChip(_ workout: WorkoutRecord) -> some View {
@@ -995,14 +998,18 @@ struct WorkoutDetailView: View {
     }
 
     private func contextItem(system: String, text: String, label: String, color: Color) -> some View {
-        HStack(spacing: 4) {
+        HStack(alignment: .center, spacing: 4) {
             Image(systemName: system)
                 .font(.system(size: 12, weight: .semibold))
+                // Fixed leading column so every SF Symbol left edge and every
+                // value left edge stack on the same vertical lines.
+                .frame(width: DetailHeroMetrics.weatherIconColumn, alignment: .leading)
                 .accessibilityHidden(true)
             Text(text)
                 .font(SkyTheme.Font.footnote)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
+                .multilineTextAlignment(.leading)
         }
         // Band color on the dark weather plate (same fill as the summary card).
         .foregroundStyle(color)
