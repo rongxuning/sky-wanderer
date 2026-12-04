@@ -6,12 +6,15 @@ import UIKit
 /// Record detail. Map fills the first screen; the dark summary plate sits flush
 /// on the screen bottom. Weather is a vertical stack on the map, 8pt above the
 /// avatar, left edges aligned, on the same `detailSummary` fill as the plate.
-/// The card title is distance (or energy for strength / mixed training), 8pt
-/// under the card top, bottom-aligned with the nickname. Date and place share
-/// the next row. Primary metrics stay under the hairline. Splits and charts sit
-/// below the fold; left tools jump to 分段信息, re-fit the track, or replay the
-/// route from the start. The route paints by pace (solid while replaying).
-/// Series that were never stored stay empty instead of drawing stand-in data.
+/// Missing weather readings hide the stack; missing place / coordinates hide
+/// the place row. No usable track replaces the map with `DetailEmptyTrack`
+/// without changing the first-screen layout. The card title is distance (or
+/// energy for strength / mixed training), 8pt under the card top, bottom-aligned
+/// with the nickname. Date and place share the next row. Primary metrics stay
+/// under the hairline. Splits and charts sit below the fold; left tools jump to
+/// 分段信息, re-fit the track, or replay the route from the start. The route
+/// paints by pace (solid while replaying). Series that were never stored stay
+/// empty instead of drawing stand-in data.
 struct WorkoutDetailView: View {
     @EnvironmentObject private var app: PhoneAppState
     @Environment(\.dismiss) private var dismiss
@@ -286,19 +289,22 @@ struct WorkoutDetailView: View {
                 }
                 // Same geometry as the avatar overlay: an avatar-wide leading frame
                 // plus the trailing screen inset puts the stack’s left edge on the avatar’s.
-                weatherMapChip(workout)
-                    .fixedSize()
-                    .frame(width: DetailHeroMetrics.avatar, alignment: .leading)
-                    .padding(.trailing, SkyTheme.Spacing.screenInset)
-                    .padding(
-                        .bottom,
-                        plate
-                            + SkyTheme.Radius.sheet
-                            + DetailHeroMetrics.avatar / 2
-                            + DetailHeroMetrics.weatherAboveAvatarGap
-                    )
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-                    .allowsHitTesting(false)
+                // Missing readings hide the chip so the plate and avatar stay put.
+                if hasWeatherInfo(workout) {
+                    weatherMapChip(workout)
+                        .fixedSize()
+                        .frame(width: DetailHeroMetrics.avatar, alignment: .leading)
+                        .padding(.trailing, SkyTheme.Spacing.screenInset)
+                        .padding(
+                            .bottom,
+                            plate
+                                + SkyTheme.Radius.sheet
+                                + DetailHeroMetrics.avatar / 2
+                                + DetailHeroMetrics.weatherAboveAvatarGap
+                        )
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                        .allowsHitTesting(false)
+                }
             }
             .id(DetailScrollID.top)
             charts(workout, bottomInset: bottomInset)
@@ -396,13 +402,46 @@ struct WorkoutDetailView: View {
         .background(SkyTheme.Color.grouped)
     }
 
+    @ViewBuilder
     private func mapHeader(_ workout: WorkoutRecord, height: CGFloat, topInset: CGFloat) -> some View {
         let plate = summaryHeight > 1 ? summaryHeight : DetailHeroMetrics.summaryFallback
         // Preference height is after `-Radius.sheet` padding; add the radius so the
         // camera / credits clear the drawn card top, not just the layout frame.
         let coveredBottom = plate + SkyTheme.Radius.sheet
-        let band = obscuredMapBand(height: height, topInset: topInset, coveredBottom: coveredBottom)
         let route = app.routePoints(for: workout)
+        if route.count < 2 {
+            // Keep the same first-screen height; fill the map plane with the
+            // empty-track art instead of an empty MapKit canvas + caption.
+            // Clear frame first so scaledToFill cannot widen the scroll content.
+            Color.clear
+                .frame(maxWidth: .infinity)
+                .frame(height: height)
+                .background {
+                    Image("DetailEmptyTrack")
+                        .resizable()
+                        .scaledToFill()
+                        .accessibilityHidden(true)
+                }
+                .clipped()
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("无轨迹示意")
+        } else {
+            trackMapHeader(
+                route: route,
+                height: height,
+                topInset: topInset,
+                coveredBottom: coveredBottom
+            )
+        }
+    }
+
+    private func trackMapHeader(
+        route: [GeoPoint],
+        height: CGFloat,
+        topInset: CGFloat,
+        coveredBottom: CGFloat
+    ) -> some View {
+        let band = obscuredMapBand(height: height, topInset: topInset, coveredBottom: coveredBottom)
         let allKilometers = RouteKilometers.markers(along: route)
         let replaying = replayProgress != nil
         let frame = replaying
@@ -412,48 +451,35 @@ struct WorkoutDetailView: View {
         let kilometers = frame.map {
             TrackReplay.revealedKilometers(allKilometers, traveledMeters: $0.traveledMeters)
         } ?? allKilometers
-        let showStart = frame?.showsStart ?? (route.count >= 2)
-        let showEnd = frame?.showsEnd ?? (route.count >= 2)
+        let showStart = frame?.showsStart ?? true
+        let showEnd = frame?.showsEnd ?? true
         let cursor = frame?.cursor
-        return ZStack(alignment: .top) {
-            SkyTrackMap(
-                route: drawnRoute,
-                kilometers: kilometers,
-                kilometerStyle: .route,
-                showsUser: cursor != nil,
-                userCoordinate: cursor?.coordinate,
-                liveUserMarker: cursor != nil,
-                userCourseDegrees: frame?.courseDegrees,
-                userName: app.account?.name ?? "",
-                userAvatar: app.accountAvatar,
-                showsEndpoints: false,
-                showsStartEndpoint: showStart,
-                showsEndEndpoint: showEnd,
-                endpointSource: route,
-                fitSource: route,
-                paintsPace: !replaying,
-                basemapMode: basemap.mode,
-                bottomInset: coveredBottom,
-                obscuredTopFraction: band.top,
-                obscuredBottomFraction: band.bottom,
-                fitToken: fitToken,
-                creditBottomInset: coveredBottom,
-                refitsOnChange: !replaying
-            )
-            .frame(maxWidth: .infinity)
-            .frame(height: height)
-            if route.count < 2 {
-                Text("这次没有轨迹")
-                    .font(SkyTheme.Font.footnote)
-                    .fontWeight(.semibold)
-                    .foregroundStyle(SkyTheme.Color.ink)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(SkyTheme.Color.card.opacity(0.94), in: Capsule())
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                    .padding(.bottom, coveredBottom + 12)
-            }
-        }
+        return SkyTrackMap(
+            route: drawnRoute,
+            kilometers: kilometers,
+            kilometerStyle: .route,
+            showsUser: cursor != nil,
+            userCoordinate: cursor?.coordinate,
+            liveUserMarker: cursor != nil,
+            userCourseDegrees: frame?.courseDegrees,
+            userName: app.account?.name ?? "",
+            userAvatar: app.accountAvatar,
+            showsEndpoints: false,
+            showsStartEndpoint: showStart,
+            showsEndEndpoint: showEnd,
+            endpointSource: route,
+            fitSource: route,
+            paintsPace: !replaying,
+            basemapMode: basemap.mode,
+            bottomInset: coveredBottom,
+            obscuredTopFraction: band.top,
+            obscuredBottomFraction: band.bottom,
+            fitToken: fitToken,
+            creditBottomInset: coveredBottom,
+            refitsOnChange: !replaying
+        )
+        .frame(maxWidth: .infinity)
+        .frame(height: height)
     }
 
     /// Clear band for the detail camera. Top is the back button’s bottom edge.
@@ -765,7 +791,9 @@ struct WorkoutDetailView: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                placeRow(workout)
+                if hasPlaceInfo(workout) {
+                    placeRow(workout)
+                }
             }
             .frame(height: DetailHeroMetrics.placeLine)
         }
@@ -814,7 +842,7 @@ struct WorkoutDetailView: View {
             .accessibilityHidden(true)
             .allowsHitTesting(false)
             .background(alignment: .topLeading) {
-                if showsWeather {
+                if showsWeather, hasWeatherInfo(workout) {
                     weatherMapChip(workout)
                         .fixedSize()
                         .alignmentGuide(.top) { dimensions in
@@ -904,34 +932,45 @@ struct WorkoutDetailView: View {
     /// with the avatar’s left edge. Same `detailSummary` fill as the bottom plate.
     /// Icons share a fixed leading column; values share a left-aligned column.
     /// Icon and value share the band color from `WeatherConditionScale`.
-    /// Bottom is `weatherAboveAvatarGap` above the avatar.
+    /// Bottom is `weatherAboveAvatarGap` above the avatar. Callers gate on
+    /// `hasWeatherInfo` so missing readings never leave an empty plate.
     private func weatherMapChip(_ workout: WorkoutRecord) -> some View {
         let conditions = workout.conditions
+        let temperature = conditions?.temperatureCelsius
+        let humidity = conditions?.relativeHumidityPercent
+        let airIndex = conditions?.airQualityIndex
+        let airGrade = conditions?.airQualityGrade
         return VStack(alignment: .leading, spacing: 4) {
-            contextItem(
-                system: "thermometer.medium",
-                text: Format.celsius(conditions?.temperatureCelsius),
-                label: "气温",
-                color: SkyTheme.Color.weatherReading(
-                    WeatherConditionScale.temperatureHex(conditions?.temperatureCelsius)
+            if hasTemperatureReading(temperature) {
+                contextItem(
+                    system: "thermometer.medium",
+                    text: Format.celsius(temperature),
+                    label: "气温",
+                    color: SkyTheme.Color.weatherReading(
+                        WeatherConditionScale.temperatureHex(temperature)
+                    )
                 )
-            )
-            contextItem(
-                system: "humidity.fill",
-                text: Format.humidity(conditions?.relativeHumidityPercent),
-                label: "湿度",
-                color: SkyTheme.Color.weatherReading(
-                    WeatherConditionScale.humidityHex(conditions?.relativeHumidityPercent)
+            }
+            if hasHumidityReading(humidity) {
+                contextItem(
+                    system: "humidity.fill",
+                    text: Format.humidity(humidity),
+                    label: "湿度",
+                    color: SkyTheme.Color.weatherReading(
+                        WeatherConditionScale.humidityHex(humidity)
+                    )
                 )
-            )
-            contextItem(
-                system: "aqi.medium",
-                text: Format.airQuality(index: conditions?.airQualityIndex, grade: conditions?.airQualityGrade),
-                label: "空气质量",
-                color: SkyTheme.Color.weatherReading(
-                    WeatherConditionScale.airQualityHex(index: conditions?.airQualityIndex)
+            }
+            if hasAirQualityReading(airIndex) {
+                contextItem(
+                    system: "aqi.medium",
+                    text: Format.airQuality(index: airIndex, grade: airGrade),
+                    label: "空气质量",
+                    color: SkyTheme.Color.weatherReading(
+                        WeatherConditionScale.airQualityHex(index: airIndex)
+                    )
                 )
-            )
+            }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
@@ -944,6 +983,7 @@ struct WorkoutDetailView: View {
 
     private func placeRow(_ workout: WorkoutRecord) -> some View {
         let label = Format.placeLabel(name: workout.startPlace?.name)
+        let hasName = label != "—"
         let coords = Format.coordinates(
             latitude: workout.startCoordinate?.latitude,
             longitude: workout.startCoordinate?.longitude
@@ -952,11 +992,13 @@ struct WorkoutDetailView: View {
             Image(systemName: "mappin.and.ellipse")
                 .font(.system(size: 12, weight: .semibold))
                 .accessibilityHidden(true)
-            Text(label)
-                .font(SkyTheme.Font.footnote)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-                .layoutPriority(0)
+            if hasName {
+                Text(label)
+                    .font(SkyTheme.Font.footnote)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .layoutPriority(0)
+            }
             if let coords {
                 coordinateToggle(coords)
                     .layoutPriority(1)
@@ -966,7 +1008,45 @@ struct WorkoutDetailView: View {
         .fixedSize(horizontal: true, vertical: false)
         .frame(height: DetailHeroMetrics.placeLine)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(coords.map { "起点 \(label)，坐标 \($0)" } ?? "起点 \(label)")
+        .accessibilityLabel(
+            {
+                if hasName, let coords { return "起点 \(label)，坐标 \(coords)" }
+                if hasName { return "起点 \(label)" }
+                if let coords { return "起点坐标 \(coords)" }
+                return "起点"
+            }()
+        )
+    }
+
+    /// Place name or start coordinates — otherwise the date row stays solo.
+    private func hasPlaceInfo(_ workout: WorkoutRecord) -> Bool {
+        Format.placeLabel(name: workout.startPlace?.name) != "—"
+            || Format.coordinates(
+                latitude: workout.startCoordinate?.latitude,
+                longitude: workout.startCoordinate?.longitude
+            ) != nil
+    }
+
+    private func hasWeatherInfo(_ workout: WorkoutRecord) -> Bool {
+        let conditions = workout.conditions
+        return hasTemperatureReading(conditions?.temperatureCelsius)
+            || hasHumidityReading(conditions?.relativeHumidityPercent)
+            || hasAirQualityReading(conditions?.airQualityIndex)
+    }
+
+    private func hasTemperatureReading(_ value: Double?) -> Bool {
+        guard let value else { return false }
+        return value.isFinite
+    }
+
+    private func hasHumidityReading(_ value: Double?) -> Bool {
+        guard let value else { return false }
+        return value.isFinite && (0...100).contains(value)
+    }
+
+    private func hasAirQualityReading(_ index: Int?) -> Bool {
+        guard let index else { return false }
+        return index >= 0
     }
 
     private func coordinateToggle(_ coords: String) -> some View {

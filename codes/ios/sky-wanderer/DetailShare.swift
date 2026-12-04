@@ -107,12 +107,30 @@ enum DetailShareImage {
         size: CGSize
     ) async -> UIImage? {
         guard size.width > 1, size.height > 1 else { return nil }
+        // Match the on-screen detail: no usable track → empty-track art, not a blank map.
+        if route.count < 2 {
+            return emptyTrackImage(size: size)
+        }
         if let first = await TrackMapImage.render(route: route, size: size, overlap: SkyTheme.Radius.sheet) {
             return first
         }
         // Second pass: tiles sometimes miss the first paint window (solid black).
         try? await Task.sleep(nanoseconds: 400_000_000)
         return await TrackMapImage.render(route: route, size: size, overlap: SkyTheme.Radius.sheet)
+    }
+
+    /// Aspect-fills `DetailEmptyTrack` into the share map frame.
+    @MainActor
+    private static func emptyTrackImage(size: CGSize) -> UIImage? {
+        guard let source = UIImage(named: "DetailEmptyTrack"), source.size.width > 1 else { return nil }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = currentScale
+        format.opaque = true
+        let renderer = UIGraphicsImageRenderer(size: size, format: format)
+        return renderer.image { _ in
+            let fitted = aspectFillRect(for: source.size, in: size)
+            source.draw(in: fitted)
+        }
     }
 
     /// Frame of the SwiftUI content. Without `backdrop` the frame stays transparent,
