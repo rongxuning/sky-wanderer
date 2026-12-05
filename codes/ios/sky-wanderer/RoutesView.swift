@@ -148,7 +148,7 @@ struct RoutesLibraryView: View {
         }
     }
 
-    /// Search above import. Search (first button) top sits on the shared 40% line.
+    /// Search above import. Search (first button) top sits on the shared 30% line.
     /// Searching hides import and docks the field 12pt above the keyboard.
     /// After the list scrolls, the column collapses to a 5pt leading rail.
     private func leftToolsChrome(in geo: GeometryProxy) -> some View {
@@ -1495,7 +1495,7 @@ struct RouteDetailView: View {
             : 0
         let extraZoom: CGFloat = zoomArmed ? sliderHeight + gap : 0
         let columnHeight = fixedHeight + extraZoom
-        // First tool button top on the shared 40% line (same as workout detail /
+        // First tool button top on the shared 30% line (same as workout detail /
         // `StartMapChrome.toolColumnOriginY`); optional chrome above it shifts the column up.
         let aboveFirstButton = extraZoom + extraHint
         let idealFirstButtonTop = CGFloat(
