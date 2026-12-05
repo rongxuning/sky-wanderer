@@ -254,13 +254,46 @@ final class LiveSession: ObservableObject {
             }
         }
         heartProbe.start(from: startedAt)
+        #if os(iOS)
+        WatchLink.shared.onSensorReading = { [weak self] reading in
+            self?.applySensorPush(reading)
+        }
+        #endif
     }
 
     private func applyProbedHeart(_ bpm: Double) {
         guard phase == .running, !paused, !simulating, !leavingApple else { return }
         guard bpm > 0 else { return }
+        noteHeart(bpm)
+    }
+
+    /// Direct WatchConnectivity samples from the watch builder. Prefer these over
+    /// HealthKit sync when both arrive for the same beat.
+    private func applySensorPush(_ reading: PhoneWatchSensorPush.Reading) {
+        guard phase == .running, !paused, !simulating, !leavingApple else { return }
+        if let heart = reading.heartRate, heart > 0 {
+            noteHeart(heart)
+        }
+        if preferWatchMetrics, let steps = reading.steps {
+            noteWatchSteps(steps)
+        }
+        if let energy = reading.energy, energy > 0 {
+            energyKilocalories = energy
+        }
+        if let power = reading.power, power > 0 { latestPower = power }
+        if let stride = reading.stride, stride > 0 { latestStride = stride }
+        if let contact = reading.groundContactMilliseconds, contact > 0 { latestContact = contact }
+        if let oscillation = reading.verticalOscillationMillimeters, oscillation > 0 {
+            latestOscillation = oscillation
+        }
+    }
+
+    private func noteHeart(_ bpm: Double) {
+        let changed = heartRate <= 0 || abs(bpm - heartRate) >= 0.5
         heartRate = bpm
-        splitHearts.append(bpm)
+        if changed {
+            splitHearts.append(bpm)
+        }
         if heartSource == .unknown || heartSource == .none {
             heartSource = .watch
         }
@@ -452,6 +485,9 @@ final class LiveSession: ObservableObject {
         stopLocationUpdates()
         heartProbe.stop()
         heartProbe.onHeart = nil
+        #if os(iOS)
+        WatchLink.shared.onSensorReading = nil
+        #endif
         scrubStationaryTrack()
         let leftover = distanceMeters - splitStartDistance
         if leftover > 30 {
@@ -508,6 +544,9 @@ final class LiveSession: ObservableObject {
         pedometer.stopUpdates()
         heartProbe.stop()
         heartProbe.onHeart = nil
+        #if os(iOS)
+        WatchLink.shared.onSensorReading = nil
+        #endif
         if recorder.isSessionOpen {
             recorder.discard()
         }
@@ -720,13 +759,19 @@ final class LiveSession: ObservableObject {
         elapsed = movingTime(at: Date())
         if simulating {
             advanceSimulation()
+        } else if usedApple {
+            // Builder callbacks can coalesce; poll so the live number keeps moving.
+            recorder.poll()
         }
         refreshDistance()
         noteSplitProgress()
         sampleTick += 1
-        // Heart rate every second once a sensor is live; other series every 5s.
+        // Heart + cadence every second once a sensor is live; other series every 5s.
         if heartRate > 0 {
             heartSeries.append(SeriesPoint(second: elapsed, value: heartRate))
+        }
+        if cadence > 0 {
+            cadenceSeries.append(SeriesPoint(second: elapsed, value: cadence))
         }
         if sampleTick % 5 == 0 {
             captureSample()
@@ -779,11 +824,7 @@ final class LiveSession: ObservableObject {
     private func apply(_ reading: AppleWorkoutRecorder.Reading) {
         guard phase == .running, !paused, !simulating, !leavingApple else { return }
         if let heart = reading.heartRate, heart > 0 {
-            heartRate = heart
-            splitHearts.append(heart)
-            if heartSource == .unknown || heartSource == .none {
-                heartSource = .watch
-            }
+            noteHeart(heart)
         }
         if let distance = reading.distance, distance > 0 {
             healthDistance = distance
@@ -1051,8 +1092,7 @@ final class LiveSession: ObservableObject {
 
     private func captureSample() {
         let second = elapsed
-        // Heart rate is appended every tick above so the detail chart stays dense.
-        if cadence > 0 { cadenceSeries.append(SeriesPoint(second: second, value: cadence)) }
+        // Heart rate and cadence are appended every tick above so live charts stay dense.
         if paceSecPerKm > 0 { paceSeries.append(SeriesPoint(second: second, value: paceSecPerKm)) }
         elevationSeries.append(SeriesPoint(second: second, value: lastAltitude ?? route.last?.altitude ?? 0))
         if simulating {

@@ -28,6 +28,8 @@ final class WatchLink: NSObject, WCSessionDelegate, PhoneWatchLiveSink {
     private var pendingAvatarName = ""
     /// GPS warm-up replies from the watch before GO.
     private var gpsWarmupHandler: ((Double?, Bool) -> Void)?
+    /// Live sensor samples pushed by the watch builder over WatchConnectivity.
+    @MainActor var onSensorReading: ((PhoneWatchSensorPush.Reading) -> Void)?
 
     func canLaunchWatchApp() async -> Bool {
         guard await activateIfNeeded() else { return false }
@@ -73,6 +75,14 @@ final class WatchLink: NSObject, WCSessionDelegate, PhoneWatchLiveSink {
         let handler = gpsWarmupHandler
         DispatchQueue.main.async {
             handler?(status.accuracy, status.ready)
+        }
+    }
+
+    private func ingestWatchPayload(_ message: [String: Any]) {
+        ingestGPSWarmup(message)
+        guard let reading = PhoneWatchSensorPush.parse(message) else { return }
+        Task { @MainActor in
+            WatchLink.shared.onSensorReading?(reading)
         }
     }
 
@@ -155,7 +165,7 @@ final class WatchLink: NSObject, WCSessionDelegate, PhoneWatchLiveSink {
     }
 
     func session(_ session: WCSession, didReceiveMessage message: [String: Any]) {
-        ingestGPSWarmup(message)
+        ingestWatchPayload(message)
     }
 
     func session(
@@ -163,12 +173,12 @@ final class WatchLink: NSObject, WCSessionDelegate, PhoneWatchLiveSink {
         didReceiveMessage message: [String: Any],
         replyHandler: @escaping ([String: Any]) -> Void
     ) {
-        ingestGPSWarmup(message)
+        ingestWatchPayload(message)
         replyHandler([:])
     }
 
     func session(_ session: WCSession, didReceiveApplicationContext applicationContext: [String: Any]) {
-        ingestGPSWarmup(applicationContext)
+        ingestWatchPayload(applicationContext)
     }
 
     private func finishActivation() {

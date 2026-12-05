@@ -690,12 +690,18 @@ enum AppleHealth {
         var onHeart: ((Double) -> Void)?
         private var query: HKAnchoredObjectQuery?
         private let unit = HKUnit.count().unitDivided(by: .minute())
+        /// Drop samples that finished before the workout began.
+        private var workoutStart = Date.distantPast
 
         func start(from start: Date) {
             stop()
             guard AppleHealth.available else { return }
             guard let type = HKQuantityType.quantityType(forIdentifier: .heartRate) else { return }
-            let predicate = HKQuery.predicateForSamples(withStart: start, end: nil, options: .strictStartDate)
+            workoutStart = start
+            // Default overlap (not `.strictStartDate`): optical HR samples often
+            // start a few seconds before the workout clock and would otherwise
+            // be filtered out for the first long stretch of the session.
+            let predicate = HKQuery.predicateForSamples(withStart: start, end: nil)
             let query = HKAnchoredObjectQuery(
                 type: type,
                 predicate: predicate,
@@ -716,12 +722,14 @@ enum AppleHealth {
                 AppleHealth.store.stop(query)
             }
             query = nil
+            workoutStart = .distantPast
         }
 
         private func emit(_ samples: [HKSample]?) {
-            guard let samples = samples as? [HKQuantitySample], let latest = samples.max(by: { $0.endDate < $1.endDate }) else {
-                return
-            }
+            guard let samples = samples as? [HKQuantitySample] else { return }
+            let start = workoutStart
+            let fresh = samples.filter { $0.endDate >= start }
+            guard let latest = fresh.max(by: { $0.endDate < $1.endDate }) else { return }
             let bpm = latest.quantity.doubleValue(for: unit)
             guard bpm.isFinite, bpm > 0 else { return }
             let handler = onHeart
@@ -1121,12 +1129,21 @@ final class AppleWorkoutRecorder: NSObject, HKWorkoutSessionDelegate, HKLiveWork
     }
 
     func workoutBuilder(_ workoutBuilder: HKLiveWorkoutBuilder, didCollectDataOf collectedTypes: Set<HKSampleType>) {
-        onReading?(reading(from: workoutBuilder))
+        onReading?(Self.liveReading(from: workoutBuilder))
     }
 
     func workoutBuilderDidCollectEvent(_ workoutBuilder: HKLiveWorkoutBuilder) {}
 
-    private func reading(from builder: HKLiveWorkoutBuilder) -> Reading {
+    /// Pull the latest builder statistics even when `didCollectDataOf` coalesces.
+    /// LiveSession calls this on the 1 Hz tick so the phone UI does not stall
+    /// between HealthKit callbacks.
+    func poll() {
+        guard collecting, let builder else { return }
+        onReading?(Self.liveReading(from: builder))
+    }
+
+    /// Shared with the watch so it can push the same fields over WatchConnectivity.
+    static func liveReading(from builder: HKLiveWorkoutBuilder) -> Reading {
         Reading(
             heartRate: recent(builder, .heartRate, HKUnit.count().unitDivided(by: .minute())),
             distance: sum(builder, .distanceWalkingRunning, .meter()),
@@ -1139,12 +1156,12 @@ final class AppleWorkoutRecorder: NSObject, HKWorkoutSessionDelegate, HKLiveWork
         )
     }
 
-    private func recent(_ builder: HKLiveWorkoutBuilder, _ identifier: HKQuantityTypeIdentifier, _ unit: HKUnit) -> Double? {
+    private static func recent(_ builder: HKLiveWorkoutBuilder, _ identifier: HKQuantityTypeIdentifier, _ unit: HKUnit) -> Double? {
         guard let type = HKQuantityType.quantityType(forIdentifier: identifier) else { return nil }
         return builder.statistics(for: type)?.mostRecentQuantity()?.doubleValue(for: unit)
     }
 
-    private func sum(_ builder: HKLiveWorkoutBuilder, _ identifier: HKQuantityTypeIdentifier, _ unit: HKUnit) -> Double? {
+    private static func sum(_ builder: HKLiveWorkoutBuilder, _ identifier: HKQuantityTypeIdentifier, _ unit: HKUnit) -> Double? {
         guard let type = HKQuantityType.quantityType(forIdentifier: identifier) else { return nil }
         return builder.statistics(for: type)?.sumQuantity()?.doubleValue(for: unit)
     }

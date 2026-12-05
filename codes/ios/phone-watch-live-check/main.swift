@@ -3,6 +3,7 @@ import Foundation
 // swiftc -swift-version 5 \
 //   codes/ios/Shared/Models.swift \
 //   codes/ios/Shared/RouteStats.swift \
+//   codes/ios/Shared/StartGPSGate.swift \
 //   codes/ios/Shared/PhoneWatchLiveSync.swift \
 //   codes/ios/phone-watch-live-check/main.swift \
 //   -o /tmp/phone-watch-live-check && /tmp/phone-watch-live-check
@@ -73,6 +74,32 @@ check(idle.accuracyMeters == nil, "idle has no accuracy")
 
 let short = PhoneWatchLiveSnapshot.compactRoute(Array(route.prefix(12)), limit: 80)
 check(short.count == 12, "short routes are not padded")
+
+let sensor = PhoneWatchSensorPush.Reading(
+    heartRate: 162,
+    steps: 840,
+    energy: 48,
+    power: 255,
+    stride: 1.12,
+    groundContactMilliseconds: 228,
+    verticalOscillationMillimeters: 86
+)
+let sensorPayload = PhoneWatchSensorPush.message(sensor)
+let sensorDecoded = PhoneWatchSensorPush.parse(sensorPayload)
+check(sensorDecoded != nil, "sensor payload parses")
+near(sensorDecoded?.heartRate ?? -1, 162, 0.01, "sensor heart")
+near(sensorDecoded?.steps ?? -1, 840, 0.01, "sensor steps")
+near(sensorDecoded?.energy ?? -1, 48, 0.01, "sensor energy")
+near(sensorDecoded?.power ?? -1, 255, 0.01, "sensor power")
+near(sensorDecoded?.stride ?? -1, 1.12, 0.001, "sensor stride")
+near(sensorDecoded?.groundContactMilliseconds ?? -1, 228, 0.01, "sensor contact")
+near(sensorDecoded?.verticalOscillationMillimeters ?? -1, 86, 0.01, "sensor oscillation")
+check(PhoneWatchSensorPush.message(.init()).isEmpty, "empty sensor reading sends nothing")
+check(PhoneWatchSensorPush.parse([:]) == nil, "unrelated dictionaries are ignored")
+check(
+    PhoneWatchSensorPush.parse(PhoneWatchGPSWarmup.statusMessage(accuracyMeters: 12, ready: true)) == nil,
+    "GPS warm-up payload is not a sensor reading"
+)
 
 if failures.isEmpty {
     print("phone-watch-live-check: ok")
