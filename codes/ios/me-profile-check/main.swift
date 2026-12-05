@@ -74,6 +74,8 @@ check(MePasswordMode.remoteChange.screenNote.contains("账号服务"), "remote n
 check(MeProfileCopy.displayNameNote(usesLocalDirectory: true).contains("这台手机"), "local name note")
 check(MeProfileCopy.displayNameNote(usesLocalDirectory: false).contains("账号服务"), "remote name note")
 check(MeProfileCopy.avatarNote(usesLocalDirectory: false).contains("账号服务"), "avatar note")
+check(MeProfileCopy.avatarNote(usesLocalDirectory: true).contains("拖动"), "avatar crop note local")
+check(MeProfileCopy.avatarNote(usesLocalDirectory: false).contains("缩放截选"), "avatar crop note remote")
 check(MeProfileError.passwordUnavailable.message.contains("邮箱"), "password unavailable copy")
 
 let suiteName = "me-profile-check-\(UUID().uuidString)"
@@ -101,7 +103,9 @@ check(MeTrainingShareState.allCases.allSatisfy { !$0.detail.isEmpty }, "share de
 
 let copy = [
     MeSDKCatalog.intro,
-    MeProfileCopy.notificationFootnote
+    MeProfileCopy.notificationFootnote,
+    MeProfileCopy.avatarNote(usesLocalDirectory: true),
+    MeProfileCopy.avatarNote(usesLocalDirectory: false)
 ] + MeSDKCatalog.services.flatMap { [$0.name, $0.provider, $0.purpose, $0.data] }
     + MeSDKCatalog.appleFrameworks.flatMap { [$0.name, $0.provider, $0.purpose, $0.data] }
     + MeTrainingShareState.allCases.flatMap { [$0.title, $0.detail] }

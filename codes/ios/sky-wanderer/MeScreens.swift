@@ -1,5 +1,6 @@
 import PhotosUI
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 private struct PickedPhoto: Transferable {
@@ -49,9 +50,15 @@ struct MePushScreen<Content: View>: View {
     }
 }
 
+private struct MeAvatarCropDraft: Identifiable {
+    let id = UUID()
+    let image: UIImage
+}
+
 struct MeAvatarScreen: View {
     @EnvironmentObject private var app: PhoneAppState
     @State private var pickerItem: PhotosPickerItem?
+    @State private var cropDraft: MeAvatarCropDraft?
     @State private var busy = false
     @State private var notice: MeNotice?
 
@@ -99,7 +106,21 @@ struct MeAvatarScreen: View {
         }
         .onChange(of: pickerItem) { _, item in
             guard let item else { return }
-            Task { await save(item) }
+            Task { await openCrop(item) }
+        }
+        .fullScreenCover(item: $cropDraft) { draft in
+            MeAvatarCropScreen(
+                image: draft.image,
+                onCancel: {
+                    cropDraft = nil
+                    pickerItem = nil
+                },
+                onComplete: { jpeg in
+                    cropDraft = nil
+                    pickerItem = nil
+                    Task { await saveCropped(jpeg) }
+                }
+            )
         }
     }
 
@@ -108,15 +129,29 @@ struct MeAvatarScreen: View {
         return name.isEmpty ? "我" : name
     }
 
-    private func save(_ item: PhotosPickerItem) async {
+    private func openCrop(_ item: PhotosPickerItem) async {
         busy = true
         defer { busy = false }
         do {
-            guard let photo = try await item.loadTransferable(type: PickedPhoto.self) else {
+            guard let photo = try await item.loadTransferable(type: PickedPhoto.self),
+                  let image = UIImage(data: photo.data) else {
                 notice = .failure("没有读到这张照片")
+                pickerItem = nil
                 return
             }
-            try await app.setAvatarImage(photo.data)
+            notice = nil
+            cropDraft = MeAvatarCropDraft(image: AvatarCropRender.normalized(image))
+        } catch {
+            notice = .failure("没有读到这张照片")
+            pickerItem = nil
+        }
+    }
+
+    private func saveCropped(_ data: Data) async {
+        busy = true
+        defer { busy = false }
+        do {
+            try await app.setAvatarImage(data)
             notice = .success(SkyAuthConfig.usesLocalDirectory ? "已保存在这台手机" : "已同步到账号服务")
         } catch let error as AuthFailure {
             notice = .failure(error.message)
