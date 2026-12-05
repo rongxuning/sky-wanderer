@@ -49,6 +49,8 @@ struct RouteFactEditSheet: View {
     /// Open fully expanded so the form and keyboard sit together.
     @State private var detent: PresentationDetent = .large
     @FocusState private var focusedField: Field?
+    /// Cancelled if the user dismisses focus or the sheet before the delay fires.
+    @State private var openKeyboardTask: Task<Void, Never>?
 
     private enum Field: Hashable {
         case routeName
@@ -93,13 +95,13 @@ struct RouteFactEditSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消") {
-                        focusedField = nil
+                        endEditing()
                         dismiss()
                     }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("保存") {
-                        focusedField = nil
+                        endEditing()
                         save()
                     }
                     .fontWeight(.semibold)
@@ -107,7 +109,7 @@ struct RouteFactEditSheet: View {
                 ToolbarItemGroup(placement: .keyboard) {
                     Spacer()
                     Button("完成") {
-                        focusedField = nil
+                        endEditing()
                     }
                 }
             }
@@ -117,6 +119,9 @@ struct RouteFactEditSheet: View {
         .onAppear {
             load()
             openKeyboard()
+        }
+        .onDisappear {
+            cancelOpenKeyboard()
         }
     }
 
@@ -133,10 +138,24 @@ struct RouteFactEditSheet: View {
 
     /// Focus the first field after the sheet animation so the system keyboard rises with it.
     private func openKeyboard() {
+        cancelOpenKeyboard()
         guard focusedField == nil else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+        openKeyboardTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            guard !Task.isCancelled else { return }
+            guard focusedField == nil else { return }
             focusedField = primaryField
         }
+    }
+
+    private func endEditing() {
+        cancelOpenKeyboard()
+        focusedField = nil
+    }
+
+    private func cancelOpenKeyboard() {
+        openKeyboardTask?.cancel()
+        openKeyboardTask = nil
     }
 
     private var title: String {
