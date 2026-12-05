@@ -49,13 +49,32 @@ final class WatchCompanionMirror: NSObject, ObservableObject {
             readyMeters: StartGPSGate.outdoorReadyMeters
         )
         let payload = PhoneWatchGPSWarmup.statusMessage(accuracyMeters: accuracy, ready: ready)
+        // GPS warm-up keeps writing application context so a late phone attach
+        // still sees the latest accuracy without another fix.
+        sendToPhone(payload, alsoUpdateContext: true)
+    }
+
+    /// Live HR / steps / running dynamics from the watch workout builder.
+    func pushSensors(_ reading: PhoneWatchSensorPush.Reading) {
+        let payload = PhoneWatchSensorPush.message(reading)
+        guard !payload.isEmpty else { return }
+        // Prefer reachable sendMessage; fall back to application context so a
+        // briefly unreachable phone still sees the latest sample when it wakes.
+        sendToPhone(payload, alsoUpdateContext: false)
+    }
+
+    private func sendToPhone(_ payload: [String: Any], alsoUpdateContext: Bool) {
         guard WCSession.isSupported() else { return }
         let session = WCSession.default
         guard session.activationState == .activated else { return }
         if session.isReachable {
             session.sendMessage(payload, replyHandler: nil) { _ in }
+            if alsoUpdateContext {
+                try? session.updateApplicationContext(payload)
+            }
+        } else {
+            try? session.updateApplicationContext(payload)
         }
-        try? session.updateApplicationContext(payload)
     }
 
     /// HealthKit `startWatchApp` landed. Show the companion screens even before the first payload.

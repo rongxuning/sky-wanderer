@@ -345,6 +345,8 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
     private var session: HKWorkoutSession?
     private var builder: HKLiveWorkoutBuilder?
     private var collecting = false
+    /// Last sensor payload pushed to the phone. Skip duplicates so WCSession is not flooded.
+    private var lastPushed = PhoneWatchSensorPush.Reading()
 
     func start(_ configuration: HKWorkoutConfiguration) {
         guard session == nil else { return }
@@ -405,6 +407,7 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
         let session = self.session
         self.builder = nil
         self.session = nil
+        lastPushed = PhoneWatchSensorPush.Reading()
         if wasCollecting {
             builder?.discardWorkout()
         }
@@ -431,6 +434,7 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
         session = nil
         self.builder = nil
         collecting = false
+        lastPushed = PhoneWatchSensorPush.Reading()
         WatchCompanionMirror.shared.apply(.idle())
         guard wasCollecting, let builder else { return }
         builder.endCollection(withEnd: date) { _, _ in }
@@ -442,7 +446,32 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
         }
     }
 
-    func workoutBuilder(_ workoutBuilder: HKLiveWorkoutBuilder, didCollectDataOf collectedTypes: Set<HKSampleType>) {}
+    func workoutBuilder(_ workoutBuilder: HKLiveWorkoutBuilder, didCollectDataOf collectedTypes: Set<HKSampleType>) {
+        // Push fresh sensor values to the phone immediately. Mirrored HealthKit
+        // statistics on the phone can lag or coalesce; WCSession sendMessage is
+        // the low-latency path for the live training UI.
+        let reading = AppleWorkoutRecorder.liveReading(from: workoutBuilder)
+        let push = PhoneWatchSensorPush.Reading(
+            heartRate: reading.heartRate,
+            steps: reading.steps,
+            energy: reading.energy,
+            power: reading.power,
+            stride: reading.stride,
+            groundContactMilliseconds: reading.groundContactMilliseconds,
+            verticalOscillationMillimeters: reading.verticalOscillationMillimeters
+        )
+        // Dedupe and send only on the main actor so ending the workout cannot
+        // race HealthKit's background builder callback on `lastPushed`.
+        Task { @MainActor in
+            // Match the live builder, not `collecting`: beginCollection awaits
+            // with collecting still false, but early samples should already push.
+            // discard / release nil `builder`, so ended-session callbacks drop.
+            guard self.builder === workoutBuilder else { return }
+            guard push != self.lastPushed else { return }
+            self.lastPushed = push
+            WatchCompanionMirror.shared.pushSensors(push)
+        }
+    }
 
     func workoutBuilderDidCollectEvent(_ workoutBuilder: HKLiveWorkoutBuilder) {}
 }

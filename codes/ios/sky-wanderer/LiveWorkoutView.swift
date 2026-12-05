@@ -811,7 +811,9 @@ private struct LivePlotPoint: Identifiable {
 }
 
 private enum LiveSeriesPlot {
-    static func samples(_ points: [SeriesPoint], limit: Int = 80) -> [LivePlotPoint] {
+    /// Keep enough points that a ~30–40 min session still reads as a dense curve.
+    /// Longer sessions thin evenly; the live sheet is a glance, not the detail chart.
+    static func samples(_ points: [SeriesPoint], limit: Int = 360) -> [LivePlotPoint] {
         let ordered = unique(points)
         guard ordered.count >= 2 else { return [] }
         let step = max(1, ordered.count / max(limit, 2))
