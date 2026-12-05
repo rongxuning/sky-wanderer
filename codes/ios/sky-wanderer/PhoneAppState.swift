@@ -106,9 +106,7 @@ final class PhoneAppState: ObservableObject {
     var savedRoutes: [SavedRoute] { database.routes }
 
     var importedRoutes: [SavedRoute] {
-        database.routes
-            .filter { $0.kind == .gpx }
-            .sorted { ($0.importedAt ?? .distantPast) > ($1.importedAt ?? .distantPast) }
+        RouteListSearch.ordered(database.routes.filter { $0.kind == .gpx })
     }
 
     func replacePresetRunning(points: [GeoPoint]) {
@@ -228,6 +226,20 @@ final class PhoneAppState: ObservableObject {
         mutate { database in
             guard let index = database.routes.firstIndex(where: { $0.id == id }) else { return }
             database.routes[index].creator = trimmed
+        }
+    }
+
+    /// Toggles favorite on an imported GPX route. Favoriting stamps `favoritedAt` with now;
+    /// clearing sets it back to nil so the route returns to import-time order.
+    func toggleRouteFavorite(id: String) {
+        guard database.routes.contains(where: { $0.id == id && $0.kind == .gpx }) else { return }
+        mutate { database in
+            guard let index = database.routes.firstIndex(where: { $0.id == id && $0.kind == .gpx }) else { return }
+            if database.routes[index].favoritedAt == nil {
+                database.routes[index].favoritedAt = Date()
+            } else {
+                database.routes[index].favoritedAt = nil
+            }
         }
     }
 
