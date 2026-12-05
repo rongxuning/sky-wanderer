@@ -199,6 +199,18 @@ near(
     0,
     "negative elapsed stays empty"
 )
+check(
+    StartMapChrome.isCancelHoldTap(progress: 0.05),
+    "a quick release still counts as a GO tap"
+)
+check(
+    !StartMapChrome.isCancelHoldTap(progress: StartMapChrome.cancelHoldTapMaxProgress),
+    "reaching the tap ceiling abandons cancel without starting"
+)
+check(
+    !StartMapChrome.isCancelHoldTap(progress: 0.5),
+    "a half-finished cancel hold is not a GO tap"
+)
 
 if failures.isEmpty {
     print("start-map-chrome-check: ok")

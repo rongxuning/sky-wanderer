@@ -47,8 +47,8 @@ struct StartMapView: View {
     /// 0…1 counterclockwise red ring while holding GPS/GO to return to 开始.
     @State private var cancelProgress: Double = 0
     @State private var cancelHoldTask: Task<Void, Never>?
-    /// After a cancel hold (complete or abandoned), ignore the Button release tap.
-    @State private var suppressStartTap = false
+    /// True from GPS/GO press-down until press-up (or a completed 3s cancel).
+    @State private var cancelHoldActive = false
     /// Locate pins the camera on the user until a pan/pinch or a new route selection.
     @State private var followUser = false
     @State private var locateToken = 0
@@ -303,10 +303,8 @@ struct StartMapView: View {
     }
 
     private func handleStartTap() {
-        if suppressStartTap {
-            suppressStartTap = false
-            return
-        }
+        // GPS/GO short taps are decided on press-up so they cannot race the cancel hold.
+        guard gps.phase == .idle else { return }
         start()
     }
 
@@ -322,6 +320,7 @@ struct StartMapView: View {
         guard !launching else { return }
         guard gps.phase == .acquiring || gps.phase == .ready else { return }
         cancelHoldTask?.cancel()
+        cancelHoldActive = true
         cancelProgress = 0
         cancelHoldTask = Task { @MainActor in
             let started = Date()
@@ -331,8 +330,8 @@ struct StartMapView: View {
                 let next = StartMapChrome.cancelHoldProgress(elapsed: elapsed, duration: duration)
                 cancelProgress = next
                 if next >= 1 {
-                    suppressStartTap = true
                     cancelHoldTask = nil
+                    cancelHoldActive = false
                     cancelProgress = 0
                     cancelArming()
                     return
@@ -343,16 +342,20 @@ struct StartMapView: View {
     }
 
     private func endCancelHold() {
-        guard cancelHoldTask != nil else { return }
-        // A meaningful hold is not a GO tap.
-        if cancelProgress >= 0.12 {
-            suppressStartTap = true
-        }
+        guard cancelHoldActive else { return }
+        let progress = cancelProgress
+        let phase = gps.phase
+        cancelHoldActive = false
         cancelHoldTask?.cancel()
         cancelHoldTask = nil
         withAnimation(.easeOut(duration: 0.15)) {
             cancelProgress = 0
         }
+        // Short press on GO starts; a longer abandoned hold just clears the red ring.
+        guard StartMapChrome.isCancelHoldTap(progress: progress),
+              phase == .ready,
+              !launching else { return }
+        start()
     }
 
     /// Reports press so GPS/GO can run the 3s cancel ring without stealing short taps.
@@ -501,6 +504,7 @@ struct StartMapView: View {
     private func cancelArming() {
         cancelHoldTask?.cancel()
         cancelHoldTask = nil
+        cancelHoldActive = false
         cancelProgress = 0
         gps.cancel()
         launching = false
