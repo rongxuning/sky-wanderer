@@ -463,9 +463,10 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
         // Dedupe and send only on the main actor so ending the workout cannot
         // race HealthKit's background builder callback on `lastPushed`.
         Task { @MainActor in
-            // discard / releaseAfterRemoteEnd clear `collecting` first; drop any
-            // already-queued callback so the phone does not get a post-end sample.
-            guard self.collecting else { return }
+            // Match the live builder, not `collecting`: beginCollection awaits
+            // with collecting still false, but early samples should already push.
+            // discard / release nil `builder`, so ended-session callbacks drop.
+            guard self.builder === workoutBuilder else { return }
             guard push != self.lastPushed else { return }
             self.lastPushed = push
             WatchCompanionMirror.shared.pushSensors(push)
