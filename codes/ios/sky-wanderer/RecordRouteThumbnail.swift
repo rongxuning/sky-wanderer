@@ -107,10 +107,10 @@ struct RecordRouteThumbnail: View {
     }
 }
 
-/// Full-color Sky mark plate when the card has no start coordinate to map.
+/// Default illustration plate when the card has no start coordinate to map.
 /// Every sport uses this — including 力量 / 综合 without a gym pin. The asset
-/// is the blue-gradient mark drawn edge-to-edge in the map plate — no inset
-/// or letterbox.
+/// is the alpine goat illustration drawn edge-to-edge in the map plate — no
+/// inset or letterbox.
 struct RecordSportSwatch: View {
     var width: CGFloat = CGFloat(RecordListCardLayout.mapWidth)
     var height: CGFloat = CGFloat(RecordListCardLayout.mapHeight)

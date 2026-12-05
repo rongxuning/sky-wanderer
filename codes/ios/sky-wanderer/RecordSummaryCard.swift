@@ -1,9 +1,9 @@
 import SwiftUI
 
 /// Full-width record card. Fixed map plate on the left — track, start pin, or
-/// the full-color Sky empty mark when there is no coordinate. 力量训练 /
+/// the default alpine empty illustration when there is no coordinate. 力量训练 /
 /// 综合训练 still map a start fix when one exists; without a fix they use the
-/// same empty mark as other sports. The metrics stack keeps the same fixed
+/// same empty plate as other sports. The metrics stack keeps the same fixed
 /// height as the map (`RecordListCardLayout.mapHeight`). Date sits on the right
 /// of the title row. Secondary metrics are the value only; load appends TL.
 /// Missing values are omitted. Overflowing copy truncates with an ellipsis.
@@ -62,7 +62,7 @@ struct RecordSummaryCard: View {
     @ViewBuilder
     private var visual: some View {
         let kind = RecordListThumbnailKind.resolve(routeCount: workout.listThumbnailPointCount)
-        // No usable coordinate — full-color Sky empty mark for every sport,
+        // No usable coordinate — alpine empty illustration for every sport,
         // including 力量 / 综合 that would otherwise keep a blank map plate.
         if kind == .swatch {
             RecordSportSwatch(width: mapWidth, height: mapHeight)
