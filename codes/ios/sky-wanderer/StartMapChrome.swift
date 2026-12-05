@@ -16,8 +16,8 @@ enum StartMapChrome {
     /// Red cancel ring sits this much wider than the green GPS ring.
     static let cancelRingExtra: ChromeLength = 10
     /// Hold GPS/GO this long to unwind back to 开始.
-    static let cancelHoldSeconds: TimeInterval = 3
-    /// Release below this cancel-ring fill still counts as a GO tap (~0.36s).
+    static let cancelHoldSeconds: TimeInterval = 1.5
+    /// Release below this cancel-ring fill still counts as a GO tap (~0.18s).
     static let cancelHoldTapMaxProgress: Double = 0.12
 
     static var gpsRingDiameter: ChromeLength { startDiameter + gpsRingExtra }
