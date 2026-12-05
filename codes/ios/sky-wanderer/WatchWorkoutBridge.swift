@@ -448,13 +448,19 @@ final class WatchMirrorGate {
     /// same object is ignored instead of ending the workout the phone just took over.
     private func handOffLate(_ session: HKWorkoutSession) {
         if session === adoptedSession { return }
+        // Never replace a session awaitMirror already handed to LiveSession.
+        // A stray second mirror would otherwise steal `adoptedSession` / `delivered`
+        // and leave the live workout unprotected against a later end().
+        if adoptedSession != nil {
+            session.end()
+            return
+        }
+        delivered = session
         if let onLateMirror {
-            // LiveSession will take this over — treat as adopted for cancel/dedup.
+            // Timeout path: phone fell back, LiveSession may still take this over.
             adoptedSession = session
-            delivered = session
             onLateMirror(session)
         } else {
-            delivered = session
             session.end()
         }
     }
