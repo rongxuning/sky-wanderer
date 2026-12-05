@@ -17,19 +17,19 @@ func near(_ actual: ChromeLength, _ expected: ChromeLength, _ message: String) {
     check(delta < 0.001, "\(message): \(actual) !~ \(expected)")
 }
 
-// MARK: - Left column, first button top on the 40% line
+// MARK: - Left column, first button top on the 30% line
 
 near(StartMapChrome.toolColumnHeight, 200, "four 44pt buttons and three 8pt gaps are 200pt")
-near(StartMapChrome.toolColumnTopFraction, 0.4, "first button top is 40% of screen height")
-near(StartMapChrome.toolColumnOriginY(screenHeight: 852), 852 * 0.4, "column top on an 852pt phone")
+near(StartMapChrome.toolColumnTopFraction, 0.3, "first button top is 30% of screen height")
+near(StartMapChrome.toolColumnOriginY(screenHeight: 852), 852 * 0.3, "column top on an 852pt phone")
 near(
     StartMapChrome.toolColumnOriginY(screenHeight: 852) + StartMapChrome.toolColumnHeight,
-    852 * 0.4 + 200,
+    852 * 0.3 + 200,
     "column bottom on an 852pt phone"
 )
 near(
     StartMapChrome.toolColumnMidY(screenHeight: 852),
-    852 * 0.4 + 100,
+    852 * 0.3 + 100,
     "tool column midline is origin + half of 200pt height"
 )
 near(StartMapChrome.toolLeading, 16, "column sits 16pt from the leading edge")
@@ -80,7 +80,7 @@ check(
 
 let home = StartMapChrome.typeToolHomeCenter(screenHeight: 852)
 near(home.x, 16 + 22, "type tool home x is column center")
-near(home.y, 852 * 0.4 + 22, "type tool home y is top button center on the 40% line")
+near(home.y, 852 * 0.3 + 22, "type tool home y is top button center on the 30% line")
 let screenCenter = StartMapChrome.typeToolScreenCenter(screenWidth: 393, screenHeight: 852)
 near(screenCenter.x, 196.5, "type tool screen center x")
 near(screenCenter.y, 426, "type tool screen center y")
@@ -94,10 +94,10 @@ let arrived = StartMapChrome.typeToolPosition(progress: 1, screenWidth: 393, scr
 near(arrived.x, screenCenter.x, "progress 1 reaches screen center x")
 near(arrived.y, screenCenter.y, "progress 1 reaches screen center y")
 
-// Records filter: top edge on the shared 40% line (same as training first button).
+// Records filter: top edge on the shared 30% line (same as training first button).
 let filterHome = StartMapChrome.filterToolHomeCenter(screenHeight: 852)
 near(filterHome.x, 16 + 22, "filter tool home x matches the left column")
-near(filterHome.y, 852 * 0.4 + 22, "filter tool center sits on the first-button 40% line")
+near(filterHome.y, 852 * 0.3 + 22, "filter tool center sits on the first-button 30% line")
 near(
     filterHome.y,
     StartMapChrome.typeToolHomeCenter(screenHeight: 852).y,
@@ -110,12 +110,12 @@ let filterArrived = StartMapChrome.filterToolPosition(progress: 1, screenWidth: 
 near(filterArrived.x, screenCenter.x, "filter progress 1 reaches screen center x")
 near(filterArrived.y, screenCenter.y, "filter progress 1 reaches screen center y")
 
-// Route search: docked on the 40% line; searching rides 12pt above the keyboard.
+// Route search: docked on the 30% line; searching rides 12pt above the keyboard.
 near(StartMapChrome.searchAboveKeyboardGap, 12, "search field clears the keyboard by 12pt")
 near(
     StartMapChrome.routeSearchChromeTop(searchExpanded: false, screenHeight: 852, keyboardTop: nil),
-    852 * 0.4,
-    "docked search top sits on the shared 40% line"
+    852 * 0.3,
+    "docked search top sits on the shared 30% line"
 )
 near(
     StartMapChrome.routeSearchChromeTop(searchExpanded: true, screenHeight: 852, keyboardTop: 516),
