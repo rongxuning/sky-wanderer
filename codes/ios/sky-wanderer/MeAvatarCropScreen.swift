@@ -10,7 +10,9 @@ struct MeAvatarCropScreen: View {
     @State private var scale: CGFloat = AvatarCrop.minScale
     @State private var offset: CGSize = .zero
     @State private var pinchBase: CGFloat = AvatarCrop.minScale
+    @State private var isPinching = false
     @State private var dragBase: CGSize = .zero
+    @State private var isDragging = false
     @State private var saving = false
 
     var body: some View {
@@ -109,6 +111,10 @@ struct MeAvatarCropScreen: View {
     ) -> some Gesture {
         DragGesture(minimumDistance: 0)
             .onChanged { value in
+                if !isDragging {
+                    dragBase = offset
+                    isDragging = true
+                }
                 apply(
                     scale: scale,
                     offset: CGSize(
@@ -121,6 +127,7 @@ struct MeAvatarCropScreen: View {
             }
             .onEnded { _ in
                 dragBase = offset
+                isDragging = false
             }
     }
 
@@ -130,6 +137,12 @@ struct MeAvatarCropScreen: View {
     ) -> some Gesture {
         MagnifyGesture()
             .onChanged { value in
+                // Snapshot committed scale at gesture start so the first
+                // magnification frame is relative to the current scale.
+                if !isPinching {
+                    pinchBase = scale
+                    isPinching = true
+                }
                 apply(
                     scale: pinchBase * value.magnification,
                     offset: offset,
@@ -140,6 +153,7 @@ struct MeAvatarCropScreen: View {
             .onEnded { _ in
                 pinchBase = scale
                 dragBase = offset
+                isPinching = false
             }
     }
 
