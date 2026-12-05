@@ -44,6 +44,11 @@ struct StartMapView: View {
     /// Set while the route sheet is up; push create-route after the sheet finishes dismissing.
     @State private var pendingCreateRoute = false
     @State private var launching = false
+    /// 0…1 counterclockwise red ring while holding GPS/GO to return to 开始.
+    @State private var cancelProgress: Double = 0
+    @State private var cancelHoldTask: Task<Void, Never>?
+    /// After a cancel hold (complete or abandoned), ignore the Button release tap.
+    @State private var suppressStartTap = false
     /// Locate pins the camera on the user until a pan/pinch or a new route selection.
     @State private var followUser = false
     @State private var locateToken = 0
@@ -246,8 +251,9 @@ struct StartMapView: View {
 
     private var startButton: some View {
         let side = CGFloat(StartMapChrome.startDiameter)
-        let ringSide = side + 10
-        return Button(action: start) {
+        let gpsRingSide = CGFloat(StartMapChrome.gpsRingDiameter)
+        let cancelRingSide = CGFloat(StartMapChrome.cancelRingDiameter)
+        return Button(action: handleStartTap) {
             ZStack {
                 Circle()
                     .fill(SkyTheme.Color.primary)
@@ -268,16 +274,97 @@ struct StartMapView: View {
                             style: StrokeStyle(lineWidth: 4, lineCap: .round)
                         )
                         .rotationEffect(.degrees(-90))
-                        .frame(width: ringSide, height: ringSide)
+                        .frame(width: gpsRingSide, height: gpsRingSide)
                         .animation(.easeInOut(duration: 0.25), value: gps.progress)
                 }
             }
-            .frame(width: ringSide, height: ringSide)
+            .frame(width: gpsRingSide, height: gpsRingSide)
+            .overlay {
+                if cancelProgress > 0 {
+                    // Outside the green ring; mirrored so it advances counterclockwise.
+                    Circle()
+                        .trim(from: 0, to: CGFloat(max(0.001, cancelProgress)))
+                        .stroke(
+                            SkyTheme.Color.danger,
+                            style: StrokeStyle(lineWidth: 4, lineCap: .round)
+                        )
+                        .rotationEffect(.degrees(-90))
+                        .scaleEffect(x: -1, y: 1)
+                        .frame(width: cancelRingSide, height: cancelRingSide)
+                        .allowsHitTesting(false)
+                }
+            }
             .contentShape(Circle())
         }
-        .buttonStyle(.plain)
-        .disabled(gps.phase == .acquiring || launching)
+        .buttonStyle(StartHoldButtonStyle(onPressedChanged: handleStartPressChanged))
+        .disabled(launching)
         .accessibilityLabel(gps.label)
+        .accessibilityHint(gps.phase == .idle ? "" : "长按三秒取消")
+    }
+
+    private func handleStartTap() {
+        if suppressStartTap {
+            suppressStartTap = false
+            return
+        }
+        start()
+    }
+
+    private func handleStartPressChanged(_ pressed: Bool) {
+        if pressed {
+            beginCancelHold()
+        } else {
+            endCancelHold()
+        }
+    }
+
+    private func beginCancelHold() {
+        guard !launching else { return }
+        guard gps.phase == .acquiring || gps.phase == .ready else { return }
+        cancelHoldTask?.cancel()
+        cancelProgress = 0
+        cancelHoldTask = Task { @MainActor in
+            let started = Date()
+            let duration = StartMapChrome.cancelHoldSeconds
+            while !Task.isCancelled {
+                let elapsed = Date().timeIntervalSince(started)
+                let next = StartMapChrome.cancelHoldProgress(elapsed: elapsed, duration: duration)
+                cancelProgress = next
+                if next >= 1 {
+                    suppressStartTap = true
+                    cancelHoldTask = nil
+                    cancelProgress = 0
+                    cancelArming()
+                    return
+                }
+                try? await Task.sleep(nanoseconds: 16_666_667)
+            }
+        }
+    }
+
+    private func endCancelHold() {
+        guard cancelHoldTask != nil else { return }
+        // A meaningful hold is not a GO tap.
+        if cancelProgress >= 0.12 {
+            suppressStartTap = true
+        }
+        cancelHoldTask?.cancel()
+        cancelHoldTask = nil
+        withAnimation(.easeOut(duration: 0.15)) {
+            cancelProgress = 0
+        }
+    }
+
+    /// Reports press so GPS/GO can run the 3s cancel ring without stealing short taps.
+    private struct StartHoldButtonStyle: ButtonStyle {
+        var onPressedChanged: (Bool) -> Void
+
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.label
+                .onChange(of: configuration.isPressed) { _, pressed in
+                    onPressedChanged(pressed)
+                }
+        }
     }
 
     /// Distance from the bottom of this full-bleed reader to the bottom of Start.
@@ -412,6 +499,9 @@ struct StartMapView: View {
     }
 
     private func cancelArming() {
+        cancelHoldTask?.cancel()
+        cancelHoldTask = nil
+        cancelProgress = 0
         gps.cancel()
         launching = false
     }

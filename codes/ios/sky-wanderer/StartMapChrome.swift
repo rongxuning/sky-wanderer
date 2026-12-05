@@ -11,6 +11,25 @@ typealias ChromeLength = Double
 enum StartMapChrome {
     /// Circular primary button. One per screen.
     static let startDiameter: ChromeLength = 72
+    /// Green GPS progress ring sits this much wider than the button.
+    static let gpsRingExtra: ChromeLength = 10
+    /// Red cancel ring sits this much wider than the green GPS ring.
+    static let cancelRingExtra: ChromeLength = 10
+    /// Hold GPS/GO this long to unwind back to 开始.
+    static let cancelHoldSeconds: TimeInterval = 3
+
+    static var gpsRingDiameter: ChromeLength { startDiameter + gpsRingExtra }
+    static var cancelRingDiameter: ChromeLength { gpsRingDiameter + cancelRingExtra }
+
+    /// 0…1 fill for the cancel ring while the finger stays down.
+    static func cancelHoldProgress(
+        elapsed: TimeInterval,
+        duration: TimeInterval = cancelHoldSeconds
+    ) -> Double {
+        guard duration > 0 else { return 1 }
+        return max(0, min(1, elapsed / duration))
+    }
+
     /// Gap from the bottom edge of Start to the top edge of the glass pill.
     /// An earlier draft used 8; the map needs the extra air.
     static let gapAboveTabBar: ChromeLength = 16
