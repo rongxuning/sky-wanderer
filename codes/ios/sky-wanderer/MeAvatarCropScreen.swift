@@ -128,10 +128,10 @@ struct MeAvatarCropScreen: View {
         imageSize: AvatarCrop.Size,
         viewport: AvatarCrop.Size
     ) -> some Gesture {
-        MagnificationGesture()
-            .onChanged { factor in
+        MagnifyGesture()
+            .onChanged { value in
                 apply(
-                    scale: pinchBase * factor,
+                    scale: pinchBase * value.magnification,
                     offset: offset,
                     imageSize: imageSize,
                     viewport: viewport
