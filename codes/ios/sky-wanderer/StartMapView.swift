@@ -51,7 +51,7 @@ struct StartMapView: View {
     @State private var startPressActive = false
     /// Phase captured at press-down so a completed cancel cannot look like a new idle tap.
     @State private var startPressPhase: StartGPSGate.Phase?
-    /// Set when the 3s red ring finishes; release must not re-arm GPS.
+    /// Set when the 1.5s red ring finishes; release must not re-arm GPS.
     @State private var startPressCancelCompleted = false
     /// Bumps on each press so a stale hold task cannot cancel after the gesture dies.
     @State private var startPressGeneration = 0

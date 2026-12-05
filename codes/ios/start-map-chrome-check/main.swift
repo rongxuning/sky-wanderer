@@ -173,24 +173,24 @@ near(StartMapChrome.gpsRingExtra, 10, "green GPS ring is 10pt wider than the but
 near(StartMapChrome.cancelRingExtra, 10, "red cancel ring is 10pt wider than the green ring")
 near(StartMapChrome.gpsRingDiameter, 82, "GPS ring diameter is 72 + 10")
 near(StartMapChrome.cancelRingDiameter, 92, "cancel ring diameter is 82 + 10")
-check(StartMapChrome.cancelHoldSeconds == 3, "cancel hold lasts three seconds")
+check(StartMapChrome.cancelHoldSeconds == 1.5, "cancel hold lasts one and a half seconds")
 near(
     ChromeLength(StartMapChrome.cancelHoldProgress(elapsed: 0)),
     0,
     "cancel ring starts empty"
 )
 near(
-    ChromeLength(StartMapChrome.cancelHoldProgress(elapsed: 1.5)),
+    ChromeLength(StartMapChrome.cancelHoldProgress(elapsed: 0.75)),
     0.5,
-    "cancel ring is half full at 1.5s"
+    "cancel ring is half full at 0.75s"
 )
 near(
-    ChromeLength(StartMapChrome.cancelHoldProgress(elapsed: 3)),
+    ChromeLength(StartMapChrome.cancelHoldProgress(elapsed: 1.5)),
     1,
-    "cancel ring closes at 3s"
+    "cancel ring closes at 1.5s"
 )
 near(
-    ChromeLength(StartMapChrome.cancelHoldProgress(elapsed: 4)),
+    ChromeLength(StartMapChrome.cancelHoldProgress(elapsed: 2)),
     1,
     "cancel progress clamps at 1"
 )
