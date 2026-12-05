@@ -528,19 +528,22 @@ struct StartMapView: View {
         }
         switch gps.phase {
         case .idle:
-            // Phone GPS + paired-watch warm-up (WCSession) in parallel.
+            // Phone GPS + paired-watch check, GPS warm-up, and watch HR prewarm.
             location.request()
             gps.begin(
                 outdoor: draft.sport.usesOutdoorLocation,
+                sport: draft.sport,
                 phoneAccuracyMeters: location.horizontalAccuracyMeters
             )
         case .acquiring:
             break
         case .ready:
             launching = true
-            // Launch watch workout mode before navigation / Health auth.
+            // Reuse GPS-phase prewarm when present; otherwise launch now.
             WatchWorkoutBridge.kickoffTraining(for: draft.sport)
-            gps.cancel()
+            // Keep the parked / in-flight mirror for LiveSession — do not cancelPrewarm.
+            gps.cancel(notifyWatch: false)
+            WatchLink.shared.endGPSWarmup()
             path.append(TrainRoute.live)
         }
     }

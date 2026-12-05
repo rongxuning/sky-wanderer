@@ -11,6 +11,7 @@ final class StartGPSController: ObservableObject {
     var label: String { StartGPSGate.label(phase: phase) }
 
     private var outdoor = true
+    private var sport: SportKind = .outdoorRunning
     /// False until the paired-watch check has finished. GO cannot arm before this.
     private var watchResolved = false
     private var watchRequired = false
@@ -20,9 +21,12 @@ final class StartGPSController: ObservableObject {
     private var tickTask: Task<Void, Never>?
     private var armingTask: Task<Void, Never>?
 
-    func begin(outdoor: Bool, phoneAccuracyMeters: Double? = nil) {
+    func begin(outdoor: Bool, sport: SportKind, phoneAccuracyMeters: Double? = nil) {
         cancel(notifyWatch: false)
+        // Drop any leftover parked mirror from a prior arming that skipped notify.
+        WatchWorkoutBridge.cancelPrewarm()
         self.outdoor = outdoor
+        self.sport = sport
         phase = .acquiring
         progress = 0
         phoneAccuracy = phoneAccuracyMeters
@@ -37,12 +41,15 @@ final class StartGPSController: ObservableObject {
             self.watchRequired = hasWatch
             self.watchResolved = true
             if hasWatch {
+                // Warm satellites and start the watch workout so optical HR is
+                // already collecting by the time the user taps GO.
                 WatchLink.shared.beginGPSWarmup { [weak self] accuracy, _ in
                     Task { @MainActor in
                         self?.watchAccuracy = accuracy
                         self?.recompute()
                     }
                 }
+                WatchWorkoutBridge.prewarmTraining(for: self.sport)
             }
             self.recompute()
         }
@@ -54,7 +61,7 @@ final class StartGPSController: ObservableObject {
         recompute()
     }
 
-    /// Leaves acquiring/ready and stops the watch warm-up.
+    /// Leaves acquiring/ready and stops the watch warm-up / HR prewarm.
     func cancel(notifyWatch: Bool = true) {
         tickTask?.cancel()
         tickTask = nil
@@ -66,6 +73,7 @@ final class StartGPSController: ObservableObject {
         watchAccuracy = nil
         if notifyWatch {
             WatchLink.shared.endGPSWarmup()
+            WatchWorkoutBridge.cancelPrewarm()
         }
         phase = .idle
         progress = 0

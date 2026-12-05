@@ -7,9 +7,21 @@ import WatchConnectivity
 /// The phone keeps its own GPS and pedometer when the watch is absent or silent.
 @MainActor
 enum WatchWorkoutBridge {
+    /// During GPS arming: launch the watch app so optical HR warms up before GO.
+    /// Parks the mirrored session for `mirroredSession` / LiveSession to adopt.
+    static func prewarmTraining(for sport: SportKind) {
+        WatchMirrorGate.shared.prewarm(sport)
+    }
+
     /// Fire-and-forget from GO so the watch enters workout mode while the phone navigates.
+    /// Reuses an in-flight GPS prewarm when the sport matches.
     static func kickoffTraining(for sport: SportKind) {
-        WatchMirrorGate.shared.kickoff(sport)
+        WatchMirrorGate.shared.prewarm(sport)
+    }
+
+    /// User abandoned GPS → GO. End a parked / in-flight watch workout that was never adopted.
+    static func cancelPrewarm() {
+        WatchMirrorGate.shared.cancelPrewarm()
     }
 
     static func mirroredSession(for sport: SportKind) async -> HKWorkoutSession? {
@@ -198,12 +210,18 @@ final class WatchMirrorGate {
     private var held: HKWorkoutSession?
     /// Already returned to the phone. A second callback for this object must not end it.
     private var delivered: HKWorkoutSession?
+    /// Mirrored during GPS prewarm before LiveSession asked. Kept until adopt or cancel.
+    private var parked: HKWorkoutSession?
+    private var parkedSport: SportKind?
+    /// How many `awaitMirror` callers claimed the current delivery. Prewarm parks only
+    /// when it was the sole claimant (LiveSession has not joined yet).
+    private var adoptCount = 0
     /// False after delivery, launch failure, or timeout. A different session is ended
     /// unless `onLateMirror` takes it (phone-only fallback switching to the watch).
     private var accept = false
     /// Bumped on every request so a previous wait cannot clear the next one.
     private var generation = 0
-    /// Shared in-flight launch so GO kickoff and LiveSession await the same mirror.
+    /// Shared in-flight launch so GPS prewarm, GO, and LiveSession await the same mirror.
     private var inFlight: Task<HKWorkoutSession?, Never>?
     private var inFlightSport: SportKind?
     /// Watch unlock / Health prompt often needs more than a few seconds.
@@ -212,16 +230,59 @@ final class WatchMirrorGate {
     /// instead of ending the watch workout that just arrived.
     var onLateMirror: ((HKWorkoutSession) -> Void)?
 
-    /// Starts `startWatchApp` immediately without waiting for the mirrored session.
-    func kickoff(_ sport: SportKind) {
-        Task { _ = await awaitMirror(sport) }
+    /// Starts `startWatchApp` during GPS (or GO). Parks the mirror when this prewarm
+    /// is the sole waiter so LiveSession can adopt without a second launch.
+    func prewarm(_ sport: SportKind) {
+        if let parked, parkedSport == sport { return }
+        if inFlight != nil, inFlightSport == sport { return }
+        Task { @MainActor in
+            let before = self.adoptCount
+            guard let session = await self.awaitMirror(sport) else { return }
+            // Sole claimant: park for LiveSession. Shared in-flight with LiveSession
+            // bumps adoptCount past before+1, so we leave ownership with the consumer.
+            guard self.adoptCount == before + 1 else { return }
+            guard self.parked == nil, self.delivered === session else { return }
+            self.parked = session
+            self.parkedSport = sport
+            self.adoptCount = before
+        }
     }
 
-    /// Reuses an in-flight GO kickoff when the sport matches; otherwise starts a new launch.
-    func awaitMirror(_ sport: SportKind) async -> HKWorkoutSession? {
-        if let inFlight, inFlightSport == sport {
-            return await inFlight.value
+    /// Ends a GPS-prewarmed watch workout that was never handed to LiveSession.
+    func cancelPrewarm() {
+        generation += 1
+        accept = false
+        onLateMirror = nil
+        adoptCount = 0
+        parked?.end()
+        parked = nil
+        parkedSport = nil
+        held?.end()
+        held = nil
+        if let continuation = waiter {
+            waiter = nil
+            continuation.resume(returning: nil)
         }
+        inFlight = nil
+        inFlightSport = nil
+        delivered = nil
+    }
+
+    /// Reuses a parked GPS prewarm or an in-flight launch when the sport matches.
+    func awaitMirror(_ sport: SportKind) async -> HKWorkoutSession? {
+        if let parked, parkedSport == sport {
+            let session = parked
+            self.parked = nil
+            parkedSport = nil
+            adoptCount += 1
+            return session
+        }
+        if let inFlight, inFlightSport == sport {
+            let session = await inFlight.value
+            if session != nil { adoptCount += 1 }
+            return session
+        }
+        adoptCount = 0
         let task = Task { @MainActor in
             defer {
                 if self.inFlightSport == sport {
@@ -233,7 +294,9 @@ final class WatchMirrorGate {
         }
         inFlight = task
         inFlightSport = sport
-        return await task.value
+        let session = await task.value
+        if session != nil { adoptCount += 1 }
+        return session
     }
 
     private func request(_ sport: SportKind) async -> HKWorkoutSession? {
@@ -279,7 +342,7 @@ final class WatchMirrorGate {
     }
 
     private func receive(_ session: HKWorkoutSession) {
-        if session === delivered || session === held { return }
+        if session === delivered || session === held || session === parked { return }
         if accept {
             if waiter != nil {
                 deliver(session)

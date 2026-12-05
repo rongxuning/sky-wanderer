@@ -16,6 +16,8 @@ final class WatchCompanionMirror: NSObject, ObservableObject {
     private var activated = false
     private let location = CLLocationManager()
     private var warmingGPS = false
+    /// Bumps on every sensor push so a late sendMessage error cannot write a stale HR sample.
+    private var sensorPushGeneration = 0
 
     func activate() {
         guard !activated else { return }
@@ -51,27 +53,39 @@ final class WatchCompanionMirror: NSObject, ObservableObject {
         let payload = PhoneWatchGPSWarmup.statusMessage(accuracyMeters: accuracy, ready: ready)
         // GPS warm-up keeps writing application context so a late phone attach
         // still sees the latest accuracy without another fix.
-        sendToPhone(payload, alsoUpdateContext: true)
+        sendToPhone(payload, alsoUpdateContext: true, sensorGeneration: nil)
     }
 
     /// Live HR / steps / running dynamics from the watch workout builder.
     func pushSensors(_ reading: PhoneWatchSensorPush.Reading) {
         let payload = PhoneWatchSensorPush.message(reading)
         guard !payload.isEmpty else { return }
+        sensorPushGeneration += 1
+        let generation = sensorPushGeneration
         // Prefer reachable sendMessage; fall back to application context so a
         // briefly unreachable phone still sees the latest sample when it wakes.
-        sendToPhone(payload, alsoUpdateContext: false)
+        sendToPhone(payload, alsoUpdateContext: false, sensorGeneration: generation)
     }
 
-    private func sendToPhone(_ payload: [String: Any], alsoUpdateContext: Bool) {
+    private func sendToPhone(
+        _ payload: [String: Any],
+        alsoUpdateContext: Bool,
+        sensorGeneration: Int?
+    ) {
         guard WCSession.isSupported() else { return }
         let session = WCSession.default
         guard session.activationState == .activated else { return }
         if session.isReachable {
-            session.sendMessage(payload, replyHandler: nil) { _ in
+            session.sendMessage(payload, replyHandler: nil) { [weak self] _ in
                 // sendMessage can fail while isReachable is still true (radio blip).
-                // Fall back to application context so the latest HR / steps are not dropped.
-                try? session.updateApplicationContext(payload)
+                // Fall back only when this is still the newest sensor push.
+                Task { @MainActor in
+                    guard let self else { return }
+                    if let sensorGeneration, sensorGeneration != self.sensorPushGeneration {
+                        return
+                    }
+                    try? session.updateApplicationContext(payload)
+                }
             }
             if alsoUpdateContext {
                 try? session.updateApplicationContext(payload)

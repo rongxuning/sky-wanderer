@@ -190,8 +190,8 @@ final class LiveSession: ObservableObject {
         // to the fallback origin and appended a fake track onto them.
         if AppleHealth.available {
             do {
-                // Join the GO kickoff (or start a new launch) while Health auth runs,
-                // so the watch is already in workout mode when sensors come up.
+                // Join the GPS-phase / GO prewarm (or start a new launch) while Health
+                // auth runs, so the watch is already collecting HR when sensors come up.
                 installLateMirrorHandler()
                 async let watchMirror = adoptMirroredWatch()
                 try await AppleHealth.authorize()
