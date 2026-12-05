@@ -246,9 +246,9 @@ final class WatchMirrorGate {
     /// Mirrored during GPS prewarm before LiveSession asked. Kept until adopt or cancel.
     private var parked: HKWorkoutSession?
     private var parkedSport: SportKind?
-    /// How many `awaitMirror` callers claimed the current delivery. Prewarm parks only
-    /// when it was the sole claimant (LiveSession has not joined yet).
-    private var adoptCount = 0
+    /// Session already handed to LiveSession (or another awaitMirror consumer).
+    /// `cancelPrewarm` must not `end()` this object.
+    private var adopted: HKWorkoutSession?
     /// False after delivery, launch failure, or timeout. A different session is ended
     /// unless `onLateMirror` takes it (phone-only fallback switching to the watch).
     private var accept = false
@@ -263,22 +263,22 @@ final class WatchMirrorGate {
     /// instead of ending the watch workout that just arrived.
     var onLateMirror: ((HKWorkoutSession) -> Void)?
 
-    /// Starts `startWatchApp` during GPS (or GO). Parks the mirror when this prewarm
-    /// is the sole waiter so LiveSession can adopt without a second launch.
+    /// Starts `startWatchApp` during GPS (or GO) without consuming the mirror.
+    /// When the session arrives with no waiter, it is parked for `awaitMirror`.
     func prewarm(_ sport: SportKind) {
         if let parked, parkedSport == sport { return }
         if inFlight != nil, inFlightSport == sport { return }
-        Task { @MainActor in
-            let before = self.adoptCount
-            guard let session = await self.awaitMirror(sport) else { return }
-            // Sole claimant: park for LiveSession. Shared in-flight with LiveSession
-            // bumps adoptCount past before+1, so we leave ownership with the consumer.
-            guard self.adoptCount == before + 1 else { return }
-            guard self.parked == nil, self.delivered === session else { return }
-            self.parked = session
-            self.parkedSport = sport
-            self.adoptCount = before
+        let task = Task { @MainActor in
+            defer {
+                if self.inFlightSport == sport {
+                    self.inFlight = nil
+                    self.inFlightSport = nil
+                }
+            }
+            return await self.requestPrewarm(sport)
         }
+        inFlight = task
+        inFlightSport = sport
     }
 
     /// Ends a GPS-prewarmed watch workout that was never handed to LiveSession.
@@ -286,11 +286,10 @@ final class WatchMirrorGate {
         generation += 1
         accept = false
         onLateMirror = nil
-        adoptCount = 0
-        parked?.end()
+        endIfNotAdopted(parked)
         parked = nil
         parkedSport = nil
-        held?.end()
+        endIfNotAdopted(held)
         held = nil
         if let continuation = waiter {
             waiter = nil
@@ -298,7 +297,10 @@ final class WatchMirrorGate {
         }
         inFlight = nil
         inFlightSport = nil
-        delivered = nil
+        // Keep `adopted` / `delivered` if LiveSession already owns the session.
+        if delivered !== adopted {
+            delivered = nil
+        }
     }
 
     /// Reuses a parked GPS prewarm or an in-flight launch when the sport matches.
@@ -307,15 +309,29 @@ final class WatchMirrorGate {
             let session = parked
             self.parked = nil
             parkedSport = nil
-            adoptCount += 1
-            return session
+            return claim(session)
         }
         if let inFlight, inFlightSport == sport {
+            // Join the prewarm launch as the waiter so we receive `held` / the mirror
+            // instead of racing the prewarm park path.
+            if accept, waiter == nil {
+                let session: HKWorkoutSession? = await withCheckedContinuation { continuation in
+                    waiter = continuation
+                    if let held {
+                        self.held = nil
+                        deliver(held)
+                    }
+                }
+                return claim(session)
+            }
             let session = await inFlight.value
-            if session != nil { adoptCount += 1 }
-            return session
+            if let parked, parkedSport == sport {
+                self.parked = nil
+                parkedSport = nil
+                return claim(parked)
+            }
+            return claim(session)
         }
-        adoptCount = 0
         let task = Task { @MainActor in
             defer {
                 if self.inFlightSport == sport {
@@ -327,8 +343,74 @@ final class WatchMirrorGate {
         }
         inFlight = task
         inFlightSport = sport
-        let session = await task.value
-        if session != nil { adoptCount += 1 }
+        return claim(await task.value)
+    }
+
+    /// Launch with no waiter. Park the mirrored session when it arrives.
+    private func requestPrewarm(_ sport: SportKind) async -> HKWorkoutSession? {
+        generation += 1
+        let token = generation
+        accept = true
+        held = nil
+        delivered = nil
+        AppleHealth.store.workoutSessionMirroringStartHandler = { session in
+            Task { @MainActor in
+                WatchMirrorGate.shared.receive(session)
+            }
+        }
+        let launched = await launch(sport)
+        guard token == generation else { return nil }
+        if !launched {
+            accept = false
+            return nil
+        }
+        let slices = Int(Self.mirrorWaitNanoseconds / 100_000_000)
+        for _ in 0..<max(1, slices) {
+            guard token == generation else { return nil }
+            if let session = takeHeldForPark(sport: sport) {
+                return session
+            }
+            // A consumer may have installed a waiter and claimed deliver.
+            if let adopted, token == generation {
+                return adopted
+            }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        guard token == generation else { return nil }
+        accept = false
+        // A LiveSession waiter may have joined mid-prewarm — resume or hand off.
+        if let continuation = waiter {
+            waiter = nil
+            if let held {
+                self.held = nil
+                delivered = held
+                continuation.resume(returning: held)
+                return held
+            }
+            continuation.resume(returning: nil)
+            return nil
+        }
+        if let held {
+            self.held = nil
+            handOffLate(held)
+        }
+        return nil
+    }
+
+    private func takeHeldForPark(sport: SportKind) -> HKWorkoutSession? {
+        // Prefer an already-parked session (receive → held → we park below).
+        if let parked, parkedSport == sport {
+            return parked
+        }
+        guard let session = held else { return nil }
+        held = nil
+        delivered = session
+        accept = false
+        // Only park when nobody has claimed the session yet.
+        if adopted == nil {
+            parked = session
+            parkedSport = sport
+        }
         return session
     }
 
@@ -348,6 +430,10 @@ final class WatchMirrorGate {
             if let held {
                 self.held = nil
                 deliver(held)
+            } else if let parked, parkedSport == sport {
+                self.parked = nil
+                parkedSport = nil
+                deliver(parked)
             }
             Task { @MainActor in
                 let launched = await self.launch(sport)
@@ -375,7 +461,9 @@ final class WatchMirrorGate {
     }
 
     private func receive(_ session: HKWorkoutSession) {
-        if session === delivered || session === held || session === parked { return }
+        if session === delivered || session === held || session === parked || session === adopted {
+            return
+        }
         if accept {
             if waiter != nil {
                 deliver(session)
@@ -393,7 +481,7 @@ final class WatchMirrorGate {
         delivered = session
         if let onLateMirror {
             onLateMirror(session)
-        } else {
+        } else if session !== adopted {
             session.end()
         }
     }
@@ -404,6 +492,21 @@ final class WatchMirrorGate {
         delivered = session
         accept = false
         continuation?.resume(returning: session)
+    }
+
+    private func claim(_ session: HKWorkoutSession?) -> HKWorkoutSession? {
+        guard let session else { return nil }
+        adopted = session
+        if parked === session {
+            parked = nil
+            parkedSport = nil
+        }
+        return session
+    }
+
+    private func endIfNotAdopted(_ session: HKWorkoutSession?) {
+        guard let session, session !== adopted else { return }
+        session.end()
     }
 
     /// Launch failed or the wait expired. A held session is offered to `onLateMirror`
