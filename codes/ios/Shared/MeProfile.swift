@@ -129,9 +129,9 @@ enum MeProfileCopy {
 
     static func avatarNote(usesLocalDirectory: Bool) -> String {
         if usesLocalDirectory {
-            return "头像只保存在这台手机上，不会上传。"
+            return "头像只保存在这台手机上，不会上传。选择后可拖动和缩放截选。"
         }
-        return "头像会同步到账号服务，并保存在这台手机上。"
+        return "头像会同步到账号服务，并保存在这台手机上。选择后可拖动和缩放截选。"
     }
 
     static let notificationFootnote = "开关先保存在这台手机上。已登录账号服务时，会同步一份到服务器。推送还没有接通，打开后也不会收到通知。"
