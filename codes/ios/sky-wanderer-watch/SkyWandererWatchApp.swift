@@ -460,9 +460,11 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
             groundContactMilliseconds: reading.groundContactMilliseconds,
             verticalOscillationMillimeters: reading.verticalOscillationMillimeters
         )
-        guard push != lastPushed else { return }
-        lastPushed = push
+        // Dedupe and send only on the main actor so ending the workout cannot
+        // race HealthKit's background builder callback on `lastPushed`.
         Task { @MainActor in
+            guard push != self.lastPushed else { return }
+            self.lastPushed = push
             WatchCompanionMirror.shared.pushSensors(push)
         }
     }
