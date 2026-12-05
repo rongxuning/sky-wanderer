@@ -1,0 +1,749 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>社区模块 · 视觉原型（探索稿）</title>
+<style>
+  :root {
+    --primary: #1E88FE;
+    --grouped: #F5F5F7;
+    --card: #FFFFFF;
+    --card-border: #E4F1FF;
+    --ink: #1C1C1E;
+    --secondary: #8E8E93;
+    --nickname: #636366;
+    --tertiary: #C6C6C8;
+    --starry: #2C2C2E;
+    --on-starry: #C6C6C8;
+    --on-primary: #FFFFFF;
+    --metric-distance: #0277BD;
+    --metric-duration: #A16207;
+    --metric-score: #1E88FE;
+    --page: #ECEEF2;
+    --success: #34C759;
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
+    background: var(--page);
+    color: var(--ink);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  header.doc {
+    max-width: 1680px;
+    margin: 0 auto;
+    padding: 28px 32px 8px;
+  }
+  header.doc h1 {
+    margin: 0 0 6px;
+    font-size: 22px;
+    font-weight: 700;
+  }
+  header.doc p {
+    margin: 0;
+    color: var(--secondary);
+    font-size: 13px;
+    max-width: 720px;
+  }
+  header.doc .tag {
+    display: inline-block;
+    margin-top: 10px;
+    font-size: 11px;
+    font-weight: 600;
+    color: #8A6A00;
+    background: #FFF6D6;
+    padding: 3px 8px;
+    border-radius: 6px;
+  }
+
+  .board {
+    max-width: 860px;
+    margin: 0 auto;
+    padding: 20px 32px 48px;
+    display: grid;
+    grid-template-columns: 390px 390px;
+    gap: 28px 40px;
+    align-items: start;
+    justify-content: center;
+  }
+
+  .phone-col {
+    width: 390px;
+  }
+  .phone-col .caption {
+    margin: 0 0 10px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--secondary);
+  }
+
+  .phone {
+    width: 390px;
+    height: 844px;
+    background: var(--grouped);
+    border-radius: 44px;
+    box-shadow:
+      0 0 0 10px #1a1a1c,
+      0 0 0 12px #3a3a3c,
+      0 24px 48px rgba(0,0,0,0.18);
+    overflow: hidden;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .status {
+    height: 54px;
+    padding: 14px 28px 0;
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    font-size: 15px;
+    font-weight: 600;
+    flex-shrink: 0;
+    background: var(--grouped);
+  }
+  .status .right {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    font-size: 12px;
+  }
+
+  .screen {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    position: relative;
+  }
+
+  .nav-title {
+    padding: 4px 20px 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .nav-title h2 {
+    margin: 0;
+    font-size: 28px;
+    font-weight: 700;
+    letter-spacing: -0.3px;
+  }
+  .nav-actions {
+    display: flex;
+    gap: 8px;
+  }
+  .icon-btn {
+    width: 36px;
+    height: 36px;
+    border-radius: 18px;
+    background: var(--card);
+    border: 1px solid var(--card-border);
+    display: grid;
+    place-items: center;
+    font-size: 16px;
+    color: var(--ink);
+  }
+
+  .segment {
+    margin: 0 20px 14px;
+    padding: 3px;
+    background: #E8E8ED;
+    border-radius: 10px;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 2px;
+  }
+  .segment span {
+    text-align: center;
+    padding: 8px 0;
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--secondary);
+    border-radius: 8px;
+  }
+  .segment span.on {
+    background: var(--card);
+    color: var(--ink);
+    box-shadow: 0 1px 3px rgba(0,0,0,0.08);
+  }
+
+  .list {
+    flex: 1;
+    overflow: hidden;
+    padding: 0 16px 100px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .friend-row, .team-row, .rank-row, .event-row {
+    background: var(--card);
+    border: 1px solid var(--card-border);
+    border-radius: 16px;
+    padding: 12px 14px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .avatar {
+    width: 44px;
+    height: 44px;
+    border-radius: 22px;
+    display: grid;
+    place-items: center;
+    font-size: 16px;
+    font-weight: 700;
+    color: var(--primary);
+    background: #E6F1FE;
+    flex-shrink: 0;
+  }
+  .avatar.team {
+    border-radius: 12px;
+    color: var(--on-primary);
+    background: linear-gradient(145deg, #1E88FE, #1565C0);
+  }
+
+  .row-main { flex: 1; min-width: 0; }
+  .row-main .name {
+    font-size: 17px;
+    font-weight: 600;
+    margin: 0 0 2px;
+  }
+  .row-main .sub {
+    font-size: 13px;
+    color: var(--secondary);
+    margin: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .chev {
+    color: var(--tertiary);
+    font-size: 18px;
+  }
+
+  .badge {
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--on-primary);
+    background: var(--primary);
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    border-radius: 9px;
+    display: grid;
+    place-items: center;
+  }
+
+  /* Friend profile */
+  .profile-head {
+    padding: 8px 20px 18px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+  }
+  .profile-head .avatar {
+    width: 72px;
+    height: 72px;
+    border-radius: 36px;
+    font-size: 28px;
+  }
+  .profile-head .name {
+    font-size: 22px;
+    font-weight: 700;
+    margin: 0;
+  }
+  .profile-head .sub {
+    font-size: 13px;
+    color: var(--nickname);
+    margin: 0;
+  }
+
+  .window-chips {
+    display: flex;
+    gap: 8px;
+    justify-content: center;
+    margin-bottom: 4px;
+  }
+  .chip {
+    font-size: 13px;
+    font-weight: 600;
+    padding: 6px 14px;
+    border-radius: 16px;
+    background: #E8E8ED;
+    color: var(--secondary);
+  }
+  .chip.on {
+    background: var(--starry);
+    color: var(--on-primary);
+  }
+
+  .metrics {
+    margin: 0 16px 12px;
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr;
+    gap: 8px;
+  }
+  .metric {
+    background: var(--card);
+    border: 1px solid var(--card-border);
+    border-radius: 14px;
+    padding: 12px 10px;
+    text-align: center;
+  }
+  .metric .value {
+    font-size: 20px;
+    font-weight: 700;
+    margin: 0 0 2px;
+  }
+  .metric .label {
+    font-size: 11px;
+    color: var(--secondary);
+    margin: 0;
+  }
+  .metric.distance .value { color: var(--metric-distance); }
+  .metric.duration .value { color: var(--metric-duration); }
+  .metric.score .value { color: var(--metric-score); }
+
+  .section {
+    margin: 0 16px 12px;
+  }
+  .section h3 {
+    margin: 0 0 8px;
+    font-size: 15px;
+    font-weight: 600;
+  }
+  .event-row {
+    margin-bottom: 8px;
+  }
+  .event-date {
+    width: 44px;
+    text-align: center;
+    flex-shrink: 0;
+  }
+  .event-date .day {
+    font-size: 18px;
+    font-weight: 700;
+    margin: 0;
+    line-height: 1.1;
+  }
+  .event-date .mon {
+    font-size: 11px;
+    color: var(--secondary);
+    margin: 0;
+  }
+
+  /* Team home */
+  .team-banner {
+    margin: 0 16px 14px;
+    padding: 16px;
+    border-radius: 16px;
+    background: linear-gradient(135deg, #1E88FE 0%, #0D47A1 100%);
+    color: var(--on-primary);
+  }
+  .team-banner h3 {
+    margin: 0 0 4px;
+    font-size: 20px;
+    font-weight: 700;
+  }
+  .team-banner p {
+    margin: 0;
+    font-size: 13px;
+    opacity: 0.9;
+  }
+
+  .rank-row .place {
+    width: 28px;
+    text-align: center;
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--secondary);
+    flex-shrink: 0;
+  }
+  .rank-row .place.top {
+    color: var(--primary);
+  }
+  .rank-row.me {
+    background: #E6F1FE;
+    border-color: #B8D4F8;
+  }
+  .rank-value {
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--metric-distance);
+    flex-shrink: 0;
+  }
+  .rank-value.time {
+    color: var(--metric-duration);
+  }
+
+  .members-mini {
+    margin: 0 16px 10px;
+    font-size: 13px;
+    color: var(--secondary);
+  }
+
+  /* Floating tab bar */
+  .tabbar-wrap {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 10px;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 10px;
+    padding: 0 16px;
+    pointer-events: none;
+  }
+  .avatar-plate {
+    width: 48px;
+    height: 48px;
+    border-radius: 24px;
+    background: var(--starry);
+    box-shadow: 0 4px 16px rgba(0,0,0,0.18);
+    display: grid;
+    place-items: center;
+  }
+  .avatar-plate .dot {
+    width: 40px;
+    height: 40px;
+    border-radius: 20px;
+    background: linear-gradient(160deg, #7EB6FF, #1E88FE);
+  }
+  .tabbar {
+    display: flex;
+    align-items: center;
+    background: var(--starry);
+    border-radius: 24px;
+    padding: 2px;
+    box-shadow: 0 4px 16px rgba(0,0,0,0.18);
+    height: 48px;
+  }
+  .tab {
+    width: 56px;
+    height: 44px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    color: var(--on-starry);
+    font-size: 10px;
+    font-weight: 500;
+    position: relative;
+  }
+  .tab .sym {
+    font-size: 14px;
+    line-height: 1;
+  }
+  .tab.on {
+    color: var(--ink);
+  }
+  .tab.on::before {
+    content: "";
+    position: absolute;
+    width: 38px;
+    height: 38px;
+    border-radius: 19px;
+    background: var(--on-primary);
+    z-index: 0;
+  }
+  .tab.on .sym,
+  .tab.on .lbl {
+    position: relative;
+    z-index: 1;
+  }
+
+  .back-bar {
+    padding: 4px 12px 8px;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .back-bar .back {
+    font-size: 17px;
+    font-weight: 500;
+    color: var(--primary);
+    display: flex;
+    align-items: center;
+    gap: 2px;
+  }
+  .back-bar .title {
+    flex: 1;
+    text-align: center;
+    font-size: 17px;
+    font-weight: 600;
+    margin-right: 48px;
+  }
+</style>
+</head>
+<body>
+<header class="doc">
+  <h1>社区模块 · 视觉原型</h1>
+  <p>探索稿，未确认。对齐 Sky 设计系统浅色 token；底部为五项标签，社区在路线右侧。内部仍分好友 / 团队。</p>
+  <span class="tag">未确认 · 勿放入 docs/design/visuals/</span>
+</header>
+
+<div class="board">
+
+  <!-- 1 Friends list -->
+  <div class="phone-col">
+    <p class="caption">1 · 社区 · 好友</p>
+    <div class="phone">
+      <div class="status">
+        <span>9:41</span>
+        <span class="right">▐▐▐  ·●</span>
+      </div>
+      <div class="screen">
+        <div class="nav-title">
+          <h2>社区</h2>
+          <div class="nav-actions">
+            <div class="icon-btn" title="申请">✉</div>
+            <div class="icon-btn" title="添加">＋</div>
+          </div>
+        </div>
+        <div class="segment">
+          <span class="on">好友</span>
+          <span>团队</span>
+        </div>
+        <div class="list">
+          <div class="friend-row">
+            <div class="avatar">宁</div>
+            <div class="row-main">
+              <p class="name">阿宁</p>
+              <p class="sub">3 天前跑步 8.2 km</p>
+            </div>
+            <span class="chev">›</span>
+          </div>
+          <div class="friend-row">
+            <div class="avatar">林</div>
+            <div class="row-main">
+              <p class="name">小林</p>
+              <p class="sub">昨天徒步 12.8 km</p>
+            </div>
+            <span class="chev">›</span>
+          </div>
+          <div class="friend-row">
+            <div class="avatar">舟</div>
+            <div class="row-main">
+              <p class="name">周舟</p>
+              <p class="sub">本周跑步 24.1 km</p>
+            </div>
+            <div class="badge">1</div>
+            <span class="chev">›</span>
+          </div>
+          <div class="friend-row">
+            <div class="avatar">辰</div>
+            <div class="row-main">
+              <p class="name">小辰</p>
+              <p class="sub">暂无近期训练</p>
+            </div>
+            <span class="chev">›</span>
+          </div>
+        </div>
+        <div class="tabbar-wrap">
+          <div class="avatar-plate"><div class="dot"></div></div>
+          <div class="tabbar">
+            <div class="tab"><span class="sym">☰</span><span class="lbl">记录</span></div>
+            <div class="tab"><span class="sym">▥</span><span class="lbl">分析</span></div>
+            <div class="tab"><span class="sym">◎</span><span class="lbl">训练</span></div>
+            <div class="tab"><span class="sym">⌖</span><span class="lbl">路线</span></div>
+            <div class="tab on"><span class="sym">👥</span><span class="lbl">社区</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 2 Friend profile -->
+  <div class="phone-col">
+    <p class="caption">2 · 好友主页</p>
+    <div class="phone">
+      <div class="status">
+        <span>9:41</span>
+        <span class="right">▐▐▐  ·●</span>
+      </div>
+      <div class="screen">
+        <div class="back-bar">
+          <span class="back">‹ 社区</span>
+          <span class="title"></span>
+        </div>
+        <div class="profile-head">
+          <div class="avatar">宁</div>
+          <p class="name">阿宁</p>
+          <p class="sub">户外跑步 · 上海</p>
+          <div class="window-chips">
+            <span class="chip on">近 7 日</span>
+            <span class="chip">近 30 日</span>
+          </div>
+        </div>
+        <div class="metrics">
+          <div class="metric distance">
+            <p class="value">32.4</p>
+            <p class="label">跑量（公里）</p>
+          </div>
+          <div class="metric duration">
+            <p class="value">3:12</p>
+            <p class="label">训练时间</p>
+          </div>
+          <div class="metric score">
+            <p class="value">78</p>
+            <p class="label">训练评分</p>
+          </div>
+        </div>
+        <div class="section">
+          <h3>赛事日程</h3>
+          <div class="event-row">
+            <div class="event-date">
+              <p class="day">14</p>
+              <p class="mon">12月</p>
+            </div>
+            <div class="row-main">
+              <p class="name">滨江半马备战</p>
+              <p class="sub">周日 07:30 · 徐汇滨江</p>
+            </div>
+          </div>
+          <div class="event-row">
+            <div class="event-date">
+              <p class="day">28</p>
+              <p class="mon">12月</p>
+            </div>
+            <div class="row-main">
+              <p class="name">跨年夜跑</p>
+              <p class="sub">备忘 · 仅好友可见</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 3 Teams list -->
+  <div class="phone-col">
+    <p class="caption">3 · 社区 · 团队</p>
+    <div class="phone">
+      <div class="status">
+        <span>9:41</span>
+        <span class="right">▐▐▐  ·●</span>
+      </div>
+      <div class="screen">
+        <div class="nav-title">
+          <h2>社区</h2>
+          <div class="nav-actions">
+            <div class="icon-btn">＋</div>
+          </div>
+        </div>
+        <div class="segment">
+          <span>好友</span>
+          <span class="on">团队</span>
+        </div>
+        <div class="list">
+          <div class="team-row">
+            <div class="avatar team">湖</div>
+            <div class="row-main">
+              <p class="name">湖滨跑团</p>
+              <p class="sub">12 人 · 管理员</p>
+            </div>
+            <span class="chev">›</span>
+          </div>
+          <div class="team-row">
+            <div class="avatar team">晨</div>
+            <div class="row-main">
+              <p class="name">晨跑小队</p>
+              <p class="sub">5 人 · 成员</p>
+            </div>
+            <span class="chev">›</span>
+          </div>
+          <div class="team-row">
+            <div class="avatar team">山</div>
+            <div class="row-main">
+              <p class="name">周末徒步</p>
+              <p class="sub">8 人 · 成员</p>
+            </div>
+            <span class="chev">›</span>
+          </div>
+        </div>
+        <div class="tabbar-wrap">
+          <div class="avatar-plate"><div class="dot"></div></div>
+          <div class="tabbar">
+            <div class="tab"><span class="sym">☰</span><span class="lbl">记录</span></div>
+            <div class="tab"><span class="sym">▥</span><span class="lbl">分析</span></div>
+            <div class="tab"><span class="sym">◎</span><span class="lbl">训练</span></div>
+            <div class="tab"><span class="sym">⌖</span><span class="lbl">路线</span></div>
+            <div class="tab on"><span class="sym">👥</span><span class="lbl">社区</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 4 Team leaderboard -->
+  <div class="phone-col">
+    <p class="caption">4 · 团队主页 · 跑量榜</p>
+    <div class="phone">
+      <div class="status">
+        <span>9:41</span>
+        <span class="right">▐▐▐  ·●</span>
+      </div>
+      <div class="screen">
+        <div class="back-bar">
+          <span class="back">‹ 社区</span>
+          <span class="title">湖滨跑团</span>
+        </div>
+        <div class="team-banner">
+          <h3>湖滨跑团</h3>
+          <p>12 名成员 · 近 7 日榜单</p>
+        </div>
+        <div class="segment" style="margin-bottom:10px">
+          <span class="on">跑量榜</span>
+          <span>训练时间</span>
+        </div>
+        <p class="members-mini">窗口：近 7 日 · 跑步家族距离</p>
+        <div class="list" style="padding-bottom:24px">
+          <div class="rank-row">
+            <span class="place top">1</span>
+            <div class="avatar">舟</div>
+            <div class="row-main"><p class="name">周舟</p><p class="sub">5 次训练</p></div>
+            <span class="rank-value">48.2 km</span>
+          </div>
+          <div class="rank-row me">
+            <span class="place top">2</span>
+            <div class="avatar">我</div>
+            <div class="row-main"><p class="name">我</p><p class="sub">4 次训练</p></div>
+            <span class="rank-value">41.6 km</span>
+          </div>
+          <div class="rank-row">
+            <span class="place top">3</span>
+            <div class="avatar">宁</div>
+            <div class="row-main"><p class="name">阿宁</p><p class="sub">4 次训练</p></div>
+            <span class="rank-value">32.4 km</span>
+          </div>
+          <div class="rank-row">
+            <span class="place">4</span>
+            <div class="avatar">林</div>
+            <div class="row-main"><p class="name">小林</p><p class="sub">2 次训练</p></div>
+            <span class="rank-value">18.0 km</span>
+          </div>
+          <div class="rank-row">
+            <span class="place">5</span>
+            <div class="avatar">辰</div>
+            <div class="row-main"><p class="name">小辰</p><p class="sub">本周暂无训练</p></div>
+            <span class="rank-value">0 km</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+</div>
+</body>
+</html>
