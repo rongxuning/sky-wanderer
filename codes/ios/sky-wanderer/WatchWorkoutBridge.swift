@@ -260,6 +260,9 @@ final class WatchMirrorGate {
     private var inFlightSport: SportKind?
     /// Identity for the current inFlight Task so a stale clear cannot drop a newer one.
     private var inFlightID = 0
+    /// True only when `startWatchApp` itself failed. A wait timeout is not a launch
+    /// failure — the watch workout may still be running and arrive late.
+    private var launchFailed = false
     /// Watch unlock / Health prompt often needs more than a few seconds.
     private static let mirrorWaitNanoseconds: UInt64 = 20_000_000_000
     /// After the initial wait gives up, LiveSession can still adopt a late mirror
@@ -276,6 +279,7 @@ final class WatchMirrorGate {
         generation += 1
         accept = false
         onLateMirror = nil
+        launchFailed = false
         held?.end()
         held = nil
         if let continuation = waiter {
@@ -300,37 +304,48 @@ final class WatchMirrorGate {
         }
     }
 
-    /// Next GPS arming after a previous workout finished. Clears adopt tracking.
+    /// Next GPS arming after a previous workout. Clears adopt tracking and ends any
+    /// leftover unadopted prewarm so a new `startWatchApp` does not stack.
     func resetForNewArming() {
         generation += 1
         accept = false
         onLateMirror = nil
+        launchFailed = false
         held?.end()
         held = nil
         if let continuation = waiter {
             waiter = nil
             continuation.resume(returning: nil)
         }
+        let task = inFlight
+        let protect = adoptedSession
         clearInFlight()
         delivered = nil
         adoptedSession = nil
+        guard let task else { return }
+        Task { @MainActor in
+            // Never end a session LiveSession already adopted.
+            if let session = await task.value, session !== protect {
+                session.end()
+            }
+        }
     }
 
     /// Joins the GPS/GO in-flight launch, or starts one.
-    /// Retries once when a prior prewarm timed out with `nil`, so GO still launches.
+    /// Retries once only when `startWatchApp` failed — not on wait timeout, which
+    /// would start a second watch workout while the first may still arrive late.
     func awaitMirror(_ sport: SportKind) async -> HKWorkoutSession? {
         let first = ensureInFlight(sport)
         var session = await first.value
-        if session == nil {
-            // Failed / timed-out prewarm must not block a fresh startWatchApp.
-            if inFlight === first || inFlightSport == sport {
-                clearInFlight()
-            }
+        if session == nil, launchFailed {
+            clearInFlight()
+            launchFailed = false
             session = await ensureInFlight(sport).value
         }
         if let session {
             adoptedSession = session
             delivered = session
+            launchFailed = false
             if inFlightSport == sport {
                 clearInFlight()
             }
@@ -346,8 +361,9 @@ final class WatchMirrorGate {
         let id = inFlightID
         let task = Task { @MainActor in
             let session = await self.request(sport)
-            // Drop a nil result so the next ensureInFlight starts a new launch.
-            if session == nil, self.inFlightID == id {
+            // Drop a hard launch failure so GO can retry. Keep a timeout `nil`
+            // cached so ensureInFlight does not call startWatchApp again.
+            if session == nil, self.inFlightID == id, self.launchFailed {
                 self.inFlight = nil
                 self.inFlightSport = nil
             }
@@ -368,6 +384,7 @@ final class WatchMirrorGate {
         generation += 1
         let token = generation
         accept = true
+        launchFailed = false
         held = nil
         // Keep `delivered` if it still names the adopted live session.
         if adoptedSession == nil {
@@ -391,11 +408,13 @@ final class WatchMirrorGate {
                     return
                 }
                 if !launched {
+                    self.launchFailed = true
                     self.giveUp(resumeNil: true)
                     return
                 }
                 try? await Task.sleep(nanoseconds: Self.mirrorWaitNanoseconds)
                 guard token == self.generation else { return }
+                // Timeout: watch app likely started; do not mark launchFailed.
                 self.giveUp(resumeNil: self.waiter != nil)
             }
         }
@@ -429,10 +448,13 @@ final class WatchMirrorGate {
     /// same object is ignored instead of ending the workout the phone just took over.
     private func handOffLate(_ session: HKWorkoutSession) {
         if session === adoptedSession { return }
-        delivered = session
         if let onLateMirror {
+            // LiveSession will take this over — treat as adopted for cancel/dedup.
+            adoptedSession = session
+            delivered = session
             onLateMirror(session)
         } else {
+            delivered = session
             session.end()
         }
     }
