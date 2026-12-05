@@ -40,6 +40,11 @@ final class WatchLink: NSObject, WCSessionDelegate, PhoneWatchLiveSink {
     private var pendingAvatarName = ""
     /// GPS warm-up replies from the watch before GO.
     private var gpsWarmupHandler: ((Double?, Bool) -> Void)?
+    /// GPS-phase listener: phone recognizes that watch optical HR is flowing.
+    /// Recording into the workout series starts only after GO → LiveSession.
+    private var prewarmHeartHandler: ((Double) -> Void)?
+    /// Latest BPM seen during GPS prewarm. LiveSession consumes this at GO.
+    private var prewarmHeartBPM: Double?
     /// Live sensor samples pushed by the watch builder over WatchConnectivity.
     @MainActor var onSensorReading: ((PhoneWatchSensorPush.Reading) -> Void)?
 
@@ -47,6 +52,29 @@ final class WatchLink: NSObject, WCSessionDelegate, PhoneWatchLiveSink {
         guard await activateIfNeeded() else { return false }
         let session = WCSession.default
         return session.isPaired && session.isWatchAppInstalled
+    }
+
+    /// GPS arming: observe watch HR pushes so the phone can mark the source as seen.
+    /// Does not write a workout series — that starts in LiveSession after GO.
+    @MainActor
+    func beginPrewarmHeartListen(_ handler: @escaping (Double) -> Void) {
+        prewarmHeartHandler = handler
+    }
+
+    @MainActor
+    func endPrewarmHeartListen(clearBPM: Bool) {
+        prewarmHeartHandler = nil
+        if clearBPM {
+            prewarmHeartBPM = nil
+        }
+    }
+
+    /// Hands the GPS-recognized BPM to LiveSession once, then clears it.
+    @MainActor
+    func takePrewarmHeartBPM() -> Double? {
+        let value = prewarmHeartBPM
+        prewarmHeartBPM = nil
+        return value
     }
 
     /// Ask the paired watch to start acquiring satellites. Handler receives accuracy and ready.
@@ -94,7 +122,12 @@ final class WatchLink: NSObject, WCSessionDelegate, PhoneWatchLiveSink {
         ingestGPSWarmup(message)
         guard let reading = PhoneWatchSensorPush.parse(message) else { return }
         Task { @MainActor in
-            WatchLink.shared.onSensorReading?(reading)
+            let link = WatchLink.shared
+            if let heart = reading.heartRate, heart > 0 {
+                link.prewarmHeartBPM = heart
+                link.prewarmHeartHandler?(heart)
+            }
+            link.onSensorReading?(reading)
         }
     }
 

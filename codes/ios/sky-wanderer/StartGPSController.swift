@@ -2,11 +2,17 @@ import Combine
 import Foundation
 
 /// Owns the GPS → GO arming flow on the training start button.
+///
+/// With a paired watch, GPS arming also prewarms `startWatchApp` and lets the
+/// phone **recognize** incoming HR samples. Workout **recording** of those
+/// samples starts only after GO → LiveSession.
 @MainActor
 final class StartGPSController: ObservableObject {
     @Published private(set) var phase: StartGPSGate.Phase = .idle
     /// 0…1 clockwise ring fill from 12 o'clock.
     @Published private(set) var progress: Double = 0
+    /// True once the phone has seen a positive watch HR sample during GPS.
+    @Published private(set) var heartRecognized = false
 
     var label: String { StartGPSGate.label(phase: phase) }
 
@@ -25,10 +31,12 @@ final class StartGPSController: ObservableObject {
         cancel(notifyWatch: false)
         // Drop any leftover parked mirror from a prior arming that skipped notify.
         WatchWorkoutBridge.cancelPrewarm()
+        WatchLink.shared.endPrewarmHeartListen(clearBPM: true)
         self.outdoor = outdoor
         self.sport = sport
         phase = .acquiring
         progress = 0
+        heartRecognized = false
         phoneAccuracy = phoneAccuracyMeters
         watchAccuracy = nil
         watchResolved = false
@@ -41,13 +49,16 @@ final class StartGPSController: ObservableObject {
             self.watchRequired = hasWatch
             self.watchResolved = true
             if hasWatch {
-                // Warm satellites and start the watch workout so optical HR is
-                // already collecting by the time the user taps GO.
+                // Warm satellites and start the watch workout so optical HR flows.
+                // Phone only recognizes samples here; LiveSession records after GO.
                 WatchLink.shared.beginGPSWarmup { [weak self] accuracy, _ in
                     Task { @MainActor in
                         self?.watchAccuracy = accuracy
                         self?.recompute()
                     }
+                }
+                WatchLink.shared.beginPrewarmHeartListen { [weak self] _ in
+                    self?.heartRecognized = true
                 }
                 WatchWorkoutBridge.prewarmTraining(for: self.sport)
             }
@@ -62,6 +73,8 @@ final class StartGPSController: ObservableObject {
     }
 
     /// Leaves acquiring/ready and stops the watch warm-up / HR prewarm.
+    /// - Parameter notifyWatch: when false (GO path), keep the parked mirror and
+    ///   the last recognized BPM for LiveSession; only detach the GPS listener.
     func cancel(notifyWatch: Bool = true) {
         tickTask?.cancel()
         tickTask = nil
@@ -71,6 +84,9 @@ final class StartGPSController: ObservableObject {
         watchResolved = false
         watchRequired = false
         watchAccuracy = nil
+        heartRecognized = false
+        // Always stop listening; clear BPM only when abandoning the arming.
+        WatchLink.shared.endPrewarmHeartListen(clearBPM: notifyWatch)
         if notifyWatch {
             WatchLink.shared.endGPSWarmup()
             WatchWorkoutBridge.cancelPrewarm()

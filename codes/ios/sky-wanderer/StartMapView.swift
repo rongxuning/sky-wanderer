@@ -528,7 +528,7 @@ struct StartMapView: View {
         }
         switch gps.phase {
         case .idle:
-            // Phone GPS + paired-watch check, GPS warm-up, and watch HR prewarm.
+            // Phone GPS + watch check/prewarm. Phone recognizes HR; recording waits for GO.
             location.request()
             gps.begin(
                 outdoor: draft.sport.usesOutdoorLocation,
@@ -541,7 +541,7 @@ struct StartMapView: View {
             launching = true
             // Reuse GPS-phase prewarm when present; otherwise launch now.
             WatchWorkoutBridge.kickoffTraining(for: draft.sport)
-            // Keep the parked / in-flight mirror for LiveSession — do not cancelPrewarm.
+            // Keep parked mirror + recognized BPM for LiveSession recording after GO.
             gps.cancel(notifyWatch: false)
             WatchLink.shared.endGPSWarmup()
             path.append(TrainRoute.live)
