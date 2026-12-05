@@ -105,11 +105,11 @@ enum StartMapChrome {
     }
 
     /// Screen-height fraction for the top edge of the first left-tool button.
-    /// Vertical tenths from the top; use the 30% line.
-    static let toolColumnTopFraction: ChromeLength = 0.3
+    /// Use the 35% line from the top.
+    static let toolColumnTopFraction: ChromeLength = 0.35
 
     /// Top edge of the first left-tool button on a screen of `screenHeight`.
-    /// On an 852pt phone this is 255.6; a 200pt four-button column then runs to 455.6.
+    /// On an 852pt phone this is 298.2; a 200pt four-button column then runs to 498.2.
     static func toolColumnOriginY(screenHeight: ChromeLength) -> ChromeLength {
         max(0, screenHeight * toolColumnTopFraction)
     }
@@ -127,7 +127,7 @@ enum StartMapChrome {
         )
     }
 
-    /// Records-page filter tool while docked. Top edge shares the 30% line with
+    /// Records-page filter tool while docked. Top edge shares the 35% line with
     /// the training column’s first button.
     static func filterToolHomeCenter(screenHeight: ChromeLength) -> (x: ChromeLength, y: ChromeLength) {
         (
@@ -159,7 +159,7 @@ enum StartMapChrome {
         )
     }
 
-    /// Records filter flight: docked on the 30% line → screen center.
+    /// Records filter flight: docked on the 35% line → screen center.
     static func filterToolPosition(
         progress: ChromeLength,
         screenWidth: ChromeLength,
@@ -175,7 +175,7 @@ enum StartMapChrome {
     }
 
     /// Route-list search chrome. Docked: search (first button) top sits on the
-    /// shared 30% line. Searching: the search row’s bottom sits 12pt above
+    /// shared 35% line. Searching: the search row’s bottom sits 12pt above
     /// `keyboardTop`, measured in the same space as `screenHeight`.
     /// Without a keyboard frame, it rests 12pt above the view’s bottom edge.
     static func routeSearchChromeTop(
