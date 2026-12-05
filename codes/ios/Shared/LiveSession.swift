@@ -190,8 +190,8 @@ final class LiveSession: ObservableObject {
         // to the fallback origin and appended a fake track onto them.
         if AppleHealth.available {
             do {
-                // Join the GO kickoff (or start a new launch) while Health auth runs,
-                // so the watch is already in workout mode when sensors come up.
+                // Join the GPS-phase / GO prewarm (or start a new launch) while Health
+                // auth runs, so the watch is already collecting HR when sensors come up.
                 installLateMirrorHandler()
                 async let watchMirror = adoptMirroredWatch()
                 try await AppleHealth.authorize()
@@ -253,6 +253,8 @@ final class LiveSession: ObservableObject {
 
     /// Reads heart-rate samples written during this workout (mirrored watch, lingering
     /// watch session, or a paired Bluetooth strap). Does not invent older resting samples.
+    /// GPS-phase recognition may already have seen a BPM; recording into `heartSeries`
+    /// still starts only on the post-GO tick loop below.
     private func startHeartProbe() {
         heartProbe.onHeart = { [weak self] bpm in
             Task { @MainActor in
@@ -261,6 +263,11 @@ final class LiveSession: ObservableObject {
         }
         heartProbe.start(from: startedAt)
         #if os(iOS)
+        // Seed the live number from GPS recognition so the sheet is not blank
+        // while the first in-workout sample arrives. Series recording waits for tick().
+        if let prewarm = WatchLink.shared.takePrewarmHeartBPM(), prewarm > 0 {
+            noteHeart(prewarm)
+        }
         WatchLink.shared.onSensorReading = { [weak self] reading in
             self?.applySensorPush(reading)
         }
@@ -819,6 +826,11 @@ final class LiveSession: ObservableObject {
            !simulating,
            sampleTick % 10 == 0 {
             beginIndoorStartPin(location)
+        }
+        // Phone has no optical HR. After a short wait with no watch / strap sample,
+        // mark `.none` so the live sheet can show 「无来源」 without staying on `.unknown`.
+        if !simulating, heartRate <= 0, heartSource == .unknown, elapsed > 35 {
+            heartSource = .none
         }
         publishLive()
         if let last = route.last {

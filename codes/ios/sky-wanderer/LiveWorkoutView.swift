@@ -133,6 +133,7 @@ private struct LiveBody: View {
     @EnvironmentObject private var app: PhoneAppState
     @State private var stripHeight: CGFloat = PlannedRouteStrip.occupiedHeight
     @State private var summaryHeight: CGFloat = 0
+    @State private var leftToolsExpanded = true
     /// Live training keeps the blue dot in the middle of the map above the sheet.
     @State private var followUser = true
     @State private var userMovedCamera = false
@@ -144,14 +145,15 @@ private struct LiveBody: View {
             let total = geo.size.height
             let safeBottom = geo.safeAreaInsets.bottom
             let hasPlan = session.plannedRoute.count >= 2
-            let gap = LiveSheetMetrics.plateScreenGap
             let plate = summaryHeight > 1 ? summaryHeight : LiveSheetMetrics.summaryFallback
-            let mapBody = max(LiveSheetMetrics.mapFloor, total - plate - gap)
-            let firstScreen = mapBody + plate + gap
+            // Map fills the first screen; the dark plate sits flush on the bottom
+            // (same seating as workout / route detail — no float gap under the card).
+            let mapBody = max(LiveSheetMetrics.mapFloor, total - plate)
+            let firstScreen = mapBody + plate
             let strip = hasPlan ? stripHeight : 0
             // Preference height is after `-Radius.sheet` padding; add the radius so
             // credits / obscured band clear the drawn card top.
-            let covered = plate + gap + SkyTheme.Radius.sheet + strip
+            let covered = plate + SkyTheme.Radius.sheet + strip
             let fraction = min(0.72, Double(covered / max(firstScreen, 1)))
             ScrollViewReader { proxy in
                 ScrollView {
@@ -180,6 +182,13 @@ private struct LiveBody: View {
                                 onUserCameraChange: {
                                     followUser = false
                                     userMovedCamera = true
+                                    // Same as finger-scroll: tuck the left tools into the rail
+                                    // so a map pan is not covered by the pause / stop column.
+                                    if leftToolsExpanded {
+                                        withAnimation(.easeInOut(duration: 0.22)) {
+                                            leftToolsExpanded = false
+                                        }
+                                    }
                                 }
                             )
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -194,9 +203,6 @@ private struct LiveBody: View {
                                             Color.clear.preference(key: LiveSummaryHeightKey.self, value: proxy.size.height)
                                         }
                                     }
-                                Color.clear
-                                    .frame(height: gap)
-                                    .allowsHitTesting(false)
                             }
                             if hasPlan {
                                 PlannedRouteStrip(session: session)
@@ -206,8 +212,8 @@ private struct LiveBody: View {
                                         }
                                     }
                                     // Sit just above the drawn card top (layout plate +
-                                    // sheet overlap + float gap).
-                                    .padding(.bottom, plate + gap + SkyTheme.Radius.sheet)
+                                    // sheet overlap).
+                                    .padding(.bottom, plate + SkyTheme.Radius.sheet)
                             }
                         }
                         .frame(height: firstScreen)
@@ -218,6 +224,7 @@ private struct LiveBody: View {
                     }
                 }
                 .scrollIndicators(.hidden)
+                .skyCollapseLeftTools(expanded: $leftToolsExpanded)
                 .overlay {
                     // Tip → physical bottom = bottomPad, no safe-area inset.
                     VStack(spacing: 0) {
@@ -237,11 +244,8 @@ private struct LiveBody: View {
                 }
             }
             .overlay(alignment: .topLeading) {
-                mapToolColumn
+                mapToolColumn(in: geo)
                     .disabled(reviewing)
-                    .padding(.leading, CGFloat(StartMapChrome.toolLeading))
-                    // Same first-button 40% line as 训练页 `StartMapChrome.toolColumnOriginY`.
-                    .padding(.top, CGFloat(StartMapChrome.toolColumnOriginY(screenHeight: ChromeLength(total))))
             }
             .onPreferenceChange(PlannedStripHeightKey.self) { height in
                 guard height > 1, height < 360, abs(height - stripHeight) > 0.5 else { return }
@@ -251,17 +255,46 @@ private struct LiveBody: View {
                 guard height > 1, abs(height - summaryHeight) > 0.5 else { return }
                 summaryHeight = height
             }
+            .onAppear {
+                leftToolsExpanded = true
+            }
         }
         .ignoresSafeArea()
         .background(SkyTheme.Color.grouped)
     }
 
-    private var mapToolColumn: some View {
-        VStack(spacing: CGFloat(StartMapChrome.toolGap)) {
-            locateButton
-            pauseButton
-            endButton
+    private func mapToolColumn(in geo: GeometryProxy) -> some View {
+        let diameter = CGFloat(StartMapChrome.toolDiameter)
+        let gap = CGFloat(StartMapChrome.toolGap)
+        let count = 3
+        let columnHeight = CGFloat(count) * diameter + CGFloat(max(0, count - 1)) * gap
+        let plate = summaryHeight > 1 ? summaryHeight : LiveSheetMetrics.summaryFallback
+        // Clear the drawn card top (layout plate + sheet overlap).
+        let cardTop = geo.size.height - plate - SkyTheme.Radius.sheet
+        let idealTop = CGFloat(StartMapChrome.toolColumnOriginY(screenHeight: ChromeLength(geo.size.height)))
+        // Keep at least `related` (8pt) between the tool column and the summary card.
+        let top = min(idealTop, max(0, cardTop - columnHeight - SkyTheme.Spacing.related))
+        let midY = top + columnHeight / 2
+        return SkyCollapsibleLeftTools(
+            expanded: leftToolsExpanded,
+            onExpand: {
+                withAnimation(.easeInOut(duration: 0.22)) {
+                    leftToolsExpanded = true
+                }
+            }
+        ) {
+            VStack(spacing: gap) {
+                locateButton
+                pauseButton
+                endButton
+            }
         }
+        .position(
+            x: leftToolsExpanded
+                ? CGFloat(StartMapChrome.toolLeading) + diameter / 2
+                : CGFloat(StartMapChrome.collapsedRailCenterX),
+            y: midY
+        )
     }
 
     private var locateButton: some View {
@@ -270,6 +303,9 @@ private struct LiveBody: View {
             userMovedCamera = false
             followUser = true
             locateToken += 1
+            withAnimation(.easeInOut(duration: 0.22)) {
+                leftToolsExpanded = true
+            }
         } label: {
             Image(systemName: "location.fill")
                 .font(.system(size: 17, weight: .semibold))
@@ -723,13 +759,12 @@ private struct LiveDetailModules: View {
 }
 
 private enum LiveSheetMetrics {
-    /// Live sheet still floats above the home indicator. Record detail’s plate is flush
-    /// (`plateScreenGap` 0). Scroll-hint pad is `DetailScrollHintChevron.bottomPad`.
-    static let metricsGap: CGFloat = 10
-    static let metricsBottomPad: CGFloat = 18
-    static let plateScreenGap: CGFloat = 20
+    /// Match workout / route detail primary metrics row gap.
+    static let metricsGap: CGFloat = 9
+    /// Last metrics row → card bottom edge (same as workout detail).
+    static let metricsBottomPad: CGFloat = 16
     static let mapFloor: CGFloat = 240
-    /// Plate only (no float gap) before the first height measurement lands.
+    /// Plate only before the first height measurement lands.
     static let summaryFallback: CGFloat = 200
 }
 
@@ -792,12 +827,14 @@ private struct LiveSectionTitle: View {
     }
 }
 
+/// Live summary plate. Bottom corners are square so the card covers the
+/// physical screen edge (same seating as workout / route detail).
 private struct LiveSheetShape: Shape {
     func path(in rect: CGRect) -> Path {
         UnevenRoundedRectangle(
             topLeadingRadius: SkyTheme.Radius.sheet,
-            bottomLeadingRadius: SkyTheme.Radius.card,
-            bottomTrailingRadius: SkyTheme.Radius.card,
+            bottomLeadingRadius: 0,
+            bottomTrailingRadius: 0,
             topTrailingRadius: SkyTheme.Radius.sheet,
             style: .continuous
         ).path(in: rect)

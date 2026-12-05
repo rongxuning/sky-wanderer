@@ -4,7 +4,9 @@ import Foundation
 ///
 /// Progress maps horizontal accuracy onto 0…1. Worse than `weakMeters` stays near
 /// zero; at or better than `readyMeters` the ring is full and the label can flip to GO.
-/// When a paired watch is warming up, both phone and watch must be ready (or the
+/// When a paired watch is present, GPS arming also prewarms `startWatchApp` so the
+/// phone can **recognize** optical HR before GO. Workout **recording** of HR starts
+/// only after GO → LiveSession. Both phone and watch GPS must be ready (or the
 /// watch wait times out) before GO.
 enum StartGPSGate {
     /// Outdoor sports. Matches the start-map green signal band.
