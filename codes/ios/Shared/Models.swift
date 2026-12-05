@@ -64,7 +64,7 @@ enum SportKind: String, Codable, Hashable, CaseIterable, Identifiable {
 
     /// Legacy sport-specific glass-plate assets. The list card no longer uses
     /// these: no-track / no-location plates draw the full-color
-    /// `RecordEmptyMark` (blue gradient + white mark) for every sport.
+    /// `RecordEmptyMark` (alpine goat illustration) for every sport.
     var listThumbnailAsset: String? {
         switch self {
         case .functionalStrength: return "RecordSportStrength"
