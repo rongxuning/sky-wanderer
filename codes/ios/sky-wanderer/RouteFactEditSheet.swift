@@ -46,6 +46,26 @@ struct RouteFactEditSheet: View {
     @State private var cumulativeDescent = ""
     @State private var error: String?
     @State private var loaded = false
+    /// Open fully expanded so the form and keyboard sit together.
+    @State private var detent: PresentationDetent = .large
+    @FocusState private var focusedField: Field?
+
+    private enum Field: Hashable {
+        case routeName
+        case creator
+        case name
+        case cutoff
+        case distance
+        case ascent
+        case descent
+        case peak
+        case segmentDistance
+        case segmentAscent
+        case segmentDescent
+        case cumulativeDistance
+        case cumulativeAscent
+        case cumulativeDescent
+    }
 
     var body: some View {
         NavigationStack {
@@ -67,21 +87,56 @@ struct RouteFactEditSheet: View {
                     .font(SkyTheme.Font.footnote)
                     .foregroundStyle(SkyTheme.Color.secondary)
             }
+            .scrollDismissesKeyboard(.interactively)
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
+                    Button("取消") {
+                        focusedField = nil
+                        dismiss()
+                    }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("保存") { save() }
-                        .fontWeight(.semibold)
+                    Button("保存") {
+                        focusedField = nil
+                        save()
+                    }
+                    .fontWeight(.semibold)
+                }
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("完成") {
+                        focusedField = nil
+                    }
                 }
             }
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents([.medium, .large], selection: $detent)
         .presentationDragIndicator(.visible)
-        .onAppear(perform: load)
+        .onAppear {
+            load()
+            openKeyboard()
+        }
+    }
+
+    private var primaryField: Field {
+        switch target {
+        case .totals:
+            return .routeName
+        case .waypoint, .create:
+            return .name
+        case .finish:
+            return .cutoff
+        }
+    }
+
+    /// Focus the first field after the sheet animation so the system keyboard rises with it.
+    private func openKeyboard() {
+        guard focusedField == nil else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+            focusedField = primaryField
+        }
     }
 
     private var title: String {
@@ -112,50 +167,58 @@ struct RouteFactEditSheet: View {
 
     private var totalsFields: some View {
         Group {
-            textField("路线名称", text: $routeName, placeholder: "路线名称")
-            textField("创建人", text: $creator, placeholder: "未知")
-            numberField("距离", text: $distance, unit: "公里")
-            numberField("爬升", text: $ascent, unit: "米")
-            numberField("下降", text: $descent, unit: "米")
-            numberField("最高海拔", text: $peak, unit: "米")
+            textField("路线名称", text: $routeName, field: .routeName, placeholder: "路线名称")
+            textField("创建人", text: $creator, field: .creator, placeholder: "未知")
+            numberField("距离", text: $distance, field: .distance, unit: "公里")
+            numberField("爬升", text: $ascent, field: .ascent, unit: "米")
+            numberField("下降", text: $descent, field: .descent, unit: "米")
+            numberField("最高海拔", text: $peak, field: .peak, unit: "米")
         }
     }
 
     @ViewBuilder
     private func waypointFields(showsName: Bool) -> some View {
         if showsName {
-            textField("名称", text: $name)
+            textField("名称", text: $name, field: .name)
         }
-        textField("关门时间", text: $cutoff)
+        textField("关门时间", text: $cutoff, field: .cutoff)
         Section("本段") {
-            numberField("距离", text: $segmentDistance, unit: "公里")
-            numberField("爬升", text: $segmentAscent, unit: "米")
-            numberField("下降", text: $segmentDescent, unit: "米")
+            numberField("距离", text: $segmentDistance, field: .segmentDistance, unit: "公里")
+            numberField("爬升", text: $segmentAscent, field: .segmentAscent, unit: "米")
+            numberField("下降", text: $segmentDescent, field: .segmentDescent, unit: "米")
         }
         Section("累积") {
-            numberField("累积距离", text: $cumulativeDistance, unit: "公里")
-            numberField("累积爬升", text: $cumulativeAscent, unit: "米")
-            numberField("累积下降", text: $cumulativeDescent, unit: "米")
+            numberField("累积距离", text: $cumulativeDistance, field: .cumulativeDistance, unit: "公里")
+            numberField("累积爬升", text: $cumulativeAscent, field: .cumulativeAscent, unit: "米")
+            numberField("累积下降", text: $cumulativeDescent, field: .cumulativeDescent, unit: "米")
         }
     }
 
     private func textField(
         _ label: String,
         text: Binding<String>,
+        field: Field,
         placeholder: String = "留空恢复"
     ) -> some View {
         LabeledContent(label) {
             TextField(placeholder, text: text)
                 .multilineTextAlignment(.trailing)
+                .focused($focusedField, equals: field)
         }
     }
 
-    private func numberField(_ label: String, text: Binding<String>, unit: String) -> some View {
+    private func numberField(
+        _ label: String,
+        text: Binding<String>,
+        field: Field,
+        unit: String
+    ) -> some View {
         LabeledContent(label) {
             HStack(spacing: 6) {
                 TextField("留空恢复", text: text)
                     .keyboardType(.decimalPad)
                     .multilineTextAlignment(.trailing)
+                    .focused($focusedField, equals: field)
                 Text(unit)
                     .foregroundStyle(SkyTheme.Color.secondary)
             }
