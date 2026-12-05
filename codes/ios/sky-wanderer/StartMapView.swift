@@ -53,6 +53,10 @@ struct StartMapView: View {
     @State private var startPressPhase: StartGPSGate.Phase?
     /// Set when the 3s red ring finishes; release must not re-arm GPS.
     @State private var startPressCancelCompleted = false
+    /// Bumps on each press so a stale hold task cannot cancel after the gesture dies.
+    @State private var startPressGeneration = 0
+    /// Tracks the live DragGesture; resets automatically if the system cancels it.
+    @GestureState private var startFingerDown = false
     /// Locate pins the camera on the user until a pan/pinch or a new route selection.
     @State private var followUser = false
     @State private var locateToken = 0
@@ -299,6 +303,14 @@ struct StartMapView: View {
         }
         .contentShape(Circle())
         .gesture(startPressGesture(hitDiameter: gpsRingSide))
+        .onChange(of: startFingerDown) { _, down in
+            // Cancelled gestures skip onEnded; reclaim after onEnded has had a chance to run.
+            guard !down else { return }
+            Task { @MainActor in
+                guard startPressActive else { return }
+                endStartPress(inside: false)
+            }
+        }
         .allowsHitTesting(!launching)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(gps.label)
@@ -313,6 +325,9 @@ struct StartMapView: View {
 
     private func startPressGesture(hitDiameter: CGFloat) -> some Gesture {
         DragGesture(minimumDistance: 0, coordinateSpace: .local)
+            .updating($startFingerDown) { _, state, _ in
+                state = true
+            }
             .onChanged { _ in
                 if !startPressActive {
                     beginStartPress()
@@ -329,6 +344,12 @@ struct StartMapView: View {
 
     private func beginStartPress() {
         guard !launching else { return }
+        // A cancelled DragGesture can skip onEnded; drop any stale press before starting again.
+        if startPressActive {
+            endStartPress(inside: false)
+        }
+        startPressGeneration += 1
+        let generation = startPressGeneration
         startPressActive = true
         startPressPhase = gps.phase
         startPressCancelCompleted = false
@@ -339,10 +360,12 @@ struct StartMapView: View {
             let started = Date()
             let duration = StartMapChrome.cancelHoldSeconds
             while !Task.isCancelled {
+                guard generation == startPressGeneration, startPressActive else { return }
                 let elapsed = Date().timeIntervalSince(started)
                 let next = StartMapChrome.cancelHoldProgress(elapsed: elapsed, duration: duration)
                 cancelProgress = next
                 if next >= 1 {
+                    guard generation == startPressGeneration, startPressActive else { return }
                     startPressCancelCompleted = true
                     cancelHoldTask = nil
                     cancelProgress = 0
@@ -369,7 +392,7 @@ struct StartMapView: View {
         withAnimation(.easeOut(duration: 0.15)) {
             cancelProgress = 0
         }
-        // Completed cancel, slide-off, or mid-hold abandon: do not start / re-arm.
+        // Completed cancel, slide-off, gesture cancel, or mid-hold abandon: do not start / re-arm.
         guard !completedCancel, inside, !launching else { return }
         switch phase {
         case .idle:
@@ -525,6 +548,7 @@ struct StartMapView: View {
     private func cancelArming() {
         cancelHoldTask?.cancel()
         cancelHoldTask = nil
+        startPressGeneration += 1
         startPressActive = false
         startPressPhase = nil
         startPressCancelCompleted = false
