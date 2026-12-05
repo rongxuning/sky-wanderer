@@ -23,6 +23,12 @@ enum WatchWorkoutBridge {
         WatchMirrorGate.shared.cancelPrewarm()
     }
 
+    /// New GPS arming after a previous workout. Clears adopt tracking without ending
+    /// a session LiveSession already finished.
+    static func resetForNewArming() {
+        WatchMirrorGate.shared.resetForNewArming()
+    }
+
     static func mirroredSession(for sport: SportKind) async -> HKWorkoutSession? {
         guard await WatchLink.shared.canLaunchWatchApp() else { return nil }
         return await WatchMirrorGate.shared.awaitMirror(sport)
@@ -242,20 +248,18 @@ final class WatchMirrorGate {
     private var held: HKWorkoutSession?
     /// Already returned to the phone. A second callback for this object must not end it.
     private var delivered: HKWorkoutSession?
+    /// Session LiveSession adopted. Survives cancel tracking so late callbacks dedupe.
+    private var adoptedSession: HKWorkoutSession?
     /// False after delivery, launch failure, or timeout. A different session is ended
     /// unless `onLateMirror` takes it (phone-only fallback switching to the watch).
     private var accept = false
     /// Bumped on every request / cancel so a previous wait cannot clear the next one.
     private var generation = 0
     /// Shared launch Task. GPS prewarm starts it; LiveSession awaits the same value.
-    /// Kept after completion so a late `awaitMirror` still receives the session.
     private var inFlight: Task<HKWorkoutSession?, Never>?
     private var inFlightSport: SportKind?
-    /// Identity for the current inFlight Task so a stale defer cannot clear a newer one.
+    /// Identity for the current inFlight Task so a stale clear cannot drop a newer one.
     private var inFlightID = 0
-    /// True once LiveSession (or another awaitMirror caller) has taken the session.
-    /// cancelPrewarm must not end an adopted session.
-    private var consumed = false
     /// Watch unlock / Health prompt often needs more than a few seconds.
     private static let mirrorWaitNanoseconds: UInt64 = 20_000_000_000
     /// After the initial wait gives up, LiveSession can still adopt a late mirror
@@ -279,31 +283,56 @@ final class WatchMirrorGate {
             continuation.resume(returning: nil)
         }
         let task = inFlight
-        let shouldEnd = !consumed
-        inFlight = nil
-        inFlightSport = nil
-        inFlightID += 1
-        consumed = false
-        delivered = nil
-        guard shouldEnd, let task else { return }
+        let protect = adoptedSession
+        clearInFlight()
+        // Keep adopt identity for receive dedup while a live workout may still run.
+        // Do not end an adopted session.
+        if protect == nil {
+            delivered = nil
+        } else {
+            delivered = protect
+        }
+        guard protect == nil, let task else { return }
         Task { @MainActor in
-            if let session = await task.value {
+            if let session = await task.value, session !== self.adoptedSession {
                 session.end()
             }
         }
     }
 
+    /// Next GPS arming after a previous workout finished. Clears adopt tracking.
+    func resetForNewArming() {
+        generation += 1
+        accept = false
+        onLateMirror = nil
+        held?.end()
+        held = nil
+        if let continuation = waiter {
+            waiter = nil
+            continuation.resume(returning: nil)
+        }
+        clearInFlight()
+        delivered = nil
+        adoptedSession = nil
+    }
+
     /// Joins the GPS/GO in-flight launch, or starts one.
+    /// Retries once when a prior prewarm timed out with `nil`, so GO still launches.
     func awaitMirror(_ sport: SportKind) async -> HKWorkoutSession? {
-        let task = ensureInFlight(sport)
-        let session = await task.value
-        if session != nil {
-            consumed = true
-            // Drop the shared task so a later cancel cannot end the live workout.
+        let first = ensureInFlight(sport)
+        var session = await first.value
+        if session == nil {
+            // Failed / timed-out prewarm must not block a fresh startWatchApp.
+            if inFlight === first || inFlightSport == sport {
+                clearInFlight()
+            }
+            session = await ensureInFlight(sport).value
+        }
+        if let session {
+            adoptedSession = session
+            delivered = session
             if inFlightSport == sport {
-                inFlight = nil
-                inFlightSport = nil
-                inFlightID += 1
+                clearInFlight()
             }
         }
         return session
@@ -315,12 +344,13 @@ final class WatchMirrorGate {
         }
         inFlightID += 1
         let id = inFlightID
-        consumed = false
         let task = Task { @MainActor in
             let session = await self.request(sport)
-            // Keep `inFlight` after completion so a late awaitMirror still joins.
-            // Only a matching cancel / consume / newer ensureInFlight clears it.
-            _ = id
+            // Drop a nil result so the next ensureInFlight starts a new launch.
+            if session == nil, self.inFlightID == id {
+                self.inFlight = nil
+                self.inFlightSport = nil
+            }
             return session
         }
         inFlight = task
@@ -328,12 +358,21 @@ final class WatchMirrorGate {
         return task
     }
 
+    private func clearInFlight() {
+        inFlight = nil
+        inFlightSport = nil
+        inFlightID += 1
+    }
+
     private func request(_ sport: SportKind) async -> HKWorkoutSession? {
         generation += 1
         let token = generation
         accept = true
         held = nil
-        delivered = nil
+        // Keep `delivered` if it still names the adopted live session.
+        if adoptedSession == nil {
+            delivered = nil
+        }
         AppleHealth.store.workoutSessionMirroringStartHandler = { session in
             Task { @MainActor in
                 WatchMirrorGate.shared.receive(session)
@@ -374,7 +413,7 @@ final class WatchMirrorGate {
     }
 
     private func receive(_ session: HKWorkoutSession) {
-        if session === delivered || session === held { return }
+        if session === delivered || session === held || session === adoptedSession { return }
         if accept {
             if waiter != nil {
                 deliver(session)
@@ -389,10 +428,11 @@ final class WatchMirrorGate {
     /// Marks the session delivered before the handler runs, so a repeat callback for the
     /// same object is ignored instead of ending the workout the phone just took over.
     private func handOffLate(_ session: HKWorkoutSession) {
+        if session === adoptedSession { return }
         delivered = session
         if let onLateMirror {
             onLateMirror(session)
-        } else if !consumed {
+        } else {
             session.end()
         }
     }

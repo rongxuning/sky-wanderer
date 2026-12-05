@@ -29,8 +29,9 @@ final class StartGPSController: ObservableObject {
 
     func begin(outdoor: Bool, sport: SportKind, phoneAccuracyMeters: Double? = nil) {
         cancel(notifyWatch: false)
-        // Drop any leftover parked mirror from a prior arming that skipped notify.
-        WatchWorkoutBridge.cancelPrewarm()
+        // Fresh arming after a previous workout — clear adopt tracking without
+        // ending a session LiveSession already finished.
+        WatchWorkoutBridge.resetForNewArming()
         WatchLink.shared.endPrewarmHeartListen(clearBPM: true)
         self.outdoor = outdoor
         self.sport = sport
