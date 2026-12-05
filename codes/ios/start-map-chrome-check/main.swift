@@ -167,6 +167,51 @@ check(
     "a pill reported flush with the map bottom is ignored"
 )
 
+// MARK: - GPS/GO cancel hold ring
+
+near(StartMapChrome.gpsRingExtra, 10, "green GPS ring is 10pt wider than the button")
+near(StartMapChrome.cancelRingExtra, 10, "red cancel ring is 10pt wider than the green ring")
+near(StartMapChrome.gpsRingDiameter, 82, "GPS ring diameter is 72 + 10")
+near(StartMapChrome.cancelRingDiameter, 92, "cancel ring diameter is 82 + 10")
+check(StartMapChrome.cancelHoldSeconds == 3, "cancel hold lasts three seconds")
+near(
+    ChromeLength(StartMapChrome.cancelHoldProgress(elapsed: 0)),
+    0,
+    "cancel ring starts empty"
+)
+near(
+    ChromeLength(StartMapChrome.cancelHoldProgress(elapsed: 1.5)),
+    0.5,
+    "cancel ring is half full at 1.5s"
+)
+near(
+    ChromeLength(StartMapChrome.cancelHoldProgress(elapsed: 3)),
+    1,
+    "cancel ring closes at 3s"
+)
+near(
+    ChromeLength(StartMapChrome.cancelHoldProgress(elapsed: 4)),
+    1,
+    "cancel progress clamps at 1"
+)
+near(
+    ChromeLength(StartMapChrome.cancelHoldProgress(elapsed: -1)),
+    0,
+    "negative elapsed stays empty"
+)
+check(
+    StartMapChrome.isCancelHoldTap(progress: 0.05),
+    "a quick release still counts as a GO tap"
+)
+check(
+    !StartMapChrome.isCancelHoldTap(progress: StartMapChrome.cancelHoldTapMaxProgress),
+    "reaching the tap ceiling abandons cancel without starting"
+)
+check(
+    !StartMapChrome.isCancelHoldTap(progress: 0.5),
+    "a half-finished cancel hold is not a GO tap"
+)
+
 if failures.isEmpty {
     print("start-map-chrome-check: ok")
 } else {
