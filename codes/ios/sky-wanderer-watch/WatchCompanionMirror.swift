@@ -68,7 +68,11 @@ final class WatchCompanionMirror: NSObject, ObservableObject {
         let session = WCSession.default
         guard session.activationState == .activated else { return }
         if session.isReachable {
-            session.sendMessage(payload, replyHandler: nil) { _ in }
+            session.sendMessage(payload, replyHandler: nil) { _ in
+                // sendMessage can fail while isReachable is still true (radio blip).
+                // Fall back to application context so the latest HR / steps are not dropped.
+                try? session.updateApplicationContext(payload)
+            }
             if alsoUpdateContext {
                 try? session.updateApplicationContext(payload)
             }

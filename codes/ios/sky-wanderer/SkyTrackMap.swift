@@ -1260,15 +1260,17 @@ enum LocationSignalPaint {
 }
 
 /// Avatar disc with a GPS signal fan. The geographic point sits at the disc center.
+/// Training keeps this larger than the start-map puck so the athlete stays readable
+/// while the track paints underneath.
 final class LiveUserMarkerAnnotationView: MKAnnotationView {
     static let reuseID = "live-user"
 
     private let fan = CAShapeLayer()
     private let disc = UIImageView()
     private let initial = UILabel()
-    private let diameter: CGFloat = 28
-    /// Disc plus outer arc (discRadius+14) and stroke clearance.
-    private let side: CGFloat = 62
+    private let diameter: CGFloat = 40
+    /// Disc plus outer arc (discRadius+18) and stroke clearance.
+    private let side: CGFloat = 84
     private var appliedCourse: Double?
     private var appliedAccuracy: Double?
 
@@ -1283,7 +1285,7 @@ final class LiveUserMarkerAnnotationView: MKAnnotationView {
         fan.fillColor = nil
         fan.lineCap = .round
         fan.lineJoin = .round
-        fan.lineWidth = 2.4
+        fan.lineWidth = 2.8
         fan.opacity = 0.92
         fan.strokeColor = LocationSignalPaint.color(accuracyMeters: nil).cgColor
         layer.addSublayer(fan)
@@ -1291,13 +1293,13 @@ final class LiveUserMarkerAnnotationView: MKAnnotationView {
         disc.contentMode = .scaleAspectFill
         disc.clipsToBounds = true
         disc.layer.borderColor = UIColor.white.cgColor
-        disc.layer.borderWidth = 2
+        disc.layer.borderWidth = 2.5
         // Shadow path is the disc only so the signal fan does not cast a shadow.
         layer.shadowColor = UIColor.black.cgColor
         layer.shadowOpacity = 0.28
         layer.shadowRadius = 3
         layer.shadowOffset = CGSize(width: 0, height: 1)
-        initial.font = .systemFont(ofSize: 12, weight: .bold)
+        initial.font = .systemFont(ofSize: 16, weight: .bold)
         initial.textColor = .white
         initial.textAlignment = .center
         initial.backgroundColor = UIColor(red: 2 / 255, green: 132 / 255, blue: 199 / 255, alpha: 1)
@@ -1370,11 +1372,11 @@ final class LiveUserMarkerAnnotationView: MKAnnotationView {
         let center = CGPoint(x: side / 2, y: side / 2)
         let discRadius = diameter / 2
         let mid = -CGFloat.pi / 2
-        // Start puck: disc r=8 with arcs at 12 / 17 / 22. Keep the same clearances.
+        // Start puck: disc r=8 with arcs at 12 / 17 / 22. Scale clearances with the larger live disc.
         let arcs: [(radius: CGFloat, halfSweep: CGFloat)] = [
-            (discRadius + 4, .pi * 0.18),
-            (discRadius + 9, .pi * 0.21),
-            (discRadius + 14, .pi / 4)
+            (discRadius + 5, .pi * 0.18),
+            (discRadius + 11, .pi * 0.21),
+            (discRadius + 18, .pi / 4)
         ]
         let path = UIBezierPath()
         for arc in arcs {

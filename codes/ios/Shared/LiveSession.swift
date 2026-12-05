@@ -820,6 +820,11 @@ final class LiveSession: ObservableObject {
            sampleTick % 10 == 0 {
             beginIndoorStartPin(location)
         }
+        // Phone has no optical HR. After a short wait with no watch / strap sample,
+        // mark `.none` so the live sheet can show 「无来源」 without staying on `.unknown`.
+        if !simulating, heartRate <= 0, heartSource == .unknown, elapsed > 35 {
+            heartSource = .none
+        }
         publishLive()
         if let last = route.last {
             sync.publish(AthleteSnapshot(
