@@ -1048,6 +1048,9 @@ struct SavedRoute: Codable, Hashable, Identifiable {
     var factOverrides: RouteFactOverrides?
     /// Province / city of the first track point. Nil until reverse-geocode finishes.
     var startRegion: RouteStartRegion?
+    /// When the user favorited this route. Nil means not favorited.
+    /// Older saves decode as nil. Favorites sort above the rest by this time, newest first.
+    var favoritedAt: Date?
 
     enum Kind: String, Codable {
         /// The one running route the phone editor can change.
@@ -1069,7 +1072,8 @@ struct SavedRoute: Codable, Hashable, Identifiable {
         gpxFilename: String? = nil,
         cutoffResolved: Bool = false,
         factOverrides: RouteFactOverrides? = nil,
-        startRegion: RouteStartRegion? = nil
+        startRegion: RouteStartRegion? = nil,
+        favoritedAt: Date? = nil
     ) {
         self.id = id
         self.name = name
@@ -1082,6 +1086,7 @@ struct SavedRoute: Codable, Hashable, Identifiable {
         self.cutoffResolved = cutoffResolved
         self.factOverrides = factOverrides
         self.startRegion = startRegion
+        self.favoritedAt = favoritedAt
     }
 
     var creatorLabel: String {
@@ -1089,8 +1094,10 @@ struct SavedRoute: Codable, Hashable, Identifiable {
         return trimmed.isEmpty ? "未知" : trimmed
     }
 
+    var isFavorite: Bool { favoritedAt != nil }
+
     private enum CodingKeys: String, CodingKey {
-        case id, name, points, kind, importedAt, creator, waypoints, gpxFilename, cutoffResolved, factOverrides, startRegion
+        case id, name, points, kind, importedAt, creator, waypoints, gpxFilename, cutoffResolved, factOverrides, startRegion, favoritedAt
     }
 
     init(from decoder: Decoder) throws {
@@ -1106,6 +1113,7 @@ struct SavedRoute: Codable, Hashable, Identifiable {
         cutoffResolved = try container.decodeIfPresent(Bool.self, forKey: .cutoffResolved) ?? false
         factOverrides = try container.decodeIfPresent(RouteFactOverrides.self, forKey: .factOverrides)
         startRegion = try container.decodeIfPresent(RouteStartRegion.self, forKey: .startRegion)
+        favoritedAt = try container.decodeIfPresent(Date.self, forKey: .favoritedAt)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -1121,6 +1129,7 @@ struct SavedRoute: Codable, Hashable, Identifiable {
         try container.encode(cutoffResolved, forKey: .cutoffResolved)
         try container.encodeIfPresent(factOverrides, forKey: .factOverrides)
         try container.encodeIfPresent(startRegion, forKey: .startRegion)
+        try container.encodeIfPresent(favoritedAt, forKey: .favoritedAt)
     }
 }
 

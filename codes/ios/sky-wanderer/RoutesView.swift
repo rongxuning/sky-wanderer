@@ -21,12 +21,8 @@ struct RoutesLibraryView: View {
     @State private var importing = false
     @State private var importError: String?
     @State private var revealedRouteID: String?
-    @State private var searchExpanded = false
     @State private var searchQuery = ""
-    /// Keyboard frame in global coordinates. `.zero` while the keyboard is hidden.
-    @State private var keyboardFrame: CGRect = .zero
-    /// Drives the UIKit search field’s first responder. Not `@FocusState` —
-    /// clipping the field to zero width leaves the system keyboard up otherwise.
+    /// Drives the UIKit search field’s first responder.
     @State private var searchFocused = false
     @State private var leftToolsExpanded = true
     @ObservedObject private var basemapCenter = SkyBasemapCenter.shared
@@ -57,29 +53,16 @@ struct RoutesLibraryView: View {
                 } else {
                     VStack(spacing: 0) {
                         routeStatsBar
+                        topSearchBar
                         routeList
                     }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            // Tap or drag the list / empty area to fold search; tools sit in a later overlay so they still receive hits.
-            .simultaneousGesture(TapGesture().onEnded {
-                guard searchExpanded else { return }
-                closeSearch()
-            })
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 8)
-                    .onChanged { _ in
-                        guard searchExpanded else { return }
-                        closeSearch()
-                    }
-            )
             .overlay(alignment: .topLeading) {
                 leftToolsChrome(in: geo)
             }
         }
-        // Own the keyboard inset so search chrome can sit 12pt above it.
-        .ignoresSafeArea(.keyboard)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(SkyTheme.Color.grouped.ignoresSafeArea())
         .navigationTitle(embeddedInHome ? "" : "路线")
@@ -102,41 +85,21 @@ struct RoutesLibraryView: View {
                 self.revealedRouteID = nil
             }
         }
-        .onChange(of: searchExpanded) { _, open in
+        .onChange(of: searchFocused) { _, _ in
             withAnimation(.easeOut(duration: Double(StartMapChrome.rouletteOpenCompanionFade))) {
                 publishPeripheralChrome()
             }
-            if open {
-                DispatchQueue.main.async {
-                    searchFocused = true
-                }
-            } else {
-                dismissSearchKeyboard()
-                searchQuery = ""
-            }
         }
         .onChange(of: isActive) { _, active in
-            if !active, searchExpanded {
-                withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
-                    searchExpanded = false
-                }
-            } else if !active {
+            if !active {
                 dismissSearchKeyboard()
+                searchQuery = ""
             } else {
                 leftToolsExpanded = true
             }
             publishPeripheralChrome()
         }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { note in
-            updateKeyboardFrame(from: note)
-        }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { note in
-            updateKeyboardFrame(from: note, hidden: true)
-        }
         .onDisappear {
-            if searchExpanded {
-                searchExpanded = false
-            }
             dismissSearchKeyboard()
             publishPeripheralChrome()
         }
@@ -148,102 +111,32 @@ struct RoutesLibraryView: View {
         }
     }
 
-    /// Search above import. Search (first button) top sits on the shared 35% line.
-    /// Searching hides import and docks the field 12pt above the keyboard.
-    /// After the list scrolls, the column collapses to a 5pt leading rail.
+    /// Import only. Top sits on the shared 35% line. After the list scrolls,
+    /// the column collapses to a 5pt leading rail.
     private func leftToolsChrome(in geo: GeometryProxy) -> some View {
-        let diameter = CGFloat(StartMapChrome.toolDiameter)
-        let gap = CGFloat(StartMapChrome.toolGap)
         let leading = CGFloat(StartMapChrome.toolLeading)
-        // Search row: magnifier | field | X. Reserve the trailing circle so the field does not overlap it.
-        let fieldWidth = max(120, geo.size.width - leading - diameter - gap - diameter - gap - 24)
-        let top = CGFloat(StartMapChrome.routeSearchChromeTop(
-            searchExpanded: searchExpanded,
-            screenHeight: ChromeLength(geo.size.height),
-            keyboardTop: keyboardTopInView(in: geo).map { ChromeLength($0) }
-        ))
-        let showExpanded = leftToolsExpanded || searchExpanded
+        let top = CGFloat(StartMapChrome.toolColumnOriginY(screenHeight: ChromeLength(geo.size.height)))
         return SkyCollapsibleLeftTools(
-            expanded: showExpanded,
+            expanded: leftToolsExpanded,
             onExpand: {
                 withAnimation(.easeInOut(duration: 0.22)) {
                     leftToolsExpanded = true
                 }
             }
         ) {
-            VStack(alignment: .leading, spacing: gap) {
-                HStack(spacing: gap) {
-                    toolCircleButton(
-                        systemName: "magnifyingglass",
-                        label: searchExpanded ? "关闭搜索" : "搜索路线"
-                    ) {
-                        if searchExpanded {
-                            closeSearch()
-                        } else {
-                            withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
-                                searchExpanded = true
-                            }
-                        }
-                    }
-                    searchField(width: fieldWidth)
-                        .frame(width: searchExpanded ? fieldWidth : 0, alignment: .leading)
-                        .clipped()
-                        .opacity(searchExpanded ? 1 : 0)
-                        .allowsHitTesting(searchExpanded)
-                    if searchExpanded {
-                        Button(action: closeSearch) {
-                            Text("X")
-                                .font(.system(size: 17, weight: .bold, design: .rounded))
-                                .foregroundStyle(SkyTheme.Color.onPrimary)
-                                .frame(width: diameter, height: diameter)
-                                .background(SkyTheme.Color.primary, in: Circle())
-                                .shadow(color: Color.black.opacity(0.12), radius: 8, y: 2)
-                        }
-                        .buttonStyle(.plain)
-                        .contentShape(Circle())
-                        .accessibilityLabel("关闭搜索")
-                    }
-                }
-                if !searchExpanded {
-                    toolCircleButton(imageName: "RouteImport", label: "导入 GPX") {
-                        importing = true
-                    }
-                }
+            toolCircleButton(imageName: "RouteImport", label: "导入 GPX") {
+                importing = true
             }
         }
-        .padding(.leading, showExpanded ? leading : 0)
+        .padding(.leading, leftToolsExpanded ? leading : 0)
         .padding(.top, top)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .zIndex(2)
     }
 
-    /// Keyboard top edge in this geometry’s space. Measured against the global
-    /// frame because the hidden home tab bar still shrinks this view’s bottom edge.
-    private func keyboardTopInView(in geo: GeometryProxy) -> CGFloat? {
-        guard keyboardFrame.height > 1 else { return nil }
-        return keyboardFrame.minY - geo.frame(in: .global).minY
-    }
-
-    private func updateKeyboardFrame(from note: Notification, hidden: Bool = false) {
-        let duration = (note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double) ?? 0.25
-        let endFrame: CGRect
-        if hidden {
-            endFrame = .zero
-        } else if let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect {
-            // Off-screen end frame means the keyboard is dismissing.
-            let screenMaxY = UIScreen.main.bounds.maxY
-            endFrame = frame.minY >= screenMaxY - 1 ? .zero : frame
-        } else {
-            return
-        }
-        withAnimation(.easeOut(duration: duration)) {
-            keyboardFrame = endFrame
-        }
-    }
-
-    /// Other tabs stay mounted; only tuck the home bar while this tab is searching.
+    /// Other tabs stay mounted; only tuck the home bar while this tab’s search is focused.
     private func publishPeripheralChrome() {
-        let next = !isActive || !searchExpanded
+        let next = !isActive || !searchFocused
         if peripheralChromeVisible != next {
             peripheralChromeVisible = next
         }
@@ -260,44 +153,47 @@ struct RoutesLibraryView: View {
         }
     }
 
-    private func searchField(width: CGFloat) -> some View {
-        RouteListSearchField(
-            text: $searchQuery,
-            isFocused: $searchFocused
-        )
+    /// Flat search strip under the stats bar — same white card fill as the list, no shadow.
+    private var topSearchBar: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(SkyTheme.Color.secondary)
+                .accessibilityHidden(true)
+            RouteListSearchField(
+                text: $searchQuery,
+                isFocused: $searchFocused
+            )
+        }
         .padding(.horizontal, 14)
-        .frame(width: width, height: CGFloat(StartMapChrome.toolDiameter))
-        .background(SkyTheme.Color.recordCard, in: Capsule())
-        .shadow(color: Color.black.opacity(0.12), radius: 8, y: 2)
+        .frame(maxWidth: .infinity)
+        .frame(height: 40)
+        .background(SkyTheme.Color.card)
+        .padding(.horizontal, 0)
+        .padding(.bottom, SkyTheme.Spacing.related)
+        .accessibilityElement(children: .contain)
         .accessibilityLabel("搜索路线名称")
+        .zIndex(1)
     }
 
     private func toolCircleButton(
-        systemName: String? = nil,
-        imageName: String? = nil,
+        imageName: String,
         label: String,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            Group {
-                if let imageName {
-                    Image(imageName)
-                        .renderingMode(.template)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 22, height: 22)
-                } else if let systemName {
-                    Image(systemName: systemName)
-                        .font(.system(size: 17, weight: .semibold))
-                }
-            }
-            .foregroundStyle(SkyTheme.Color.onStarryGray)
-            .frame(
-                width: CGFloat(StartMapChrome.toolDiameter),
-                height: CGFloat(StartMapChrome.toolDiameter)
-            )
-            .background(SkyTheme.Color.starryGray, in: Circle())
-            .shadow(color: Color.black.opacity(0.12), radius: 8, y: 2)
+            Image(imageName)
+                .renderingMode(.template)
+                .resizable()
+                .scaledToFit()
+                .frame(width: 22, height: 22)
+                .foregroundStyle(SkyTheme.Color.onStarryGray)
+                .frame(
+                    width: CGFloat(StartMapChrome.toolDiameter),
+                    height: CGFloat(StartMapChrome.toolDiameter)
+                )
+                .background(SkyTheme.Color.starryGray, in: Circle())
+                .shadow(color: Color.black.opacity(0.12), radius: 8, y: 2)
         }
         .buttonStyle(.plain)
         .contentShape(Circle())
@@ -350,13 +246,15 @@ struct RoutesLibraryView: View {
                         .font(SkyTheme.Font.footnote)
                         .foregroundStyle(SkyTheme.Color.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, SkyTheme.Spacing.screenInset)
                 }
                 ForEach(routes) { route in
                     RouteSwipeCard(
                         route: route,
                         selected: draft.routeID == route.id,
                         revealedID: $revealedRouteID,
-                        onDelete: { delete(route) }
+                        onDelete: { delete(route) },
+                        onToggleFavorite: { app.toggleRouteFavorite(id: route.id) }
                     )
                 }
             }
@@ -367,14 +265,6 @@ struct RoutesLibraryView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .scrollDismissesKeyboard(.immediately)
         .skyCollapseLeftTools(expanded: $leftToolsExpanded)
-    }
-
-    /// Folds the search field, clears the query, and resigns the keyboard.
-    private func closeSearch() {
-        guard searchExpanded else { return }
-        withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
-            searchExpanded = false
-        }
     }
 
     private func delete(_ route: SavedRoute) {
@@ -540,6 +430,7 @@ private struct RouteSwipeCard: View {
     var selected: Bool
     @Binding var revealedID: String?
     var onDelete: () -> Void
+    var onToggleFavorite: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var offset: CGFloat = 0
@@ -554,14 +445,20 @@ private struct RouteSwipeCard: View {
     }
 
     var body: some View {
-        NavigationLink(value: MapRoute.detail(route.id)) {
-            RouteSummaryCard(route: route, selected: selected)
-        }
-        .buttonStyle(.plain)
-        .allowsHitTesting(!suppressNavigation && offset == 0)
-        .background {
-            GeometryReader { geo in
-                Color.clear.preference(key: RouteSwipeHeightKey.self, value: geo.size.height)
+        ZStack(alignment: .topTrailing) {
+            NavigationLink(value: MapRoute.detail(route.id)) {
+                RouteSummaryCard(route: route, selected: selected)
+            }
+            .buttonStyle(.plain)
+            .allowsHitTesting(!suppressNavigation && offset == 0)
+            .background {
+                GeometryReader { geo in
+                    Color.clear.preference(key: RouteSwipeHeightKey.self, value: geo.size.height)
+                }
+            }
+
+            if offset == 0 {
+                favoriteButton
             }
         }
         .offset(x: offset)
@@ -595,6 +492,9 @@ private struct RouteSwipeCard: View {
         .accessibilityAction(named: Text("删除")) {
             onDelete()
         }
+        .accessibilityAction(named: Text(route.isFavorite ? "取消收藏" : "收藏")) {
+            onToggleFavorite()
+        }
         .onPreferenceChange(RouteSwipeHeightKey.self) { height in
             if height > 0, height != rowHeight {
                 rowHeight = height
@@ -604,6 +504,29 @@ private struct RouteSwipeCard: View {
             guard id != route.id, offset != 0 else { return }
             close()
         }
+    }
+
+    private var favoriteButton: some View {
+        Button(action: onToggleFavorite) {
+            ZStack {
+                // Dark under-stroke so the hollow white heart stays visible on the white card.
+                if !route.isFavorite {
+                    Image(systemName: "heart")
+                        .font(.system(size: 17, weight: .bold))
+                        .foregroundStyle(Color.black.opacity(0.22))
+                        .offset(x: 0.4, y: 0.4)
+                }
+                Image(systemName: route.isFavorite ? "heart.fill" : "heart")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(route.isFavorite ? SkyTheme.Color.danger : Color.white)
+            }
+            .frame(width: SkyTheme.Spacing.touchMin, height: SkyTheme.Spacing.touchMin)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .padding(.trailing, 2)
+        .padding(.top, 2)
+        .accessibilityLabel(route.isFavorite ? "取消收藏" : "收藏")
     }
 
     private var deleteButton: some View {
@@ -706,10 +629,6 @@ struct RouteSummaryCard: View {
     var route: SavedRoute
     var selected: Bool
 
-    private var cardShape: RoundedRectangle {
-        RoundedRectangle(cornerRadius: RouteCardLayout.corner, style: .continuous)
-    }
-
     private var startPlaceLabel: String? {
         route.startRegion?.label
     }
@@ -746,24 +665,21 @@ struct RouteSummaryCard: View {
                         .truncationMode(.tail)
                 }
             }
+            // Trailing inset leaves room for the favorite heart overlay on the list card.
+            .padding(.trailing, SkyTheme.Spacing.touchMin - RouteCardLayout.horizontalInset)
             .frame(maxWidth: .infinity, maxHeight: RouteCardLayout.trackHeight, alignment: .leading)
         }
         .padding(.horizontal, RouteCardLayout.horizontalInset)
         .padding(.vertical, RouteCardLayout.verticalInset)
         .frame(maxWidth: .infinity, minHeight: RouteCardLayout.height, maxHeight: RouteCardLayout.height, alignment: .leading)
         .clipped()
-        .background(SkyTheme.Color.card, in: cardShape)
-        .clipShape(cardShape)
+        // Match record-list cards: flat white fill, no shadow, square corners.
+        .background(SkyTheme.Color.card)
         .overlay {
             if selected {
-                cardShape.strokeBorder(SkyTheme.Color.primary, lineWidth: 1.5)
+                Rectangle().strokeBorder(SkyTheme.Color.primary, lineWidth: 1.5)
             }
         }
-        .shadow(
-            color: SkyTheme.Shadow.card.color.opacity(SkyTheme.Shadow.card.opacity),
-            radius: SkyTheme.Shadow.card.radius,
-            y: SkyTheme.Shadow.card.y
-        )
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilitySummary)
         .accessibilityAddTraits(.isButton)
@@ -783,6 +699,7 @@ struct RouteSummaryCard: View {
                     .foregroundStyle(SkyTheme.Color.primary)
                     .accessibilityHidden(true)
             }
+            Spacer(minLength: 0)
         }
     }
 
@@ -808,6 +725,9 @@ struct RouteSummaryCard: View {
         }
         if selected {
             parts.append("已用于训练")
+        }
+        if route.isFavorite {
+            parts.append("已收藏")
         }
         return parts.joined(separator: "，")
     }

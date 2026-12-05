@@ -49,6 +49,8 @@ check(oldRoute.waypoints.isEmpty, "old waypoints default to empty")
 check(oldRoute.gpxFilename == nil, "old file reference defaults to nil")
 check(oldRoute.importedAt == nil, "old import time stays nil")
 check(oldRoute.startRegion == nil, "old saves have no start region yet")
+check(oldRoute.favoritedAt == nil, "old saves are not favorited")
+check(oldRoute.isFavorite == false, "old saves report not favorite")
 
 check(
     RouteStartRegionText.label(province: "浙江省", city: "杭州市") == "浙江省杭州市",
@@ -92,6 +94,23 @@ check(regionAgain.startRegion?.province == "浙江省", "start region province e
 check(regionAgain.startRegion?.city == "杭州市", "start region city encodes")
 check(oldRoute.cutoffResolved == false, "old route has not read a cutoff")
 check(oldRoute.factOverrides == nil, "old save has no fact overrides")
+
+let favoritedAt = Date(timeIntervalSince1970: 1_700_400_000)
+let favoriteRoute = SavedRoute(
+    id: "fav",
+    name: "收藏线",
+    points: [point(30.2, 120.1, 4)],
+    kind: .gpx,
+    creator: "阿宁",
+    favoritedAt: favoritedAt
+)
+let favoriteEncoded = try! JSONEncoder().encode(favoriteRoute)
+let favoriteDecoded = try! JSONDecoder().decode(SavedRoute.self, from: favoriteEncoded)
+check(favoriteDecoded.isFavorite, "favorited route round-trips as favorite")
+check(
+    abs((favoriteDecoded.favoritedAt ?? .distantPast).timeIntervalSince1970 - favoritedAt.timeIntervalSince1970) < 0.001,
+    "favoritedAt round-trips"
+)
 
 let legacyPoint = try! JSONDecoder().decode(
     RouteWaypoint.self,

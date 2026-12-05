@@ -261,6 +261,50 @@ check(RouteListSearch.matches("徐汇滨江", query: "徐滨"), "fuzzy keeps cha
 check(!RouteListSearch.matches("徐汇滨江", query: "滨徐"), "fuzzy rejects out-of-order characters")
 check(RouteListSearch.apply("没有这条", to: library).isEmpty, "no match returns an empty list")
 
+// MARK: - Favorite ordering
+
+let olderImport = Date(timeIntervalSince1970: 1_700_000_000)
+let newerImport = Date(timeIntervalSince1970: 1_700_100_000)
+let olderFavorite = Date(timeIntervalSince1970: 1_700_200_000)
+let newerFavorite = Date(timeIntervalSince1970: 1_700_300_000)
+let plainNew = SavedRoute(
+    id: "plain-new",
+    name: "新导入",
+    points: line,
+    kind: .gpx,
+    importedAt: newerImport
+)
+let plainOld = SavedRoute(
+    id: "plain-old",
+    name: "旧导入",
+    points: line,
+    kind: .gpx,
+    importedAt: olderImport
+)
+let favOld = SavedRoute(
+    id: "fav-old",
+    name: "早收藏",
+    points: line,
+    kind: .gpx,
+    importedAt: newerImport,
+    favoritedAt: olderFavorite
+)
+let favNew = SavedRoute(
+    id: "fav-new",
+    name: "晚收藏",
+    points: line,
+    kind: .gpx,
+    importedAt: olderImport,
+    favoritedAt: newerFavorite
+)
+check(
+    RouteListSearch.ordered([plainNew, plainOld, favOld, favNew]).map(\.id)
+        == ["fav-new", "fav-old", "plain-new", "plain-old"],
+    "favorites lead by favorite time, then import time"
+)
+let filtered = RouteListSearch.apply("收藏", to: RouteListSearch.ordered([plainNew, favOld, favNew]))
+check(filtered.map(\.id) == ["fav-new", "fav-old"], "search keeps favorite order")
+
 if failures.isEmpty {
     print("training-route-check: ok")
 } else {
