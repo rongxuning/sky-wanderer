@@ -112,9 +112,11 @@ final class LiveSession: ObservableObject {
     /// Watch step totals. Phone pedometer cadence is ignored while this window is still fresh.
     private var watchStepsAnchor: (count: Double, date: Date)?
     private var watchCadenceFreshUntil = Date.distantPast
-    /// WCSession sensor pushes are fresher than mirrored HealthKit. While this
-    /// is in the future, poll / probe must not overwrite heart, steps, or dynamics.
-    private var sensorPushFreshUntil = Date.distantPast
+    /// WCSession heart pushes are fresher than mirrored HealthKit / probe.
+    private var heartPushFreshUntil = Date.distantPast
+    /// WCSession steps / energy / running-dynamics pushes. Kept separate from
+    /// heart so a step-only payload cannot block HealthKit heart updates.
+    private var metricsPushFreshUntil = Date.distantPast
     private static let sensorPushHoldSeconds: TimeInterval = 4
     private var latestPower = 0.0
     private var latestStride = 0.0
@@ -268,8 +270,8 @@ final class LiveSession: ObservableObject {
     private func applyProbedHeart(_ bpm: Double) {
         guard phase == .running, !paused, !simulating, !leavingApple else { return }
         guard bpm > 0 else { return }
-        // A live WCSession sample is newer than HealthKit probe sync.
-        guard !sensorPushIsFresh else { return }
+        // A live WCSession heart sample is newer than HealthKit probe sync.
+        guard !heartPushIsFresh else { return }
         noteHeart(bpm)
     }
 
@@ -277,42 +279,47 @@ final class LiveSession: ObservableObject {
     /// HealthKit sync when both arrive for the same beat.
     private func applySensorPush(_ reading: PhoneWatchSensorPush.Reading) {
         guard phase == .running, !paused, !simulating, !leavingApple else { return }
-        var touched = false
+        let hold = Date().addingTimeInterval(Self.sensorPushHoldSeconds)
         if let heart = reading.heartRate, heart > 0 {
             noteHeart(heart)
-            touched = true
+            heartPushFreshUntil = hold
         }
+        var metricsTouched = false
         if preferWatchMetrics, let steps = reading.steps {
             noteWatchSteps(steps)
-            touched = true
+            metricsTouched = true
         }
         if let energy = reading.energy, energy > 0 {
             energyKilocalories = energy
-            touched = true
+            metricsTouched = true
         }
         if let power = reading.power, power > 0 {
             latestPower = power
-            touched = true
+            metricsTouched = true
         }
         if let stride = reading.stride, stride > 0 {
             latestStride = stride
-            touched = true
+            metricsTouched = true
         }
         if let contact = reading.groundContactMilliseconds, contact > 0 {
             latestContact = contact
-            touched = true
+            metricsTouched = true
         }
         if let oscillation = reading.verticalOscillationMillimeters, oscillation > 0 {
             latestOscillation = oscillation
-            touched = true
+            metricsTouched = true
         }
-        if touched {
-            sensorPushFreshUntil = Date().addingTimeInterval(Self.sensorPushHoldSeconds)
+        if metricsTouched {
+            metricsPushFreshUntil = hold
         }
     }
 
-    private var sensorPushIsFresh: Bool {
-        Date() < sensorPushFreshUntil
+    private var heartPushIsFresh: Bool {
+        Date() < heartPushFreshUntil
+    }
+
+    private var metricsPushIsFresh: Bool {
+        Date() < metricsPushFreshUntil
     }
 
     private func noteHeart(_ bpm: Double) {
@@ -612,7 +619,8 @@ final class LiveSession: ObservableObject {
                     self.heartSource = self.heartRate > 0 ? .watch : .unknown
                     self.watchCadenceFreshUntil = .distantPast
                     self.watchStepsAnchor = nil
-                    self.sensorPushFreshUntil = .distantPast
+                    self.heartPushFreshUntil = .distantPast
+                    self.metricsPushFreshUntil = .distantPast
                     self.statusText = "手表锻炼中断，已改用手机传感器"
                     return
                 }
@@ -851,27 +859,27 @@ final class LiveSession: ObservableObject {
 
     private func apply(_ reading: AppleWorkoutRecorder.Reading) {
         guard phase == .running, !paused, !simulating, !leavingApple else { return }
-        // Mirrored builder / poll can lag behind WCSession. Hold those fields
-        // while a watch push is still fresh so the live number does not jump back.
-        let holdSensors = sensorPushIsFresh
-        if !holdSensors, let heart = reading.heartRate, heart > 0 {
+        // Mirrored builder / poll can lag behind WCSession. Hold each field
+        // family only while that family's push is still fresh.
+        if !heartPushIsFresh, let heart = reading.heartRate, heart > 0 {
             noteHeart(heart)
         }
         if let distance = reading.distance, distance > 0 {
             healthDistance = distance
         }
-        if !holdSensors, preferWatchMetrics, let steps = reading.steps {
+        let holdMetrics = metricsPushIsFresh
+        if !holdMetrics, preferWatchMetrics, let steps = reading.steps {
             noteWatchSteps(steps)
         }
-        if !holdSensors, let energy = reading.energy, energy > 0 {
+        if !holdMetrics, let energy = reading.energy, energy > 0 {
             energyKilocalories = energy
         }
-        if !holdSensors, let power = reading.power, power > 0 { latestPower = power }
-        if !holdSensors, let stride = reading.stride, stride > 0 { latestStride = stride }
-        if !holdSensors, let contact = reading.groundContactMilliseconds, contact > 0 {
+        if !holdMetrics, let power = reading.power, power > 0 { latestPower = power }
+        if !holdMetrics, let stride = reading.stride, stride > 0 { latestStride = stride }
+        if !holdMetrics, let contact = reading.groundContactMilliseconds, contact > 0 {
             latestContact = contact
         }
-        if !holdSensors, let oscillation = reading.verticalOscillationMillimeters, oscillation > 0 {
+        if !holdMetrics, let oscillation = reading.verticalOscillationMillimeters, oscillation > 0 {
             latestOscillation = oscillation
         }
         refreshDistance()
@@ -1048,7 +1056,8 @@ final class LiveSession: ObservableObject {
         stepCount = 0
         watchStepsAnchor = nil
         watchCadenceFreshUntil = .distantPast
-        sensorPushFreshUntil = .distantPast
+        heartPushFreshUntil = .distantPast
+        metricsPushFreshUntil = .distantPast
         preferWatchMetrics = false
         heartSource = .unknown
         latestPower = 0
