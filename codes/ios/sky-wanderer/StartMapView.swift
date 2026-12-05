@@ -47,8 +47,12 @@ struct StartMapView: View {
     /// 0…1 counterclockwise red ring while holding GPS/GO to return to 开始.
     @State private var cancelProgress: Double = 0
     @State private var cancelHoldTask: Task<Void, Never>?
-    /// True from GPS/GO press-down until press-up (or a completed 3s cancel).
-    @State private var cancelHoldActive = false
+    /// Finger is down on Start; release handling owns tap vs cancel.
+    @State private var startPressActive = false
+    /// Phase captured at press-down so a completed cancel cannot look like a new idle tap.
+    @State private var startPressPhase: StartGPSGate.Phase?
+    /// Set when the 3s red ring finishes; release must not re-arm GPS.
+    @State private var startPressCancelCompleted = false
     /// Locate pins the camera on the user until a pan/pinch or a new route selection.
     @State private var followUser = false
     @State private var locateToken = 0
@@ -253,75 +257,84 @@ struct StartMapView: View {
         let side = CGFloat(StartMapChrome.startDiameter)
         let gpsRingSide = CGFloat(StartMapChrome.gpsRingDiameter)
         let cancelRingSide = CGFloat(StartMapChrome.cancelRingDiameter)
-        return Button(action: handleStartTap) {
-            ZStack {
+        return ZStack {
+            Circle()
+                .fill(SkyTheme.Color.primary)
+                .frame(width: side, height: side)
+                .shadow(
+                    color: SkyTheme.Shadow.card.color.opacity(SkyTheme.Shadow.card.opacity),
+                    radius: SkyTheme.Shadow.card.radius,
+                    y: SkyTheme.Shadow.card.y
+                )
+            Text(gps.label)
+                .font(.system(size: gps.phase == .acquiring ? 18 : 20, weight: .semibold))
+                .foregroundStyle(SkyTheme.Color.onPrimary)
+            if gps.phase != .idle {
                 Circle()
-                    .fill(SkyTheme.Color.primary)
-                    .frame(width: side, height: side)
-                    .shadow(
-                        color: SkyTheme.Shadow.card.color.opacity(SkyTheme.Shadow.card.opacity),
-                        radius: SkyTheme.Shadow.card.radius,
-                        y: SkyTheme.Shadow.card.y
+                    .trim(from: 0, to: CGFloat(max(0.001, gps.progress)))
+                    .stroke(
+                        SkyTheme.Color.success,
+                        style: StrokeStyle(lineWidth: 4, lineCap: .round)
                     )
-                Text(gps.label)
-                    .font(.system(size: gps.phase == .acquiring ? 18 : 20, weight: .semibold))
-                    .foregroundStyle(SkyTheme.Color.onPrimary)
-                if gps.phase != .idle {
-                    Circle()
-                        .trim(from: 0, to: CGFloat(max(0.001, gps.progress)))
-                        .stroke(
-                            SkyTheme.Color.success,
-                            style: StrokeStyle(lineWidth: 4, lineCap: .round)
-                        )
-                        .rotationEffect(.degrees(-90))
-                        .frame(width: gpsRingSide, height: gpsRingSide)
-                        .animation(.easeInOut(duration: 0.25), value: gps.progress)
-                }
+                    .rotationEffect(.degrees(-90))
+                    .frame(width: gpsRingSide, height: gpsRingSide)
+                    .animation(.easeInOut(duration: 0.25), value: gps.progress)
             }
-            .frame(width: gpsRingSide, height: gpsRingSide)
-            .overlay {
-                if cancelProgress > 0 {
-                    // Outside the green ring; mirrored so it advances counterclockwise.
-                    Circle()
-                        .trim(from: 0, to: CGFloat(max(0.001, cancelProgress)))
-                        .stroke(
-                            SkyTheme.Color.danger,
-                            style: StrokeStyle(lineWidth: 4, lineCap: .round)
-                        )
-                        .rotationEffect(.degrees(-90))
-                        .scaleEffect(x: -1, y: 1)
-                        .frame(width: cancelRingSide, height: cancelRingSide)
-                        .allowsHitTesting(false)
-                }
-            }
-            .contentShape(Circle())
         }
-        .buttonStyle(StartHoldButtonStyle(onPressedChanged: handleStartPressChanged))
-        .disabled(launching)
+        .frame(width: gpsRingSide, height: gpsRingSide)
+        .overlay {
+            if cancelProgress > 0 {
+                // Outside the green ring; mirrored so it advances counterclockwise.
+                Circle()
+                    .trim(from: 0, to: CGFloat(max(0.001, cancelProgress)))
+                    .stroke(
+                        SkyTheme.Color.danger,
+                        style: StrokeStyle(lineWidth: 4, lineCap: .round)
+                    )
+                    .rotationEffect(.degrees(-90))
+                    .scaleEffect(x: -1, y: 1)
+                    .frame(width: cancelRingSide, height: cancelRingSide)
+                    .allowsHitTesting(false)
+            }
+        }
+        .contentShape(Circle())
+        .gesture(startPressGesture(hitDiameter: gpsRingSide))
+        .allowsHitTesting(!launching)
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel(gps.label)
+        .accessibilityAddTraits(.isButton)
         .accessibilityHint(gps.phase == .idle ? "" : "长按三秒取消")
-    }
-
-    private func handleStartTap() {
-        // GPS/GO short taps are decided on press-up so they cannot race the cancel hold.
-        guard gps.phase == .idle else { return }
-        start()
-    }
-
-    private func handleStartPressChanged(_ pressed: Bool) {
-        if pressed {
-            beginCancelHold()
-        } else {
-            endCancelHold()
+        .accessibilityAction { activateStartFromAccessibility() }
+        .accessibilityAction(named: Text("取消")) {
+            guard gps.phase != .idle else { return }
+            cancelArming()
         }
     }
 
-    private func beginCancelHold() {
+    private func startPressGesture(hitDiameter: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 0, coordinateSpace: .local)
+            .onChanged { _ in
+                if !startPressActive {
+                    beginStartPress()
+                }
+            }
+            .onEnded { value in
+                let radius = hitDiameter / 2
+                let dx = value.location.x - radius
+                let dy = value.location.y - radius
+                let inside = (dx * dx + dy * dy) <= (radius * radius)
+                endStartPress(inside: inside)
+            }
+    }
+
+    private func beginStartPress() {
         guard !launching else { return }
+        startPressActive = true
+        startPressPhase = gps.phase
+        startPressCancelCompleted = false
+        cancelProgress = 0
         guard gps.phase == .acquiring || gps.phase == .ready else { return }
         cancelHoldTask?.cancel()
-        cancelHoldActive = true
-        cancelProgress = 0
         cancelHoldTask = Task { @MainActor in
             let started = Date()
             let duration = StartMapChrome.cancelHoldSeconds
@@ -330,10 +343,12 @@ struct StartMapView: View {
                 let next = StartMapChrome.cancelHoldProgress(elapsed: elapsed, duration: duration)
                 cancelProgress = next
                 if next >= 1 {
+                    startPressCancelCompleted = true
                     cancelHoldTask = nil
-                    cancelHoldActive = false
                     cancelProgress = 0
-                    cancelArming()
+                    // Keep startPressActive until finger-up so release cannot re-arm.
+                    gps.cancel()
+                    launching = false
                     return
                 }
                 try? await Task.sleep(nanoseconds: 16_666_667)
@@ -341,32 +356,38 @@ struct StartMapView: View {
         }
     }
 
-    private func endCancelHold() {
-        guard cancelHoldActive else { return }
+    private func endStartPress(inside: Bool) {
+        guard startPressActive else { return }
+        let phase = startPressPhase
         let progress = cancelProgress
-        let phase = gps.phase
-        cancelHoldActive = false
+        let completedCancel = startPressCancelCompleted
+        startPressActive = false
+        startPressPhase = nil
+        startPressCancelCompleted = false
         cancelHoldTask?.cancel()
         cancelHoldTask = nil
         withAnimation(.easeOut(duration: 0.15)) {
             cancelProgress = 0
         }
-        // Short press on GO starts; a longer abandoned hold just clears the red ring.
-        guard StartMapChrome.isCancelHoldTap(progress: progress),
-              phase == .ready,
-              !launching else { return }
-        start()
+        // Completed cancel, slide-off, or mid-hold abandon: do not start / re-arm.
+        guard !completedCancel, inside, !launching else { return }
+        switch phase {
+        case .idle:
+            start()
+        case .ready where StartMapChrome.isCancelHoldTap(progress: progress):
+            start()
+        case .acquiring, .ready, .none:
+            break
+        }
     }
 
-    /// Reports press so GPS/GO can run the 3s cancel ring without stealing short taps.
-    private struct StartHoldButtonStyle: ButtonStyle {
-        var onPressedChanged: (Bool) -> Void
-
-        func makeBody(configuration: Configuration) -> some View {
-            configuration.label
-                .onChange(of: configuration.isPressed) { _, pressed in
-                    onPressedChanged(pressed)
-                }
+    private func activateStartFromAccessibility() {
+        guard !launching else { return }
+        switch gps.phase {
+        case .idle, .ready:
+            start()
+        case .acquiring:
+            break
         }
     }
 
@@ -504,7 +525,9 @@ struct StartMapView: View {
     private func cancelArming() {
         cancelHoldTask?.cancel()
         cancelHoldTask = nil
-        cancelHoldActive = false
+        startPressActive = false
+        startPressPhase = nil
+        startPressCancelCompleted = false
         cancelProgress = 0
         gps.cancel()
         launching = false
