@@ -282,7 +282,7 @@ struct RoutesLibraryView: View {
         let routes = app.importedRoutes
         for route in routes where route.startRegion == nil {
             guard !Task.isCancelled else { return }
-            guard let start = route.points.first else {
+            guard let start = RouteTrackStore.points(for: route).first else {
                 app.storeRouteStartRegion(id: route.id, region: RouteStartRegion(province: nil, city: nil))
                 continue
             }
@@ -633,7 +633,7 @@ struct RouteSummaryCard: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: RouteCardLayout.trackToContent) {
-            if route.points.count >= 2 {
+            if route.listPointCount >= 2 {
                 RouteTrackThumbnail(
                     routeID: route.id,
                     points: route.points,
@@ -652,8 +652,8 @@ struct RouteSummaryCard: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
                 HStack(alignment: .firstTextBaseline, spacing: 12) {
-                    metric(RouteCardText.distance(route.points), SkyTheme.Color.Metric.distance)
-                    metric(RouteCardText.climb(route.points), SkyTheme.Color.Metric.elevation)
+                    metric(RouteCardText.distanceMeters(route.trackDistanceMeters), SkyTheme.Color.Metric.distance)
+                    metric(RouteCardText.climbMeters(route.trackAscentMeters), SkyTheme.Color.Metric.elevation)
                 }
                 if let startPlaceLabel {
                     Text(startPlaceLabel)
@@ -715,8 +715,8 @@ struct RouteSummaryCard: View {
         var parts = [
             route.name,
             RouteCardText.imported(route),
-            "距离 \(RouteCardText.distance(route.points))",
-            "爬升 \(RouteCardText.climb(route.points))"
+            "距离 \(RouteCardText.distanceMeters(route.trackDistanceMeters))",
+            "爬升 \(RouteCardText.climbMeters(route.trackAscentMeters))"
         ]
         if let startPlaceLabel {
             parts.append(startPlaceLabel)
@@ -803,12 +803,12 @@ private enum RouteCardText {
         return RouteCardDate.string(from: importedAt)
     }
 
-    static func distance(_ points: [GeoPoint]) -> String {
-        "\(Format.kilometers(RouteStats.distance(points)))公里"
+    static func distanceMeters(_ meters: Double) -> String {
+        "\(Format.kilometers(meters))公里"
     }
 
-    static func climb(_ points: [GeoPoint]) -> String {
-        "\(Int(RouteStats.ascent(points).rounded()))米"
+    static func climbMeters(_ meters: Double) -> String {
+        "\(Int(meters.rounded()))米"
     }
 }
 
@@ -996,7 +996,8 @@ struct RouteDetailView: View {
     }
 
     private func displayedLayout(_ route: SavedRoute) -> RouteCheckpointLayout {
-        let layout = RouteCheckpoints.layout(waypoints: route.waypoints, points: route.points)
+        let points = RouteTrackStore.points(for: route)
+        let layout = RouteCheckpoints.layout(waypoints: route.waypoints, points: points)
         let marks = layout.marks.map { mark in
             var copy = mark
             copy.name = RouteFacts.markName(mark, route: route)
@@ -1023,7 +1024,7 @@ struct RouteDetailView: View {
         let bottomClearance = plate + SkyTheme.Radius.sheet
         return OfflineRouteMap(
             routeID: route.id,
-            points: route.points,
+            points: RouteTrackStore.points(for: route),
             checkpoints: layout.marks,
             showsKilometerMarkers: showsKilometerMarkers,
             zoomMultiplier: multiplier,
@@ -1397,7 +1398,7 @@ struct RouteDetailView: View {
         onSegments: @escaping () -> Void,
         onLocate: @escaping () -> Void
     ) -> some View {
-        let markerCount = RouteKilometers.markers(along: route.points).count
+        let markerCount = RouteKilometers.markers(along: RouteTrackStore.points(for: route)).count
         let diameter = CGFloat(StartMapChrome.toolDiameter)
         let gap = CGFloat(StartMapChrome.toolGap)
         let extraHint: CGFloat = (showsKilometerMarkers && markerCount == 0) ? 22 + gap : 0
@@ -1665,7 +1666,7 @@ private struct ElevationProfileChart: View {
     private static let checkpointLaneHeight: CGFloat = 44
     private static let checkpointTopPad: CGFloat = 4
 
-    private var points: [GeoPoint] { route.points }
+    private var points: [GeoPoint] { RouteTrackStore.points(for: route) }
 
     private var axisMarks: [ElevationAxisMark] {
         ElevationProfileAxis.marks(for: route)

@@ -278,7 +278,10 @@ struct RouteFactEditSheet: View {
             cumulativeAscent = ""
             cumulativeDescent = ""
         case .finish:
-            guard let finish = RouteCheckpoints.finish(waypoints: route.waypoints, points: route.points) else { return }
+            guard let finish = RouteCheckpoints.finish(
+                waypoints: route.waypoints,
+                points: RouteTrackStore.points(for: route)
+            ) else { return }
             let shown = RouteFacts.displayFinish(finish, route: route)
             cutoff = shown.cutoff ?? ""
             segmentDistance = Format.kilometers(shown.segmentDistanceMeters)
@@ -348,7 +351,10 @@ struct RouteFactEditSheet: View {
                 cumulativeDescent: cumulativeDescentChange
             )
         case .finish:
-            guard RouteCheckpoints.finish(waypoints: route.waypoints, points: route.points) != nil else {
+            guard RouteCheckpoints.finish(
+                waypoints: route.waypoints,
+                points: RouteTrackStore.points(for: route)
+            ) != nil else {
                 dismiss()
                 return
             }

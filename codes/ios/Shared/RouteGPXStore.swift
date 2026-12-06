@@ -59,13 +59,18 @@ enum RouteGPXStore {
     }
 
     private static func sameGeometry(_ track: GPXTrack, _ route: SavedRoute) -> Bool {
-        guard track.points.count == route.points.count, track.points.count >= 2 else { return false }
-        return endpointsClose(track, route)
+        let routePoints = RouteTrackStore.points(for: route)
+        guard track.points.count == routePoints.count, track.points.count >= 2 else { return false }
+        return endpointsClose(track, routePoints)
     }
 
     private static func endpointsClose(_ track: GPXTrack, _ route: SavedRoute) -> Bool {
-        guard let trackStart = track.points.first, let routeStart = route.points.first,
-              let trackEnd = track.points.last, let routeEnd = route.points.last else { return false }
+        endpointsClose(track, RouteTrackStore.points(for: route))
+    }
+
+    private static func endpointsClose(_ track: GPXTrack, _ routePoints: [GeoPoint]) -> Bool {
+        guard let trackStart = track.points.first, let routeStart = routePoints.first,
+              let trackEnd = track.points.last, let routeEnd = routePoints.last else { return false }
         return close(trackStart, routeStart) && close(trackEnd, routeEnd)
     }
 

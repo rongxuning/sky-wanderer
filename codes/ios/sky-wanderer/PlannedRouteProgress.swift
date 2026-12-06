@@ -15,7 +15,11 @@ enum TrainingRouteDraft {
     /// `PlannedRoute.free.id` and any other unknown id are a free run: no polyline.
     static func planned(routeID: String, saved: [SavedRoute], workouts: [WorkoutRecord]) -> PlannedRoute {
         if let route = saved.first(where: { $0.id == routeID }) {
-            return PlannedRoute(id: route.id, name: route.name, points: route.points)
+            return PlannedRoute(
+                id: route.id,
+                name: route.name,
+                points: RouteTrackStore.points(for: route)
+            )
         }
         if let workout = workouts.first(where: { $0.id.uuidString == routeID }) {
             return PlannedRoute(
