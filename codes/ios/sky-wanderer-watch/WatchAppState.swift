@@ -15,8 +15,9 @@ final class WatchAppState: ObservableObject {
             let needsLines = loaded.workouts.contains { RecordMotivation.storedLine($0.motivationLine) == nil }
             Self.ensurePresetRoute(&loaded)
             RecordMotivation.assignMissing(&loaded.workouts)
+            let routesDetached = RouteTrackStore.migrate(&loaded.routes)
             database = loaded
-            if loaded.workouts.count != before || needsLines || loaded.routes.count != routeCount {
+            if loaded.workouts.count != before || needsLines || loaded.routes.count != routeCount || routesDetached {
                 AppFiles.save(loaded, name: filename)
             }
         } else {

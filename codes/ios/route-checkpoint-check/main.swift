@@ -51,6 +51,10 @@ check(oldRoute.importedAt == nil, "old import time stays nil")
 check(oldRoute.startRegion == nil, "old saves have no start region yet")
 check(oldRoute.favoritedAt == nil, "old saves are not favorited")
 check(oldRoute.isFavorite == false, "old saves report not favorite")
+check(oldRoute.trackFilename == nil, "old saves have no route track file")
+check(oldRoute.pointCount == oldRoute.points.count, "old saves default pointCount to embedded length")
+check(oldRoute.trackDistanceMeters == 0, "old saves have no cached track distance")
+check(oldRoute.trackAscentMeters == 0, "old saves have no cached track ascent")
 
 check(
     RouteStartRegionText.label(province: "浙江省", city: "杭州市") == "浙江省杭州市",

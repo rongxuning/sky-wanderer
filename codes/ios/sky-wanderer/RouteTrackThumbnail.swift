@@ -140,11 +140,12 @@ final class RouteMapThumbnails: ObservableObject {
         let token = Self.basemapToken
         for route in routes {
             guard !Task.isCancelled else { return }
-            guard route.points.count >= 2 else { continue }
+            let points = RouteTrackStore.points(for: route)
+            guard points.count >= 2 else { continue }
             if await RouteListThumbnailStore.existsAsync(id: route.id, basemapToken: token, sizeToken: sizeToken) {
                 continue
             }
-            _ = await warm(for: route.id, points: route.points, size: size)
+            _ = await warm(for: route.id, points: points, size: size)
             guard !Task.isCancelled else { return }
             try? await Task.sleep(nanoseconds: 2_000_000_000)
         }

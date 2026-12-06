@@ -1051,6 +1051,15 @@ struct SavedRoute: Codable, Hashable, Identifiable {
     /// When the user favorited this route. Nil means not favorited.
     /// Older saves decode as nil. Favorites sort above the rest by this time, newest first.
     var favoritedAt: Date?
+    /// Full track relative to Application Support, `route-tracks/<id>.json`.
+    /// Nil when the polyline still lives in `points` (short routes or pre-detach saves).
+    var trackFilename: String?
+    /// Full track point count. Side-file routes use the file length; list chrome can read this.
+    var pointCount: Int
+    /// Distance from the full track at detach time. List cards must not recompute from summary `points`.
+    var trackDistanceMeters: Double
+    /// Ascent from the full track at detach time. List cards must not recompute from summary `points`.
+    var trackAscentMeters: Double
 
     enum Kind: String, Codable {
         /// The one running route the phone editor can change.
@@ -1073,7 +1082,11 @@ struct SavedRoute: Codable, Hashable, Identifiable {
         cutoffResolved: Bool = false,
         factOverrides: RouteFactOverrides? = nil,
         startRegion: RouteStartRegion? = nil,
-        favoritedAt: Date? = nil
+        favoritedAt: Date? = nil,
+        trackFilename: String? = nil,
+        pointCount: Int = 0,
+        trackDistanceMeters: Double = 0,
+        trackAscentMeters: Double = 0
     ) {
         self.id = id
         self.name = name
@@ -1087,6 +1100,10 @@ struct SavedRoute: Codable, Hashable, Identifiable {
         self.factOverrides = factOverrides
         self.startRegion = startRegion
         self.favoritedAt = favoritedAt
+        self.trackFilename = trackFilename
+        self.pointCount = pointCount > 0 ? pointCount : points.count
+        self.trackDistanceMeters = trackDistanceMeters
+        self.trackAscentMeters = trackAscentMeters
     }
 
     var creatorLabel: String {
@@ -1096,8 +1113,14 @@ struct SavedRoute: Codable, Hashable, Identifiable {
 
     var isFavorite: Bool { favoritedAt != nil }
 
+    /// List / accessibility count: prefer the full-track stamp when present.
+    var listPointCount: Int {
+        pointCount > 0 ? pointCount : points.count
+    }
+
     private enum CodingKeys: String, CodingKey {
         case id, name, points, kind, importedAt, creator, waypoints, gpxFilename, cutoffResolved, factOverrides, startRegion, favoritedAt
+        case trackFilename, pointCount, trackDistanceMeters, trackAscentMeters
     }
 
     init(from decoder: Decoder) throws {
@@ -1114,6 +1137,11 @@ struct SavedRoute: Codable, Hashable, Identifiable {
         factOverrides = try container.decodeIfPresent(RouteFactOverrides.self, forKey: .factOverrides)
         startRegion = try container.decodeIfPresent(RouteStartRegion.self, forKey: .startRegion)
         favoritedAt = try container.decodeIfPresent(Date.self, forKey: .favoritedAt)
+        trackFilename = try container.decodeIfPresent(String.self, forKey: .trackFilename)
+        let decodedCount = try container.decodeIfPresent(Int.self, forKey: .pointCount) ?? 0
+        pointCount = decodedCount > 0 ? decodedCount : points.count
+        trackDistanceMeters = try container.decodeIfPresent(Double.self, forKey: .trackDistanceMeters) ?? 0
+        trackAscentMeters = try container.decodeIfPresent(Double.self, forKey: .trackAscentMeters) ?? 0
     }
 
     func encode(to encoder: Encoder) throws {
@@ -1130,6 +1158,10 @@ struct SavedRoute: Codable, Hashable, Identifiable {
         try container.encodeIfPresent(factOverrides, forKey: .factOverrides)
         try container.encodeIfPresent(startRegion, forKey: .startRegion)
         try container.encodeIfPresent(favoritedAt, forKey: .favoritedAt)
+        try container.encodeIfPresent(trackFilename, forKey: .trackFilename)
+        try container.encode(pointCount, forKey: .pointCount)
+        try container.encode(trackDistanceMeters, forKey: .trackDistanceMeters)
+        try container.encode(trackAscentMeters, forKey: .trackAscentMeters)
     }
 }
 

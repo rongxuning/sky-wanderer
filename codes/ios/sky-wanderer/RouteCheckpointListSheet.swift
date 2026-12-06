@@ -132,7 +132,8 @@ struct RouteCheckpointListSheet: View {
 
     private var finishTitle: String? {
         guard let route = app.savedRoutes.first(where: { $0.id == routeID }) else { return nil }
-        guard RouteCheckpoints.finish(waypoints: route.waypoints, points: route.points) != nil else {
+        let points = RouteTrackStore.points(for: route)
+        guard RouteCheckpoints.finish(waypoints: route.waypoints, points: points) != nil else {
             return nil
         }
         return RouteFinishProgress.title
@@ -143,7 +144,8 @@ struct RouteCheckpointListSheet: View {
             rows = []
             return
         }
-        rows = RouteCheckpoints.progress(waypoints: route.waypoints, points: route.points).map { progress in
+        let points = RouteTrackStore.points(for: route)
+        rows = RouteCheckpoints.progress(waypoints: route.waypoints, points: points).map { progress in
             let shown = RouteFacts.displayWaypoint(progress, route: route)
             return CheckpointListRow(id: progress.id, title: shown.name)
         }

@@ -57,6 +57,7 @@ final class PhoneAppState: ObservableObject {
         RecordMotivation.assignMissing(&loaded.workouts)
         // Pull long GPS tracks out of phone.json before the launch encode.
         _ = WorkoutTrackStore.migrate(&loaded.workouts)
+        _ = RouteTrackStore.migrate(&loaded.routes)
         database = loaded
         AppFiles.save(loaded, name: filename)
         for name in retiredSampleFiles {
@@ -71,6 +72,11 @@ final class PhoneAppState: ObservableObject {
     /// The records list keeps `workout.route` as a short summary only.
     func routePoints(for workout: WorkoutRecord) -> [GeoPoint] {
         WorkoutTrackStore.points(for: workout)
+    }
+
+    /// Full planned-route polyline. List cards keep a short summary in `SavedRoute.points`.
+    func routePoints(for route: SavedRoute) -> [GeoPoint] {
+        RouteTrackStore.points(for: route)
     }
 
     private static func ensurePreset(_ database: inout Database) {
@@ -119,6 +125,11 @@ final class PhoneAppState: ObservableObject {
         mutate { database in
             guard let index = database.routes.firstIndex(where: { $0.kind == .presetRunning }) else { return }
             database.routes[index].points = points
+            database.routes[index].trackFilename = nil
+            database.routes[index].pointCount = 0
+            database.routes[index].trackDistanceMeters = 0
+            database.routes[index].trackAscentMeters = 0
+            _ = RouteTrackStore.detach(&database.routes[index])
         }
     }
 
@@ -139,19 +150,19 @@ final class PhoneAppState: ObservableObject {
                 }
                 let creator = item.creator.trimmingCharacters(in: .whitespacesAndNewlines)
                 let filename = RouteGPXStore.save(source, routeID: identifier)
-                database.routes.append(
-                    SavedRoute(
-                        id: identifier,
-                        name: title,
-                        points: item.points,
-                        kind: .gpx,
-                        importedAt: Date(),
-                        creator: creator,
-                        waypoints: item.waypoints,
-                        gpxFilename: filename,
-                        cutoffResolved: true
-                    )
+                var route = SavedRoute(
+                    id: identifier,
+                    name: title,
+                    points: item.points,
+                    kind: .gpx,
+                    importedAt: Date(),
+                    creator: creator,
+                    waypoints: item.waypoints,
+                    gpxFilename: filename,
+                    cutoffResolved: true
                 )
+                _ = RouteTrackStore.detach(&route)
+                database.routes.append(route)
                 identifiers.append(identifier)
                 warm.append((identifier, item.points))
             }
@@ -192,12 +203,15 @@ final class PhoneAppState: ObservableObject {
 
     func deleteRoute(id: String) {
         guard id != SavedRoute.presetRunningID else { return }
-        let filename = database.routes.first(where: { $0.id == id && $0.kind == .gpx })?.gpxFilename
-        // phone.json must drop the route before the GPX side file is removed.
+        let row = database.routes.first(where: { $0.id == id && $0.kind == .gpx })
+        let gpxFilename = row?.gpxFilename
+        let trackFilename = row?.trackFilename
+        // phone.json must drop the route before the GPX / track side files are removed.
         mutate(persist: .immediate) { database in
             database.routes.removeAll { $0.id == id && $0.kind == .gpx }
         }
-        RouteGPXStore.delete(filename: filename)
+        RouteGPXStore.delete(filename: gpxFilename)
+        RouteTrackStore.delete(filename: trackFilename)
         RouteMapThumbnails.shared.forget(id: id)
     }
 

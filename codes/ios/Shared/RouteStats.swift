@@ -844,7 +844,7 @@ enum RouteCheckpoints {
         fromOffsets: IndexSet,
         toOffset: Int
     ) {
-        let rankedItems = ranked(route.waypoints, along: route.points)
+        let rankedItems = ranked(route.waypoints, along: RouteTrackStore.points(for: route))
         guard !rankedItems.isEmpty else { return }
         var order = Array(rankedItems.indices)
         order.move(fromOffsets: fromOffsets, toOffset: toOffset)
@@ -853,7 +853,7 @@ enum RouteCheckpoints {
 
     /// Same as `reorder`, but the caller already has the final progress-id sequence (0…n-1).
     static func applyProgressOrder(_ route: inout SavedRoute, orderedIDs: [Int]) {
-        let rankedItems = ranked(route.waypoints, along: route.points)
+        let rankedItems = ranked(route.waypoints, along: RouteTrackStore.points(for: route))
         guard orderedIDs.count == rankedItems.count,
               Set(orderedIDs) == Set(rankedItems.indices) else { return }
         applyTrackOrder(&route, rankedItems: rankedItems, order: orderedIDs)
@@ -890,8 +890,8 @@ enum RouteCheckpoints {
         var items = order.map { rankedItems[$0].waypoint }
         for index in items.indices {
             let slot = slots[index]
-            let point = route.points.indices.contains(slot)
-                ? route.points[slot]
+            let point = RouteTrackStore.points(for: route).indices.contains(slot)
+                ? RouteTrackStore.points(for: route)[slot]
                 : GeoPoint(
                     latitude: items[index].latitude,
                     longitude: items[index].longitude,
@@ -922,11 +922,11 @@ enum RouteCheckpoints {
         name: String,
         cutoff: String?
     ) -> RouteWaypointProgress? {
-        guard !route.points.isEmpty else { return nil }
-        let rankedItems = ranked(route.waypoints, along: route.points)
-        let snaps = [0] + rankedItems.map(\.index) + [route.points.count - 1]
+        guard !RouteTrackStore.points(for: route).isEmpty else { return nil }
+        let rankedItems = ranked(route.waypoints, along: RouteTrackStore.points(for: route))
+        let snaps = [0] + rankedItems.map(\.index) + [RouteTrackStore.points(for: route).count - 1]
         var bestStart = 0
-        var bestEnd = max(route.points.count - 1, 0)
+        var bestEnd = max(RouteTrackStore.points(for: route).count - 1, 0)
         var bestSpan = -1
         for index in 1..<snaps.count {
             let span = snaps[index] - snaps[index - 1]
@@ -937,7 +937,7 @@ enum RouteCheckpoints {
             }
         }
         let slot = bestStart + max((bestEnd - bestStart) / 2, 0)
-        let point = route.points[min(max(slot, 0), route.points.count - 1)]
+        let point = RouteTrackStore.points(for: route)[min(max(slot, 0), RouteTrackStore.points(for: route).count - 1)]
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         // Progress names that exist now. A new name never repeats one of them, so an existing
         // fact override (matched by name plus coordinates) cannot be mistaken for the new point.
@@ -971,9 +971,9 @@ enum RouteCheckpoints {
         // The new waypoint is the last array entry. Find its row by that offset, not by coordinates,
         // so a loop or out-and-back with an earlier point at the same place cannot win.
         let newOffset = route.waypoints.count - 1
-        let after = ranked(route.waypoints, along: route.points)
+        let after = ranked(route.waypoints, along: RouteTrackStore.points(for: route))
         guard let position = after.firstIndex(where: { $0.offset == newOffset }) else { return nil }
-        let rows = progress(waypoints: route.waypoints, points: route.points)
+        let rows = progress(waypoints: route.waypoints, points: RouteTrackStore.points(for: route))
         return rows.indices.contains(position) ? rows[position] : nil
     }
 
@@ -1081,7 +1081,7 @@ enum RouteFacts {
     /// with race totals, so loop races never share one page for both ends.
     static func cards(for route: SavedRoute) -> [RouteDetailCard] {
         var cards: [RouteDetailCard] = [.totals]
-        let rows = RouteCheckpoints.progress(waypoints: route.waypoints, points: route.points)
+        let rows = RouteCheckpoints.progress(waypoints: route.waypoints, points: RouteTrackStore.points(for: route))
         if let combined = rows.first(where: { RouteCheckpoints.isCombinedStartFinish(name: $0.name) }) {
             cards.append(.waypoint(startProgress(from: combined)))
             for row in rows where row.id != combined.id {
@@ -1090,7 +1090,7 @@ enum RouteFacts {
         } else {
             cards.append(contentsOf: rows.map { .waypoint($0) })
         }
-        if let finish = RouteCheckpoints.finish(waypoints: route.waypoints, points: route.points) {
+        if let finish = RouteCheckpoints.finish(waypoints: route.waypoints, points: RouteTrackStore.points(for: route)) {
             cards.append(.finish(finish))
         }
         return cards
@@ -1099,7 +1099,7 @@ enum RouteFacts {
     /// The waypoint row the pager shows for `id`. A combined 起终点 is the zeroed 起点 card, so the
     /// editor and `applyWaypoint` compare against the same figures the card paints.
     static func waypointCard(id: Int, route: SavedRoute) -> RouteWaypointProgress? {
-        let rows = RouteCheckpoints.progress(waypoints: route.waypoints, points: route.points)
+        let rows = RouteCheckpoints.progress(waypoints: route.waypoints, points: RouteTrackStore.points(for: route))
         guard let row = rows.first(where: { $0.id == id }) else { return nil }
         if RouteCheckpoints.isCombinedStartFinish(name: row.name) {
             return startProgress(from: row)
@@ -1135,10 +1135,10 @@ enum RouteFacts {
     static func displayTotals(_ route: SavedRoute) -> Totals {
         let totals = route.factOverrides?.totals
         return Totals(
-            distanceMeters: totals?.distanceMeters ?? RouteStats.distance(route.points),
-            ascentMeters: totals?.ascentMeters ?? RouteStats.ascent(route.points),
-            descentMeters: totals?.descentMeters ?? RouteStats.descent(route.points),
-            maxElevationMeters: totals?.maxElevationMeters ?? RouteStats.maxElevation(route.points)
+            distanceMeters: totals?.distanceMeters ?? RouteStats.distance(RouteTrackStore.points(for: route)),
+            ascentMeters: totals?.ascentMeters ?? RouteStats.ascent(RouteTrackStore.points(for: route)),
+            descentMeters: totals?.descentMeters ?? RouteStats.descent(RouteTrackStore.points(for: route)),
+            maxElevationMeters: totals?.maxElevationMeters ?? RouteStats.maxElevation(RouteTrackStore.points(for: route))
         )
     }
 
@@ -1204,10 +1204,10 @@ enum RouteFacts {
     ) {
         var overrides = route.factOverrides ?? RouteFactOverrides()
         var totals = overrides.totals ?? RouteTotalOverrides()
-        assign(distance, computed: RouteStats.distance(route.points), kilometers: true, to: &totals.distanceMeters)
-        assign(ascent, computed: RouteStats.ascent(route.points), kilometers: false, to: &totals.ascentMeters)
-        assign(descent, computed: RouteStats.descent(route.points), kilometers: false, to: &totals.descentMeters)
-        assign(maxElevation, computed: RouteStats.maxElevation(route.points), kilometers: false, to: &totals.maxElevationMeters)
+        assign(distance, computed: RouteStats.distance(RouteTrackStore.points(for: route)), kilometers: true, to: &totals.distanceMeters)
+        assign(ascent, computed: RouteStats.ascent(RouteTrackStore.points(for: route)), kilometers: false, to: &totals.ascentMeters)
+        assign(descent, computed: RouteStats.descent(RouteTrackStore.points(for: route)), kilometers: false, to: &totals.descentMeters)
+        assign(maxElevation, computed: RouteStats.maxElevation(RouteTrackStore.points(for: route)), kilometers: false, to: &totals.maxElevationMeters)
         overrides.totals = totals
         commit(overrides, to: &route)
     }
@@ -1266,7 +1266,7 @@ enum RouteFacts {
         cumulativeAscent: RouteFactFieldChange,
         cumulativeDescent: RouteFactFieldChange
     ) {
-        guard let finish = RouteCheckpoints.finish(waypoints: route.waypoints, points: route.points) else { return }
+        guard let finish = RouteCheckpoints.finish(waypoints: route.waypoints, points: RouteTrackStore.points(for: route)) else { return }
         var overrides = route.factOverrides ?? RouteFactOverrides()
         var row = overrides.finish ?? RouteFinishFactOverride()
         assign(cutoff, computed: nil, to: &row.cutoff)
@@ -1420,7 +1420,7 @@ enum ElevationProfileLayout {
 enum ElevationProfileAxis {
     /// `0`, every 5 km, and the finish distance.
     static func marks(for route: SavedRoute) -> [ElevationAxisMark] {
-        distanceTicks(totalMeters: RouteStats.distance(route.points))
+        distanceTicks(totalMeters: RouteStats.distance(RouteTrackStore.points(for: route)))
     }
 
     static func distanceTicks(totalMeters: Double) -> [ElevationAxisMark] {
@@ -1460,7 +1460,7 @@ enum ElevationProfileAxis {
 
     /// Segment cards in track order: real waypoints, then synthetic 终点 when present.
     static func checkpoints(for route: SavedRoute) -> [ElevationCheckpointMark] {
-        let points = route.points
+        let points = RouteTrackStore.points(for: route)
         let total = RouteStats.distance(points)
         guard total > 0 else { return [] }
         let samples = RouteStats.altitudeProfile(points, limit: max(points.count, 2))
