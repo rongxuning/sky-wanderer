@@ -169,7 +169,8 @@ final class PhoneAppState: ObservableObject {
     func deleteRoute(id: String) {
         guard id != SavedRoute.presetRunningID else { return }
         let filename = database.routes.first(where: { $0.id == id && $0.kind == .gpx })?.gpxFilename
-        mutate { database in
+        // phone.json must drop the route before the GPX side file is removed.
+        mutate(persist: .immediate) { database in
             database.routes.removeAll { $0.id == id && $0.kind == .gpx }
         }
         RouteGPXStore.delete(filename: filename)
@@ -795,7 +796,7 @@ final class PhoneAppState: ObservableObject {
     /// Removes the workout from this phone and remembers it so Health import cannot restore it.
     /// Apple Health is left unchanged.
     func deleteWorkout(id: UUID) {
-        mutate { database in
+        mutate(persist: .immediate) { database in
             database.deleteWorkout(id: id)
         }
         RecordMapThumbnails.shared.forget(id: id)
@@ -940,7 +941,8 @@ final class PhoneAppState: ObservableObject {
     private func logout(revokeRemote: Bool) {
         let token = database.sessionToken
         let remote = revokeRemote && !SkyAuthConfig.usesLocalDirectory
-        mutate { database in
+        // Immediate persist: Keychain clears inside mutate only after disk matches.
+        mutate(persist: .immediate) { database in
             if let token = database.sessionToken {
                 database.authSessions.removeAll { $0.token == token }
             }
@@ -950,6 +952,11 @@ final class PhoneAppState: ObservableObject {
         if remote, let token, !token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             Task { await SkyAuthClient.logout(token: token) }
         }
+    }
+
+    /// Flush any deferred `phone.json` encode before the scene leaves the foreground.
+    func flushPersist() {
+        persistImmediately(database)
     }
 
     private func confirmRemoteSession() async {
@@ -1259,24 +1266,51 @@ final class PhoneAppState: ObservableObject {
         database.authSessions.append(AuthSession(token: token, userId: accountID, createdAt: Date()))
     }
 
-    private func mutate(_ body: (inout Database) -> Void) {
+    private enum PersistTiming {
+        /// Encode off the main thread after UI publishes (favorite taps, renames, …).
+        case deferred
+        /// Block until `phone.json` matches memory (logout, route delete, scene flush).
+        case immediate
+    }
+
+    private func mutate(
+        persist: PersistTiming = .deferred,
+        _ body: (inout Database) -> Void
+    ) {
         var copy = database
         body(&copy)
         let signingOut = SessionContinuity.credential(in: database) != nil
             && SessionContinuity.credential(in: copy) == nil
-        if signingOut {
-            SessionKeychain.store(nil)
-        }
         // Publish first so list chrome (favorite heart, etc.) flips immediately.
         database = copy
+        if signingOut {
+            // Disk must already show a cleared session before Keychain drops the token,
+            // otherwise SessionContinuity.reconcile restores the old login on next launch.
+            persistImmediately(copy)
+            SessionKeychain.store(nil)
+            return
+        }
         if let credential = SessionContinuity.credential(in: copy) {
             SessionKeychain.store(credential)
         }
-        // Encode+write off the main actor. A serial queue keeps snapshots ordered,
-        // so a later mutate cannot be overwritten by an older encode finishing late.
-        let snapshot = copy
+        switch persist {
+        case .deferred:
+            schedulePersist(copy)
+        case .immediate:
+            persistImmediately(copy)
+        }
+    }
+
+    private func schedulePersist(_ snapshot: Database) {
         let name = filename
         persistQueue.async {
+            AppFiles.save(snapshot, name: name)
+        }
+    }
+
+    private func persistImmediately(_ snapshot: Database) {
+        let name = filename
+        persistQueue.sync {
             AppFiles.save(snapshot, name: name)
         }
     }

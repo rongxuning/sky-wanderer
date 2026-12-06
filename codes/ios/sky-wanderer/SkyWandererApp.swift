@@ -2,6 +2,7 @@ import SwiftUI
 
 @main
 struct SkyWandererApp: App {
+    @Environment(\.scenePhase) private var scenePhase
     @StateObject private var app = PhoneAppState()
     @StateObject private var draft = WorkoutDraft()
 
@@ -11,6 +12,11 @@ struct SkyWandererApp: App {
                 .environmentObject(app)
                 .environmentObject(draft)
                 .tint(Color.omniCobalt)
+                .onChange(of: scenePhase) { _, phase in
+                    // Deferred phone.json encodes must land before suspension / kill.
+                    guard phase == .inactive || phase == .background else { return }
+                    app.flushPersist()
+                }
         }
     }
 }
