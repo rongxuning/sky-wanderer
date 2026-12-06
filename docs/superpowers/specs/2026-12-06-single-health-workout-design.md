@@ -44,7 +44,7 @@ foldParallel…         // 查同窗他源 → denylist，清已误导入行
 
 动作：UUID 进 `deletedWorkouts`；本机若已有该 UUID 则移除。导入 `WorkoutImport.merge` 遇此类直接跳过并记 denylist。
 
-竞态：`finishWorkout` 与 `attachHealthKitWrite` 之间若导入抢先——`merge` 把样本**收回**到尚无 Health id 的本机并行行；`attach` 再清掉同 UUID 的多余行。路线写入失败时手机用 `banner` 提示（与手表 alert 对齐）。
+竞态：本机保存后记入 `pendingSkyHealthWriteIDs`；仅这些行可在 `attach` 前被导入**收回**。任意历史无 UUID 行不得吞掉健康样本。`attach` 清 pending、去同 UUID 重复行。路线写入失败时手机用 `banner` 提示。
 
 ---
 

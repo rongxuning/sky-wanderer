@@ -98,12 +98,25 @@ final class WatchAppState: ObservableObject {
         }
     }
 
+    func markPendingHealthWrite(workoutID: UUID) {
+        mutate { database in
+            database.markPendingSkyHealthWrite(workoutID)
+        }
+    }
+
+    func clearPendingHealthWrite(workoutID: UUID) {
+        mutate { database in
+            database.clearPendingSkyHealthWrite(workoutID)
+        }
+    }
+
     func attachHealthKitWrite(workoutID: UUID, healthKitUUID: String) {
         guard let id = WorkoutDenylist.healthIdentity(healthKitUUID) else { return }
         mutate { database in
             guard let index = database.workouts.firstIndex(where: { $0.id == workoutID }) else { return }
             database.workouts[index].healthKitUUID = id
             database.rememberSkyHealthWrite(id)
+            database.clearPendingSkyHealthWrite(workoutID)
             database.workouts.removeAll {
                 $0.id != workoutID && WorkoutDenylist.healthIdentity($0.healthKitUUID) == id
             }
@@ -140,12 +153,12 @@ final class WatchAppState: ObservableObject {
         }
         guard !outcome.failed, !outcome.cancelled else { return }
         mutate { database in
-            let skyWritten = Set(database.skyWrittenHealthKitUUIDs)
             WorkoutImport.merge(
                 outcome.records,
                 into: &database.workouts,
                 skipping: &database.deletedWorkouts,
-                skyWritten: skyWritten
+                skyWritten: Set(database.skyWrittenHealthKitUUIDs),
+                pendingSkyHealthWriteIDs: Set(database.pendingSkyHealthWriteIDs)
             )
         }
     }

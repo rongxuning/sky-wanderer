@@ -100,6 +100,7 @@ struct LiveWorkoutView: View {
         if keepRoute {
             app.saveWorkoutTrackAsRoute(saved)
         }
+        app.markPendingHealthWrite(workoutID: saved.id)
         if let healthID = await session.commitHealthWrite() {
             app.attachHealthKitWrite(workoutID: saved.id, healthKitUUID: healthID)
             var anchored = saved
@@ -110,6 +111,7 @@ struct LiveWorkoutView: View {
             }
         } else {
             session.abandonHealthWrite()
+            app.clearPendingHealthWrite(workoutID: saved.id)
         }
         showEndReview = false
         completing = false

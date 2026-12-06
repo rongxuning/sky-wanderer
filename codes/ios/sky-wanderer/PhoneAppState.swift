@@ -873,6 +873,19 @@ final class PhoneAppState: ObservableObject {
         }
     }
 
+    /// Marks a just-saved local row so an in-flight import can reclaim onto it only.
+    func markPendingHealthWrite(workoutID: UUID) {
+        mutate { database in
+            database.markPendingSkyHealthWrite(workoutID)
+        }
+    }
+
+    func clearPendingHealthWrite(workoutID: UUID) {
+        mutate { database in
+            database.clearPendingSkyHealthWrite(workoutID)
+        }
+    }
+
     /// After Health `finishWorkout`, stamp the local row and register the UUID as Sky-written.
     /// Drops any other list row that already carries the same Health id (import race).
     func attachHealthKitWrite(workoutID: UUID, healthKitUUID: String) {
@@ -881,6 +894,7 @@ final class PhoneAppState: ObservableObject {
             guard let index = database.workouts.firstIndex(where: { $0.id == workoutID }) else { return }
             database.workouts[index].healthKitUUID = id
             database.rememberSkyHealthWrite(id)
+            database.clearPendingSkyHealthWrite(workoutID)
             let duplicates = database.workouts.filter {
                 $0.id != workoutID && WorkoutDenylist.healthIdentity($0.healthKitUUID) == id
             }
@@ -1007,12 +1021,12 @@ final class PhoneAppState: ObservableObject {
                 return !known.contains(id)
             }.count
             mutate { database in
-                let skyWritten = Set(database.skyWrittenHealthKitUUIDs)
                 WorkoutImport.merge(
                     outcome.records,
                     into: &database.workouts,
                     skipping: &database.deletedWorkouts,
-                    skyWritten: skyWritten
+                    skyWritten: Set(database.skyWrittenHealthKitUUIDs),
+                    pendingSkyHealthWriteIDs: Set(database.pendingSkyHealthWriteIDs)
                 )
                 _ = WorkoutTrackStore.migrate(&database.workouts)
             }

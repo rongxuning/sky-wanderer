@@ -91,7 +91,7 @@ WorkoutImport.merge(
 )
 check(noAnchor.count == 2, "without skyWritten anchors, overlapping imports still both stay")
 
-// Import race: local Sky row has no Health id yet; Health sample arrives first.
+// Import race: only a pending Sky-first row may be reclaimed.
 let pendingID = UUID()
 var pending = [makeWorkout(id: pendingID, start: start, healthKitUUID: nil)]
 var deniedRace = WorkoutDenylist()
@@ -99,11 +99,27 @@ WorkoutImport.merge(
     [makeWorkout(start: start.addingTimeInterval(5), healthKitUUID: "SKY-RACE")],
     into: &pending,
     skipping: &deniedRace,
-    skyWritten: []
+    skyWritten: [],
+    pendingSkyHealthWriteIDs: [pendingID]
 )
 check(pending.count == 1, "race reclaim keeps one row")
 check(pending.first?.id == pendingID, "race reclaim keeps the local id")
 check(pending.first?.healthKitUUID == "SKY-RACE", "race reclaim stamps the Health id")
+
+// Orphan device-only row must not swallow a Health activity.
+let orphanID = UUID()
+var orphan = [makeWorkout(id: orphanID, start: start, healthKitUUID: nil)]
+var deniedOrphan = WorkoutDenylist()
+WorkoutImport.merge(
+    [makeWorkout(start: start.addingTimeInterval(5), healthKitUUID: "IMP-ORPHAN")],
+    into: &orphan,
+    skipping: &deniedOrphan,
+    skyWritten: [],
+    pendingSkyHealthWriteIDs: []
+)
+check(orphan.count == 2, "orphan device row does not reclaim imports")
+check(orphan.contains { $0.healthKitUUID == nil }, "orphan stays without Health id")
+check(orphan.contains { $0.healthKitUUID == "IMP-ORPHAN" }, "import still appends beside orphan")
 
 check(database.isSkyHealthWrite("SKY-1"), "sky write registry hits")
 check(!database.isSkyHealthWrite("SYS-1"), "foreign uuid is not sky-written")

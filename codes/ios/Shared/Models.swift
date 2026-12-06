@@ -1989,7 +1989,8 @@ enum WorkoutImport {
         _ imported: [WorkoutRecord],
         into workouts: inout [WorkoutRecord],
         skipping denylist: inout WorkoutDenylist,
-        skyWritten: Set<String> = []
+        skyWritten: Set<String> = [],
+        pendingSkyHealthWriteIDs: Set<UUID> = []
     ) {
         let anchors = workouts.filter { workout in
             guard let id = WorkoutDenylist.healthIdentity(workout.healthKitUUID) else { return false }
@@ -2004,10 +2005,11 @@ enum WorkoutImport {
                 workouts[index] = merging(workouts[index], with: record)
                 continue
             }
-            // Race: Sky row saved before attachHealthKitWrite. Reclaim onto that local
-            // row instead of appending a second card for the same outing.
+            // Only reclaim onto rows still waiting for attachHealthKitWrite — never
+            // onto arbitrary device-only history.
             if let index = workouts.firstIndex(where: {
-                WorkoutDenylist.healthIdentity($0.healthKitUUID) == nil
+                pendingSkyHealthWriteIDs.contains($0.id)
+                    && WorkoutDenylist.healthIdentity($0.healthKitUUID) == nil
                     && WorkoutOverlap.isParallel($0, record)
             }) {
                 var merged = merging(workouts[index], with: record)
@@ -2017,10 +2019,6 @@ enum WorkoutImport {
             }
             if anchors.contains(where: { WorkoutOverlap.isParallel($0, record) }) {
                 denylist.rememberHealthKitUUID(healthID)
-                continue
-            }
-            if skyWritten.contains(healthID) {
-                workouts.append(record)
                 continue
             }
             workouts.append(record)
@@ -2035,10 +2033,17 @@ enum WorkoutImport {
         _ imported: [WorkoutRecord],
         into workouts: inout [WorkoutRecord],
         skipping denylist: WorkoutDenylist = WorkoutDenylist(),
-        skyWritten: Set<String> = []
+        skyWritten: Set<String> = [],
+        pendingSkyHealthWriteIDs: Set<UUID> = []
     ) {
         var denied = denylist
-        merge(imported, into: &workouts, skipping: &denied, skyWritten: skyWritten)
+        merge(
+            imported,
+            into: &workouts,
+            skipping: &denied,
+            skyWritten: skyWritten,
+            pendingSkyHealthWriteIDs: pendingSkyHealthWriteIDs
+        )
     }
 
     static func merging(_ existing: WorkoutRecord, with imported: WorkoutRecord) -> WorkoutRecord {
