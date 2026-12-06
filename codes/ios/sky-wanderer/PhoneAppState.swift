@@ -122,24 +122,38 @@ final class PhoneAppState: ObservableObject {
     }
 
     func replacePresetRunning(points: [GeoPoint]) {
-        var staleFilename: String?
+        guard let preset = database.routes.first(where: { $0.kind == .presetRunning }) else { return }
+        let previousFilename = preset.trackFilename
+        let previousRouteID = preset.id
+        // Long → long overwrites the same path inside detach; keep a copy to restore on save failure.
+        let backupPoints = RouteTrackStore.load(filename: previousFilename)
+        var nextFilename: String?
         let saved = mutate(persist: .immediate) { database in
             guard let index = database.routes.firstIndex(where: { $0.kind == .presetRunning }) else { return }
-            staleFilename = database.routes[index].trackFilename
             database.routes[index].points = points
             database.routes[index].trackFilename = nil
             database.routes[index].pointCount = 0
             database.routes[index].trackDistanceMeters = 0
             database.routes[index].trackAscentMeters = 0
             _ = RouteTrackStore.detach(&database.routes[index])
-            // Long → long overwrites the same path in place; keep that file.
-            if database.routes[index].trackFilename == staleFilename {
-                staleFilename = nil
-            }
+            nextFilename = database.routes[index].trackFilename
         }
-        // Only unlink after phone.json persisted. Prefer an orphan over a dangling pointer.
         if saved {
-            RouteTrackStore.delete(filename: staleFilename)
+            // Short replace leaves the previous side file unreferenced once phone.json commits.
+            if previousFilename != nextFilename {
+                RouteTrackStore.delete(filename: previousFilename)
+            }
+            return
+        }
+        if let nextFilename, nextFilename != previousFilename {
+            // Detach wrote a new side file but phone.json did not commit — drop the orphan.
+            RouteTrackStore.delete(filename: nextFilename)
+        } else if nextFilename != nil,
+                  nextFilename == previousFilename,
+                  let backupPoints,
+                  !backupPoints.isEmpty {
+            // Same path was overwritten before the failed save — put the old track back.
+            _ = RouteTrackStore.save(backupPoints, routeID: previousRouteID)
         }
     }
 
@@ -147,7 +161,9 @@ final class PhoneAppState: ObservableObject {
     func addGPXRoutes(_ imported: [GPXTrack], source: Data) -> [String] {
         var identifiers: [String] = []
         var warm: [(id: String, points: [GeoPoint])] = []
-        mutate { database in
+        var createdGPX: [String] = []
+        var createdTracks: [String] = []
+        let saved = mutate(persist: .immediate) { database in
             for item in imported where item.points.count >= 2 {
                 let identifier = UUID().uuidString
                 var title = item.name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -160,6 +176,9 @@ final class PhoneAppState: ObservableObject {
                 }
                 let creator = item.creator.trimmingCharacters(in: .whitespacesAndNewlines)
                 let filename = RouteGPXStore.save(source, routeID: identifier)
+                if let filename {
+                    createdGPX.append(filename)
+                }
                 var route = SavedRoute(
                     id: identifier,
                     name: title,
@@ -172,10 +191,22 @@ final class PhoneAppState: ObservableObject {
                     cutoffResolved: true
                 )
                 _ = RouteTrackStore.detach(&route)
+                if let trackFilename = route.trackFilename {
+                    createdTracks.append(trackFilename)
+                }
                 database.routes.append(route)
                 identifiers.append(identifier)
                 warm.append((identifier, item.points))
             }
+        }
+        guard saved else {
+            for name in createdGPX {
+                RouteGPXStore.delete(filename: name)
+            }
+            for name in createdTracks {
+                RouteTrackStore.delete(filename: name)
+            }
+            return []
         }
         for item in warm {
             RouteMapThumbnails.shared.enqueueWarm(
@@ -991,16 +1022,19 @@ final class PhoneAppState: ObservableObject {
         let token = database.sessionToken
         let remote = revokeRemote && !SkyAuthConfig.usesLocalDirectory
         // Immediate persist: Keychain clears inside mutate only after disk matches.
-        mutate(persist: .immediate) { database in
+        let saved = mutate(persist: .immediate) { database in
             if let token = database.sessionToken {
                 database.authSessions.removeAll { $0.token == token }
             }
             database.sessionToken = nil
             database.sessionAccountID = nil
         }
-        if remote, let token, !token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            Task { await SkyAuthClient.logout(token: token) }
-        }
+        // Only revoke remotely after phone.json and Keychain both committed the logout.
+        guard saved,
+              remote,
+              let token,
+              !token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        Task { await SkyAuthClient.logout(token: token) }
     }
 
     /// Flush a deferred `phone.json` encode before the scene leaves the foreground.
@@ -1332,27 +1366,41 @@ final class PhoneAppState: ObservableObject {
     ) -> Bool {
         var copy = database
         body(&copy)
-        let signingOut = SessionContinuity.credential(in: database) != nil
+        let previousCredential = SessionContinuity.credential(in: database)
+        let signingOut = previousCredential != nil
             && SessionContinuity.credential(in: copy) == nil
-        // Publish first so list chrome (favorite heart, etc.) flips immediately.
-        database = copy
         memoryGeneration += 1
         let generation = memoryGeneration
+
         if signingOut {
-            // Drop Keychain first so a crash cannot revive the session from Keychain
-            // after phone.json is already cleared. Then flush disk so the file matches.
+            // Keychain → disk → memory. A failed write restores Keychain and leaves UI signed in.
             SessionKeychain.store(nil)
-            return persistImmediately(copy, generation: generation)
+            let saved = persistImmediately(copy, generation: generation)
+            guard saved else {
+                if let previousCredential {
+                    SessionKeychain.store(previousCredential)
+                }
+                return false
+            }
+            database = copy
+            return true
         }
+
         if let credential = SessionContinuity.credential(in: copy) {
             SessionKeychain.store(credential)
         }
         switch persist {
         case .deferred:
+            // Publish first so list chrome (favorite heart, etc.) flips immediately.
+            database = copy
             schedulePersist(copy, generation: generation)
             return true
         case .immediate:
-            return persistImmediately(copy, generation: generation)
+            // Destructive / import paths wait for disk so sidecar cleanup sees a real commit.
+            let saved = persistImmediately(copy, generation: generation)
+            guard saved else { return false }
+            database = copy
+            return true
         }
     }
 

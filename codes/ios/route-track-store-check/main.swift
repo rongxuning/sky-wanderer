@@ -117,6 +117,36 @@ check(
     "cleanup after save removes the previous side file"
 )
 
+// Long → long overwrite must be restorable when phone.json save fails.
+let overwriteID = "preset-running-overwrite"
+RouteTrackStore.delete(routeID: overwriteID)
+var first = SavedRoute(id: overwriteID, name: "旧预设", points: long, kind: .presetRunning)
+check(RouteTrackStore.detach(&first), "first long detach writes the shared path")
+let firstBackup = RouteTrackStore.load(filename: first.trackFilename)!
+let secondLong = (0..<400).map { index in
+    GeoPoint(
+        latitude: 30.0 + Double(index) * 0.0001,
+        longitude: 120.0 + Double(index) * 0.0001,
+        altitude: Double(index),
+        timestamp: nil
+    )
+}
+check(RouteTrackStore.save(secondLong, routeID: overwriteID) != nil, "second long overwrites the shared path")
+near(
+    RouteTrackStore.load(filename: RouteTrackStore.filename(for: overwriteID))!.first!.latitude,
+    30.0,
+    0.0000001,
+    "overwrite replaced the on-disk start"
+)
+check(RouteTrackStore.save(firstBackup, routeID: overwriteID) != nil, "failed-save path can restore the backup")
+near(
+    RouteTrackStore.load(filename: RouteTrackStore.filename(for: overwriteID))!.first!.latitude,
+    long.first!.latitude,
+    0.0000001,
+    "restored backup matches the original track"
+)
+RouteTrackStore.delete(routeID: overwriteID)
+
 var shortRoute = SavedRoute(
     id: "short-line",
     name: "短线",
