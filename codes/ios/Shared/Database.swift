@@ -153,13 +153,20 @@ enum AppFiles {
         return try? decoder.decode(Database.self, from: data)
     }
 
-    static func save(_ database: Database, name: String) {
-        guard let url = try? file(name) else { return }
+    /// Returns false when encode or write fails so callers can keep a dirty generation.
+    @discardableResult
+    static func save(_ database: Database, name: String) -> Bool {
+        guard let url = try? file(name) else { return false }
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         // Compact JSON: pretty/sorted encoding of full workout history blew past the
         // scene-create watchdog on phones with many GPS tracks.
-        guard let data = try? encoder.encode(database) else { return }
-        try? data.write(to: url, options: .atomic)
+        guard let data = try? encoder.encode(database) else { return false }
+        do {
+            try data.write(to: url, options: .atomic)
+            return true
+        } catch {
+            return false
+        }
     }
 }

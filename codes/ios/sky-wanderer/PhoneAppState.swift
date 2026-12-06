@@ -26,6 +26,12 @@ final class PhoneAppState: ObservableObject {
     private var verifiedResetEmail: String?
     /// One Health import shared by the records list, the analysis tab, and pull-to-refresh.
     private var healthImport: (id: UUID, task: Task<RecordsRefresh.Outcome, Never>)?
+    /// Serial disk writes so UI can publish before JSON encode finishes.
+    /// Favorite taps used to stall on the main-thread encode of every route point.
+    private let persistQueue = DispatchQueue(label: "sky.phone.persist", qos: .utility)
+    /// Bumped on every in-memory mutate; advanced after that snapshot reaches disk.
+    private var memoryGeneration = 0
+    private var persistedGeneration = 0
 
     init() {
         var loaded: Database
@@ -187,7 +193,8 @@ final class PhoneAppState: ObservableObject {
     func deleteRoute(id: String) {
         guard id != SavedRoute.presetRunningID else { return }
         let filename = database.routes.first(where: { $0.id == id && $0.kind == .gpx })?.gpxFilename
-        mutate { database in
+        // phone.json must drop the route before the GPX side file is removed.
+        mutate(persist: .immediate) { database in
             database.routes.removeAll { $0.id == id && $0.kind == .gpx }
         }
         RouteGPXStore.delete(filename: filename)
@@ -813,7 +820,7 @@ final class PhoneAppState: ObservableObject {
     /// Removes the workout from this phone and remembers it so Health import cannot restore it.
     /// Apple Health is left unchanged.
     func deleteWorkout(id: UUID) {
-        mutate { database in
+        mutate(persist: .immediate) { database in
             database.deleteWorkout(id: id)
         }
         RecordMapThumbnails.shared.forget(id: id)
@@ -958,7 +965,8 @@ final class PhoneAppState: ObservableObject {
     private func logout(revokeRemote: Bool) {
         let token = database.sessionToken
         let remote = revokeRemote && !SkyAuthConfig.usesLocalDirectory
-        mutate { database in
+        // Immediate persist: Keychain clears inside mutate only after disk matches.
+        mutate(persist: .immediate) { database in
             if let token = database.sessionToken {
                 database.authSessions.removeAll { $0.token == token }
             }
@@ -968,6 +976,13 @@ final class PhoneAppState: ObservableObject {
         if remote, let token, !token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             Task { await SkyAuthClient.logout(token: token) }
         }
+    }
+
+    /// Flush a deferred `phone.json` encode before the scene leaves the foreground.
+    /// No-op when memory already matches the last successful write.
+    func flushPersist() {
+        guard memoryGeneration != persistedGeneration else { return }
+        persistImmediately(database)
     }
 
     private func confirmRemoteSession() async {
@@ -1277,18 +1292,78 @@ final class PhoneAppState: ObservableObject {
         database.authSessions.append(AuthSession(token: token, userId: accountID, createdAt: Date()))
     }
 
-    private func mutate(_ body: (inout Database) -> Void) {
+    private enum PersistTiming {
+        /// Encode off the main thread after UI publishes (favorite taps, renames, …).
+        case deferred
+        /// Block until `phone.json` matches memory (logout, route delete, scene flush).
+        case immediate
+    }
+
+    private func mutate(
+        persist: PersistTiming = .deferred,
+        _ body: (inout Database) -> Void
+    ) {
         var copy = database
         body(&copy)
         let signingOut = SessionContinuity.credential(in: database) != nil
             && SessionContinuity.credential(in: copy) == nil
-        if signingOut {
-            SessionKeychain.store(nil)
-        }
+        // Publish first so list chrome (favorite heart, etc.) flips immediately.
         database = copy
-        AppFiles.save(copy, name: filename)
+        memoryGeneration += 1
+        let generation = memoryGeneration
+        if signingOut {
+            // Drop Keychain first so a crash cannot revive the session from Keychain
+            // after phone.json is already cleared. Then flush disk so the file matches.
+            SessionKeychain.store(nil)
+            persistImmediately(copy, generation: generation)
+            return
+        }
         if let credential = SessionContinuity.credential(in: copy) {
             SessionKeychain.store(credential)
+        }
+        switch persist {
+        case .deferred:
+            schedulePersist(copy, generation: generation)
+        case .immediate:
+            persistImmediately(copy, generation: generation)
+        }
+    }
+
+    private func schedulePersist(_ snapshot: Database, generation: Int) {
+        let name = filename
+        persistQueue.async { [weak self] in
+            let ok = AppFiles.save(snapshot, name: name)
+            DispatchQueue.main.async {
+                // Failed encodes must leave memoryGeneration ahead so flushPersist retries.
+                guard ok else { return }
+                self?.notePersisted(generation)
+            }
+        }
+    }
+
+    /// Encode on the persist queue (never the caller). Main waits via semaphore so
+    /// an idle serial queue cannot run `AppFiles.save` on the main thread.
+    /// Returns whether the snapshot reached disk.
+    @discardableResult
+    private func persistImmediately(_ snapshot: Database, generation: Int? = nil) -> Bool {
+        let name = filename
+        let generation = generation ?? memoryGeneration
+        let done = DispatchSemaphore(value: 0)
+        var ok = false
+        persistQueue.async {
+            ok = AppFiles.save(snapshot, name: name)
+            done.signal()
+        }
+        done.wait()
+        if ok {
+            notePersisted(generation)
+        }
+        return ok
+    }
+
+    private func notePersisted(_ generation: Int) {
+        if generation > persistedGeneration {
+            persistedGeneration = generation
         }
     }
 
