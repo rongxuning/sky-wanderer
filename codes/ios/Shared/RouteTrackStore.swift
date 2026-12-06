@@ -9,6 +9,14 @@ enum RouteTrackStore {
     /// Max points kept inside `SavedRoute.points` for list cards and thumbnails.
     static let summaryLimit = 64
 
+    private final class CachedPoints: NSObject {
+        let value: [GeoPoint]
+        init(_ value: [GeoPoint]) { self.value = value }
+    }
+
+    /// Detail / elevation / checkpoints may call `points(for:)` many times in one render.
+    private static let cache = NSCache<NSString, CachedPoints>()
+
     static func filename(for routeID: String) -> String {
         "\(folder)/\(safeID(routeID)).json"
     }
@@ -28,6 +36,7 @@ enum RouteTrackStore {
             encoder.dateEncodingStrategy = .iso8601
             let data = try encoder.encode(points)
             try data.write(to: url, options: .atomic)
+            cache.setObject(CachedPoints(points), forKey: name as NSString)
             return name
         } catch {
             return nil
@@ -35,14 +44,23 @@ enum RouteTrackStore {
     }
 
     static func load(filename: String?) -> [GeoPoint]? {
+        guard let filename, !filename.isEmpty else { return nil }
+        if let hit = cache.object(forKey: filename as NSString) {
+            return hit.value
+        }
         guard let url = try? url(forRelative: filename) else { return nil }
         guard let data = try? Data(contentsOf: url) else { return nil }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        return try? decoder.decode([GeoPoint].self, from: data)
+        guard let decoded = try? decoder.decode([GeoPoint].self, from: data) else { return nil }
+        cache.setObject(CachedPoints(decoded), forKey: filename as NSString)
+        return decoded
     }
 
     static func delete(filename: String?) {
+        if let filename, !filename.isEmpty {
+            cache.removeObject(forKey: filename as NSString)
+        }
         guard let url = try? url(forRelative: filename) else { return }
         try? FileManager.default.removeItem(at: url)
     }

@@ -79,8 +79,38 @@ check(route.listPointCount == 400, "list chrome uses the full count after detach
 let restored = RouteTrackStore.points(for: route)
 check(restored.count == 400, "points(for:) reloads the full track")
 near(restored[200].latitude, long[200].latitude, 0.0000001, "reloaded mid point matches")
+let cachedAgain = RouteTrackStore.points(for: route)
+check(cachedAgain.count == 400, "points(for:) serves a cached full track on repeat reads")
+near(cachedAgain[200].latitude, long[200].latitude, 0.0000001, "cached mid point matches")
 
 check(!RouteTrackStore.detach(&route), "second detach is a no-op when already stored")
+
+// Replacing a long preset with a short track must delete the old side file first.
+let presetID = "preset-running-replace"
+RouteTrackStore.delete(routeID: presetID)
+var preset = SavedRoute(
+    id: presetID,
+    name: "预设跑步",
+    points: long,
+    kind: .presetRunning
+)
+check(RouteTrackStore.detach(&preset), "preset long detach writes a side file")
+check(
+    RouteTrackStore.load(filename: RouteTrackStore.filename(for: presetID))?.count == 400,
+    "preset side file exists before replace"
+)
+RouteTrackStore.delete(routeID: presetID)
+preset.points = short
+preset.trackFilename = nil
+preset.pointCount = 0
+preset.trackDistanceMeters = 0
+preset.trackAscentMeters = 0
+check(RouteTrackStore.detach(&preset), "short replace stamps inline metrics")
+check(preset.trackFilename == nil, "short replace stays inline")
+check(
+    RouteTrackStore.load(filename: RouteTrackStore.filename(for: presetID)) == nil,
+    "short replace deletes the previous side file"
+)
 
 var shortRoute = SavedRoute(
     id: "short-line",

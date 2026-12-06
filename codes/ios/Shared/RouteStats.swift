@@ -887,11 +887,12 @@ enum RouteCheckpoints {
             }
         }
 
+        let track = RouteTrackStore.points(for: route)
         var items = order.map { rankedItems[$0].waypoint }
         for index in items.indices {
             let slot = slots[index]
-            let point = RouteTrackStore.points(for: route).indices.contains(slot)
-                ? RouteTrackStore.points(for: route)[slot]
+            let point = track.indices.contains(slot)
+                ? track[slot]
                 : GeoPoint(
                     latitude: items[index].latitude,
                     longitude: items[index].longitude,
@@ -922,11 +923,12 @@ enum RouteCheckpoints {
         name: String,
         cutoff: String?
     ) -> RouteWaypointProgress? {
-        guard !RouteTrackStore.points(for: route).isEmpty else { return nil }
-        let rankedItems = ranked(route.waypoints, along: RouteTrackStore.points(for: route))
-        let snaps = [0] + rankedItems.map(\.index) + [RouteTrackStore.points(for: route).count - 1]
+        let track = RouteTrackStore.points(for: route)
+        guard !track.isEmpty else { return nil }
+        let rankedItems = ranked(route.waypoints, along: track)
+        let snaps = [0] + rankedItems.map(\.index) + [track.count - 1]
         var bestStart = 0
-        var bestEnd = max(RouteTrackStore.points(for: route).count - 1, 0)
+        var bestEnd = max(track.count - 1, 0)
         var bestSpan = -1
         for index in 1..<snaps.count {
             let span = snaps[index] - snaps[index - 1]
@@ -937,7 +939,7 @@ enum RouteCheckpoints {
             }
         }
         let slot = bestStart + max((bestEnd - bestStart) / 2, 0)
-        let point = RouteTrackStore.points(for: route)[min(max(slot, 0), RouteTrackStore.points(for: route).count - 1)]
+        let point = track[min(max(slot, 0), track.count - 1)]
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         // Progress names that exist now. A new name never repeats one of them, so an existing
         // fact override (matched by name plus coordinates) cannot be mistaken for the new point.
@@ -971,9 +973,9 @@ enum RouteCheckpoints {
         // The new waypoint is the last array entry. Find its row by that offset, not by coordinates,
         // so a loop or out-and-back with an earlier point at the same place cannot win.
         let newOffset = route.waypoints.count - 1
-        let after = ranked(route.waypoints, along: RouteTrackStore.points(for: route))
+        let after = ranked(route.waypoints, along: track)
         guard let position = after.firstIndex(where: { $0.offset == newOffset }) else { return nil }
-        let rows = progress(waypoints: route.waypoints, points: RouteTrackStore.points(for: route))
+        let rows = progress(waypoints: route.waypoints, points: track)
         return rows.indices.contains(position) ? rows[position] : nil
     }
 
@@ -1081,7 +1083,8 @@ enum RouteFacts {
     /// with race totals, so loop races never share one page for both ends.
     static func cards(for route: SavedRoute) -> [RouteDetailCard] {
         var cards: [RouteDetailCard] = [.totals]
-        let rows = RouteCheckpoints.progress(waypoints: route.waypoints, points: RouteTrackStore.points(for: route))
+        let track = RouteTrackStore.points(for: route)
+        let rows = RouteCheckpoints.progress(waypoints: route.waypoints, points: track)
         if let combined = rows.first(where: { RouteCheckpoints.isCombinedStartFinish(name: $0.name) }) {
             cards.append(.waypoint(startProgress(from: combined)))
             for row in rows where row.id != combined.id {
@@ -1090,7 +1093,7 @@ enum RouteFacts {
         } else {
             cards.append(contentsOf: rows.map { .waypoint($0) })
         }
-        if let finish = RouteCheckpoints.finish(waypoints: route.waypoints, points: RouteTrackStore.points(for: route)) {
+        if let finish = RouteCheckpoints.finish(waypoints: route.waypoints, points: track) {
             cards.append(.finish(finish))
         }
         return cards
@@ -1134,11 +1137,12 @@ enum RouteFacts {
 
     static func displayTotals(_ route: SavedRoute) -> Totals {
         let totals = route.factOverrides?.totals
+        let track = RouteTrackStore.points(for: route)
         return Totals(
-            distanceMeters: totals?.distanceMeters ?? RouteStats.distance(RouteTrackStore.points(for: route)),
-            ascentMeters: totals?.ascentMeters ?? RouteStats.ascent(RouteTrackStore.points(for: route)),
-            descentMeters: totals?.descentMeters ?? RouteStats.descent(RouteTrackStore.points(for: route)),
-            maxElevationMeters: totals?.maxElevationMeters ?? RouteStats.maxElevation(RouteTrackStore.points(for: route))
+            distanceMeters: totals?.distanceMeters ?? RouteStats.distance(track),
+            ascentMeters: totals?.ascentMeters ?? RouteStats.ascent(track),
+            descentMeters: totals?.descentMeters ?? RouteStats.descent(track),
+            maxElevationMeters: totals?.maxElevationMeters ?? RouteStats.maxElevation(track)
         )
     }
 
@@ -1204,10 +1208,11 @@ enum RouteFacts {
     ) {
         var overrides = route.factOverrides ?? RouteFactOverrides()
         var totals = overrides.totals ?? RouteTotalOverrides()
-        assign(distance, computed: RouteStats.distance(RouteTrackStore.points(for: route)), kilometers: true, to: &totals.distanceMeters)
-        assign(ascent, computed: RouteStats.ascent(RouteTrackStore.points(for: route)), kilometers: false, to: &totals.ascentMeters)
-        assign(descent, computed: RouteStats.descent(RouteTrackStore.points(for: route)), kilometers: false, to: &totals.descentMeters)
-        assign(maxElevation, computed: RouteStats.maxElevation(RouteTrackStore.points(for: route)), kilometers: false, to: &totals.maxElevationMeters)
+        let track = RouteTrackStore.points(for: route)
+        assign(distance, computed: RouteStats.distance(track), kilometers: true, to: &totals.distanceMeters)
+        assign(ascent, computed: RouteStats.ascent(track), kilometers: false, to: &totals.ascentMeters)
+        assign(descent, computed: RouteStats.descent(track), kilometers: false, to: &totals.descentMeters)
+        assign(maxElevation, computed: RouteStats.maxElevation(track), kilometers: false, to: &totals.maxElevationMeters)
         overrides.totals = totals
         commit(overrides, to: &route)
     }

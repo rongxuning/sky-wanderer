@@ -124,6 +124,9 @@ final class PhoneAppState: ObservableObject {
     func replacePresetRunning(points: [GeoPoint]) {
         mutate { database in
             guard let index = database.routes.firstIndex(where: { $0.kind == .presetRunning }) else { return }
+            // Clear the old side file first. A shorter replacement stays inline and would
+            // otherwise leave the previous full track on disk.
+            RouteTrackStore.delete(routeID: database.routes[index].id)
             database.routes[index].points = points
             database.routes[index].trackFilename = nil
             database.routes[index].pointCount = 0
