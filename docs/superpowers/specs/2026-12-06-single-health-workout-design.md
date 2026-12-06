@@ -102,12 +102,30 @@ overlapSeconds / min(durationA, durationB) ≥ 0.70
 
 「来源」：读 `HKWorkout.sourceRevision.source.bundleIdentifier`（或 `HKSource`）。Sky 自己的样本永不 denylist。
 
+### 4.2.1 何谓「Sky 本条」（所有权，禁止误用 `origin`）
+
+**禁止**用 `WorkoutOrigin.apple` 判定「本 App 写出」。今日所有真实会话与健康导入都是 `.apple`，用它做锚会把普通导入当成 Sky 会话，从而误折叠后来的合法导入。
+
+所有权只认下面两类信号（实现任选或并用，须可单测）：
+
+| 信号 | 何时成立 | 用途 |
+| --- | --- | --- |
+| **写出登记** | `finishWorkout` 成功拿到 UUID 后，记入本机「Sky 已写健康 UUID」集合（建议 `Database.skyWrittenHealthKitUUIDs`，或记录上显式 `wroteHealthKit: Bool`，缺省 `false`） | L2/L3 折叠锚点；仅这些 UUID 可触发对并行样本的 denylist |
+| **健康 bundle** | 查询/导入时读 `sourceRevision.source.bundleIdentifier ==` Sky 的 bundle | 完成瞬间识别「勿 denylist 自己」；导入时区分他源 |
+
+规则：
+
+- 折叠锚点 = **写出登记**命中的已存行（或本会话刚 `addWorkout` 的那条）。  
+- 纯健康导入、无写出登记的行：**绝不当锚**，彼此即使时间重叠也不自动 denylist（避免两趟第三方跑被误并）。  
+- `origin` 继续只表示样本语义（`.apple` / `.simulated` / `.sample`），**不参与**并行折叠判定。
+
 ### 4.3 L3 — 导入层（兜底）
 
 `WorkoutImport.merge` 增补：
 
-- 除 UUID 精确合并外，对**新导入**记录若与已存 Sky 本条（`origin == .apple` 且 UUID 为本 App 写回，或本会话刚插入）满足 §4.2 重叠 → **跳过 append**，并把该 UUID 记入 denylist。
-- 已存「系统条」、后到 Sky 本条：用 Sky 本条替换展示（或删系统条 + denylist），不以系统距离覆盖 Sky。
+- 除 UUID 精确合并外，对**新导入**记录：仅当库中已有满足 §4.2.1「写出登记」的 Sky 本条，且新记录与之满足 §4.2 重叠、且新记录 bundle ≠ Sky → **跳过 append**，并把该 UUID 记入 denylist。  
+- 无 Sky 写出锚点时：导入行为与今日一致（照常入库）。  
+- 已存「他源条」、后到带写出登记的 Sky 本条：用 Sky 本条替换展示（或删他源本机行 + denylist），不以他源距离覆盖 Sky。
 
 与 [#234](https://github.com/rongxuning/sky-wanderer/pull/234) 手动合并的边界：
 
@@ -115,7 +133,7 @@ overlapSeconds / min(durationA, durationB) ≥ 0.70
 | --- | --- | --- |
 | 场景 | 同一次训练双源并行 | 用户主动拼多段 |
 | 动作 | 自动丢弃/折叠系统并行条 | 用户勾选生成新条 |
-| `healthKitUUID` | 保留 Sky 那条 | 清空并 denylist 全部源 |
+| `healthKitUUID` | 保留 Sky 写出那条 | 清空并 denylist 全部源 |
 
 二者可并存，互不替代。
 
@@ -126,10 +144,11 @@ overlapSeconds / min(durationA, durationB) ≥ 0.70
 | 模块 | 变更 |
 | --- | --- |
 | `Shared/` 新纯函数 | `WorkoutOverlap`：时间窗、运动族、是否并行 |
-| `AppleHealth` | `findParallelWorkouts(around:excluding:)` 只读查询 |
-| `PhoneAppState` | `addWorkout` 后或 `completeWorkout` 末尾调用折叠 |
-| `WorkoutImport.merge` | 重叠跳过 + denylist |
-| `*-check` | 重叠阈值、Sky 源不被折叠、导入不复活 |
+| `Database` / `WorkoutRecord` | Sky 写出登记（UUID 集合或 `wroteHealthKit`）；导入可选存 `healthSourceBundle` |
+| `AppleHealth` | `findParallelWorkouts(around:excluding:)` 只读查询；导入带出 bundle |
+| `PhoneAppState` | `finish` 成功后登记 UUID；`addWorkout` 后或 `completeWorkout` 末尾调用折叠 |
+| `WorkoutImport.merge` | 仅相对写出锚点重叠跳过 + denylist |
+| `*-check` | 重叠阈值、无锚不折叠、Sky 源不被折叠、导入不复活 |
 
 不改 Android 首版。
 
