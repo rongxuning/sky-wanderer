@@ -1311,8 +1311,10 @@ final class PhoneAppState: ObservableObject {
     private func schedulePersist(_ snapshot: Database, generation: Int) {
         let name = filename
         persistQueue.async { [weak self] in
-            AppFiles.save(snapshot, name: name)
+            let ok = AppFiles.save(snapshot, name: name)
             DispatchQueue.main.async {
+                // Failed encodes must leave memoryGeneration ahead so flushPersist retries.
+                guard ok else { return }
                 self?.notePersisted(generation)
             }
         }
@@ -1320,16 +1322,22 @@ final class PhoneAppState: ObservableObject {
 
     /// Encode on the persist queue (never the caller). Main waits via semaphore so
     /// an idle serial queue cannot run `AppFiles.save` on the main thread.
-    private func persistImmediately(_ snapshot: Database, generation: Int? = nil) {
+    /// Returns whether the snapshot reached disk.
+    @discardableResult
+    private func persistImmediately(_ snapshot: Database, generation: Int? = nil) -> Bool {
         let name = filename
         let generation = generation ?? memoryGeneration
         let done = DispatchSemaphore(value: 0)
+        var ok = false
         persistQueue.async {
-            AppFiles.save(snapshot, name: name)
+            ok = AppFiles.save(snapshot, name: name)
             done.signal()
         }
         done.wait()
-        notePersisted(generation)
+        if ok {
+            notePersisted(generation)
+        }
+        return ok
     }
 
     private func notePersisted(_ generation: Int) {
