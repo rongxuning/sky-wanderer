@@ -78,8 +78,12 @@ struct StartMapView: View {
                     checkpoints: course.checkpoints,
                     showsUser: true,
                     userCoordinate: location.coordinate,
-                    userHeadingDegrees: location.headingDegrees,
                     userAccuracyMeters: location.horizontalAccuracyMeters,
+                    // Same avatar + 60° signal fan as the live workout map.
+                    liveUserMarker: true,
+                    userCourseDegrees: location.headingDegrees,
+                    userName: app.account?.name ?? "",
+                    userAvatar: app.accountAvatar,
                     showsEndpoints: course.showsEndpoints,
                     paintsElevation: course.paintsElevation,
                     basemapMode: basemap.mode,

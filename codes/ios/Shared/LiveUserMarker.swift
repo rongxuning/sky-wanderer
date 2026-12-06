@@ -3,7 +3,28 @@ import SwiftUI
 import UIKit
 #endif
 
-/// Live workout location puck: avatar disc with a GPS signal fan (same arcs as the start map).
+/// Shared GPS signal-fan geometry for the training map, live workout, and watch.
+enum LocationSignalFanGeometry {
+    /// Full angular width of the outermost arc (60°).
+    static let outerSweepRadians: CGFloat = .pi / 3
+
+    /// halfSweep for inner → outer arcs. Outer is always `outerSweepRadians / 2`.
+    static let halfSweeps: (CGFloat, CGFloat, CGFloat) = (
+        .pi * 0.12,
+        .pi * 0.14,
+        .pi / 6
+    )
+
+    static func arcs(radii: (CGFloat, CGFloat, CGFloat)) -> [(radius: CGFloat, halfSweep: CGFloat)] {
+        [
+            (radii.0, halfSweeps.0),
+            (radii.1, halfSweeps.1),
+            (radii.2, halfSweeps.2)
+        ]
+    }
+}
+
+/// Training / live location puck: avatar disc with a GPS signal fan.
 struct LiveUserMarker: View {
     var name: String
     #if canImport(UIKit)
@@ -67,7 +88,7 @@ struct LiveUserMarker: View {
     }
 }
 
-/// Three quarter-circle arcs matching the start-map GPS signal fan.
+/// Three 60° arcs matching the training-map GPS signal fan.
 struct LiveUserSignalFan: View {
     var discDiameter: CGFloat = 28
     var accuracyMeters: Double?
@@ -77,11 +98,9 @@ struct LiveUserSignalFan: View {
             let center = CGPoint(x: size.width / 2, y: size.height / 2)
             let discRadius = discDiameter / 2
             let mid = -CGFloat.pi / 2
-            let arcs: [(radius: CGFloat, halfSweep: CGFloat)] = [
-                (discRadius + 4, .pi * 0.18),
-                (discRadius + 9, .pi * 0.21),
-                (discRadius + 14, .pi / 4)
-            ]
+            let arcs = LocationSignalFanGeometry.arcs(
+                radii: (discRadius + 4, discRadius + 9, discRadius + 14)
+            )
             let stroke = StrokeStyle(lineWidth: 2.4, lineCap: .round, lineJoin: .round)
             let tint = Self.signalColor(accuracyMeters: accuracyMeters)
             for arc in arcs {

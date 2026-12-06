@@ -42,7 +42,7 @@ struct SkyTrackMap: UIViewRepresentable {
     var userHeadingDegrees: Double? = nil
     /// Start map. Horizontal accuracy in meters; drives green / yellow / red fan color.
     var userAccuracyMeters: Double? = nil
-    /// Live workout. Custom avatar + GPS signal fan instead of the system blue dot.
+    /// Training start / live workout. Custom avatar + GPS signal fan instead of the system blue dot.
     var liveUserMarker: Bool = false
     var userCourseDegrees: Double? = nil
     var userName: String = ""
@@ -154,8 +154,8 @@ struct SkyTrackMap: UIViewRepresentable {
         map.isZoomEnabled = true
         map.isRotateEnabled = false
         map.isPitchEnabled = false
-        // Start map uses `StartLocationAnnotation` (heading fan + signal color).
-        // Live workout uses the avatar puck with the same signal fan. Never show the system blue dot.
+        // Training start and live workout both use the avatar puck + GPS signal fan.
+        // Create-route still uses `StartLocationAnnotation`. Never show the system blue dot.
         map.showsUserLocation = false
         map.pointOfInterestFilter = basemapMode == .tianditu ? .excludingAll : nil
         let inset = max(0, bottomInset)
@@ -673,7 +673,7 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
         map.addAnnotation(note)
     }
 
-    /// Start-map puck: blue breathing disc + quarter-circle heading fan colored by GPS accuracy.
+    /// Create-route puck: blue breathing disc + 60° heading fan colored by GPS accuracy.
     private func syncStartUser(on map: MKMapView) {
         guard showsUser, !liveUserMarker, let stored = userCoordinate else {
             if let startUserAnnotation {
@@ -1067,8 +1067,8 @@ final class StartLocationAnnotation: NSObject, MKAnnotation {
     }
 }
 
-/// Start-map location puck: breathing blue disc + three-arc heading fan.
-/// Fan spans a quarter circle; color follows GPS accuracy (green / yellow / red) with no breathe.
+/// Create-route location puck: breathing blue disc + three-arc heading fan.
+/// Fan spans 60°; color follows GPS accuracy (green / yellow / red) with no breathe.
 final class StartLocationAnnotationView: MKAnnotationView {
     static let reuseID = "start-location"
 
@@ -1161,19 +1161,14 @@ final class StartLocationAnnotationView: MKAnnotationView {
         fan.position = CGPoint(x: side / 2, y: side / 2)
     }
 
-    /// Three arcs open toward the top (device heading). Outermost spans a quarter circle.
+    /// Three arcs open toward the top (device heading). Outermost spans 60°.
     private func rebuildFanPath() {
         let center = CGPoint(x: side / 2, y: side / 2)
         // UIKit angles: 0 = right, clockwise positive for bezier? UIBezierPath uses
         // radians from positive x, clockwise when `clockwise: true`.
         // Point the fan upward (north): center the sweeps on -π/2.
         let mid = -CGFloat.pi / 2
-        // halfSweep = π/4 → full sweep π/2 (90°). Inner arcs slightly shorter.
-        let arcs: [(radius: CGFloat, halfSweep: CGFloat)] = [
-            (12, .pi * 0.18),
-            (17, .pi * 0.21),
-            (22, .pi / 4)
-        ]
+        let arcs = LocationSignalFanGeometry.arcs(radii: (12, 17, 22))
         let path = UIBezierPath()
         for arc in arcs {
             path.move(to: point(center: center, radius: arc.radius, angle: mid - arc.halfSweep))
@@ -1260,8 +1255,7 @@ enum LocationSignalPaint {
 }
 
 /// Avatar disc with a GPS signal fan. The geographic point sits at the disc center.
-/// Training keeps this larger than the start-map puck so the athlete stays readable
-/// while the track paints underneath.
+/// Training start and live workout share this puck so the location mark stays consistent.
 final class LiveUserMarkerAnnotationView: MKAnnotationView {
     static let reuseID = "live-user"
 
@@ -1367,17 +1361,15 @@ final class LiveUserMarkerAnnotationView: MKAnnotationView {
         layer.shadowPath = UIBezierPath(ovalIn: disc.frame).cgPath
     }
 
-    /// Same three-arc fan as the start puck, just outside the avatar disc.
+    /// Same 60° three-arc fan as the create-route puck, just outside the avatar disc.
     private func rebuildFanPath() {
         let center = CGPoint(x: side / 2, y: side / 2)
         let discRadius = diameter / 2
         let mid = -CGFloat.pi / 2
-        // Start puck: disc r=8 with arcs at 12 / 17 / 22. Scale clearances with the larger live disc.
-        let arcs: [(radius: CGFloat, halfSweep: CGFloat)] = [
-            (discRadius + 5, .pi * 0.18),
-            (discRadius + 11, .pi * 0.21),
-            (discRadius + 18, .pi / 4)
-        ]
+        // Create-route puck: disc r=8 with arcs at 12 / 17 / 22. Scale clearances with the larger avatar disc.
+        let arcs = LocationSignalFanGeometry.arcs(
+            radii: (discRadius + 5, discRadius + 11, discRadius + 18)
+        )
         let path = UIBezierPath()
         for arc in arcs {
             path.move(to: point(center: center, radius: arc.radius, angle: mid - arc.halfSweep))
