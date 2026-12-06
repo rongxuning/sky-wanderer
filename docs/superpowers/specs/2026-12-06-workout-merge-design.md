@@ -205,7 +205,9 @@ gapBlockSeconds      = 2 * 60 * 60
      该源贡献距离 = 各片段 `Δ` 之和。**禁止**用整条曲线的最终 `progress` 终点  
    - **距离曲线锚点（强制）：** 每个 `F` 至少写入两个合成点：  
      `(second: a→merged, value: 合并前缀距离)` 与 `(second: b→merged, value: 合并前缀距离 + Δ)`，  
-     再叠加 `a < t < b`（后到段在 `start=T` 时为 `T < t ≤ b`）的内部原始点（value 改为相对 `a` 的增量再加前缀）。这样即使窗内没有原始采样，曲线终点仍等于 `distanceMeters`  
+     再叠加 `a < t < b`（后到段在 `start=T` 时为 `T < t ≤ b`）的内部原始点（value 改为相对 `a` 的增量再加前缀）。  
+     **全部片段的锚点与内部点汇入同一数组后，必须按 `mergedSecond` 升序排序再写入**（与其它序列同一套排序）；同秒时端点锚点优先于内部点。  
+     现网 `trustedOfficialDistance` 用序列**最后一个元素**当终点，乱序会把终点锚点埋在中间，15% 校验失败后 `resolvedSplits` 会丢掉距离曲线。排序后即使窗内没有原始采样，`.last` 仍是总距离。  
    - 热量：按保留训练时长比例缩放；有能量序列时对 `kept` 差分求和  
 6. **先**用候选做忽略判定：合计有效训练时长 \< 30 秒且贡献距离 \< 1 m → 整条忽略（预览列出），**不**写入存活列表、**不**并入 occupancy  
 7. 通过判定后，才把各 `kept` 片段记入存活列表并 `occupancy ∪= kept`
@@ -278,8 +280,9 @@ kept(B) = [10:30, 10:50]   // 有效 start 前移；end 不变
 
 `distanceProgress`：
 
-- 按 §4.2：每个 kept 片段先写两端插值锚点，再写内部点；value 为「合并前缀 + 相对片段起点的增量」  
-- 整条曲线从 0 单调到 `distanceMeters`；锚点保证有 `Δ` 无内部采样时终点仍对齐  
+- 按 §4.2：每个 kept 片段产生两端插值锚点 + 内部点；value 为「合并前缀 + 相对片段起点的增量」  
+- **汇齐后按 `mergedSecond` 升序排序**（同秒锚点优先），再赋给合并记录；`.last.value` 必须等于 `distanceMeters`  
+- 整条曲线时间与距离均单调；锚点保证有 `Δ` 无内部采样时终点仍对齐  
 - **不要**把源曲线未裁剪前的累计终点直接拼进合并结果  
 - 合并后写入重算的 `splits`；`resolvedSplits` 走官方距离曲线（`lapMarks` 已空）
 
@@ -487,7 +490,7 @@ var mergedFromIDs: [UUID]? = nil
 5. B 完全在 A 内 → B 忽略，结果≈A；**不**产生「B.end → 下一存活段」的假暂停  
 6. 同 `start`、长短两条 → 长段占坑，短段被忽略或裁剪  
 6b. 裁剪后 \<30s 且无距离 → 忽略且 **不**占用 occupancy  
-6c. 边界瞬与同秒去重一律归先到源；每个 kept 片段写入距离两端锚点，曲线终点 = `distanceMeters`  
+6c. 边界瞬与同秒去重一律归先到源；距离两端锚点 + 内部点汇齐后按秒排序，`.last` = `distanceMeters`  
 7. HR 序列拼接后 `sessionLoad` 与手工区时间一致  
 8. `distanceProgress` 偏移后单调；`lapMarks` 为空；`resolvedSplits` 跟曲线而非旧 lap  
 9. 轨迹点时间戳过滤重叠窗  
