@@ -122,17 +122,24 @@ final class PhoneAppState: ObservableObject {
     }
 
     func replacePresetRunning(points: [GeoPoint]) {
-        mutate { database in
+        var staleFilename: String?
+        let saved = mutate(persist: .immediate) { database in
             guard let index = database.routes.firstIndex(where: { $0.kind == .presetRunning }) else { return }
-            // Clear the old side file first. A shorter replacement stays inline and would
-            // otherwise leave the previous full track on disk.
-            RouteTrackStore.delete(routeID: database.routes[index].id)
+            staleFilename = database.routes[index].trackFilename
             database.routes[index].points = points
             database.routes[index].trackFilename = nil
             database.routes[index].pointCount = 0
             database.routes[index].trackDistanceMeters = 0
             database.routes[index].trackAscentMeters = 0
             _ = RouteTrackStore.detach(&database.routes[index])
+            // Long → long overwrites the same path in place; keep that file.
+            if database.routes[index].trackFilename == staleFilename {
+                staleFilename = nil
+            }
+        }
+        // Only unlink after phone.json persisted. Prefer an orphan over a dangling pointer.
+        if saved {
+            RouteTrackStore.delete(filename: staleFilename)
         }
     }
 
@@ -210,9 +217,10 @@ final class PhoneAppState: ObservableObject {
         let gpxFilename = row?.gpxFilename
         let trackFilename = row?.trackFilename
         // phone.json must drop the route before the GPX / track side files are removed.
-        mutate(persist: .immediate) { database in
+        let saved = mutate(persist: .immediate) { database in
             database.routes.removeAll { $0.id == id && $0.kind == .gpx }
         }
+        guard saved else { return }
         RouteGPXStore.delete(filename: gpxFilename)
         RouteTrackStore.delete(filename: trackFilename)
         RouteMapThumbnails.shared.forget(id: id)
@@ -1316,10 +1324,12 @@ final class PhoneAppState: ObservableObject {
         case immediate
     }
 
+    /// Returns whether an immediate persist reached disk. Deferred writes schedule work and return true.
+    @discardableResult
     private func mutate(
         persist: PersistTiming = .deferred,
         _ body: (inout Database) -> Void
-    ) {
+    ) -> Bool {
         var copy = database
         body(&copy)
         let signingOut = SessionContinuity.credential(in: database) != nil
@@ -1332,8 +1342,7 @@ final class PhoneAppState: ObservableObject {
             // Drop Keychain first so a crash cannot revive the session from Keychain
             // after phone.json is already cleared. Then flush disk so the file matches.
             SessionKeychain.store(nil)
-            persistImmediately(copy, generation: generation)
-            return
+            return persistImmediately(copy, generation: generation)
         }
         if let credential = SessionContinuity.credential(in: copy) {
             SessionKeychain.store(credential)
@@ -1341,8 +1350,9 @@ final class PhoneAppState: ObservableObject {
         switch persist {
         case .deferred:
             schedulePersist(copy, generation: generation)
+            return true
         case .immediate:
-            persistImmediately(copy, generation: generation)
+            return persistImmediately(copy, generation: generation)
         }
     }
 

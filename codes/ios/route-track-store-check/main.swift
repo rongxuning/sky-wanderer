@@ -85,7 +85,7 @@ near(cachedAgain[200].latitude, long[200].latitude, 0.0000001, "cached mid point
 
 check(!RouteTrackStore.detach(&route), "second detach is a no-op when already stored")
 
-// Replacing a long preset with a short track must delete the old side file first.
+// Short replace keeps the old side file until phone.json is saved, then deletes it.
 let presetID = "preset-running-replace"
 RouteTrackStore.delete(routeID: presetID)
 var preset = SavedRoute(
@@ -95,11 +95,11 @@ var preset = SavedRoute(
     kind: .presetRunning
 )
 check(RouteTrackStore.detach(&preset), "preset long detach writes a side file")
+let previousFilename = preset.trackFilename
 check(
-    RouteTrackStore.load(filename: RouteTrackStore.filename(for: presetID))?.count == 400,
+    RouteTrackStore.load(filename: previousFilename)?.count == 400,
     "preset side file exists before replace"
 )
-RouteTrackStore.delete(routeID: presetID)
 preset.points = short
 preset.trackFilename = nil
 preset.pointCount = 0
@@ -108,8 +108,13 @@ preset.trackAscentMeters = 0
 check(RouteTrackStore.detach(&preset), "short replace stamps inline metrics")
 check(preset.trackFilename == nil, "short replace stays inline")
 check(
-    RouteTrackStore.load(filename: RouteTrackStore.filename(for: presetID)) == nil,
-    "short replace deletes the previous side file"
+    RouteTrackStore.load(filename: previousFilename)?.count == 400,
+    "old side file stays until after phone.json save"
+)
+RouteTrackStore.delete(filename: previousFilename)
+check(
+    RouteTrackStore.load(filename: previousFilename) == nil,
+    "cleanup after save removes the previous side file"
 )
 
 var shortRoute = SavedRoute(
