@@ -26,6 +26,9 @@ final class PhoneAppState: ObservableObject {
     private var verifiedResetEmail: String?
     /// One Health import shared by the records list, the analysis tab, and pull-to-refresh.
     private var healthImport: (id: UUID, task: Task<RecordsRefresh.Outcome, Never>)?
+    /// Serial disk writes so UI can publish before JSON encode finishes.
+    /// Favorite taps used to stall on the main-thread encode of every route point.
+    private let persistQueue = DispatchQueue(label: "sky.phone.persist", qos: .utility)
 
     init() {
         var loaded: Database
@@ -1264,10 +1267,17 @@ final class PhoneAppState: ObservableObject {
         if signingOut {
             SessionKeychain.store(nil)
         }
+        // Publish first so list chrome (favorite heart, etc.) flips immediately.
         database = copy
-        AppFiles.save(copy, name: filename)
         if let credential = SessionContinuity.credential(in: copy) {
             SessionKeychain.store(credential)
+        }
+        // Encode+write off the main actor. A serial queue keeps snapshots ordered,
+        // so a later mutate cannot be overwritten by an older encode finishing late.
+        let snapshot = copy
+        let name = filename
+        persistQueue.async {
+            AppFiles.save(snapshot, name: name)
         }
     }
 

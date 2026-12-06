@@ -507,21 +507,19 @@ private struct RouteSwipeCard: View {
     }
 
     private var favoriteButton: some View {
-        Button(action: onToggleFavorite) {
-            ZStack {
-                // Dark under-stroke so the hollow white heart stays visible on the white card.
-                if !route.isFavorite {
-                    Image(systemName: "heart")
-                        .font(.system(size: 17, weight: .bold))
-                        .foregroundStyle(Color.black.opacity(0.22))
-                        .offset(x: 0.4, y: 0.4)
-                }
-                Image(systemName: route.isFavorite ? "heart.fill" : "heart")
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(route.isFavorite ? SkyTheme.Color.danger : Color.white)
+        Button {
+            // Skip inherited list animations so the heart fill is not delayed by reorder.
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                onToggleFavorite()
             }
-            .frame(width: SkyTheme.Spacing.touchMin, height: SkyTheme.Spacing.touchMin)
-            .contentShape(Rectangle())
+        } label: {
+            Image(systemName: route.isFavorite ? "heart.fill" : "heart")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(SkyTheme.Color.danger)
+                .frame(width: SkyTheme.Spacing.touchMin, height: SkyTheme.Spacing.touchMin)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.borderless)
         .padding(.trailing, 2)
