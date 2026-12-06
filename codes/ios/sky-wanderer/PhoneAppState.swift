@@ -873,6 +873,41 @@ final class PhoneAppState: ObservableObject {
         }
     }
 
+    /// After Health `finishWorkout`, stamp the local row and register the UUID as Sky-written.
+    func attachHealthKitWrite(workoutID: UUID, healthKitUUID: String) {
+        guard let id = WorkoutDenylist.healthIdentity(healthKitUUID) else { return }
+        mutate { database in
+            guard let index = database.workouts.firstIndex(where: { $0.id == workoutID }) else { return }
+            database.workouts[index].healthKitUUID = id
+            database.rememberSkyHealthWrite(id)
+        }
+    }
+
+    /// Denylists Health twins that overlap a Sky-written anchor so the list stays one row.
+    func foldParallelHealthWorkouts(around anchor: WorkoutRecord) async {
+        guard database.isSkyHealthWrite(anchor.healthKitUUID) else { return }
+        let parallels = await AppleHealth.parallelForeignWorkoutUUIDs(around: anchor)
+        guard !parallels.isEmpty else { return }
+        mutate { database in
+            for raw in parallels {
+                database.deletedWorkouts.rememberHealthKitUUID(raw)
+                if let healthID = WorkoutDenylist.healthIdentity(raw) {
+                    let removed = database.workouts.filter {
+                        WorkoutDenylist.healthIdentity($0.healthKitUUID) == healthID
+                    }
+                    database.workouts.removeAll {
+                        WorkoutDenylist.healthIdentity($0.healthKitUUID) == healthID
+                    }
+                    for row in removed {
+                        WorkoutTrackStore.delete(filename: row.routeTrackFilename)
+                        WorkoutTrackStore.delete(workoutID: row.id)
+                        RecordMapThumbnails.shared.forget(id: row.id)
+                    }
+                }
+            }
+        }
+    }
+
     /// Removes the workout from this phone and remembers it so Health import cannot restore it.
     /// Apple Health is left unchanged.
     func deleteWorkout(id: UUID) {
@@ -960,7 +995,13 @@ final class PhoneAppState: ObservableObject {
                 return !known.contains(id)
             }.count
             mutate { database in
-                WorkoutImport.merge(outcome.records, into: &database.workouts, skipping: database.deletedWorkouts)
+                let skyWritten = Set(database.skyWrittenHealthKitUUIDs)
+                WorkoutImport.merge(
+                    outcome.records,
+                    into: &database.workouts,
+                    skipping: &database.deletedWorkouts,
+                    skyWritten: skyWritten
+                )
                 _ = WorkoutTrackStore.migrate(&database.workouts)
             }
             // Warm plates for pin-less strength / mixed rows that just gained a start fix.

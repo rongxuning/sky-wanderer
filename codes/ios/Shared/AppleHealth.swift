@@ -78,6 +78,46 @@ enum AppleHealth {
     /// New workouts built per pass. A caller with more history runs another pass.
     static let newBatchSize = 100
 
+    /// HealthKit UUIDs of workouts that overlap `anchor` in time and sport family,
+    /// excluding `anchor`'s own id. Used to denylist system auto-detect twins.
+    static func parallelForeignWorkoutUUIDs(around anchor: WorkoutRecord) async -> [String] {
+        guard available,
+              let exclude = WorkoutDenylist.healthIdentity(anchor.healthKitUUID) else { return [] }
+        let pad = WorkoutOverlap.maxStartSkewSeconds
+        let windowStart = anchor.start.addingTimeInterval(-pad)
+        let windowEnd = anchor.end.addingTimeInterval(pad)
+        let samples: [HKWorkout] = await withCheckedContinuation { continuation in
+            let predicate = HKQuery.predicateForSamples(
+                withStart: windowStart,
+                end: windowEnd,
+                options: []
+            )
+            let query = HKSampleQuery(
+                sampleType: HKWorkoutType.workoutType(),
+                predicate: predicate,
+                limit: HKObjectQueryNoLimit,
+                sortDescriptors: nil
+            ) { _, samples, _ in
+                hop((samples as? [HKWorkout]) ?? [], to: continuation)
+            }
+            execute(query)
+        }
+        return samples.compactMap { workout -> String? in
+            let id = workout.uuid.uuidString
+            guard WorkoutDenylist.healthIdentity(id) != exclude else { return nil }
+            let sport = SportKind.from(workout)
+            guard WorkoutOverlap.isParallel(
+                sportA: anchor.sport,
+                startA: anchor.start,
+                endA: anchor.end,
+                sportB: sport,
+                startB: workout.startDate,
+                endB: workout.endDate
+            ) else { return nil }
+            return id
+        }
+    }
+
     /// Lists every Apple Health workout, then builds full records only for the newest
     /// `refreshWindow` stored ones and up to `newBatchSize` that are not stored yet.
     /// Deleted workouts are skipped. Activity types outside the app list become `other`.
@@ -1076,9 +1116,8 @@ final class AppleWorkoutRecorder: NSObject, HKWorkoutSessionDelegate, HKLiveWork
     /// Prefer `recordedSport`; this flag stays for callers that set it before `start`.
     var tagsTrailRun = false
 
-    /// Persists the builder into Health / Fitness. Sky's live `stop()` path does **not**
-    /// call this (product: local record only; use `discard()` instead). Kept for a
-    /// possible future opt-in write-back.
+    /// Persists the builder into Health / Fitness. Called from `LiveSession.commitHealthWrite`
+    /// after the local Sky row is already saved.
     func finish(route: [GeoPoint]) async -> FinishOutcome {
         guard let session, let builder else { return FinishOutcome(healthID: nil, routeError: nil) }
         collecting = false

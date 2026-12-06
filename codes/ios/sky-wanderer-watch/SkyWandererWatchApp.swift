@@ -190,8 +190,16 @@ struct WatchLiveView: View {
     }
 
     private func end() async {
-        let record = await session.stop()
+        let record = session.stopLocal()
         app.add(record)
+        if let healthID = await session.commitHealthWrite() {
+            app.attachHealthKitWrite(workoutID: record.id, healthKitUUID: healthID)
+            var anchored = record
+            anchored.healthKitUUID = healthID
+            await app.foldParallelHealthWorkouts(around: anchored)
+        } else {
+            session.abandonHealthWrite()
+        }
         if let warning = session.routeSaveWarning {
             routeWarning = warning
         } else {

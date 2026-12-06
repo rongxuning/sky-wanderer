@@ -98,6 +98,31 @@ final class WatchAppState: ObservableObject {
         }
     }
 
+    func attachHealthKitWrite(workoutID: UUID, healthKitUUID: String) {
+        guard let id = WorkoutDenylist.healthIdentity(healthKitUUID) else { return }
+        mutate { database in
+            guard let index = database.workouts.firstIndex(where: { $0.id == workoutID }) else { return }
+            database.workouts[index].healthKitUUID = id
+            database.rememberSkyHealthWrite(id)
+        }
+    }
+
+    func foldParallelHealthWorkouts(around anchor: WorkoutRecord) async {
+        guard database.isSkyHealthWrite(anchor.healthKitUUID) else { return }
+        let parallels = await AppleHealth.parallelForeignWorkoutUUIDs(around: anchor)
+        guard !parallels.isEmpty else { return }
+        mutate { database in
+            for raw in parallels {
+                database.deletedWorkouts.rememberHealthKitUUID(raw)
+                if let healthID = WorkoutDenylist.healthIdentity(raw) {
+                    database.workouts.removeAll {
+                        WorkoutDenylist.healthIdentity($0.healthKitUUID) == healthID
+                    }
+                }
+            }
+        }
+    }
+
     func importFromApple() async {
         guard AppleHealth.available else { return }
         do {
@@ -112,7 +137,13 @@ final class WatchAppState: ObservableObject {
         }
         guard !outcome.failed, !outcome.cancelled else { return }
         mutate { database in
-            WorkoutImport.merge(outcome.records, into: &database.workouts, skipping: database.deletedWorkouts)
+            let skyWritten = Set(database.skyWrittenHealthKitUUIDs)
+            WorkoutImport.merge(
+                outcome.records,
+                into: &database.workouts,
+                skipping: &database.deletedWorkouts,
+                skyWritten: skyWritten
+            )
         }
     }
 

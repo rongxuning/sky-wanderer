@@ -98,15 +98,11 @@ check(MeSDKCatalog.services.map(\.id) == ["wechat", "google"], "service order")
 check(!MeSDKCatalog.embedsThirdPartyBinary, "no embedded sdk")
 check(MeSDKCatalog.appleFrameworks.contains { $0.id == "healthkit" }, "healthkit listed")
 check(MeSDKCatalog.appleFrameworks.contains { $0.id == "photos" }, "photos listed")
-check(MeTrainingShareState.authorized.title == "已授权健康", "share title")
+check(MeTrainingShareState.authorized.title == "可以写入锻炼", "share title")
 check(MeTrainingShareState.allCases.allSatisfy { !$0.detail.isEmpty }, "share detail")
 check(
-    MeTrainingShareState.authorized.detail.contains("不会写入健身"),
-    "authorized detail says workouts stay in Sky"
-)
-check(
-    MeSDKCatalog.appleFrameworks.first { $0.id == "healthkit" }?.data.contains("不写入健身") == true,
-    "healthkit catalog says no Fitness write"
+    MeTrainingShareState.authorized.detail.contains("先写入 Sky"),
+    "authorized detail says Sky then Health"
 )
 
 let copy = [
