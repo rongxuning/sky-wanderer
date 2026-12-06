@@ -14,6 +14,7 @@ struct SkyWandererApp: App {
                 .tint(Color.omniCobalt)
                 .onChange(of: scenePhase) { _, phase in
                     // Deferred phone.json encodes must land before suspension / kill.
+                    // flushPersist no-ops when memory already matches disk.
                     guard phase == .inactive || phase == .background else { return }
                     app.flushPersist()
                 }

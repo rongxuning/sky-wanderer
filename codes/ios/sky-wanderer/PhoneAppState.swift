@@ -29,6 +29,9 @@ final class PhoneAppState: ObservableObject {
     /// Serial disk writes so UI can publish before JSON encode finishes.
     /// Favorite taps used to stall on the main-thread encode of every route point.
     private let persistQueue = DispatchQueue(label: "sky.phone.persist", qos: .utility)
+    /// Bumped on every in-memory mutate; advanced after that snapshot reaches disk.
+    private var memoryGeneration = 0
+    private var persistedGeneration = 0
 
     init() {
         var loaded: Database
@@ -954,8 +957,10 @@ final class PhoneAppState: ObservableObject {
         }
     }
 
-    /// Flush any deferred `phone.json` encode before the scene leaves the foreground.
+    /// Flush a deferred `phone.json` encode before the scene leaves the foreground.
+    /// No-op when memory already matches the last successful write.
     func flushPersist() {
+        guard memoryGeneration != persistedGeneration else { return }
         persistImmediately(database)
     }
 
@@ -1283,11 +1288,13 @@ final class PhoneAppState: ObservableObject {
             && SessionContinuity.credential(in: copy) == nil
         // Publish first so list chrome (favorite heart, etc.) flips immediately.
         database = copy
+        memoryGeneration += 1
+        let generation = memoryGeneration
         if signingOut {
-            // Disk must already show a cleared session before Keychain drops the token,
-            // otherwise SessionContinuity.reconcile restores the old login on next launch.
-            persistImmediately(copy)
+            // Drop Keychain first so a crash cannot revive the session from Keychain
+            // after phone.json is already cleared. Then flush disk so the file matches.
             SessionKeychain.store(nil)
+            persistImmediately(copy, generation: generation)
             return
         }
         if let credential = SessionContinuity.credential(in: copy) {
@@ -1295,23 +1302,39 @@ final class PhoneAppState: ObservableObject {
         }
         switch persist {
         case .deferred:
-            schedulePersist(copy)
+            schedulePersist(copy, generation: generation)
         case .immediate:
-            persistImmediately(copy)
+            persistImmediately(copy, generation: generation)
         }
     }
 
-    private func schedulePersist(_ snapshot: Database) {
+    private func schedulePersist(_ snapshot: Database, generation: Int) {
         let name = filename
+        persistQueue.async { [weak self] in
+            AppFiles.save(snapshot, name: name)
+            DispatchQueue.main.async {
+                self?.notePersisted(generation)
+            }
+        }
+    }
+
+    /// Encode on the persist queue (never the caller). Main waits via semaphore so
+    /// an idle serial queue cannot run `AppFiles.save` on the main thread.
+    private func persistImmediately(_ snapshot: Database, generation: Int? = nil) {
+        let name = filename
+        let generation = generation ?? memoryGeneration
+        let done = DispatchSemaphore(value: 0)
         persistQueue.async {
             AppFiles.save(snapshot, name: name)
+            done.signal()
         }
+        done.wait()
+        notePersisted(generation)
     }
 
-    private func persistImmediately(_ snapshot: Database) {
-        let name = filename
-        persistQueue.sync {
-            AppFiles.save(snapshot, name: name)
+    private func notePersisted(_ generation: Int) {
+        if generation > persistedGeneration {
+            persistedGeneration = generation
         }
     }
 
