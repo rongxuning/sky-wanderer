@@ -37,12 +37,14 @@ foldParallel…         // 查同窗他源 → denylist，清已误导入行
 
 他源并行（需同时满足）：
 
-- 同运动族（跑族：户外跑 / 室内跑 / 越野；走与跑不互认）  
+- 同运动族（跑族：户外跑 / 室内跑 / 越野；走与跑不互认；**`.other` 不参与折叠**）  
 - `|startA − startB| ≤ 3 分钟`  
 - `overlap / min(duration) ≥ 0.70`  
-- UUID ≠ 锚点；bundle 非必须（无 bundle 时仅靠时间窗）
+- UUID ≠ 锚点
 
 动作：UUID 进 `deletedWorkouts`；本机若已有该 UUID 则移除。导入 `WorkoutImport.merge` 遇此类直接跳过并记 denylist。
+
+竞态：`finishWorkout` 与 `attachHealthKitWrite` 之间若导入抢先——`merge` 把样本**收回**到尚无 Health id 的本机并行行；`attach` 再清掉同 UUID 的多余行。路线写入失败时手机用 `banner` 提示（与手表 alert 对齐）。
 
 ---
 

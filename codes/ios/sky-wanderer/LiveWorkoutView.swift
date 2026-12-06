@@ -105,6 +105,9 @@ struct LiveWorkoutView: View {
             var anchored = saved
             anchored.healthKitUUID = healthID
             await app.foldParallelHealthWorkouts(around: anchored)
+            if let warning = session.routeSaveWarning, !warning.isEmpty {
+                app.banner = warning
+            }
         } else {
             session.abandonHealthWrite()
         }

@@ -104,6 +104,9 @@ final class WatchAppState: ObservableObject {
             guard let index = database.workouts.firstIndex(where: { $0.id == workoutID }) else { return }
             database.workouts[index].healthKitUUID = id
             database.rememberSkyHealthWrite(id)
+            database.workouts.removeAll {
+                $0.id != workoutID && WorkoutDenylist.healthIdentity($0.healthKitUUID) == id
+            }
         }
     }
 

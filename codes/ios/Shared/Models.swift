@@ -1911,19 +1911,21 @@ enum WorkoutOverlap {
     static let minOverlapRatio: Double = 0.70
 
     /// Run family collapses outdoor / indoor / trail. Walk and run stay separate.
-    static func family(for sport: SportKind) -> String {
+    /// `.other` never shares a family — Health maps many unrelated types there.
+    static func family(for sport: SportKind) -> String? {
         switch sport {
         case .outdoorRunning, .indoorRunning, .trailRunning: return "run"
         case .outdoorWalking: return "walk"
         case .hiking: return "hike"
         case .functionalStrength: return "strength"
         case .hiit: return "hiit"
-        case .other: return "other"
+        case .other: return nil
         }
     }
 
     static func sameFamily(_ a: SportKind, _ b: SportKind) -> Bool {
-        family(for: a) == family(for: b)
+        guard let left = family(for: a), let right = family(for: b) else { return false }
+        return left == right
     }
 
     /// Closed wall intervals `[start, end]`.
@@ -1996,24 +1998,29 @@ enum WorkoutImport {
         for record in imported {
             guard let healthID = WorkoutDenylist.healthIdentity(record.healthKitUUID) else { continue }
             if denylist.containsHealthKitUUID(healthID) { continue }
-            if skyWritten.contains(healthID) {
-                if let index = workouts.firstIndex(where: {
-                    WorkoutDenylist.healthIdentity($0.healthKitUUID) == healthID
-                }) {
-                    workouts[index] = merging(workouts[index], with: record)
-                } else {
-                    workouts.append(record)
-                }
-                continue
-            }
             if let index = workouts.firstIndex(where: {
                 WorkoutDenylist.healthIdentity($0.healthKitUUID) == healthID
             }) {
                 workouts[index] = merging(workouts[index], with: record)
                 continue
             }
+            // Race: Sky row saved before attachHealthKitWrite. Reclaim onto that local
+            // row instead of appending a second card for the same outing.
+            if let index = workouts.firstIndex(where: {
+                WorkoutDenylist.healthIdentity($0.healthKitUUID) == nil
+                    && WorkoutOverlap.isParallel($0, record)
+            }) {
+                var merged = merging(workouts[index], with: record)
+                merged.healthKitUUID = healthID
+                workouts[index] = merged
+                continue
+            }
             if anchors.contains(where: { WorkoutOverlap.isParallel($0, record) }) {
                 denylist.rememberHealthKitUUID(healthID)
+                continue
+            }
+            if skyWritten.contains(healthID) {
+                workouts.append(record)
                 continue
             }
             workouts.append(record)

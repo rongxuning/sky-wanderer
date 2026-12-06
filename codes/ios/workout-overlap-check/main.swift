@@ -57,6 +57,7 @@ func makeWorkout(
 
 check(WorkoutOverlap.sameFamily(.outdoorRunning, .trailRunning), "run family matches trail")
 check(!WorkoutOverlap.sameFamily(.outdoorRunning, .outdoorWalking), "run and walk stay separate")
+check(!WorkoutOverlap.sameFamily(.other, .other), "other never folds against other")
 
 let sky = makeWorkout(start: start, healthKitUUID: "SKY-1")
 let twin = makeWorkout(start: start.addingTimeInterval(30), duration: 1_700, healthKitUUID: "SYS-1")
@@ -89,6 +90,20 @@ WorkoutImport.merge(
     skyWritten: []
 )
 check(noAnchor.count == 2, "without skyWritten anchors, overlapping imports still both stay")
+
+// Import race: local Sky row has no Health id yet; Health sample arrives first.
+let pendingID = UUID()
+var pending = [makeWorkout(id: pendingID, start: start, healthKitUUID: nil)]
+var deniedRace = WorkoutDenylist()
+WorkoutImport.merge(
+    [makeWorkout(start: start.addingTimeInterval(5), healthKitUUID: "SKY-RACE")],
+    into: &pending,
+    skipping: &deniedRace,
+    skyWritten: []
+)
+check(pending.count == 1, "race reclaim keeps one row")
+check(pending.first?.id == pendingID, "race reclaim keeps the local id")
+check(pending.first?.healthKitUUID == "SKY-RACE", "race reclaim stamps the Health id")
 
 check(database.isSkyHealthWrite("SKY-1"), "sky write registry hits")
 check(!database.isSkyHealthWrite("SYS-1"), "foreign uuid is not sky-written")

@@ -874,12 +874,24 @@ final class PhoneAppState: ObservableObject {
     }
 
     /// After Health `finishWorkout`, stamp the local row and register the UUID as Sky-written.
+    /// Drops any other list row that already carries the same Health id (import race).
     func attachHealthKitWrite(workoutID: UUID, healthKitUUID: String) {
         guard let id = WorkoutDenylist.healthIdentity(healthKitUUID) else { return }
         mutate { database in
             guard let index = database.workouts.firstIndex(where: { $0.id == workoutID }) else { return }
             database.workouts[index].healthKitUUID = id
             database.rememberSkyHealthWrite(id)
+            let duplicates = database.workouts.filter {
+                $0.id != workoutID && WorkoutDenylist.healthIdentity($0.healthKitUUID) == id
+            }
+            database.workouts.removeAll {
+                $0.id != workoutID && WorkoutDenylist.healthIdentity($0.healthKitUUID) == id
+            }
+            for row in duplicates {
+                WorkoutTrackStore.delete(filename: row.routeTrackFilename)
+                WorkoutTrackStore.delete(workoutID: row.id)
+                RecordMapThumbnails.shared.forget(id: row.id)
+            }
         }
     }
 
