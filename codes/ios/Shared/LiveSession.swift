@@ -532,20 +532,16 @@ final class LiveSession: ObservableObject {
         }
         leavingApple = true
         clearLateMirrorHandler()
-        var healthID: String?
+        // Product: Sky keeps the local record only. Do not finishWorkout / write a
+        // route into Health or Fitness — discard the live builder session instead.
         if usedApple {
-            let outcome = await recorder.finish(route: recordedRoute)
-            healthID = outcome.healthID
-            if let routeError = outcome.routeError {
-                routeSaveWarning = "路线没有写入健康：\(routeError)"
-                statusText = routeSaveWarning ?? ""
-            }
+            recorder.discard()
         }
         usedApple = false
         sync.stop()
         liveActivity?.endLive()
         watchMirror?.endLive()
-        return makeRecord(healthID: healthID, stoppedAt: stoppedAt)
+        return makeRecord(healthID: nil, stoppedAt: stoppedAt)
     }
 
     /// Drops an in-place GPS nest so the saved record and Health route are not a scribble.

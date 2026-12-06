@@ -42,7 +42,7 @@ final class AppPermissionGate: NSObject, ObservableObject, CLLocationManagerDele
             case .backgroundRefresh:
                 return "后台刷新让系统在合适时机更新训练相关数据。请在系统设置里打开。"
             case .health:
-                return "写入锻炼、读取心率和步数需要健康授权。"
+                return "读取心率和步数、开启训练会话需要健康授权。训练记录只保存在 Sky。"
             case .motion:
                 return "步频估算需要运动与健身权限。"
             }

@@ -1076,6 +1076,9 @@ final class AppleWorkoutRecorder: NSObject, HKWorkoutSessionDelegate, HKLiveWork
     /// Prefer `recordedSport`; this flag stays for callers that set it before `start`.
     var tagsTrailRun = false
 
+    /// Persists the builder into Health / Fitness. Sky's live `stop()` path does **not**
+    /// call this (product: local record only; use `discard()` instead). Kept for a
+    /// possible future opt-in write-back.
     func finish(route: [GeoPoint]) async -> FinishOutcome {
         guard let session, let builder else { return FinishOutcome(healthID: nil, routeError: nil) }
         collecting = false
