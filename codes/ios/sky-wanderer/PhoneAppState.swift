@@ -163,6 +163,27 @@ final class PhoneAppState: ObservableObject {
         return identifiers
     }
 
+    /// Turns a finished workout GPS track into an imported GPX route.
+    /// Uses planned-route checkpoints when the workout was along a library route;
+    /// otherwise kilometer markers. Returns false when there is no usable track.
+    @discardableResult
+    func saveWorkoutTrackAsRoute(_ record: WorkoutRecord) -> Bool {
+        let title = "\(record.sport.title) \(Format.dayTime(record.start))"
+        let track = routePoints(for: record)
+        let course: [RouteWaypoint]
+        if let plannedID = record.plannedRouteID,
+           let waypoints = savedRoutes.first(where: { $0.id == plannedID })?.waypoints {
+            course = waypoints
+        } else {
+            course = []
+        }
+        guard let gpx = WorkoutTrackExport.gpx(name: title, points: track, course: course) else {
+            return false
+        }
+        let parsed = GPXFile.parse(gpx)
+        return !addGPXRoutes(parsed, source: gpx).isEmpty
+    }
+
     func deleteRoute(id: String) {
         guard id != SavedRoute.presetRunningID else { return }
         let filename = database.routes.first(where: { $0.id == id && $0.kind == .gpx })?.gpxFilename

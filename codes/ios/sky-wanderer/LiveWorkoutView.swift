@@ -97,7 +97,7 @@ struct LiveWorkoutView: View {
         )
         app.addWorkout(saved)
         if keepRoute {
-            saveTrackAsRoute(saved)
+            app.saveWorkoutTrackAsRoute(saved)
         }
         showEndReview = false
         completing = false
@@ -107,17 +107,6 @@ struct LiveWorkoutView: View {
     private func averagePaceSecPerKm(_ session: LiveSession) -> Double {
         guard session.distanceMeters > 1, session.elapsed > 0 else { return 0 }
         return session.elapsed / (session.distanceMeters / 1000)
-    }
-
-    /// Checked on the end sheet. Reuses the GPX route store; an unchecked end does not call this.
-    private func saveTrackAsRoute(_ record: WorkoutRecord) {
-        let plannedID = draft.plannedRoute(saved: app.savedRoutes, workouts: app.workouts).id
-        let course = app.savedRoutes.first(where: { $0.id == plannedID })?.waypoints ?? []
-        let title = "\(record.sport.title) \(Format.dayTime(record.start))"
-        let track = app.routePoints(for: record)
-        guard let gpx = WorkoutTrackExport.gpx(name: title, points: track, course: course) else { return }
-        let parsed = GPXFile.parse(gpx)
-        _ = app.addGPXRoutes(parsed, source: gpx)
     }
 }
 
