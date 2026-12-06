@@ -11,10 +11,10 @@ import UIKit
 /// without changing the first-screen layout. The card title is distance (or
 /// energy for strength / mixed training), 8pt under the card top, bottom-aligned
 /// with the nickname. Date and place share the next row. Primary metrics stay
-/// under the hairline. Splits and charts sit below the fold; left tools jump to
-/// 分段信息, re-fit the track, or replay the route from the start. The route
-/// paints by pace (solid while replaying). Series that were never stored stay
-/// empty instead of drawing stand-in data.
+/// under the hairline. Splits and charts sit below the fold; left tools share,
+/// re-fit the track, or replay the route from the start. The route paints by
+/// pace (solid while replaying). Series that were never stored stay empty
+/// instead of drawing stand-in data.
 struct WorkoutDetailView: View {
     @EnvironmentObject private var app: PhoneAppState
     @Environment(\.dismiss) private var dismiss
@@ -109,12 +109,6 @@ struct WorkoutDetailView: View {
                         detailToolColumn(
                             workout,
                             in: geo,
-                            onSegments: {
-                                fitPendingAfterScroll = false
-                                withAnimation(.easeInOut(duration: 0.35)) {
-                                    proxy.scrollTo(DetailScrollID.splits, anchor: .top)
-                                }
-                            },
                             onFitTrack: {
                                 if scrollOffsetY <= 1 {
                                     fitToken += 1
@@ -513,25 +507,23 @@ struct WorkoutDetailView: View {
     }
 
     /// Starry-gray circular tools (same language as the records-list filter).
-    /// Top to bottom: 分享 → 分段 → 回到轨迹 → 轨迹回放. The top of the first
-    /// button sits on the screen’s vertical midpoint. It moves up only when the
+    /// Top to bottom: 分享 → 回到轨迹 → 轨迹回放. The top of the first button
+    /// sits on the screen’s vertical midpoint. It moves up only when the
     /// summary card would otherwise cover it; the back button is a floor.
     /// After the user scrolls by hand, the column collapses to a 5pt leading rail.
     private func detailToolColumn(
         _ workout: WorkoutRecord,
         in geo: GeometryProxy,
-        onSegments: @escaping () -> Void,
         onFitTrack: @escaping () -> Void,
         onReplayToggle: @escaping () -> Void
     ) -> some View {
         let route = app.routePoints(for: workout)
         let diameter = CGFloat(StartMapChrome.toolDiameter)
         let gap = CGFloat(StartMapChrome.toolGap)
-        let showSegments = workout.sport.detailShowsRouteModules
         let showFit = route.count >= 2
         let showReplay = route.count >= 2
         let replaying = replayProgress != nil
-        let count = 1 + (showSegments ? 1 : 0) + (showFit ? 1 : 0) + (showReplay ? 1 : 0)
+        let count = 1 + (showFit ? 1 : 0) + (showReplay ? 1 : 0)
         let columnHeight = CGFloat(count) * diameter + CGFloat(max(0, count - 1)) * gap
         let floor = topInset + SkyTheme.Spacing.related + SkyTheme.Spacing.touchMin
         let screenBottom = geo.size.height + geo.safeAreaInsets.bottom
@@ -556,12 +548,9 @@ struct WorkoutDetailView: View {
                     showShare = true
                 }
                 .disabled(exporting)
-                if showSegments {
-                    detailToolButton(system: "list.number", label: "分段信息", hint: "查看每公里分段", action: onSegments)
-                }
                 if showFit {
                     detailToolButton(
-                        system: "location.viewfinder",
+                        system: "location.fill",
                         label: "回到轨迹",
                         hint: "重新框住整条轨迹并回到顶部",
                         action: onFitTrack
