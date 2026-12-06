@@ -121,20 +121,34 @@
 
 ## 4. 时间模型：间隔与重叠
 
-所有分析先把源记录按 `start` 排序：`R0, R1, …, Rn`。
+### 4.0 处理顺序（必须）
 
-定义：
+算法分两步，**禁止**对原始勾选列表直接算相邻间隔：
 
-- 墙钟区间：`[Ri.start, Ri.end]`
-- 相邻间隙：`gap_i = R{i+1}.start − Ri.end`
+1. **决胜 / 裁剪** → 得到有序存活段 `S0…Sk`（已丢掉被包含段，已裁掉重叠窗）  
+2. **仅对相邻存活段** 算 `gap` / 首尾相接，再生成间隔暂停  
+
+若先按原始 `Ri` 造 pause，再丢弃被包含的短段，会把「短段 end → 下一段 start」误记成暂停，从而把长段后半截训练时长吃掉。
+
+**稳定排序键（所有扫描共用）：**
+
+1. `start` 升序  
+2. `elapsedDuration` 降序（同起点时更长的先占坑）  
+3. `trainingDuration` 降序  
+4. `id.uuidString` 升序（全相等时结果稳定）
+
+定义（对**存活段** `Si`）：
+
+- 墙钟区间：`[Si.start, Si.end]`（裁剪后可能缩短）  
+- 相邻间隙：`gap_i = S{i+1}.start − Si.end`  
 - `gap_i > 0` → **间隔**  
-- `gap_i < 0` → **重叠**（绝对值 `overlap_i = −gap_i`）  
+- `gap_i < 0` → 不应再出现（裁剪后存活段墙钟互不重叠；若出现视为实现 bug）  
 - `gap_i == 0` → **首尾相接**
 
 合并结果时间：
 
-- `merged.start = R0.start`
-- `merged.end = max(Ri.end)`（重叠时不能用最后一条的 end 简单相加）
+- `merged.start = min(存活段.start)`  
+- `merged.end = max(存活段.end)`
 
 ### 4.1 间隔（训练中间空档）
 
@@ -153,16 +167,17 @@ gapWarnSeconds       = 30 * 60
 gapBlockSeconds      = 2 * 60 * 60
 ```
 
-间隔如何进入 `pauseIntervals`：
+间隔如何进入 `pauseIntervals`（只对存活段）：
 
 - 合并时间轴以 `merged.start` 为 0 秒  
-- 空档 `[Ri.end, R{i+1}.start)` 映射为  
-  `WorkoutPause(startSecond: Ri.end − merged.start, endSecond: R{i+1}.start − merged.start)`  
-- 与各源记录自带 pause 一并 `WorkoutPause.merged(...)`
+- 空档 `[Si.end, S{i+1}.start)` 映射为  
+  `WorkoutPause(startSecond: Si.end − merged.start, endSecond: S{i+1}.start − merged.start)`  
+- 与各**存活**源记录自带 pause（已按裁剪窗过滤）一并 `WorkoutPause.merged(...)`  
+- **已丢弃 / 已整段忽略**的记录不参与 gap，也不贡献 pause
 
 **负荷与配速：**
 
-- `trainingDurationSeconds` = 各源 `trainingDuration` 之和（间隔**不计入**训练时长）  
+- `trainingDurationSeconds` = 各存活源裁剪后 `trainingDuration` 之和（间隔**不计入**训练时长）  
 - 墙钟 `elapsedDuration` 含间隔 → 列表「用时」变长、配速仍用训练时长，与现网暂停语义一致  
 - Edwards TRIMP 用训练时长 / HR 序列；暂停空档本就不计入区时间（与 `ZoneDwell` 一致）
 
@@ -174,15 +189,17 @@ gapBlockSeconds      = 2 * 60 * 60
 
 **推荐策略（首版固定一种，预览只展示结果，不提供多种算法切换）：**
 
-**「主段保留 + 从段裁剪」**
+**「先占坑者保留 + 后到者裁剪」**
 
-1. 按 `start` 排序后扫描  
+1. 按 §4.0 稳定排序键排序后扫描  
 2. 维护已占用墙钟覆盖集合  
 3. 后到记录若与已占用区间重叠：  
-   - **丢弃**重叠墙钟内的序列点、轨迹点、pause/lap（严格按点时间戳 / `start+second`）  
-   - 保留非重叠部分  
+   - **丢弃**重叠墙钟内的序列点、轨迹点、pause（严格按点时间戳 / `start+second`）  
+   - 保留非重叠部分；其有效 `end` 与训练时长按裁剪结果回写到该存活段  
 4. 若某条裁剪后有效训练时长 \< 30 秒且无有效距离 → 整条跳过并在预览列出「已忽略」  
 5. 距离、热量：优先用**非重叠比例**按训练时长比例缩放源汇总字段；若有 `distanceProgress` 则按裁剪后曲线终点取值（更准，优先）
+
+同 `start` 时因排序键让**墙钟更长**的记录先占坑，短记录变成「后到者」被裁剪或在 §4.3 被整段丢弃，避免「短段先扫描、长段丢中间」。
 
 备选（首版不做，文档备案）：
 
@@ -193,10 +210,11 @@ gapBlockSeconds      = 2 * 60 * 60
 
 ### 4.3 包含关系
 
-若 `Rj` 完全落在 `Ri` 内（典型：短段被长段覆盖）：
+若按排序扫描时，后到记录的墙钟完全落在已占用覆盖内（典型：短段被长段覆盖；含同 `start` 且短段 `end ≤` 长段 `end`）：
 
-- 默认：**丢弃被包含的短段**，预览写明「记录 B 完全落在记录 A 内，将忽略」  
-- 不把短段数据叠进长段（避免 HR/轨迹双份）
+- 默认：**整段丢弃后到者**，预览写明「记录 B 完全落在记录 A 内，将忽略」  
+- 不把短段数据叠进长段（避免 HR/轨迹双份）  
+- 丢弃后**不**对其与邻居生成间隔暂停（见 §4.0）
 
 ---
 
@@ -220,7 +238,7 @@ gapBlockSeconds      = 2 * 60 * 60
 | `plannedRouteID` | 若全部相同则保留；否则 `nil` |
 | `conditions` | `WorkoutConditions.merging` 链式合并；冲突字段以后段为准 |
 | `startPlace` | 取最早一条有坐标的 |
-| `origin` | 全 `apple` → `apple`；否则 `sample`（或新增 `merged` 需改枚举——**首版不新增**，用 `sample` 并依赖下方 merge 元数据） |
+| `origin` | **禁止**写成 `.sample`（`SampleLibrary.isSeededWorkout` 会在健康导入时删掉，且 `addWorkout` 拒收）。规则：源全部为 `.apple` → `.apple`；否则 → `.simulated`（现有「本地」语义）。二期可增 `.merged` 枚举专示合并 |
 | `healthKitUUID` | **清空**（一条本地记录不再对应单一 HK 样本）；源 UUID 全部加入现有删除 denylist，避免再导入复活 |
 | `sport` | 见 3.2；用户在预览可改 |
 
@@ -237,12 +255,14 @@ gapBlockSeconds      = 2 * 60 * 60
 `distanceProgress` 额外：
 
 - 后段曲线的 `value` 需要加上「此前已完成距离」偏移，保证单调  
-- 合并后用现有切分逻辑重算 `splits`（不要简单拼接 `KilometerSplit`）
+- 合并后写入重算的 `splits` 数组；`resolvedSplits` 必须走官方距离曲线，而不是源记录的旧 lap
 
 ### 5.3 暂停与计圈
 
 - 各源 `pauseIntervals`：秒数加上 `source.start − merged.start`，再并入间隔暂停，最后 `WorkoutPause.merged`  
-- `lapMarks`：同样平移秒数；距离字段保留；合并后若依赖 1 km 等距切分，以重算 splits 为准，laps 仅作事件标记展示
+- **`lapMarks` 首版一律置空 `[]`。**  
+  现网 `HealthSeries.splits` / `resolvedSplits` **优先**用「等距 1 km 的 lapMarks」切段，再才用 `distanceProgress`。若只平移保留旧 lap，详情分段会继续跟各源旧时间戳走，与「按合并距离曲线重算」矛盾。  
+  清空 lap 后，分段只由合并后的 `distanceProgress` + pause 决定。二期若要保留「手动计圈事件」，需另字段或改 `resolvedSplits` 优先级，不在首版范围。
 
 ### 5.4 不可串联 / 降级情形
 
@@ -438,12 +458,14 @@ var mergedFromIDs: [UUID]? = nil
 2. 中间间隔 10 分钟 → 一条 pause，trainingDuration 不含间隔，负荷按训练分钟  
 3. 间隔 3 小时 → 默认 `blocked`  
 4. 后段与前段重叠 2 分钟 → 后段裁剪，距离按曲线或比例下降  
-5. B 完全在 A 内 → B 忽略，结果≈A  
-6. HR 序列拼接后 `sessionLoad` 与手工区时间一致  
-7. `distanceProgress` 偏移后单调，splits 公里数正确  
-8. 轨迹点时间戳过滤重叠窗  
-9. 三源乱序输入 → 按 start 排序结果稳定  
-10. 不同 sport → preview 标记 `sportConflict`，输出主类型策略  
+5. B 完全在 A 内 → B 忽略，结果≈A；**不**产生「B.end → 下一存活段」的假暂停  
+6. 同 `start`、长短两条 → 长段占坑，短段被忽略或裁剪  
+7. HR 序列拼接后 `sessionLoad` 与手工区时间一致  
+8. `distanceProgress` 偏移后单调；`lapMarks` 为空；`resolvedSplits` 跟曲线而非旧 lap  
+9. 轨迹点时间戳过滤重叠窗  
+10. 三源乱序输入 → 按 §4.0 排序键结果稳定  
+11. 不同 sport → preview 标记 `sportConflict`，输出主类型策略  
+12. 混合 origin 合并结果为 `.simulated`，且 `SampleLibrary.isSeededWorkout` 为 false；全 apple 则为 `.apple`  
 
 UI 手工：
 
@@ -459,11 +481,13 @@ UI 手工：
 ### 14.1 已推荐、请确认的默认
 
 1. 方案 B：新建记录 + 删源  
-2. 间隔默认变暂停；\>2h 默认阻止  
-3. 重叠用裁剪，不用禁止或混合采样  
+2. 间隔默认变暂停；\>2h 默认阻止；**gap 只在存活段之间算**  
+3. 重叠用裁剪，不用禁止或混合采样；同起点时长更长者先占坑  
 4. 负荷重算不求和  
 5. 不写回 HealthKit  
-6. 首版不做撤销  
+6. `origin` 用 `apple` / `simulated`，**从不**用 `sample`  
+7. 合并结果清空 `lapMarks`，分段走距离曲线  
+8. 首版不做撤销  
 
 ### 14.2 仍可调的产品旋钮
 
@@ -474,7 +498,7 @@ UI 手工：
 | 选择上限 | 8 | 5 / 15 |
 | 跨运动类型 | 允许 + 确认 | 直接禁止 |
 | 主运动类型 | 最长训练时长 | 最早 / 用户必选 |
-| `origin` | `sample` | 扩展 `merged` 枚举 |
+| `origin`（非全 apple） | `simulated` | 扩展 `merged` 枚举（仍禁止 `sample`） |
 
 ### 14.3 技术风险
 
