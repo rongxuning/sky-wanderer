@@ -390,11 +390,11 @@ private struct LiveSummarySheet: View {
         }
     }
 
-    /// Time + distance as one centered group.
+    /// Time + distance as one centered group (28pt title).
     private var primaryMetrics: some View {
         HStack(alignment: .bottom, spacing: 28) {
             Text(Format.hms(session.elapsed))
-                .font(SkyTheme.Font.largeTitle)
+                .font(SkyTheme.Font.title)
                 .monospacedDigit()
                 .foregroundStyle(SkyTheme.Color.primary)
                 .lineLimit(1)
@@ -402,7 +402,7 @@ private struct LiveSummarySheet: View {
                 .accessibilityLabel("总时间 \(Format.hms(session.elapsed))")
             HStack(alignment: .bottom, spacing: 4) {
                 Text(Format.kilometers(session.distanceMeters))
-                    .font(SkyTheme.Font.largeTitle)
+                    .font(SkyTheme.Font.title)
                     .monospacedDigit()
                     .foregroundStyle(SkyTheme.Color.primary)
                     .lineLimit(1)
@@ -410,7 +410,7 @@ private struct LiveSummarySheet: View {
                 Text("公里")
                     .font(SkyTheme.Font.caption)
                     .foregroundStyle(SkyTheme.Color.onRecordTrackMuted)
-                    .padding(.bottom, 4)
+                    .padding(.bottom, 3)
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("总距离 \(Format.kilometers(session.distanceMeters)) 公里")
@@ -419,7 +419,9 @@ private struct LiveSummarySheet: View {
         .accessibilityElement(children: .contain)
     }
 
-    /// Header + 实时 / 平均 rows in a white-bordered grid, centered as one block.
+    /// Header + 实时 / 平均 rows in a white-bordered grid.
+    /// Equal-width HStack columns; every cell shares one outer frame so border
+    /// overlays span the full row height (no floating mid-cell strokes).
     private var metricsGrid: some View {
         let livePace = Format.pace(session.paceSecPerKm)
         let liveHeart = Format.integer(session.heartRate)
@@ -457,7 +459,7 @@ private struct LiveSummarySheet: View {
     }
 
     private var metricsHeaderRow: some View {
-        HStack(spacing: 0) {
+        HStack(alignment: .center, spacing: 0) {
             metricsLabelCell("", drawsTrailing: true, drawsBottom: true, minHeight: LiveSheetMetrics.gridHeaderMinHeight)
             metricsLabelCell("配速", drawsTrailing: true, drawsBottom: true, minHeight: LiveSheetMetrics.gridHeaderMinHeight)
             metricsLabelCell("心率", drawsTrailing: true, drawsBottom: true, minHeight: LiveSheetMetrics.gridHeaderMinHeight)
@@ -474,7 +476,7 @@ private struct LiveSummarySheet: View {
         cadence: String,
         drawsBottom: Bool
     ) -> some View {
-        HStack(spacing: 0) {
+        HStack(alignment: .center, spacing: 0) {
             metricsLabelCell(
                 kind,
                 drawsTrailing: true,
@@ -519,8 +521,7 @@ private struct LiveSummarySheet: View {
             .foregroundStyle(SkyTheme.Color.onRecordTrackMuted)
             .lineLimit(1)
             .minimumScaleFactor(0.7)
-            .frame(maxWidth: .infinity, minHeight: minHeight)
-            .padding(.vertical, title.isEmpty ? 8 : LiveSheetMetrics.gridCellPad)
+            .frame(maxWidth: .infinity, minHeight: minHeight, maxHeight: .infinity)
             .overlay(alignment: .trailing) {
                 if drawsTrailing { LiveSheetMetrics.gridEdge }
             }
@@ -537,8 +538,7 @@ private struct LiveSummarySheet: View {
         accessibilityLabel: String
     ) -> some View {
         LiveMetricValue(value: value, note: note)
-            .padding(.vertical, LiveSheetMetrics.gridCellPad)
-            .frame(maxWidth: .infinity, minHeight: LiveSheetMetrics.gridCellMinHeight)
+            .frame(maxWidth: .infinity, minHeight: LiveSheetMetrics.gridCellMinHeight, maxHeight: .infinity)
             .overlay(alignment: .trailing) {
                 if drawsTrailing { LiveSheetMetrics.gridEdge }
             }
@@ -859,22 +859,25 @@ private enum LiveSheetMetrics {
     static let mapFloor: CGFloat = 240
     /// Plate only before the first height measurement lands (header row adds height).
     static let summaryFallback: CGFloat = 236
-    static let gridCellPad: CGFloat = 10
     static let gridHeaderMinHeight: CGFloat = 36
     static let gridCellMinHeight: CGFloat = 48
     static let gridLine = Color.white.opacity(0.9)
 
+    /// Full-height column rule. Overlay proposes the cell size; stretch to that height.
     static var gridEdge: some View {
         Rectangle()
             .fill(gridLine)
             .frame(width: 1)
+            .frame(maxHeight: .infinity)
             .accessibilityHidden(true)
     }
 
+    /// Full-width row rule under the cell.
     static var gridFloor: some View {
         Rectangle()
             .fill(gridLine)
             .frame(height: 1)
+            .frame(maxWidth: .infinity)
             .accessibilityHidden(true)
     }
 }
