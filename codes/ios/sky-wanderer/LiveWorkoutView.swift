@@ -459,12 +459,14 @@ private struct LiveSummarySheet: View {
     }
 
     private var metricsHeaderRow: some View {
+        // fixedSize: hug the header min height; do not expand into the measured plate.
         HStack(alignment: .center, spacing: 0) {
             metricsLabelCell("", drawsTrailing: true, drawsBottom: true, minHeight: LiveSheetMetrics.gridHeaderMinHeight)
             metricsLabelCell("配速", drawsTrailing: true, drawsBottom: true, minHeight: LiveSheetMetrics.gridHeaderMinHeight)
             metricsLabelCell("心率", drawsTrailing: true, drawsBottom: true, minHeight: LiveSheetMetrics.gridHeaderMinHeight)
             metricsLabelCell("步频", drawsTrailing: false, drawsBottom: true, minHeight: LiveSheetMetrics.gridHeaderMinHeight)
         }
+        .fixedSize(horizontal: false, vertical: true)
         .accessibilityHidden(true)
     }
 
@@ -476,6 +478,8 @@ private struct LiveSummarySheet: View {
         cadence: String,
         drawsBottom: Bool
     ) -> some View {
+        // Cells use maxHeight infinity only inside this hugged row so a taller
+        // note (e.g. 无来源) equalizes borders without stretching the plate.
         HStack(alignment: .center, spacing: 0) {
             metricsLabelCell(
                 kind,
@@ -506,6 +510,7 @@ private struct LiveSummarySheet: View {
                 accessibilityLabel: "\(kind)步频 \(cadence)"
             )
         }
+        .fixedSize(horizontal: false, vertical: true)
         .accessibilityElement(children: .contain)
     }
 
