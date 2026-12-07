@@ -277,9 +277,12 @@ private final class GPXParser: NSObject, XMLParserDelegate {
     }
 
     /// Root-level extension fields often follow the track in the file. Fill gaps only.
+    /// File-level Distance / ElevationGain / ElevationLoss describe one published route, so
+    /// they attach only when this file yielded a single track.
     private func applyRootExtensionFallback() {
         let title = extensionName.trimmingCharacters(in: .whitespacesAndNewlines)
         let creator = extensionCreator.trimmingCharacters(in: .whitespacesAndNewlines)
+        let attachDeclaredStats = tracks.count == 1
         for index in tracks.indices {
             if !title.isEmpty, tracks[index].name == "导入路线" {
                 tracks[index].name = title
@@ -290,6 +293,7 @@ private final class GPXParser: NSObject, XMLParserDelegate {
                     tracks[index].creator = creator
                 }
             }
+            guard attachDeclaredStats else { continue }
             if tracks[index].declaredDistanceMeters == nil {
                 tracks[index].declaredDistanceMeters = extensionDistanceMeters
             }

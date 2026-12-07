@@ -780,20 +780,28 @@ enum RouteCheckpoints {
 
     private static func segments(marks: [RouteCheckpointMark], points: [GeoPoint]) -> [RouteSegmentSummary] {
         guard marks.count >= 2 else { return [] }
+        // Same running totals as `progress`, so map segments and pager cards stay aligned
+        // under the 3m baseline rule (a fresh slice ascent would disagree at boundaries).
+        let traveled = cumulative(points)
+        let climbed = prefixElevation(points, loss: false)
+        let dropped = prefixElevation(points, loss: true)
         var rows: [RouteSegmentSummary] = []
         for index in 1..<marks.count {
             let start = marks[index - 1].snappedIndex
             let end = marks[index].snappedIndex
             let lower = min(start, end)
             let upper = max(start, end)
-            let slice = Array(points[lower...upper])
+            func at(_ values: [Double], _ position: Int) -> Double {
+                guard values.indices.contains(position) else { return 0 }
+                return values[position]
+            }
             rows.append(
                 RouteSegmentSummary(
                     id: index - 1,
                     title: "\(marks[index - 1].name)→\(marks[index].name)",
-                    distanceMeters: RouteStats.distance(slice),
-                    ascentMeters: RouteStats.ascent(slice),
-                    descentMeters: RouteStats.descent(slice)
+                    distanceMeters: at(traveled, upper) - at(traveled, lower),
+                    ascentMeters: at(climbed, upper) - at(climbed, lower),
+                    descentMeters: at(dropped, upper) - at(dropped, lower)
                 )
             )
         }
@@ -809,7 +817,9 @@ enum RouteCheckpoints {
         return values
     }
 
-    /// Running climb or descent. Index `i` matches `RouteStats.ascent` / `descent` on `points[0...i]`.
+    /// Running climb or descent with one baseline for the whole track.
+    /// Index `i` matches `RouteStats.ascent` / `descent` on `points[0...i]`.
+    /// Segment climb is the difference of these values, not a fresh slice ascent.
     private static func prefixElevation(_ points: [GeoPoint], loss: Bool) -> [Double] {
         var values = Array(repeating: 0.0, count: points.count)
         guard points.count >= 2 else { return values }

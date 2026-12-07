@@ -177,6 +177,26 @@ near(RouteStats.descent(flutter), 0, 0.001, "route sub-3m flutter is not descent
 let stepped = [point(0, 0, 100), point(0, 0.001, 101), point(0, 0.002, 104)]
 near(RouteStats.ascent(stepped), 4, 0.001, "route climb waits for a 3m step from baseline")
 
+// A sub-3m rise before a checkpoint stays on the baseline and counts in the next segment.
+// Map layout and pager progress must share that continuous baseline.
+let boundaryLine = [point(0, 0, 100), point(0, 0.01, 101), point(0, 0.02, 104)]
+let boundaryWaypoint = [RouteWaypoint(name: "中", latitude: 0, longitude: 0.01, elevation: nil)]
+let boundaryProgress = RouteCheckpoints.progress(waypoints: boundaryWaypoint, points: boundaryLine)
+let boundaryLayout = RouteCheckpoints.layout(waypoints: boundaryWaypoint, points: boundaryLine)
+check(boundaryProgress.count == 1, "one checkpoint on the boundary line")
+near(boundaryProgress[0].segmentAscentMeters, 0, 0.001, "sub-3m rise before the checkpoint is not climb yet")
+near(boundaryProgress[0].ascentMeters, 0, 0.001, "cumulative climb is still zero at the checkpoint")
+check(boundaryLayout.segments.count == 2, "layout adds start and finish around the checkpoint")
+near(boundaryLayout.segments[0].ascentMeters, 0, 0.001, "layout first segment matches the pager")
+near(boundaryLayout.segments[1].ascentMeters, 4, 0.001, "the 4m step after the checkpoint belongs to the next segment")
+near(
+    boundaryLayout.segments[0].ascentMeters,
+    boundaryProgress[0].segmentAscentMeters,
+    0.001,
+    "layout and progress share the continuous baseline"
+)
+near(RouteStats.ascent(Array(boundaryLine[1...2])), 3, 0.001, "a fresh slice from the checkpoint would disagree")
+
 // Live GPS. Standing still flutters ±2m; that must not become climb or drop.
 var gpsElevation = ElevationNoise.Totals()
 ElevationNoise.note(altitude: 10, verticalAccuracy: 4, into: &gpsElevation)
@@ -313,6 +333,29 @@ let authorBeatsCreator = parse("""
 """)
 check(authorBeatsCreator.first?.name == "扩展名", "extensions name still fills when metadata has no title")
 check(authorBeatsCreator.first?.creator == "作者", "author still wins over CreaterName")
+
+let multiTrackExtensions = parse("""
+<gpx creator="GPSBabel">
+  <trk><name>甲</name><trkseg>
+    <trkpt lat="0" lon="0"><ele>1</ele></trkpt>
+    <trkpt lat="0" lon="0.01"><ele>5</ele></trkpt>
+  </trkseg></trk>
+  <trk><name>乙</name><trkseg>
+    <trkpt lat="1" lon="1"><ele>2</ele></trkpt>
+    <trkpt lat="1" lon="1.01"><ele>6</ele></trkpt>
+  </trkseg></trk>
+  <extensions>
+    <Distance>27542.774421</Distance>
+    <ElevationGain>1825.954033</ElevationGain>
+    <ElevationLoss>1827.789612</ElevationLoss>
+  </extensions>
+</gpx>
+""")
+check(multiTrackExtensions.count == 2, "two tracks still parse with root extensions")
+check(multiTrackExtensions[0].declaredDistanceMeters == nil, "file totals do not attach to the first of many tracks")
+check(multiTrackExtensions[1].declaredDistanceMeters == nil, "file totals do not attach to the second of many tracks")
+check(multiTrackExtensions[0].declaredAscentMeters == nil, "file climb does not attach to many tracks")
+check(multiTrackExtensions[1].declaredDescentMeters == nil, "file descent does not attach to many tracks")
 
 check(parse("<gpx><wpt lat=\"1\" lon=\"1\"><name>孤</name></wpt></gpx>").isEmpty, "a waypoint alone is not a route")
 check(parse("<gpx><trk><name>短</name><trkseg><trkpt lat=\"1\" lon=\"1\"><name>点</name></trkpt></trkseg></trk></gpx>").isEmpty, "one point is not a route")
