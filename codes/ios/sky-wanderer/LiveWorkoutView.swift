@@ -106,6 +106,11 @@ struct LiveWorkoutView: View {
             var anchored = saved
             anchored.healthKitUUID = healthID
             await app.foldParallelHealthWorkouts(around: anchored)
+            // Catch a Watch / Fitness twin that landed in Health just after finish.
+            await app.importFromApple()
+            if let latest = app.workouts.first(where: { $0.id == saved.id }) {
+                await app.foldParallelHealthWorkouts(around: latest)
+            }
             if let warning = session.routeSaveWarning, !warning.isEmpty {
                 app.banner = warning
             }

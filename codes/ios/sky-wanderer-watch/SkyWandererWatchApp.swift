@@ -198,6 +198,10 @@ struct WatchLiveView: View {
             var anchored = record
             anchored.healthKitUUID = healthID
             await app.foldParallelHealthWorkouts(around: anchored)
+            await app.importFromApple()
+            if let latest = app.workouts.first(where: { $0.id == record.id }) {
+                await app.foldParallelHealthWorkouts(around: latest)
+            }
         } else {
             session.abandonHealthWrite()
             app.clearPendingHealthWrite(workoutID: record.id)

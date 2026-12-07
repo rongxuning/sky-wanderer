@@ -52,14 +52,14 @@ extension Database {
     /// Remembers a Health UUID that Sky finished into HealthKit.
     mutating func rememberSkyHealthWrite(_ raw: String) {
         guard let id = WorkoutDenylist.healthIdentity(raw) else { return }
-        if !skyWrittenHealthKitUUIDs.contains(id) {
+        if !skyWrittenHealthKitUUIDs.contains(where: { WorkoutDenylist.healthIdentity($0) == id }) {
             skyWrittenHealthKitUUIDs.append(id)
         }
     }
 
     func isSkyHealthWrite(_ raw: String?) -> Bool {
         guard let id = WorkoutDenylist.healthIdentity(raw) else { return false }
-        return skyWrittenHealthKitUUIDs.contains(id)
+        return skyWrittenHealthKitUUIDs.contains { WorkoutDenylist.healthIdentity($0) == id }
     }
 
     mutating func markPendingSkyHealthWrite(_ workoutID: UUID) {
@@ -77,8 +77,8 @@ extension Database {
     @discardableResult
     mutating func insertWorkout(_ record: WorkoutRecord) -> Bool {
         if deletedWorkouts.blocks(record) { return false }
-        if let healthID = record.healthKitUUID,
-           workouts.contains(where: { $0.healthKitUUID == healthID }) {
+        if let healthID = WorkoutDenylist.healthIdentity(record.healthKitUUID),
+           workouts.contains(where: { WorkoutDenylist.healthIdentity($0.healthKitUUID) == healthID }) {
             return false
         }
         var record = record

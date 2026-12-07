@@ -916,10 +916,26 @@ final class PhoneAppState: ObservableObject {
 
     /// After Health `finishWorkout`, stamp the local row and register the UUID as Sky-written.
     /// Drops any other list row that already carries the same Health id (import race).
+    /// If an in-flight import reclaimed a foreign twin onto this row, that twin is denylisted.
     func attachHealthKitWrite(workoutID: UUID, healthKitUUID: String) {
         guard let id = WorkoutDenylist.healthIdentity(healthKitUUID) else { return }
         mutate { database in
             guard let index = database.workouts.firstIndex(where: { $0.id == workoutID }) else { return }
+            let previous = WorkoutDenylist.healthIdentity(database.workouts[index].healthKitUUID)
+            if let previous, previous != id {
+                database.deletedWorkouts.rememberHealthKitUUID(previous)
+                let stale = database.workouts.filter {
+                    $0.id != workoutID && WorkoutDenylist.healthIdentity($0.healthKitUUID) == previous
+                }
+                database.workouts.removeAll {
+                    $0.id != workoutID && WorkoutDenylist.healthIdentity($0.healthKitUUID) == previous
+                }
+                for row in stale {
+                    WorkoutTrackStore.delete(filename: row.routeTrackFilename)
+                    WorkoutTrackStore.delete(workoutID: row.id)
+                    RecordMapThumbnails.shared.forget(id: row.id)
+                }
+            }
             database.workouts[index].healthKitUUID = id
             database.rememberSkyHealthWrite(id)
             database.clearPendingSkyHealthWrite(workoutID)
@@ -938,25 +954,35 @@ final class PhoneAppState: ObservableObject {
     }
 
     /// Denylists Health twins that overlap a Sky-written anchor so the list stays one row.
+    /// Also sweeps already-imported local twins (Health query can miss a late auto-detect).
     func foldParallelHealthWorkouts(around anchor: WorkoutRecord) async {
         guard database.isSkyHealthWrite(anchor.healthKitUUID) else { return }
         let parallels = await AppleHealth.parallelForeignWorkoutUUIDs(around: anchor)
-        guard !parallels.isEmpty else { return }
         mutate { database in
-            for raw in parallels {
-                database.deletedWorkouts.rememberHealthKitUUID(raw)
-                if let healthID = WorkoutDenylist.healthIdentity(raw) {
-                    let removed = database.workouts.filter {
-                        WorkoutDenylist.healthIdentity($0.healthKitUUID) == healthID
-                    }
-                    database.workouts.removeAll {
-                        WorkoutDenylist.healthIdentity($0.healthKitUUID) == healthID
-                    }
-                    for row in removed {
-                        WorkoutTrackStore.delete(filename: row.routeTrackFilename)
-                        WorkoutTrackStore.delete(workoutID: row.id)
-                        RecordMapThumbnails.shared.forget(id: row.id)
-                    }
+            var denyIDs = Set(parallels.compactMap { WorkoutDenylist.healthIdentity($0) })
+            // Never fold another Sky-written session, even if Health returns it
+            // inside the widened parallel window.
+            denyIDs = Set(denyIDs.filter { !database.isSkyHealthWrite($0) })
+            for row in database.workouts where row.id != anchor.id {
+                guard let healthID = WorkoutDenylist.healthIdentity(row.healthKitUUID) else { continue }
+                if database.isSkyHealthWrite(healthID) { continue }
+                if WorkoutOverlap.isParallel(anchor, row) {
+                    denyIDs.insert(healthID)
+                }
+            }
+            guard !denyIDs.isEmpty else { return }
+            for healthID in denyIDs {
+                database.deletedWorkouts.rememberHealthKitUUID(healthID)
+                let removed = database.workouts.filter {
+                    WorkoutDenylist.healthIdentity($0.healthKitUUID) == healthID
+                }
+                database.workouts.removeAll {
+                    WorkoutDenylist.healthIdentity($0.healthKitUUID) == healthID
+                }
+                for row in removed {
+                    WorkoutTrackStore.delete(filename: row.routeTrackFilename)
+                    WorkoutTrackStore.delete(workoutID: row.id)
+                    RecordMapThumbnails.shared.forget(id: row.id)
                 }
             }
         }
@@ -1060,7 +1086,10 @@ final class PhoneAppState: ObservableObject {
             }
             // Warm plates for pin-less strength / mixed rows that just gained a start fix.
             for record in outcome.records where record.sport.listUsesStartLocationMap {
-                guard let stored = database.workouts.first(where: { $0.healthKitUUID == record.healthKitUUID }),
+                let importedID = WorkoutDenylist.healthIdentity(record.healthKitUUID)
+                guard let stored = database.workouts.first(where: {
+                    WorkoutDenylist.healthIdentity($0.healthKitUUID) == importedID
+                }),
                       RecordListThumbnailKind.resolve(routeCount: stored.listThumbnailPointCount) != .swatch else {
                     continue
                 }

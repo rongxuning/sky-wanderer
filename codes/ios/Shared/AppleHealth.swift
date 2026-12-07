@@ -83,7 +83,7 @@ enum AppleHealth {
     static func parallelForeignWorkoutUUIDs(around anchor: WorkoutRecord) async -> [String] {
         guard available,
               let exclude = WorkoutDenylist.healthIdentity(anchor.healthKitUUID) else { return [] }
-        let pad = WorkoutOverlap.maxStartSkewSeconds
+        let pad = WorkoutOverlap.wideStartSkewSeconds
         let windowStart = anchor.start.addingTimeInterval(-pad)
         let windowEnd = anchor.end.addingTimeInterval(pad)
         let samples: [HKWorkout] = await withCheckedContinuation { continuation in
@@ -103,8 +103,8 @@ enum AppleHealth {
             execute(query)
         }
         return samples.compactMap { workout -> String? in
-            let id = workout.uuid.uuidString
-            guard WorkoutDenylist.healthIdentity(id) != exclude else { return nil }
+            guard let id = WorkoutDenylist.healthIdentity(workout.uuid.uuidString),
+                  id != exclude else { return nil }
             let sport = SportKind.from(workout)
             guard WorkoutOverlap.isParallel(
                 sportA: anchor.sport,
@@ -150,11 +150,13 @@ enum AppleHealth {
         var refreshed = 0
         var prioritized = 0
         var added = 0
+        let knownIDs = Set(known.compactMap { WorkoutDenylist.healthIdentity($0) })
+        let prioritizeIDs = Set(prioritize.compactMap { WorkoutDenylist.healthIdentity($0) })
         for workout in workouts {
-            let id = workout.uuid.uuidString
+            guard let id = WorkoutDenylist.healthIdentity(workout.uuid.uuidString) else { continue }
             if denied.containsHealthKitUUID(id) { continue }
-            if known.contains(id) {
-                if prioritize.contains(id) {
+            if knownIDs.contains(id) {
+                if prioritizeIDs.contains(id) {
                     guard prioritized < refreshWindow else { continue }
                     prioritized += 1
                 } else {
@@ -297,7 +299,7 @@ enum AppleHealth {
             power: power,
             verticalOscillation: verticalOscillation,
             origin: .apple,
-            healthKitUUID: workout.uuid.uuidString,
+            healthKitUUID: WorkoutDenylist.healthIdentity(workout.uuid.uuidString),
             trainingDurationSeconds: training,
             conditions: nil,
             startPlace: nil,

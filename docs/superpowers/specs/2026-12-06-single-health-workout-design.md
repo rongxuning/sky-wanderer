@@ -2,7 +2,7 @@
 
 > 状态：产品已拍板，本 PR 落地实现  
 > 日期：2026-12-06（Asia/Shanghai）  
-> 变更史：回写+折叠 → 曾改为不回写 → **现改为：先 Sky、再回写苹果、登记写出、导入去重**
+> 变更史：回写+折叠 → 曾改为不回写 → 先 Sky、再回写苹果、登记写出、导入去重 → **放宽并行窗 / pending 锚 / attach 覆盖登记（修仍两条）**
 
 ---
 
@@ -23,8 +23,10 @@
 stopLocal()           // 停传感器；保留 HK builder；本机记录 healthKitUUID = nil
 addWorkout(本机)       // 先落 Sky
 commitHealthWrite()   // finishWorkout (+ route)；失败则 discard 残余
-attachHealthKitWrite  // 补 UUID + skyWritten 登记
-foldParallel…         // 查同窗他源 → denylist，清已误导入行
+attachHealthKitWrite  // 补 UUID + skyWritten；若曾误贴他源 UUID → denylist
+foldParallel…         // Health 查询 + 本机列表扫同窗他源
+importFromApple()     // 再拉一次，吃掉刚落地的手表/系统条
+foldParallel…         // 再折一次
 ```
 
 所有权**禁止**用 `origin == .apple`。只认 `skyWrittenHealthKitUUIDs`（及刚写出的 UUID）。
@@ -38,13 +40,14 @@ foldParallel…         // 查同窗他源 → denylist，清已误导入行
 他源并行（需同时满足）：
 
 - 同运动族（跑族：户外跑 / 室内跑 / 越野；走与跑不互认；**`.other` 不参与折叠**）  
-- `|startA − startB| ≤ 3 分钟`  
-- `overlap / min(duration) ≥ 0.70`  
+- `overlap / min(duration) ≥ 0.70`，且  
+  - `|startA − startB| ≤ 15 分钟`，或  
+  - 重叠比 ≥ 0.90 且起始偏差 ≤ 30 分钟（覆盖更早启动的自动检测）  
 - UUID ≠ 锚点
 
-动作：UUID 进 `deletedWorkouts`；本机若已有该 UUID 则移除。导入 `WorkoutImport.merge` 遇此类直接跳过并记 denylist。
+动作：UUID 进 `deletedWorkouts`；本机若已有该 UUID 则移除。导入 `WorkoutImport.merge` 遇此类直接跳过并记 denylist。完成路径还会扫本机列表并再 `importFromApple` 一次。
 
-竞态：本机保存后记入 `pendingSkyHealthWriteIDs`；仅这些行可在 `attach` 前被导入**收回**。任意历史无 UUID 行不得吞掉健康样本。`attach` 清 pending、去同 UUID 重复行。路线写入失败时手机用 `banner` 提示。
+竞态：本机保存后记入 `pendingSkyHealthWriteIDs`；仅这些行可在 `attach` 前被导入**收回**。任意历史无 UUID 行不得吞掉健康样本。`attach` 清 pending、去同 UUID 重复行；若收回的是他源 UUID 再被 Sky UUID 覆盖，他源进 denylist，随后 fold 清掉已 append 的他源行。路线写入失败时手机用 `banner` 提示。
 
 ---
 

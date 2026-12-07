@@ -79,14 +79,17 @@ final class WatchAppState: ObservableObject {
         mutate { database in
             let previous = database.workouts.first { existing in
                 if existing.id == record.id { return true }
-                if let healthID = record.healthKitUUID, existing.healthKitUUID == healthID {
+                if let healthID = WorkoutDenylist.healthIdentity(record.healthKitUUID),
+                   WorkoutDenylist.healthIdentity(existing.healthKitUUID) == healthID {
                     return true
                 }
                 return false
             }
             database.workouts.removeAll { $0.id == record.id }
-            if let healthID = record.healthKitUUID {
-                database.workouts.removeAll { $0.healthKitUUID == healthID }
+            if let healthID = WorkoutDenylist.healthIdentity(record.healthKitUUID) {
+                database.workouts.removeAll {
+                    WorkoutDenylist.healthIdentity($0.healthKitUUID) == healthID
+                }
             }
             var record = record
             if RecordMotivation.storedLine(record.motivationLine) == nil {
@@ -114,6 +117,13 @@ final class WatchAppState: ObservableObject {
         guard let id = WorkoutDenylist.healthIdentity(healthKitUUID) else { return }
         mutate { database in
             guard let index = database.workouts.firstIndex(where: { $0.id == workoutID }) else { return }
+            let previous = WorkoutDenylist.healthIdentity(database.workouts[index].healthKitUUID)
+            if let previous, previous != id {
+                database.deletedWorkouts.rememberHealthKitUUID(previous)
+                database.workouts.removeAll {
+                    $0.id != workoutID && WorkoutDenylist.healthIdentity($0.healthKitUUID) == previous
+                }
+            }
             database.workouts[index].healthKitUUID = id
             database.rememberSkyHealthWrite(id)
             database.clearPendingSkyHealthWrite(workoutID)
@@ -126,14 +136,20 @@ final class WatchAppState: ObservableObject {
     func foldParallelHealthWorkouts(around anchor: WorkoutRecord) async {
         guard database.isSkyHealthWrite(anchor.healthKitUUID) else { return }
         let parallels = await AppleHealth.parallelForeignWorkoutUUIDs(around: anchor)
-        guard !parallels.isEmpty else { return }
         mutate { database in
-            for raw in parallels {
-                database.deletedWorkouts.rememberHealthKitUUID(raw)
-                if let healthID = WorkoutDenylist.healthIdentity(raw) {
-                    database.workouts.removeAll {
-                        WorkoutDenylist.healthIdentity($0.healthKitUUID) == healthID
-                    }
+            var denyIDs = Set(parallels.compactMap { WorkoutDenylist.healthIdentity($0) })
+            denyIDs = Set(denyIDs.filter { !database.isSkyHealthWrite($0) })
+            for row in database.workouts where row.id != anchor.id {
+                guard let healthID = WorkoutDenylist.healthIdentity(row.healthKitUUID) else { continue }
+                if database.isSkyHealthWrite(healthID) { continue }
+                if WorkoutOverlap.isParallel(anchor, row) {
+                    denyIDs.insert(healthID)
+                }
+            }
+            for healthID in denyIDs {
+                database.deletedWorkouts.rememberHealthKitUUID(healthID)
+                database.workouts.removeAll {
+                    WorkoutDenylist.healthIdentity($0.healthKitUUID) == healthID
                 }
             }
         }
