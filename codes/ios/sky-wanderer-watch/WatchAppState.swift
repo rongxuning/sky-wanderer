@@ -133,11 +133,17 @@ final class WatchAppState: ObservableObject {
         }
     }
 
-    func foldParallelHealthWorkouts(around anchor: WorkoutRecord) async {
-        guard database.isSkyHealthWrite(anchor.healthKitUUID) else { return }
-        let parallels = await AppleHealth.parallelForeignWorkoutUUIDs(around: anchor)
+    @discardableResult
+    func foldParallelHealthWorkouts(around anchor: WorkoutRecord) async -> AppleHealth.FoldParallelOutcome {
+        guard database.isSkyHealthWrite(anchor.healthKitUUID) else {
+            return .empty
+        }
+        let parallels = await AppleHealth.parallelWorkouts(around: anchor)
+        let ownedIDs = parallels.filter(\.ownedBySky).map(\.healthKitUUID)
+        let foreignIDs = parallels.filter { !$0.ownedBySky }.map(\.healthKitUUID)
+        let deletedOwned = await AppleHealth.deleteOwnedWorkouts(uuids: ownedIDs)
         mutate { database in
-            var denyIDs = Set(parallels.compactMap { WorkoutDenylist.healthIdentity($0) })
+            var denyIDs = Set((foreignIDs + deletedOwned).compactMap { WorkoutDenylist.healthIdentity($0) })
             denyIDs = Set(denyIDs.filter { !database.isSkyHealthWrite($0) })
             for row in database.workouts where row.id != anchor.id {
                 guard let healthID = WorkoutDenylist.healthIdentity(row.healthKitUUID) else { continue }
@@ -153,6 +159,10 @@ final class WatchAppState: ObservableObject {
                 }
             }
         }
+        return AppleHealth.FoldParallelOutcome(
+            foreignHealthUUIDs: foreignIDs,
+            deletedOwnedUUIDs: deletedOwned
+        )
     }
 
     func importFromApple() async {

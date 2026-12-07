@@ -104,6 +104,14 @@ check(
     MeTrainingShareState.authorized.detail.contains("先写入 Sky"),
     "authorized detail says Sky then Health"
 )
+check(
+    MeTrainingShareState.authorized.detail.contains("Sky 图标"),
+    "authorized detail mentions Sky icon"
+)
+check(
+    MeTrainingShareState.authorized.detail.contains("开始提醒"),
+    "authorized detail mentions Watch start reminder"
+)
 
 let copy = [
     MeSDKCatalog.intro,

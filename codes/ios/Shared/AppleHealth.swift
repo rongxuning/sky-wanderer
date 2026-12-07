@@ -78,9 +78,49 @@ enum AppleHealth {
     /// New workouts built per pass. A caller with more history runs another pass.
     static let newBatchSize = 100
 
+    /// A Health workout that overlaps `anchor` in time and sport family.
+    struct ParallelWorkout: Equatable {
+        var healthKitUUID: String
+        /// True when this sample was saved by Sky (phone or watch companion).
+        var ownedBySky: Bool
+    }
+
+    /// Result of folding Health twins after a Sky write.
+    struct FoldParallelOutcome: Equatable {
+        /// Foreign (Watch / Fitness) parallels still in Health — Sky cannot delete them.
+        var foreignHealthUUIDs: [String]
+        /// Sky-authored duplicates removed from HealthKit.
+        var deletedOwnedUUIDs: [String]
+
+        static let empty = FoldParallelOutcome(foreignHealthUUIDs: [], deletedOwnedUUIDs: [])
+    }
+
+    /// Bundle ids that count as Sky-authored Health samples (phone + watch).
+    static var skySourceBundles: Set<String> {
+        var bundles = Set<String>()
+        if let id = Bundle.main.bundleIdentifier, !id.isEmpty {
+            bundles.insert(id)
+        }
+        // Phone process may see the watch companion as a separate source.
+        bundles.insert("com.rongxuning.sky-wanderer")
+        bundles.insert("com.rongxuning.sky-wanderer.watchkitapp")
+        return bundles
+    }
+
+    static func isSkySource(_ workout: HKWorkout) -> Bool {
+        let bundle = workout.sourceRevision.source.bundleIdentifier
+        return skySourceBundles.contains(bundle)
+    }
+
     /// HealthKit UUIDs of workouts that overlap `anchor` in time and sport family,
     /// excluding `anchor`'s own id. Used to denylist system auto-detect twins.
     static func parallelForeignWorkoutUUIDs(around anchor: WorkoutRecord) async -> [String] {
+        await parallelWorkouts(around: anchor).map(\.healthKitUUID)
+    }
+
+    /// Overlapping Health workouts with ownership so Sky can delete its own duplicates.
+    /// Foreign (Watch / Fitness auto-detect) samples cannot be deleted by this app.
+    static func parallelWorkouts(around anchor: WorkoutRecord) async -> [ParallelWorkout] {
         guard available,
               let exclude = WorkoutDenylist.healthIdentity(anchor.healthKitUUID) else { return [] }
         let pad = WorkoutOverlap.wideStartSkewSeconds
@@ -102,7 +142,7 @@ enum AppleHealth {
             }
             execute(query)
         }
-        return samples.compactMap { workout -> String? in
+        return samples.compactMap { workout -> ParallelWorkout? in
             guard let id = WorkoutDenylist.healthIdentity(workout.uuid.uuidString),
                   id != exclude else { return nil }
             let sport = SportKind.from(workout)
@@ -114,8 +154,40 @@ enum AppleHealth {
                 startB: workout.startDate,
                 endB: workout.endDate
             ) else { return nil }
-            return id
+            return ParallelWorkout(healthKitUUID: id, ownedBySky: isSkySource(workout))
         }
+    }
+
+    /// Deletes Sky-authored Health workouts by UUID. Foreign samples are skipped
+    /// (HealthKit only allows deleting objects this app saved).
+    @discardableResult
+    static func deleteOwnedWorkouts(uuids: [String]) async -> [String] {
+        guard available, !uuids.isEmpty else { return [] }
+        var removed: [String] = []
+        for raw in uuids {
+            guard let id = WorkoutDenylist.healthIdentity(raw),
+                  let uuid = UUID(uuidString: id) else { continue }
+            let samples: [HKWorkout] = await withCheckedContinuation { continuation in
+                let predicate = HKQuery.predicateForObject(with: uuid)
+                let query = HKSampleQuery(
+                    sampleType: HKWorkoutType.workoutType(),
+                    predicate: predicate,
+                    limit: 1,
+                    sortDescriptors: nil
+                ) { _, samples, _ in
+                    hop((samples as? [HKWorkout]) ?? [], to: continuation)
+                }
+                execute(query)
+            }
+            guard let workout = samples.first, isSkySource(workout) else { continue }
+            do {
+                try await store.delete(workout)
+                removed.append(id)
+            } catch {
+                continue
+            }
+        }
+        return removed
     }
 
     /// Lists every Apple Health workout, then builds full records only for the newest
@@ -917,10 +989,13 @@ extension SportKind {
 
     /// Metadata the live builder must carry so Fitness can resolve the outdoor /
     /// indoor activity glyph (e.g. outdoor run) instead of leaving the icon blank.
+    /// `HKMetadataKeyWorkoutBrandName` labels the row as Sky; the list still uses
+    /// this app's App Icon for the source glyph when assets are complete.
     var healthKitFinishMetadata: [String: Any] {
         let flags = healthKitFinishFlags
         var metadata: [String: Any] = [
-            HKMetadataKeyIndoorWorkout: flags.indoor
+            HKMetadataKeyIndoorWorkout: flags.indoor,
+            HKMetadataKeyWorkoutBrandName: "Sky"
         ]
         if flags.trailRun {
             metadata[Self.trailRunMetadataKey] = true
@@ -1004,11 +1079,16 @@ final class AppleWorkoutRecorder: NSObject, HKWorkoutSessionDelegate, HKLiveWork
     }
 
     /// Mirrored session the watch already started. Do not start the activity again or move its start date.
-    func adoptMirrored(_ session: HKWorkoutSession) async throws {
+    /// `preferredSport` keeps trail / indoor flags when configuration alone maps to outdoor run.
+    func adoptMirrored(_ session: HKWorkoutSession, preferredSport: SportKind? = nil) async throws {
         let configuration = session.workoutConfiguration
-        recordedSport = SportKind.from(configuration)
-        if recordedSport == .trailRunning {
-            tagsTrailRun = true
+        let fromConfig = SportKind.from(configuration)
+        if let preferredSport {
+            recordedSport = preferredSport
+            tagsTrailRun = preferredSport == .trailRunning || fromConfig == .trailRunning
+        } else {
+            recordedSport = fromConfig
+            tagsTrailRun = fromConfig == .trailRunning
         }
         let builder = session.associatedWorkoutBuilder()
         let start = session.startDate ?? Date()
@@ -1028,11 +1108,13 @@ final class AppleWorkoutRecorder: NSObject, HKWorkoutSessionDelegate, HKLiveWork
             let running = alreadyRunning || session.state == .running || session.state == .paused
             if running {
                 collecting = true
+                await stampFitnessMetadata(on: builder, sport: recordedSport)
                 return
             }
             discard()
             throw error
         }
+        await stampFitnessMetadata(on: builder, sport: recordedSport)
     }
 
     static func makeDataSource(_ configuration: HKWorkoutConfiguration) -> HKLiveWorkoutDataSource {
@@ -1067,6 +1149,18 @@ final class AppleWorkoutRecorder: NSObject, HKWorkoutSessionDelegate, HKLiveWork
         } catch {
             discard()
             throw error
+        }
+        await stampFitnessMetadata(on: builder, sport: recordedSport)
+    }
+
+    /// Stamps indoor/outdoor + brand early so Fitness does not show a blank glyph
+    /// if finish metadata is delayed or partially applied.
+    private func stampFitnessMetadata(on builder: HKLiveWorkoutBuilder, sport: SportKind) async {
+        let metadata = sport.healthKitFinishMetadata
+        _ = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+            builder.addMetadata(metadata) { success, _ in
+                continuation.resume(returning: success)
+            }
         }
     }
 
@@ -1134,9 +1228,17 @@ final class AppleWorkoutRecorder: NSObject, HKWorkoutSessionDelegate, HKLiveWork
         }
         let startPin = route.first
         let metadata = sport.healthKitFinishMetadata(startPin: startPin)
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            builder.addMetadata(metadata) { _, _ in
-                continuation.resume()
+        // Retry once — Fitness blank icons often follow a failed IndoorWorkout stamp.
+        var stamped = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+            builder.addMetadata(metadata) { success, _ in
+                continuation.resume(returning: success)
+            }
+        }
+        if !stamped {
+            stamped = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+                builder.addMetadata(metadata) { success, _ in
+                    continuation.resume(returning: success)
+                }
             }
         }
         session.end()
