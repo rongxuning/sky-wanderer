@@ -162,6 +162,41 @@ near(RouteStats.ascent(climb), 14, 0.001, "ascent")
 near(RouteStats.descent(climb), 6, 0.001, "descent")
 check(RouteStats.descent([point(0, 0, 5)]) == 0, "descent of one point")
 
+// Stored routes use the same 3m baseline step as live GPS.
+let flutter = [
+    point(0, 0, 100),
+    point(0, 0.001, 101.5),
+    point(0, 0.002, 99),
+    point(0, 0.003, 102),
+    point(0, 0.004, 98.5),
+    point(0, 0.005, 101),
+    point(0, 0.006, 99.5)
+]
+near(RouteStats.ascent(flutter), 0, 0.001, "route sub-3m flutter is not climb")
+near(RouteStats.descent(flutter), 0, 0.001, "route sub-3m flutter is not descent")
+let stepped = [point(0, 0, 100), point(0, 0.001, 101), point(0, 0.002, 104)]
+near(RouteStats.ascent(stepped), 4, 0.001, "route climb waits for a 3m step from baseline")
+
+// A sub-3m rise before a checkpoint stays on the baseline and counts in the next segment.
+// Map layout and pager progress must share that continuous baseline.
+let boundaryLine = [point(0, 0, 100), point(0, 0.01, 101), point(0, 0.02, 104)]
+let boundaryWaypoint = [RouteWaypoint(name: "中", latitude: 0, longitude: 0.01, elevation: nil)]
+let boundaryProgress = RouteCheckpoints.progress(waypoints: boundaryWaypoint, points: boundaryLine)
+let boundaryLayout = RouteCheckpoints.layout(waypoints: boundaryWaypoint, points: boundaryLine)
+check(boundaryProgress.count == 1, "one checkpoint on the boundary line")
+near(boundaryProgress[0].segmentAscentMeters, 0, 0.001, "sub-3m rise before the checkpoint is not climb yet")
+near(boundaryProgress[0].ascentMeters, 0, 0.001, "cumulative climb is still zero at the checkpoint")
+check(boundaryLayout.segments.count == 2, "layout adds start and finish around the checkpoint")
+near(boundaryLayout.segments[0].ascentMeters, 0, 0.001, "layout first segment matches the pager")
+near(boundaryLayout.segments[1].ascentMeters, 4, 0.001, "the 4m step after the checkpoint belongs to the next segment")
+near(
+    boundaryLayout.segments[0].ascentMeters,
+    boundaryProgress[0].segmentAscentMeters,
+    0.001,
+    "layout and progress share the continuous baseline"
+)
+near(RouteStats.ascent(Array(boundaryLine[1...2])), 3, 0.001, "a fresh slice from the checkpoint would disagree")
+
 // Live GPS. Standing still flutters ±2m; that must not become climb or drop.
 var gpsElevation = ElevationNoise.Totals()
 ElevationNoise.note(altitude: 10, verticalAccuracy: 4, into: &gpsElevation)
@@ -262,6 +297,66 @@ check(bare.first?.name == "导入路线", "missing names use the fallback title"
 check(bare.first?.creator == "C", "gpx creator is kept")
 check(bare.first?.waypoints.isEmpty == true, "a file with no names has no checkpoints")
 
+let fromExtensions = parse("""
+<gpx creator="GPSBabel - http://www.gpsbabel.org">
+  <trk><trkseg>
+    <trkpt lat="1" lon="1"><ele>2</ele></trkpt>
+    <trkpt lat="1" lon="2"><ele>3</ele></trkpt>
+  </trkseg></trk>
+  <extensions>
+    <name>2026雁荡山四尖越野赛30k</name>
+    <CreaterName>一路向北</CreaterName>
+    <Distance>27542.774421</Distance>
+    <ElevationGain>1825.954033</ElevationGain>
+    <ElevationLoss>1827.789612</ElevationLoss>
+  </extensions>
+</gpx>
+""")
+check(fromExtensions.first?.name == "2026雁荡山四尖越野赛30k", "root extensions name fills the fallback title")
+check(fromExtensions.first?.creator == "一路向北", "CreaterName replaces the machine gpx creator")
+near(fromExtensions.first?.declaredDistanceMeters ?? -1, 27542.774421, 0.001, "extensions Distance")
+near(fromExtensions.first?.declaredAscentMeters ?? -1, 1825.954033, 0.001, "extensions ElevationGain")
+near(fromExtensions.first?.declaredDescentMeters ?? -1, 1827.789612, 0.001, "extensions ElevationLoss")
+
+let authorBeatsCreator = parse("""
+<gpx creator="GPSBabel">
+  <metadata><author><name>作者</name></author></metadata>
+  <trk><trkseg>
+    <trkpt lat="1" lon="1"><ele>2</ele></trkpt>
+    <trkpt lat="1" lon="2"><ele>3</ele></trkpt>
+  </trkseg></trk>
+  <extensions>
+    <name>扩展名</name>
+    <CreaterName>扩展创建人</CreaterName>
+  </extensions>
+</gpx>
+""")
+check(authorBeatsCreator.first?.name == "扩展名", "extensions name still fills when metadata has no title")
+check(authorBeatsCreator.first?.creator == "作者", "author still wins over CreaterName")
+
+let multiTrackExtensions = parse("""
+<gpx creator="GPSBabel">
+  <trk><name>甲</name><trkseg>
+    <trkpt lat="0" lon="0"><ele>1</ele></trkpt>
+    <trkpt lat="0" lon="0.01"><ele>5</ele></trkpt>
+  </trkseg></trk>
+  <trk><name>乙</name><trkseg>
+    <trkpt lat="1" lon="1"><ele>2</ele></trkpt>
+    <trkpt lat="1" lon="1.01"><ele>6</ele></trkpt>
+  </trkseg></trk>
+  <extensions>
+    <Distance>27542.774421</Distance>
+    <ElevationGain>1825.954033</ElevationGain>
+    <ElevationLoss>1827.789612</ElevationLoss>
+  </extensions>
+</gpx>
+""")
+check(multiTrackExtensions.count == 2, "two tracks still parse with root extensions")
+check(multiTrackExtensions[0].declaredDistanceMeters == nil, "file totals do not attach to the first of many tracks")
+check(multiTrackExtensions[1].declaredDistanceMeters == nil, "file totals do not attach to the second of many tracks")
+check(multiTrackExtensions[0].declaredAscentMeters == nil, "file climb does not attach to many tracks")
+check(multiTrackExtensions[1].declaredDescentMeters == nil, "file descent does not attach to many tracks")
+
 check(parse("<gpx><wpt lat=\"1\" lon=\"1\"><name>孤</name></wpt></gpx>").isEmpty, "a waypoint alone is not a route")
 check(parse("<gpx><trk><name>短</name><trkseg><trkpt lat=\"1\" lon=\"1\"><name>点</name></trkpt></trkseg></trk></gpx>").isEmpty, "one point is not a route")
 
@@ -341,7 +436,7 @@ let split = parse("""
   <wpt lat="0" lon="0"><name>甲点</name><ele>4</ele></wpt>
   <trk><name>甲</name><trkseg>
     <trkpt lat="0" lon="0"><ele>1</ele></trkpt>
-    <trkpt lat="0" lon="0.01"><ele>3</ele><name>甲中</name></trkpt>
+    <trkpt lat="0" lon="0.01"><ele>5</ele><name>甲中</name></trkpt>
     <trkpt lat="0" lon="0.02"><ele>2</ele></trkpt>
   </trkseg></trk>
   <trk><name>乙</name><trkseg>
@@ -356,20 +451,20 @@ check(split[0].name == "甲" && split[1].name == "乙", "track names")
 check(split[0].waypoints.map(\.name) == ["甲点", "甲中"], "甲 keeps its own points \(split[0].waypoints.map(\.name))")
 check(split[1].waypoints.map(\.name) == ["乙点"], "乙 gets the nearer waypoint \(split[1].waypoints.map(\.name))")
 check(split[0].waypoints[0].elevation == 4, "甲点 elevation")
-check(split[0].waypoints[1].elevation == 3, "甲中 elevation")
+check(split[0].waypoints[1].elevation == 5, "甲中 elevation")
 let jia = RouteCheckpoints.layout(waypoints: split[0].waypoints, points: split[0].points)
 let yi = RouteCheckpoints.layout(waypoints: split[1].waypoints, points: split[1].points)
 check(jia.marks.map(\.name) == ["甲点", "甲中", "终点"], "甲 already starts on a waypoint \(jia.marks.map(\.name))")
 check(yi.marks.map(\.name) == ["乙点", "终点"], "乙 labels the finish \(yi.marks.map(\.name))")
 near(yi.segments[0].ascentMeters, 4, 0.001, "乙 climb")
 near(yi.segments[0].descentMeters, 3, 0.001, "乙 descent")
-near(jia.segments[0].ascentMeters, 2, 0.001, "甲 first climb")
-near(jia.segments[1].descentMeters, 1, 0.001, "甲 second descent")
+near(jia.segments[0].ascentMeters, 4, 0.001, "甲 first climb")
+near(jia.segments[1].descentMeters, 3, 0.001, "甲 second descent")
 
 let routeOnly = parse("""
 <gpx><rte><name>路</name>
   <rtept lat="1" lon="1"><ele>1</ele><name>起</name></rtept>
-  <rtept lat="1" lon="2"><ele>2</ele></rtept>
+  <rtept lat="1" lon="2"><ele>5</ele></rtept>
   <rtept lat="1" lon="3"><ele>0</ele><name>终</name></rtept>
 </rte></gpx>
 """)
@@ -379,8 +474,8 @@ check(routeOnly[0].waypoints.map(\.name) == ["起", "终"], "unnamed rtept is no
 let routeLayout = RouteCheckpoints.layout(waypoints: routeOnly[0].waypoints, points: routeOnly[0].points)
 check(routeLayout.marks.map(\.name) == ["起", "终"], "route ends are the named points")
 check(routeLayout.segments.map(\.title) == ["起→终"], "one route segment")
-near(routeLayout.segments[0].ascentMeters, 1, 0.001, "route climb")
-near(routeLayout.segments[0].descentMeters, 2, 0.001, "route descent")
+near(routeLayout.segments[0].ascentMeters, 4, 0.001, "route climb")
+near(routeLayout.segments[0].descentMeters, 5, 0.001, "route descent")
 
 for id in ["check-a", "check-b"] {
     RouteGPXStore.delete(filename: RouteGPXStore.filename(for: id))
