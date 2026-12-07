@@ -178,20 +178,32 @@ enum AppleHealth {
         for raw in uuids {
             guard let id = WorkoutDenylist.healthIdentity(raw),
                   let uuid = UUID(uuidString: id) else { continue }
-            let samples: [HKWorkout] = await withCheckedContinuation { continuation in
+            let lookup: Result<[HKWorkout], Error> = await withCheckedContinuation { continuation in
                 let predicate = HKQuery.predicateForObject(with: uuid)
                 let query = HKSampleQuery(
                     sampleType: HKWorkoutType.workoutType(),
                     predicate: predicate,
                     limit: 1,
                     sortDescriptors: nil
-                ) { _, samples, _ in
-                    hop((samples as? [HKWorkout]) ?? [], to: continuation)
+                ) { _, samples, error in
+                    if let error {
+                        hop(Result.failure(error), to: continuation)
+                        return
+                    }
+                    hop(Result.success((samples as? [HKWorkout]) ?? []), to: continuation)
                 }
                 execute(query)
             }
+            let samples: [HKWorkout]
+            switch lookup {
+            case .failure:
+                // Query failed — do not pretend the workout was deleted.
+                continue
+            case .success(let found):
+                samples = found
+            }
             guard let workout = samples.first else {
-                // Already gone from Health — treat as cleaned, not as a failed delete.
+                // Lookup succeeded with no sample — already gone from Health.
                 removed.append(id)
                 continue
             }
