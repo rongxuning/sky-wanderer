@@ -1353,10 +1353,11 @@ struct WorkoutDenylist: Codable, Hashable {
     }
 
     /// A non-empty Health id is the identity. Blank ids are device-only.
+    /// Lowercased so `skyWritten` / denylist / import comparisons stay stable across case.
     static func healthIdentity(_ raw: String?) -> String? {
         guard let raw else { return nil }
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
+        return trimmed.isEmpty ? nil : trimmed.lowercased()
     }
 
     mutating func remember(_ workout: WorkoutRecord) {
@@ -1370,21 +1371,21 @@ struct WorkoutDenylist: Codable, Hashable {
     /// Remembers a Health id so a later import cannot restore that workout.
     mutating func rememberHealthKitUUID(_ raw: String) {
         guard let healthID = Self.healthIdentity(raw) else { return }
-        if !healthKitUUIDs.contains(healthID) {
+        if !healthKitUUIDs.contains(where: { Self.healthIdentity($0) == healthID }) {
             healthKitUUIDs.append(healthID)
         }
     }
 
     func blocks(_ workout: WorkoutRecord) -> Bool {
         if let healthID = Self.healthIdentity(workout.healthKitUUID) {
-            return healthKitUUIDs.contains(healthID)
+            return healthKitUUIDs.contains { Self.healthIdentity($0) == healthID }
         }
         return localWorkoutIDs.contains(workout.id)
     }
 
     func containsHealthKitUUID(_ raw: String?) -> Bool {
         guard let healthID = Self.healthIdentity(raw) else { return false }
-        return healthKitUUIDs.contains(healthID)
+        return healthKitUUIDs.contains { Self.healthIdentity($0) == healthID }
     }
 }
 
@@ -1906,9 +1907,14 @@ enum RecordTrackPath {
 /// Anchors must be Sky-written (`skyWrittenHealthKitUUIDs`); never use `origin == .apple`.
 enum WorkoutOverlap {
     /// Starts farther apart than this are not the same outing.
-    static let maxStartSkewSeconds: TimeInterval = 3 * 60
+    /// Watch / Fitness auto-detect often starts a few minutes before Sky GO.
+    static let maxStartSkewSeconds: TimeInterval = 15 * 60
+    /// With ≥90% coverage of the shorter session, allow a wider start skew.
+    static let wideStartSkewSeconds: TimeInterval = 30 * 60
     /// Overlap / shorter wall duration must be at least this.
     static let minOverlapRatio: Double = 0.70
+    /// Near-containment ratio that unlocks `wideStartSkewSeconds`.
+    static let strongOverlapRatio: Double = 0.90
 
     /// Run family collapses outdoor / indoor / trail. Walk and run stay separate.
     /// `.other` never shares a family — Health maps many unrelated types there.
@@ -1950,13 +1956,16 @@ enum WorkoutOverlap {
     ) -> Bool {
         guard sameFamily(sportA, sportB) else { return false }
         let skew = abs(startA.timeIntervalSince(startB))
-        guard skew <= maxStartSkewSeconds else { return false }
         let durationA = max(0, endA.timeIntervalSince(startA))
         let durationB = max(0, endB.timeIntervalSince(startB))
         let shorter = min(durationA, durationB)
         guard shorter > 0 else { return false }
         let overlap = overlapSeconds(startA: startA, endA: endA, startB: startB, endB: endB)
-        return (overlap / shorter) >= minOverlapRatio
+        let ratio = overlap / shorter
+        guard ratio >= minOverlapRatio else { return false }
+        if skew <= maxStartSkewSeconds { return true }
+        // Auto-detect that started earlier but still covers almost the whole Sky session.
+        return ratio >= strongOverlapRatio && skew <= wideStartSkewSeconds
     }
 
     static func isParallel(_ a: WorkoutRecord, _ b: WorkoutRecord) -> Bool {
@@ -1992,9 +2001,10 @@ enum WorkoutImport {
         skyWritten: Set<String> = [],
         pendingSkyHealthWriteIDs: Set<UUID> = []
     ) {
+        let written = Set(skyWritten.compactMap { WorkoutDenylist.healthIdentity($0) })
         let anchors = workouts.filter { workout in
             guard let id = WorkoutDenylist.healthIdentity(workout.healthKitUUID) else { return false }
-            return skyWritten.contains(id)
+            return written.contains(id)
         }
         for record in imported {
             guard let healthID = WorkoutDenylist.healthIdentity(record.healthKitUUID) else { continue }

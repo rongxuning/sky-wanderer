@@ -22,6 +22,10 @@ func check(_ condition: @autoclosure () -> Bool, _ message: String) {
     }
 }
 
+func healthID(_ raw: String?) -> String? {
+    WorkoutDenylist.healthIdentity(raw)
+}
+
 let start = Date(timeIntervalSince1970: 1_700_000_000)
 
 func makeWorkout(
@@ -63,8 +67,23 @@ let sky = makeWorkout(start: start, healthKitUUID: "SKY-1")
 let twin = makeWorkout(start: start.addingTimeInterval(30), duration: 1_700, healthKitUUID: "SYS-1")
 check(WorkoutOverlap.isParallel(sky, twin), "near-start overlapping runs are parallel")
 
+// Watch auto-detect often starts several minutes before Sky GO.
+let earlyTwin = makeWorkout(
+    start: start.addingTimeInterval(-8 * 60),
+    duration: 2_200,
+    healthKitUUID: "SYS-EARLY"
+)
+check(WorkoutOverlap.isParallel(sky, earlyTwin), "8-minute earlier auto-detect still parallel")
+
 let later = makeWorkout(start: start.addingTimeInterval(10 * 60), healthKitUUID: "SYS-2")
-check(!WorkoutOverlap.isParallel(sky, later), "10-minute start skew is not parallel")
+check(!WorkoutOverlap.isParallel(sky, later), "10-minute skew with only 67% overlap is not parallel")
+
+let contained = makeWorkout(
+    start: start.addingTimeInterval(-20 * 60),
+    duration: 3_000,
+    healthKitUUID: "SYS-WIDE"
+)
+check(WorkoutOverlap.isParallel(sky, contained), "20-minute earlier twin that contains Sky is parallel")
 
 var rows = [sky]
 var denied = WorkoutDenylist()
@@ -76,10 +95,10 @@ WorkoutImport.merge(
     skipping: &denied,
     skyWritten: Set(database.skyWrittenHealthKitUUIDs)
 )
-check(rows.contains { $0.healthKitUUID == "SKY-1" }, "sky anchor stays")
-check(!rows.contains { $0.healthKitUUID == "SYS-1" }, "parallel twin is not appended")
+check(rows.contains { healthID($0.healthKitUUID) == "sky-1" }, "sky anchor stays")
+check(!rows.contains { healthID($0.healthKitUUID) == "sys-1" }, "parallel twin is not appended")
 check(denied.containsHealthKitUUID("SYS-1"), "parallel twin is denylisted")
-check(rows.contains { $0.healthKitUUID == "SYS-2" }, "non-overlapping import still appends")
+check(rows.contains { healthID($0.healthKitUUID) == "sys-2" }, "non-overlapping import still appends")
 
 var noAnchor = [makeWorkout(start: start, healthKitUUID: "IMP-A")]
 var deniedEmpty = WorkoutDenylist()
@@ -104,7 +123,86 @@ WorkoutImport.merge(
 )
 check(pending.count == 1, "race reclaim keeps one row")
 check(pending.first?.id == pendingID, "race reclaim keeps the local id")
-check(pending.first?.healthKitUUID == "SKY-RACE", "race reclaim stamps the Health id")
+check(healthID(pending.first?.healthKitUUID) == "sky-race", "race reclaim stamps the Health id")
+
+// Pending batch before attach: first Health sample is reclaimed; a second twin may
+// still append until attach+fold. Simulate attach overwrite cleaning it up.
+let pendingBatchID = UUID()
+var pendingBatch = [makeWorkout(id: pendingBatchID, start: start, healthKitUUID: nil)]
+var deniedBatch = WorkoutDenylist()
+WorkoutImport.merge(
+    [
+        makeWorkout(start: start.addingTimeInterval(2), healthKitUUID: "SYS-BATCH"),
+        makeWorkout(start: start.addingTimeInterval(40), duration: 1_700, healthKitUUID: "SKY-BATCH")
+    ],
+    into: &pendingBatch,
+    skipping: &deniedBatch,
+    skyWritten: [],
+    pendingSkyHealthWriteIDs: [pendingBatchID]
+)
+check(pendingBatch.contains { $0.id == pendingBatchID }, "pending local id survives the batch")
+check(pendingBatch.contains { healthID($0.healthKitUUID) == "sys-batch" }, "first sample reclaimed onto pending")
+// Attach Sky id over the reclaimed foreign id.
+if let index = pendingBatch.firstIndex(where: { $0.id == pendingBatchID }) {
+    let previous = healthID(pendingBatch[index].healthKitUUID)
+    let skyID = healthID("SKY-BATCH")!
+    if let previous, previous != skyID {
+        deniedBatch.rememberHealthKitUUID(previous)
+        pendingBatch.removeAll {
+            $0.id != pendingBatchID && healthID($0.healthKitUUID) == previous
+        }
+    }
+    pendingBatch[index].healthKitUUID = skyID
+    pendingBatch.removeAll {
+        $0.id != pendingBatchID && healthID($0.healthKitUUID) == skyID
+    }
+}
+// Fold local parallel non-sky rows after attach.
+let skyAnchor = pendingBatch.first { $0.id == pendingBatchID }!
+pendingBatch.removeAll { row in
+    guard row.id != skyAnchor.id,
+          let hid = healthID(row.healthKitUUID),
+          healthID(skyAnchor.healthKitUUID) != hid else { return false }
+    if WorkoutOverlap.isParallel(skyAnchor, row) {
+        deniedBatch.rememberHealthKitUUID(hid)
+        return true
+    }
+    return false
+}
+check(pendingBatch.count == 1, "attach+fold leaves one pending-batch row")
+check(healthID(pendingBatch.first?.healthKitUUID) == "sky-batch", "pending batch ends on Sky id")
+check(deniedBatch.containsHealthKitUUID("SYS-BATCH"), "foreign reclaim id denylisted on attach")
+
+// Attach overwrite: foreign reclaim then Sky attach must denylist the foreign UUID.
+let attachID = UUID()
+var attachRows = [makeWorkout(id: attachID, start: start, healthKitUUID: nil)]
+var attachDenied = WorkoutDenylist()
+WorkoutImport.merge(
+    [makeWorkout(start: start.addingTimeInterval(5), healthKitUUID: "SYS-ATTACH")],
+    into: &attachRows,
+    skipping: &attachDenied,
+    skyWritten: [],
+    pendingSkyHealthWriteIDs: [attachID]
+)
+check(healthID(attachRows.first?.healthKitUUID) == "sys-attach", "pending reclaim stamped foreign id")
+if let index = attachRows.firstIndex(where: { $0.id == attachID }) {
+    let previous = healthID(attachRows[index].healthKitUUID)
+    let skyID = healthID("SKY-ATTACH")!
+    if let previous, previous != skyID {
+        attachDenied.rememberHealthKitUUID(previous)
+    }
+    attachRows[index].healthKitUUID = skyID
+}
+var afterAttach = attachRows
+WorkoutImport.merge(
+    [makeWorkout(start: start.addingTimeInterval(5), healthKitUUID: "SYS-ATTACH")],
+    into: &afterAttach,
+    skipping: &attachDenied,
+    skyWritten: ["SKY-ATTACH"]
+)
+check(afterAttach.count == 1, "attach overwrite leaves one row")
+check(healthID(afterAttach.first?.healthKitUUID) == "sky-attach", "attach keeps Sky id")
+check(attachDenied.containsHealthKitUUID("SYS-ATTACH"), "overwritten foreign id stays denylisted")
 
 // Orphan device-only row must not swallow a Health activity.
 let orphanID = UUID()
@@ -119,10 +217,12 @@ WorkoutImport.merge(
 )
 check(orphan.count == 2, "orphan device row does not reclaim imports")
 check(orphan.contains { $0.healthKitUUID == nil }, "orphan stays without Health id")
-check(orphan.contains { $0.healthKitUUID == "IMP-ORPHAN" }, "import still appends beside orphan")
+check(orphan.contains { healthID($0.healthKitUUID) == "imp-orphan" }, "import still appends beside orphan")
 
 check(database.isSkyHealthWrite("SKY-1"), "sky write registry hits")
+check(database.isSkyHealthWrite("sky-1"), "sky write registry is case-insensitive")
 check(!database.isSkyHealthWrite("SYS-1"), "foreign uuid is not sky-written")
+check(healthID("AbC") == "abc", "health identity lowercases")
 
 if failures.isEmpty {
     print("ok")
