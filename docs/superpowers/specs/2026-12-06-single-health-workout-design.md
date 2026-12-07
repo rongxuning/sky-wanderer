@@ -48,9 +48,9 @@ foldParallel…         // 再折一次；若仍有他源 → banner 提示去�
 
 动作：
 
-- **Sky 自有**并行 UUID → `HKHealthStore.delete`（仅本 App 写出可删）  
+- **Sky 自有且不在 `skyWritten`** 的并行 UUID → `HKHealthStore.delete`（误双写）；删失败则 denylist + banner  
 - **他源** UUID → 进 `deletedWorkouts`（Sky 列表不再导入）；健康 / 健身里可能仍可见  
-- fold **永不** denylist 其他 `skyWritten` 会话
+- fold **永不** delete / denylist 其他已登记的 `skyWritten` 会话
 
 竞态：`pendingSkyHealthWriteIDs`；`attach` 覆盖误贴他源 UUID 时 denylist 旧 id。
 

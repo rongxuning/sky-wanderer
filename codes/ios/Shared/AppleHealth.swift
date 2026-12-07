@@ -91,8 +91,19 @@ enum AppleHealth {
         var foreignHealthUUIDs: [String]
         /// Sky-authored duplicates removed from HealthKit.
         var deletedOwnedUUIDs: [String]
+        /// Sky-authored duplicates that delete failed — still visible in Fitness.
+        var undeletedOwnedUUIDs: [String]
 
-        static let empty = FoldParallelOutcome(foreignHealthUUIDs: [], deletedOwnedUUIDs: [])
+        /// UUIDs that may still appear as extras in the Fitness app.
+        var remainingFitnessExtras: [String] {
+            foreignHealthUUIDs + undeletedOwnedUUIDs
+        }
+
+        static let empty = FoldParallelOutcome(
+            foreignHealthUUIDs: [],
+            deletedOwnedUUIDs: [],
+            undeletedOwnedUUIDs: []
+        )
     }
 
     /// Bundle ids that count as Sky-authored Health samples (phone + watch).

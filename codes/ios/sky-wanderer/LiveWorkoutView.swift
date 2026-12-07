@@ -112,14 +112,15 @@ struct LiveWorkoutView: View {
                 let again = await app.foldParallelHealthWorkouts(around: latest)
                 fold = AppleHealth.FoldParallelOutcome(
                     foreignHealthUUIDs: Array(Set(fold.foreignHealthUUIDs + again.foreignHealthUUIDs)),
-                    deletedOwnedUUIDs: Array(Set(fold.deletedOwnedUUIDs + again.deletedOwnedUUIDs))
+                    deletedOwnedUUIDs: Array(Set(fold.deletedOwnedUUIDs + again.deletedOwnedUUIDs)),
+                    undeletedOwnedUUIDs: Array(Set(fold.undeletedOwnedUUIDs + again.undeletedOwnedUUIDs))
                 )
             }
             if let warning = session.routeSaveWarning, !warning.isEmpty {
                 app.banner = warning
-            } else if !fold.foreignHealthUUIDs.isEmpty {
-                // HealthKit cannot delete Watch / Fitness auto-detect samples.
-                app.banner = "健身里若还有系统自动记录，请在健康 App 里删掉那一条，只留 Sky。"
+            } else if !fold.remainingFitnessExtras.isEmpty {
+                // Foreign Watch samples, or Sky duplicates HealthKit would not delete.
+                app.banner = "健身里若还有多余记录，请在健康 App 里删掉非 Sky 的那一条。"
             }
         } else {
             session.abandonHealthWrite()

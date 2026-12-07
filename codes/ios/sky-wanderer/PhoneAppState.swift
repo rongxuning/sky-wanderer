@@ -961,11 +961,23 @@ final class PhoneAppState: ObservableObject {
             return .empty
         }
         let parallels = await AppleHealth.parallelWorkouts(around: anchor)
-        let ownedIDs = parallels.filter(\.ownedBySky).map(\.healthKitUUID)
         let foreignIDs = parallels.filter { !$0.ownedBySky }.map(\.healthKitUUID)
-        let deletedOwned = await AppleHealth.deleteOwnedWorkouts(uuids: ownedIDs)
+        // Only delete Sky-authored orphans — never another intentional skyWritten session.
+        let deletableOwned = parallels.compactMap { row -> String? in
+            guard row.ownedBySky else { return nil }
+            if database.isSkyHealthWrite(row.healthKitUUID) { return nil }
+            return row.healthKitUUID
+        }
+        let deletedOwned = await AppleHealth.deleteOwnedWorkouts(uuids: deletableOwned)
+        let deletedSet = Set(deletedOwned.compactMap { WorkoutDenylist.healthIdentity($0) })
+        let undeletedOwned = deletableOwned.filter {
+            guard let id = WorkoutDenylist.healthIdentity($0) else { return true }
+            return !deletedSet.contains(id)
+        }
         mutate { database in
-            var denyIDs = Set((foreignIDs + deletedOwned).compactMap { WorkoutDenylist.healthIdentity($0) })
+            var denyIDs = Set(
+                (foreignIDs + deletedOwned + undeletedOwned).compactMap { WorkoutDenylist.healthIdentity($0) }
+            )
             // Never fold another Sky-written session that we intentionally kept.
             denyIDs = Set(denyIDs.filter { !database.isSkyHealthWrite($0) })
             for row in database.workouts where row.id != anchor.id {
@@ -993,7 +1005,8 @@ final class PhoneAppState: ObservableObject {
         }
         return AppleHealth.FoldParallelOutcome(
             foreignHealthUUIDs: foreignIDs,
-            deletedOwnedUUIDs: deletedOwned
+            deletedOwnedUUIDs: deletedOwned,
+            undeletedOwnedUUIDs: undeletedOwned
         )
     }
 
