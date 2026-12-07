@@ -190,7 +190,12 @@ enum AppleHealth {
                 }
                 execute(query)
             }
-            guard let workout = samples.first, isSkySource(workout) else { continue }
+            guard let workout = samples.first else {
+                // Already gone from Health — treat as cleaned, not as a failed delete.
+                removed.append(id)
+                continue
+            }
+            guard isSkySource(workout) else { continue }
             do {
                 try await store.delete(workout)
                 removed.append(id)
