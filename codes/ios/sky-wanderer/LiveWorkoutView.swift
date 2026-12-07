@@ -390,11 +390,11 @@ private struct LiveSummarySheet: View {
         }
     }
 
-    /// Time + distance as one centered group.
+    /// Time + distance as one centered group. Spec size: 28 (SkyTheme.Font.title).
     private var primaryMetrics: some View {
         HStack(alignment: .bottom, spacing: 28) {
             Text(Format.hms(session.elapsed))
-                .font(SkyTheme.Font.largeTitle)
+                .font(SkyTheme.Font.title)
                 .monospacedDigit()
                 .foregroundStyle(SkyTheme.Color.primary)
                 .lineLimit(1)
@@ -402,7 +402,7 @@ private struct LiveSummarySheet: View {
                 .accessibilityLabel("总时间 \(Format.hms(session.elapsed))")
             HStack(alignment: .bottom, spacing: 4) {
                 Text(Format.kilometers(session.distanceMeters))
-                    .font(SkyTheme.Font.largeTitle)
+                    .font(SkyTheme.Font.title)
                     .monospacedDigit()
                     .foregroundStyle(SkyTheme.Color.primary)
                     .lineLimit(1)
@@ -419,7 +419,7 @@ private struct LiveSummarySheet: View {
         .accessibilityElement(children: .contain)
     }
 
-    /// Header + 实时 / 平均 rows in a white-bordered grid, centered as one block.
+    /// Four equal columns; every cell shares the same frame/padding order so rules line up.
     private var metricsGrid: some View {
         let livePace = Format.pace(session.paceSecPerKm)
         let liveHeart = Format.integer(session.heartRate)
@@ -428,24 +428,67 @@ private struct LiveSummarySheet: View {
         let avgHeart = Format.integer(averageHeartRate)
         let avgCadence = Format.integer(averageCadence)
         let heartNote = heartUnavailable ? "无来源" : nil
+        let columns = Array(
+            repeating: GridItem(.flexible(minimum: 0), spacing: 0),
+            count: LiveSheetMetrics.gridColumns
+        )
 
-        return VStack(spacing: 0) {
-            metricsHeaderRow
-            metricDataRow(
-                kind: "实时",
-                pace: livePace,
-                heart: liveHeart,
-                heartNote: heartNote,
-                cadence: liveCadence,
-                drawsBottom: true
+        return LazyVGrid(columns: columns, spacing: 0) {
+            metricsLabelCell("", drawsTrailing: true, drawsBottom: true, minHeight: LiveSheetMetrics.gridHeaderMinHeight)
+                .accessibilityHidden(true)
+            metricsLabelCell("配速", drawsTrailing: true, drawsBottom: true, minHeight: LiveSheetMetrics.gridHeaderMinHeight)
+                .accessibilityHidden(true)
+            metricsLabelCell("心率", drawsTrailing: true, drawsBottom: true, minHeight: LiveSheetMetrics.gridHeaderMinHeight)
+                .accessibilityHidden(true)
+            metricsLabelCell("步频", drawsTrailing: false, drawsBottom: true, minHeight: LiveSheetMetrics.gridHeaderMinHeight)
+                .accessibilityHidden(true)
+
+            metricsLabelCell("实时", drawsTrailing: true, drawsBottom: true, minHeight: LiveSheetMetrics.gridCellMinHeight)
+                .accessibilityHidden(true)
+            metricsValueCell(
+                value: livePace,
+                note: nil,
+                drawsTrailing: true,
+                drawsBottom: true,
+                accessibilityLabel: "实时配速 \(livePace)"
             )
-            metricDataRow(
-                kind: "平均",
-                pace: avgPace,
-                heart: avgHeart,
-                heartNote: nil,
-                cadence: avgCadence,
-                drawsBottom: false
+            metricsValueCell(
+                value: liveHeart,
+                note: heartNote,
+                drawsTrailing: true,
+                drawsBottom: true,
+                accessibilityLabel: heartNote.map { "实时心率 \($0)" } ?? "实时心率 \(liveHeart)"
+            )
+            metricsValueCell(
+                value: liveCadence,
+                note: nil,
+                drawsTrailing: false,
+                drawsBottom: true,
+                accessibilityLabel: "实时步频 \(liveCadence)"
+            )
+
+            metricsLabelCell("平均", drawsTrailing: true, drawsBottom: false, minHeight: LiveSheetMetrics.gridCellMinHeight)
+                .accessibilityHidden(true)
+            metricsValueCell(
+                value: avgPace,
+                note: nil,
+                drawsTrailing: true,
+                drawsBottom: false,
+                accessibilityLabel: "平均配速 \(avgPace)"
+            )
+            metricsValueCell(
+                value: avgHeart,
+                note: nil,
+                drawsTrailing: true,
+                drawsBottom: false,
+                accessibilityLabel: "平均心率 \(avgHeart)"
+            )
+            metricsValueCell(
+                value: avgCadence,
+                note: nil,
+                drawsTrailing: false,
+                drawsBottom: false,
+                accessibilityLabel: "平均步频 \(avgCadence)"
             )
         }
         .overlay {
@@ -453,57 +496,6 @@ private struct LiveSummarySheet: View {
                 .strokeBorder(LiveSheetMetrics.gridLine, lineWidth: 1)
         }
         .frame(maxWidth: .infinity)
-        .accessibilityElement(children: .contain)
-    }
-
-    private var metricsHeaderRow: some View {
-        HStack(spacing: 0) {
-            metricsLabelCell("", drawsTrailing: true, drawsBottom: true, minHeight: LiveSheetMetrics.gridHeaderMinHeight)
-            metricsLabelCell("配速", drawsTrailing: true, drawsBottom: true, minHeight: LiveSheetMetrics.gridHeaderMinHeight)
-            metricsLabelCell("心率", drawsTrailing: true, drawsBottom: true, minHeight: LiveSheetMetrics.gridHeaderMinHeight)
-            metricsLabelCell("步频", drawsTrailing: false, drawsBottom: true, minHeight: LiveSheetMetrics.gridHeaderMinHeight)
-        }
-        .accessibilityHidden(true)
-    }
-
-    private func metricDataRow(
-        kind: String,
-        pace: String,
-        heart: String,
-        heartNote: String?,
-        cadence: String,
-        drawsBottom: Bool
-    ) -> some View {
-        HStack(spacing: 0) {
-            metricsLabelCell(
-                kind,
-                drawsTrailing: true,
-                drawsBottom: drawsBottom,
-                minHeight: LiveSheetMetrics.gridCellMinHeight
-            )
-            .accessibilityHidden(true)
-            metricsValueCell(
-                value: pace,
-                note: nil,
-                drawsTrailing: true,
-                drawsBottom: drawsBottom,
-                accessibilityLabel: "\(kind)配速 \(pace)"
-            )
-            metricsValueCell(
-                value: heart,
-                note: heartNote,
-                drawsTrailing: true,
-                drawsBottom: drawsBottom,
-                accessibilityLabel: heartNote.map { "\(kind)心率 \($0)" } ?? "\(kind)心率 \(heart)"
-            )
-            metricsValueCell(
-                value: cadence,
-                note: nil,
-                drawsTrailing: false,
-                drawsBottom: drawsBottom,
-                accessibilityLabel: "\(kind)步频 \(cadence)"
-            )
-        }
         .accessibilityElement(children: .contain)
     }
 
@@ -519,8 +511,8 @@ private struct LiveSummarySheet: View {
             .foregroundStyle(SkyTheme.Color.onRecordTrackMuted)
             .lineLimit(1)
             .minimumScaleFactor(0.7)
-            .frame(maxWidth: .infinity, minHeight: minHeight)
-            .padding(.vertical, title.isEmpty ? 8 : LiveSheetMetrics.gridCellPad)
+            .padding(.vertical, LiveSheetMetrics.gridCellPad)
+            .frame(maxWidth: .infinity, minHeight: minHeight, maxHeight: .infinity)
             .overlay(alignment: .trailing) {
                 if drawsTrailing { LiveSheetMetrics.gridEdge }
             }
@@ -538,7 +530,7 @@ private struct LiveSummarySheet: View {
     ) -> some View {
         LiveMetricValue(value: value, note: note)
             .padding(.vertical, LiveSheetMetrics.gridCellPad)
-            .frame(maxWidth: .infinity, minHeight: LiveSheetMetrics.gridCellMinHeight)
+            .frame(maxWidth: .infinity, minHeight: LiveSheetMetrics.gridCellMinHeight, maxHeight: .infinity)
             .overlay(alignment: .trailing) {
                 if drawsTrailing { LiveSheetMetrics.gridEdge }
             }
@@ -862,12 +854,14 @@ private enum LiveSheetMetrics {
     static let gridCellPad: CGFloat = 10
     static let gridHeaderMinHeight: CGFloat = 36
     static let gridCellMinHeight: CGFloat = 48
+    static let gridColumns = 4
     static let gridLine = Color.white.opacity(0.9)
 
     static var gridEdge: some View {
         Rectangle()
             .fill(gridLine)
             .frame(width: 1)
+            .frame(maxHeight: .infinity)
             .accessibilityHidden(true)
     }
 
@@ -875,6 +869,7 @@ private enum LiveSheetMetrics {
         Rectangle()
             .fill(gridLine)
             .frame(height: 1)
+            .frame(maxWidth: .infinity)
             .accessibilityHidden(true)
     }
 }
