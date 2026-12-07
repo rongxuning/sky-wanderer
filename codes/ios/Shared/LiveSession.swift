@@ -412,7 +412,7 @@ final class LiveSession: ObservableObject {
             recorder.discard()
         }
         do {
-            try await recorder.adoptMirrored(mirrored)
+            try await recorder.adoptMirrored(mirrored, preferredSport: sport)
         } catch {
             recorder.discard()
             return false

@@ -133,11 +133,28 @@ final class WatchAppState: ObservableObject {
         }
     }
 
-    func foldParallelHealthWorkouts(around anchor: WorkoutRecord) async {
-        guard database.isSkyHealthWrite(anchor.healthKitUUID) else { return }
-        let parallels = await AppleHealth.parallelForeignWorkoutUUIDs(around: anchor)
+    @discardableResult
+    func foldParallelHealthWorkouts(around anchor: WorkoutRecord) async -> AppleHealth.FoldParallelOutcome {
+        guard database.isSkyHealthWrite(anchor.healthKitUUID) else {
+            return .empty
+        }
+        let parallels = await AppleHealth.parallelWorkouts(around: anchor)
+        let foreignIDs = parallels.filter { !$0.ownedBySky }.map(\.healthKitUUID)
+        let deletableOwned = parallels.compactMap { row -> String? in
+            guard row.ownedBySky else { return nil }
+            if database.isSkyHealthWrite(row.healthKitUUID) { return nil }
+            return row.healthKitUUID
+        }
+        let deletedOwned = await AppleHealth.deleteOwnedWorkouts(uuids: deletableOwned)
+        let deletedSet = Set(deletedOwned.compactMap { WorkoutDenylist.healthIdentity($0) })
+        let undeletedOwned = deletableOwned.filter {
+            guard let id = WorkoutDenylist.healthIdentity($0) else { return true }
+            return !deletedSet.contains(id)
+        }
         mutate { database in
-            var denyIDs = Set(parallels.compactMap { WorkoutDenylist.healthIdentity($0) })
+            var denyIDs = Set(
+                (foreignIDs + deletedOwned + undeletedOwned).compactMap { WorkoutDenylist.healthIdentity($0) }
+            )
             denyIDs = Set(denyIDs.filter { !database.isSkyHealthWrite($0) })
             for row in database.workouts where row.id != anchor.id {
                 guard let healthID = WorkoutDenylist.healthIdentity(row.healthKitUUID) else { continue }
@@ -153,6 +170,11 @@ final class WatchAppState: ObservableObject {
                 }
             }
         }
+        return AppleHealth.FoldParallelOutcome(
+            foreignHealthUUIDs: foreignIDs,
+            deletedOwnedUUIDs: deletedOwned,
+            undeletedOwnedUUIDs: undeletedOwned
+        )
     }
 
     func importFromApple() async {

@@ -158,11 +158,11 @@ enum MeTrainingShareState: String, Equatable, CaseIterable {
         case .unavailable:
             return "训练授权需要健康 App。这台设备上只能先看说明。"
         case .notDetermined:
-            return "授权后，训练先保存在 Sky，再回写健康（含路线、心率、距离和消耗）。"
+            return "授权后，训练先保存在 Sky，再回写健康（含路线、心率、距离和消耗）。健身里只保留 Sky 这一条。"
         case .denied:
             return "可以在系统设置的健康里重新打开写入。读取心率、睡眠和步数的开关也在那里。"
         case .authorized:
-            return "新的训练会先写入 Sky，再同步到健康。读取心率、睡眠和步数是否打开，要在健康 App 里看，系统不会告诉应用。"
+            return "新的训练会先写入 Sky，再同步到健康，并用 Sky 图标显示。手表若仍自动记一条，可在手表「训练」关掉开始提醒，或在健康里删掉系统那条。"
         }
     }
 }

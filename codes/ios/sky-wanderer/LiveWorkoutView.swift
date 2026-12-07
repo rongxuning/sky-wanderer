@@ -105,14 +105,19 @@ struct LiveWorkoutView: View {
             app.attachHealthKitWrite(workoutID: saved.id, healthKitUUID: healthID)
             var anchored = saved
             anchored.healthKitUUID = healthID
-            await app.foldParallelHealthWorkouts(around: anchored)
+            var fold = await app.foldParallelHealthWorkouts(around: anchored)
             // Catch a Watch / Fitness twin that landed in Health just after finish.
+            // Second fold is authoritative for what is still left in Fitness.
             await app.importFromApple()
             if let latest = app.workouts.first(where: { $0.id == saved.id }) {
-                await app.foldParallelHealthWorkouts(around: latest)
+                fold = await app.foldParallelHealthWorkouts(around: latest)
             }
             if let warning = session.routeSaveWarning, !warning.isEmpty {
                 app.banner = warning
+            } else if !fold.foreignHealthUUIDs.isEmpty {
+                app.banner = "健身里若还有系统自动记录，请在健康 App 里删掉那一条，只留 Sky。"
+            } else if !fold.undeletedOwnedUUIDs.isEmpty {
+                app.banner = "健身里若还有多余的 Sky 记录，请在健康 App 里删掉重复的那一条。"
             }
         } else {
             session.abandonHealthWrite()

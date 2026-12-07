@@ -954,14 +954,31 @@ final class PhoneAppState: ObservableObject {
     }
 
     /// Denylists Health twins that overlap a Sky-written anchor so the list stays one row.
-    /// Also sweeps already-imported local twins (Health query can miss a late auto-detect).
-    func foldParallelHealthWorkouts(around anchor: WorkoutRecord) async {
-        guard database.isSkyHealthWrite(anchor.healthKitUUID) else { return }
-        let parallels = await AppleHealth.parallelForeignWorkoutUUIDs(around: anchor)
+    /// Also sweeps already-imported local twins and deletes Sky-owned Health duplicates.
+    @discardableResult
+    func foldParallelHealthWorkouts(around anchor: WorkoutRecord) async -> AppleHealth.FoldParallelOutcome {
+        guard database.isSkyHealthWrite(anchor.healthKitUUID) else {
+            return .empty
+        }
+        let parallels = await AppleHealth.parallelWorkouts(around: anchor)
+        let foreignIDs = parallels.filter { !$0.ownedBySky }.map(\.healthKitUUID)
+        // Only delete Sky-authored orphans — never another intentional skyWritten session.
+        let deletableOwned = parallels.compactMap { row -> String? in
+            guard row.ownedBySky else { return nil }
+            if database.isSkyHealthWrite(row.healthKitUUID) { return nil }
+            return row.healthKitUUID
+        }
+        let deletedOwned = await AppleHealth.deleteOwnedWorkouts(uuids: deletableOwned)
+        let deletedSet = Set(deletedOwned.compactMap { WorkoutDenylist.healthIdentity($0) })
+        let undeletedOwned = deletableOwned.filter {
+            guard let id = WorkoutDenylist.healthIdentity($0) else { return true }
+            return !deletedSet.contains(id)
+        }
         mutate { database in
-            var denyIDs = Set(parallels.compactMap { WorkoutDenylist.healthIdentity($0) })
-            // Never fold another Sky-written session, even if Health returns it
-            // inside the widened parallel window.
+            var denyIDs = Set(
+                (foreignIDs + deletedOwned + undeletedOwned).compactMap { WorkoutDenylist.healthIdentity($0) }
+            )
+            // Never fold another Sky-written session that we intentionally kept.
             denyIDs = Set(denyIDs.filter { !database.isSkyHealthWrite($0) })
             for row in database.workouts where row.id != anchor.id {
                 guard let healthID = WorkoutDenylist.healthIdentity(row.healthKitUUID) else { continue }
@@ -986,6 +1003,11 @@ final class PhoneAppState: ObservableObject {
                 }
             }
         }
+        return AppleHealth.FoldParallelOutcome(
+            foreignHealthUUIDs: foreignIDs,
+            deletedOwnedUUIDs: deletedOwned,
+            undeletedOwnedUUIDs: undeletedOwned
+        )
     }
 
     /// Removes the workout from this phone and remembers it so Health import cannot restore it.
