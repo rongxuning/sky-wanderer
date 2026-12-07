@@ -371,91 +371,181 @@ private struct LiveSummarySheet: View {
     }
 
     private var sheetHeader: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .bottom, spacing: 12) {
-                Text(Format.hms(session.elapsed))
+        VStack(spacing: LiveSheetMetrics.blockGap) {
+            primaryMetrics
+                .padding(.top, 12)
+            if !session.statusText.isEmpty {
+                Text(session.statusText)
+                    .font(SkyTheme.Font.footnote)
+                    .foregroundStyle(SkyTheme.Color.onRecordTrackMuted)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .frame(maxWidth: .infinity)
+            }
+            Rectangle()
+                .fill(Color.white.opacity(0.92))
+                .frame(height: 1)
+                .accessibilityHidden(true)
+            metricsGrid
+        }
+    }
+
+    /// Time + distance as one centered group.
+    private var primaryMetrics: some View {
+        HStack(alignment: .bottom, spacing: 28) {
+            Text(Format.hms(session.elapsed))
+                .font(SkyTheme.Font.largeTitle)
+                .monospacedDigit()
+                .foregroundStyle(SkyTheme.Color.primary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
+                .accessibilityLabel("总时间 \(Format.hms(session.elapsed))")
+            HStack(alignment: .bottom, spacing: 4) {
+                Text(Format.kilometers(session.distanceMeters))
                     .font(SkyTheme.Font.largeTitle)
                     .monospacedDigit()
                     .foregroundStyle(SkyTheme.Color.primary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.5)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityLabel("总时间 \(Format.hms(session.elapsed))")
-                HStack(alignment: .bottom, spacing: 4) {
-                    Text(Format.kilometers(session.distanceMeters))
-                        .font(SkyTheme.Font.largeTitle)
-                        .monospacedDigit()
-                        .foregroundStyle(SkyTheme.Color.primary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.5)
-                    Text("公里")
-                        .font(SkyTheme.Font.caption)
-                        .foregroundStyle(SkyTheme.Color.onRecordTrackMuted)
-                        .padding(.bottom, 4)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("总距离 \(Format.kilometers(session.distanceMeters)) 公里")
-            }
-            .padding(.top, 12)
-            if !session.statusText.isEmpty {
-                Text(session.statusText)
-                    .font(SkyTheme.Font.footnote)
+                Text("公里")
+                    .font(SkyTheme.Font.caption)
                     .foregroundStyle(SkyTheme.Color.onRecordTrackMuted)
-                    .lineLimit(2)
+                    .padding(.bottom, 4)
             }
-            metricsGrid
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("总距离 \(Format.kilometers(session.distanceMeters)) 公里")
         }
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .contain)
     }
 
-    /// Two rows × four columns: 指标类型 | 配速 | 心率 | 步频.
+    /// Header + 实时 / 平均 rows in a white-bordered grid, centered as one block.
     private var metricsGrid: some View {
-        VStack(spacing: LiveSheetMetrics.metricsGap) {
-            metricRow(
+        let livePace = Format.pace(session.paceSecPerKm)
+        let liveHeart = Format.integer(session.heartRate)
+        let liveCadence = Format.integer(session.cadence)
+        let avgPace = Format.pace(averagePaceSecPerKm)
+        let avgHeart = Format.integer(averageHeartRate)
+        let avgCadence = Format.integer(averageCadence)
+        let heartNote = heartUnavailable ? "无来源" : nil
+
+        return VStack(spacing: 0) {
+            metricsHeaderRow
+            metricDataRow(
                 kind: "实时",
-                pace: Format.pace(session.paceSecPerKm),
-                heart: Format.integer(session.heartRate),
-                heartNote: heartUnavailable ? "无来源" : nil,
-                cadence: Format.integer(session.cadence)
+                pace: livePace,
+                heart: liveHeart,
+                heartNote: heartNote,
+                cadence: liveCadence,
+                drawsBottom: true
             )
-            metricRow(
+            metricDataRow(
                 kind: "平均",
-                pace: Format.pace(averagePaceSecPerKm),
-                heart: Format.integer(averageHeartRate),
+                pace: avgPace,
+                heart: avgHeart,
                 heartNote: nil,
-                cadence: Format.integer(averageCadence)
+                cadence: avgCadence,
+                drawsBottom: false
             )
         }
-        .frame(maxWidth: .infinity, alignment: .center)
+        .overlay {
+            Rectangle()
+                .strokeBorder(LiveSheetMetrics.gridLine, lineWidth: 1)
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .contain)
     }
 
-    private func metricRow(
+    private var metricsHeaderRow: some View {
+        HStack(spacing: 0) {
+            metricsLabelCell("", drawsTrailing: true, drawsBottom: true, minHeight: LiveSheetMetrics.gridHeaderMinHeight)
+            metricsLabelCell("配速", drawsTrailing: true, drawsBottom: true, minHeight: LiveSheetMetrics.gridHeaderMinHeight)
+            metricsLabelCell("心率", drawsTrailing: true, drawsBottom: true, minHeight: LiveSheetMetrics.gridHeaderMinHeight)
+            metricsLabelCell("步频", drawsTrailing: false, drawsBottom: true, minHeight: LiveSheetMetrics.gridHeaderMinHeight)
+        }
+        .accessibilityHidden(true)
+    }
+
+    private func metricDataRow(
         kind: String,
         pace: String,
         heart: String,
         heartNote: String?,
-        cadence: String
+        cadence: String,
+        drawsBottom: Bool
     ) -> some View {
-        HStack(alignment: .center, spacing: 0) {
-            Text(kind)
-                .font(SkyTheme.Font.caption)
-                .fontWeight(.medium)
-                .foregroundStyle(SkyTheme.Color.onRecordTrackMuted)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-                .frame(maxWidth: .infinity, alignment: .center)
-                .accessibilityHidden(true)
-            LiveMetricValue(value: pace)
-                .accessibilityLabel("\(kind)配速 \(pace)")
-            LiveMetricValue(value: heart, note: heartNote)
-                .accessibilityLabel(
-                    heartNote.map { "\(kind)心率 \($0)" } ?? "\(kind)心率 \(heart)"
-                )
-            LiveMetricValue(value: cadence)
-                .accessibilityLabel("\(kind)步频 \(cadence)")
+        HStack(spacing: 0) {
+            metricsLabelCell(
+                kind,
+                drawsTrailing: true,
+                drawsBottom: drawsBottom,
+                minHeight: LiveSheetMetrics.gridCellMinHeight
+            )
+            .accessibilityHidden(true)
+            metricsValueCell(
+                value: pace,
+                note: nil,
+                drawsTrailing: true,
+                drawsBottom: drawsBottom,
+                accessibilityLabel: "\(kind)配速 \(pace)"
+            )
+            metricsValueCell(
+                value: heart,
+                note: heartNote,
+                drawsTrailing: true,
+                drawsBottom: drawsBottom,
+                accessibilityLabel: heartNote.map { "\(kind)心率 \($0)" } ?? "\(kind)心率 \(heart)"
+            )
+            metricsValueCell(
+                value: cadence,
+                note: nil,
+                drawsTrailing: false,
+                drawsBottom: drawsBottom,
+                accessibilityLabel: "\(kind)步频 \(cadence)"
+            )
         }
-        .frame(maxWidth: .infinity, alignment: .center)
         .accessibilityElement(children: .contain)
+    }
+
+    private func metricsLabelCell(
+        _ title: String,
+        drawsTrailing: Bool,
+        drawsBottom: Bool,
+        minHeight: CGFloat
+    ) -> some View {
+        Text(title)
+            .font(SkyTheme.Font.caption)
+            .fontWeight(.medium)
+            .foregroundStyle(SkyTheme.Color.onRecordTrackMuted)
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+            .frame(maxWidth: .infinity, minHeight: minHeight)
+            .padding(.vertical, title.isEmpty ? 8 : LiveSheetMetrics.gridCellPad)
+            .overlay(alignment: .trailing) {
+                if drawsTrailing { LiveSheetMetrics.gridEdge }
+            }
+            .overlay(alignment: .bottom) {
+                if drawsBottom { LiveSheetMetrics.gridFloor }
+            }
+    }
+
+    private func metricsValueCell(
+        value: String,
+        note: String?,
+        drawsTrailing: Bool,
+        drawsBottom: Bool,
+        accessibilityLabel: String
+    ) -> some View {
+        LiveMetricValue(value: value, note: note)
+            .padding(.vertical, LiveSheetMetrics.gridCellPad)
+            .frame(maxWidth: .infinity, minHeight: LiveSheetMetrics.gridCellMinHeight)
+            .overlay(alignment: .trailing) {
+                if drawsTrailing { LiveSheetMetrics.gridEdge }
+            }
+            .overlay(alignment: .bottom) {
+                if drawsBottom { LiveSheetMetrics.gridFloor }
+            }
+            .accessibilityLabel(accessibilityLabel)
     }
 
     /// Same formula as `WorkoutRecord.averagePaceSecPerKm`: moving time ÷ kilometres.
@@ -762,13 +852,31 @@ private struct LiveDetailModules: View {
 }
 
 private enum LiveSheetMetrics {
-    /// Match workout / route detail primary metrics row gap.
-    static let metricsGap: CGFloat = 9
+    /// Gap between time/distance, divider, and the metrics grid.
+    static let blockGap: CGFloat = 14
     /// Last metrics row → card bottom edge (same as workout detail).
     static let metricsBottomPad: CGFloat = 16
     static let mapFloor: CGFloat = 240
-    /// Plate only before the first height measurement lands.
-    static let summaryFallback: CGFloat = 200
+    /// Plate only before the first height measurement lands (header row adds height).
+    static let summaryFallback: CGFloat = 236
+    static let gridCellPad: CGFloat = 10
+    static let gridHeaderMinHeight: CGFloat = 36
+    static let gridCellMinHeight: CGFloat = 48
+    static let gridLine = Color.white.opacity(0.9)
+
+    static var gridEdge: some View {
+        Rectangle()
+            .fill(gridLine)
+            .frame(width: 1)
+            .accessibilityHidden(true)
+    }
+
+    static var gridFloor: some View {
+        Rectangle()
+            .fill(gridLine)
+            .frame(height: 1)
+            .accessibilityHidden(true)
+    }
 }
 
 private struct LiveMetricValue: View {
