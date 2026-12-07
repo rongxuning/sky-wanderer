@@ -138,6 +138,7 @@ final class WatchAppState: ObservableObject {
         let parallels = await AppleHealth.parallelForeignWorkoutUUIDs(around: anchor)
         mutate { database in
             var denyIDs = Set(parallels.compactMap { WorkoutDenylist.healthIdentity($0) })
+            denyIDs = Set(denyIDs.filter { !database.isSkyHealthWrite($0) })
             for row in database.workouts where row.id != anchor.id {
                 guard let healthID = WorkoutDenylist.healthIdentity(row.healthKitUUID) else { continue }
                 if database.isSkyHealthWrite(healthID) { continue }

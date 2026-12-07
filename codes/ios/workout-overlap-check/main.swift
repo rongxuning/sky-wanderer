@@ -224,6 +224,13 @@ check(database.isSkyHealthWrite("sky-1"), "sky write registry is case-insensitiv
 check(!database.isSkyHealthWrite("SYS-1"), "foreign uuid is not sky-written")
 check(healthID("AbC") == "abc", "health identity lowercases")
 
+// Fold must never denylist another Sky-written UUID that sits in the parallel window.
+database.rememberSkyHealthWrite("SKY-OTHER")
+var foldDeny = Set(["sys-fold", "sky-other"].compactMap { healthID($0) })
+foldDeny = Set(foldDeny.filter { !database.isSkyHealthWrite($0) })
+check(foldDeny == Set(["sys-fold"]), "fold keeps only non-Sky UUIDs")
+check(!foldDeny.contains("sky-other"), "fold does not denylist another Sky write")
+
 if failures.isEmpty {
     print("ok")
 } else {
