@@ -89,7 +89,8 @@ struct LiveWorkoutView: View {
 
     private func completeWorkout(keepRoute: Bool) async {
         guard let session else { return }
-        let record = await session.stop()
+        // Sky first, then Health write-back, then register UUID and fold twins.
+        let record = session.stopLocal()
         var saved = record
         saved.plannedRouteID = TrainingRouteDraft.libraryRouteID(
             routeID: draft.routeID,
@@ -98,6 +99,19 @@ struct LiveWorkoutView: View {
         app.addWorkout(saved)
         if keepRoute {
             app.saveWorkoutTrackAsRoute(saved)
+        }
+        app.markPendingHealthWrite(workoutID: saved.id)
+        if let healthID = await session.commitHealthWrite() {
+            app.attachHealthKitWrite(workoutID: saved.id, healthKitUUID: healthID)
+            var anchored = saved
+            anchored.healthKitUUID = healthID
+            await app.foldParallelHealthWorkouts(around: anchored)
+            if let warning = session.routeSaveWarning, !warning.isEmpty {
+                app.banner = warning
+            }
+        } else {
+            session.abandonHealthWrite()
+            app.clearPendingHealthWrite(workoutID: saved.id)
         }
         showEndReview = false
         completing = false

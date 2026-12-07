@@ -20,6 +20,12 @@ struct Database {
     /// Workouts the user removed on this phone. Missing in older files.
     /// Health imports are remembered by `healthKitUUID`. Device-only rows are remembered by id.
     var deletedWorkouts: WorkoutDenylist = WorkoutDenylist()
+    /// HealthKit UUIDs this app wrote via `finishWorkout`. Missing in older files.
+    /// Overlap folding only anchors on these ids — never on `origin == .apple` alone.
+    var skyWrittenHealthKitUUIDs: [String] = []
+    /// Local workout ids waiting for `attachHealthKitWrite` after Sky-first save.
+    /// Import may reclaim a Health sample onto these rows only. Missing in older files.
+    var pendingSkyHealthWriteIDs: [UUID] = []
 }
 
 extension Database {
@@ -41,6 +47,29 @@ extension Database {
             WorkoutTrackStore.delete(filename: row.routeTrackFilename)
             WorkoutTrackStore.delete(workoutID: row.id)
         }
+    }
+
+    /// Remembers a Health UUID that Sky finished into HealthKit.
+    mutating func rememberSkyHealthWrite(_ raw: String) {
+        guard let id = WorkoutDenylist.healthIdentity(raw) else { return }
+        if !skyWrittenHealthKitUUIDs.contains(id) {
+            skyWrittenHealthKitUUIDs.append(id)
+        }
+    }
+
+    func isSkyHealthWrite(_ raw: String?) -> Bool {
+        guard let id = WorkoutDenylist.healthIdentity(raw) else { return false }
+        return skyWrittenHealthKitUUIDs.contains(id)
+    }
+
+    mutating func markPendingSkyHealthWrite(_ workoutID: UUID) {
+        if !pendingSkyHealthWriteIDs.contains(workoutID) {
+            pendingSkyHealthWriteIDs.append(workoutID)
+        }
+    }
+
+    mutating func clearPendingSkyHealthWrite(_ workoutID: UUID) {
+        pendingSkyHealthWriteIDs.removeAll { $0 == workoutID }
     }
 
     /// Appends a workout unless it is denylisted or repeats a Health uuid already stored.
@@ -88,7 +117,7 @@ extension Database: Codable {
     private enum CodingKeys: String, CodingKey {
         case accounts, identities, authSessions, authRecords, sessionAccountID, sessionToken
         case workouts, posts, metricOrder, selectedTeammateIDs, seeded, routes, sampleRouteSeeded
-        case deletedWorkouts
+        case deletedWorkouts, skyWrittenHealthKitUUIDs, pendingSkyHealthWriteIDs
     }
 
     init(from decoder: Decoder) throws {
@@ -107,6 +136,8 @@ extension Database: Codable {
         routes = try container.decodeIfPresent([SavedRoute].self, forKey: .routes) ?? []
         sampleRouteSeeded = try container.decodeIfPresent(Bool.self, forKey: .sampleRouteSeeded) ?? false
         deletedWorkouts = try container.decodeIfPresent(WorkoutDenylist.self, forKey: .deletedWorkouts) ?? WorkoutDenylist()
+        skyWrittenHealthKitUUIDs = try container.decodeIfPresent([String].self, forKey: .skyWrittenHealthKitUUIDs) ?? []
+        pendingSkyHealthWriteIDs = try container.decodeIfPresent([UUID].self, forKey: .pendingSkyHealthWriteIDs) ?? []
     }
 
     func encode(to encoder: Encoder) throws {
@@ -125,6 +156,8 @@ extension Database: Codable {
         try container.encode(routes, forKey: .routes)
         try container.encode(sampleRouteSeeded, forKey: .sampleRouteSeeded)
         try container.encode(deletedWorkouts, forKey: .deletedWorkouts)
+        try container.encode(skyWrittenHealthKitUUIDs, forKey: .skyWrittenHealthKitUUIDs)
+        try container.encode(pendingSkyHealthWriteIDs, forKey: .pendingSkyHealthWriteIDs)
     }
 }
 

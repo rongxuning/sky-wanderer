@@ -504,7 +504,12 @@ final class LiveSession: ObservableObject {
         startLocation()
     }
 
-    func stop() async -> WorkoutRecord {
+    /// True after `stopLocal` while the HealthKit builder is still open for commit or discard.
+    private var healthCommitPending = false
+
+    /// Stops sensors and builds the local record. Keeps the HealthKit builder open so the
+    /// caller can save to Sky first, then `commitHealthWrite()` or `abandonHealthWrite()`.
+    func stopLocal() -> WorkoutRecord {
         let stoppedAt: Date
         if phase == .running {
             let now = Date()
@@ -532,20 +537,41 @@ final class LiveSession: ObservableObject {
         }
         leavingApple = true
         clearLateMirrorHandler()
-        var healthID: String?
-        if usedApple {
-            let outcome = await recorder.finish(route: recordedRoute)
-            healthID = outcome.healthID
-            if let routeError = outcome.routeError {
-                routeSaveWarning = "路线没有写入健康：\(routeError)"
-                statusText = routeSaveWarning ?? ""
-            }
-        }
-        usedApple = false
+        healthCommitPending = usedApple
         sync.stop()
         liveActivity?.endLive()
         watchMirror?.endLive()
-        return makeRecord(healthID: healthID, stoppedAt: stoppedAt)
+        return makeRecord(healthID: nil, stoppedAt: stoppedAt)
+    }
+
+    /// Writes the open builder into Health / Fitness. Call only after the local Sky row is saved.
+    @discardableResult
+    func commitHealthWrite() async -> String? {
+        guard healthCommitPending else { return nil }
+        healthCommitPending = false
+        usedApple = false
+        let outcome = await recorder.finish(route: recordedRoute)
+        if let routeError = outcome.routeError {
+            routeSaveWarning = "路线没有写入健康：\(routeError)"
+            statusText = routeSaveWarning ?? ""
+        }
+        return outcome.healthID
+    }
+
+    /// Drops the open builder without writing to Health. No-op when already committed.
+    func abandonHealthWrite() {
+        guard healthCommitPending else { return }
+        healthCommitPending = false
+        usedApple = false
+        recorder.discard()
+    }
+
+    /// Local finalize + discard any open Health session (no write-back). Prefer
+    /// `stopLocal` + `commitHealthWrite` on the phone complete path.
+    func stop() async -> WorkoutRecord {
+        let record = stopLocal()
+        abandonHealthWrite()
+        return record
     }
 
     /// Drops an in-place GPS nest so the saved record and Health route are not a scribble.

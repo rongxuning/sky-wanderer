@@ -1361,11 +1361,17 @@ struct WorkoutDenylist: Codable, Hashable {
 
     mutating func remember(_ workout: WorkoutRecord) {
         if let healthID = Self.healthIdentity(workout.healthKitUUID) {
-            if !healthKitUUIDs.contains(healthID) {
-                healthKitUUIDs.append(healthID)
-            }
+            rememberHealthKitUUID(healthID)
         } else if !localWorkoutIDs.contains(workout.id) {
             localWorkoutIDs.append(workout.id)
+        }
+    }
+
+    /// Remembers a Health id so a later import cannot restore that workout.
+    mutating func rememberHealthKitUUID(_ raw: String) {
+        guard let healthID = Self.healthIdentity(raw) else { return }
+        if !healthKitUUIDs.contains(healthID) {
+            healthKitUUIDs.append(healthID)
         }
     }
 
@@ -1896,6 +1902,75 @@ enum RecordTrackPath {
     }
 }
 
+/// Time-window rules for “same outing, second Health sample” folding.
+/// Anchors must be Sky-written (`skyWrittenHealthKitUUIDs`); never use `origin == .apple`.
+enum WorkoutOverlap {
+    /// Starts farther apart than this are not the same outing.
+    static let maxStartSkewSeconds: TimeInterval = 3 * 60
+    /// Overlap / shorter wall duration must be at least this.
+    static let minOverlapRatio: Double = 0.70
+
+    /// Run family collapses outdoor / indoor / trail. Walk and run stay separate.
+    /// `.other` never shares a family — Health maps many unrelated types there.
+    static func family(for sport: SportKind) -> String? {
+        switch sport {
+        case .outdoorRunning, .indoorRunning, .trailRunning: return "run"
+        case .outdoorWalking: return "walk"
+        case .hiking: return "hike"
+        case .functionalStrength: return "strength"
+        case .hiit: return "hiit"
+        case .other: return nil
+        }
+    }
+
+    static func sameFamily(_ a: SportKind, _ b: SportKind) -> Bool {
+        guard let left = family(for: a), let right = family(for: b) else { return false }
+        return left == right
+    }
+
+    /// Closed wall intervals `[start, end]`.
+    static func overlapSeconds(
+        startA: Date,
+        endA: Date,
+        startB: Date,
+        endB: Date
+    ) -> TimeInterval {
+        let start = max(startA, startB)
+        let end = min(endA, endB)
+        return max(0, end.timeIntervalSince(start))
+    }
+
+    static func isParallel(
+        sportA: SportKind,
+        startA: Date,
+        endA: Date,
+        sportB: SportKind,
+        startB: Date,
+        endB: Date
+    ) -> Bool {
+        guard sameFamily(sportA, sportB) else { return false }
+        let skew = abs(startA.timeIntervalSince(startB))
+        guard skew <= maxStartSkewSeconds else { return false }
+        let durationA = max(0, endA.timeIntervalSince(startA))
+        let durationB = max(0, endB.timeIntervalSince(startB))
+        let shorter = min(durationA, durationB)
+        guard shorter > 0 else { return false }
+        let overlap = overlapSeconds(startA: startA, endA: endA, startB: startB, endB: endB)
+        return (overlap / shorter) >= minOverlapRatio
+    }
+
+    static func isParallel(_ a: WorkoutRecord, _ b: WorkoutRecord) -> Bool {
+        isParallel(
+            sportA: a.sport,
+            startA: a.start,
+            endA: a.end,
+            sportB: b.sport,
+            startB: b.start,
+            endB: b.end
+        )
+    }
+}
+
 enum WorkoutImport {
     /// Appends new Health workouts and fills cadence or series an earlier import left empty.
     /// A later import that only has empty series does not clear a richer row.
@@ -1908,16 +1983,42 @@ enum WorkoutImport {
     /// Drops bundled sample workouts, including the fixed sample ids, so the list keeps real sessions.
     /// `denylist` keeps user-deleted Health workouts from being appended or refreshed.
     /// A stored list-card line stays on the existing row. A newly appended row gets one unused line.
+    /// `skyWritten` is the set of Health UUIDs Sky finished itself. A new import that overlaps
+    /// one of those anchors is denylisted and not appended (system auto-detect twin).
     static func merge(
         _ imported: [WorkoutRecord],
         into workouts: inout [WorkoutRecord],
-        skipping denylist: WorkoutDenylist = WorkoutDenylist()
+        skipping denylist: inout WorkoutDenylist,
+        skyWritten: Set<String> = [],
+        pendingSkyHealthWriteIDs: Set<UUID> = []
     ) {
+        let anchors = workouts.filter { workout in
+            guard let id = WorkoutDenylist.healthIdentity(workout.healthKitUUID) else { return false }
+            return skyWritten.contains(id)
+        }
         for record in imported {
-            guard let healthID = record.healthKitUUID else { continue }
+            guard let healthID = WorkoutDenylist.healthIdentity(record.healthKitUUID) else { continue }
             if denylist.containsHealthKitUUID(healthID) { continue }
-            if let index = workouts.firstIndex(where: { $0.healthKitUUID == healthID }) {
+            if let index = workouts.firstIndex(where: {
+                WorkoutDenylist.healthIdentity($0.healthKitUUID) == healthID
+            }) {
                 workouts[index] = merging(workouts[index], with: record)
+                continue
+            }
+            // Only reclaim onto rows still waiting for attachHealthKitWrite — never
+            // onto arbitrary device-only history.
+            if let index = workouts.firstIndex(where: {
+                pendingSkyHealthWriteIDs.contains($0.id)
+                    && WorkoutDenylist.healthIdentity($0.healthKitUUID) == nil
+                    && WorkoutOverlap.isParallel($0, record)
+            }) {
+                var merged = merging(workouts[index], with: record)
+                merged.healthKitUUID = healthID
+                workouts[index] = merged
+                continue
+            }
+            if anchors.contains(where: { WorkoutOverlap.isParallel($0, record) }) {
+                denylist.rememberHealthKitUUID(healthID)
                 continue
             }
             workouts.append(record)
@@ -1925,6 +2026,24 @@ enum WorkoutImport {
         workouts.removeAll { SampleLibrary.isSeededWorkout($0) || denylist.blocks($0) }
         workouts.sort { $0.start > $1.start }
         RecordMotivation.assignMissing(&workouts)
+    }
+
+    /// Compatibility wrapper when the caller does not need denylist mutations from overlap folding.
+    static func merge(
+        _ imported: [WorkoutRecord],
+        into workouts: inout [WorkoutRecord],
+        skipping denylist: WorkoutDenylist = WorkoutDenylist(),
+        skyWritten: Set<String> = [],
+        pendingSkyHealthWriteIDs: Set<UUID> = []
+    ) {
+        var denied = denylist
+        merge(
+            imported,
+            into: &workouts,
+            skipping: &denied,
+            skyWritten: skyWritten,
+            pendingSkyHealthWriteIDs: pendingSkyHealthWriteIDs
+        )
     }
 
     static func merging(_ existing: WorkoutRecord, with imported: WorkoutRecord) -> WorkoutRecord {

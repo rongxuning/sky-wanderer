@@ -100,6 +100,10 @@ check(MeSDKCatalog.appleFrameworks.contains { $0.id == "healthkit" }, "healthkit
 check(MeSDKCatalog.appleFrameworks.contains { $0.id == "photos" }, "photos listed")
 check(MeTrainingShareState.authorized.title == "可以写入锻炼", "share title")
 check(MeTrainingShareState.allCases.allSatisfy { !$0.detail.isEmpty }, "share detail")
+check(
+    MeTrainingShareState.authorized.detail.contains("先写入 Sky"),
+    "authorized detail says Sky then Health"
+)
 
 let copy = [
     MeSDKCatalog.intro,

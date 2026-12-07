@@ -158,11 +158,11 @@ enum MeTrainingShareState: String, Equatable, CaseIterable {
         case .unavailable:
             return "训练授权需要健康 App。这台设备上只能先看说明。"
         case .notDetermined:
-            return "授权后，训练可以写入健康，包括路线、心率、距离和消耗。"
+            return "授权后，训练先保存在 Sky，再回写健康（含路线、心率、距离和消耗）。"
         case .denied:
             return "可以在系统设置的健康里重新打开写入。读取心率、睡眠和步数的开关也在那里。"
         case .authorized:
-            return "新的训练可以写入健康。读取心率、睡眠和步数是否打开，要在健康 App 里看，系统不会告诉应用。"
+            return "新的训练会先写入 Sky，再同步到健康。读取心率、睡眠和步数是否打开，要在健康 App 里看，系统不会告诉应用。"
         }
     }
 }
@@ -252,7 +252,7 @@ enum MeSDKCatalog {
             name: "HealthKit",
             provider: "Apple",
             purpose: "心率、睡眠、步数和锻炼",
-            data: "读写健康数据需要你在系统里授权。",
+            data: "读写健康数据需要你在系统里授权。Sky 完成的训练会回写锻炼。",
             shipsBinary: false
         ),
         MeSDKEntry(
