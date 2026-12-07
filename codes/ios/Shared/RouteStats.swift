@@ -10,8 +10,8 @@ struct ElevationSample: Identifiable {
     var changeMeters: Double
 }
 
-/// Phone GPS altitude flutters while standing still. Live climb/descent waits for a
-/// real step past this gap before counting meters; GPX routes keep the raw step rule.
+/// Phone GPS and GPX altitudes both flutter. Climb/descent waits for a real step
+/// past this gap from a baseline before counting meters.
 enum ElevationNoise {
     /// Meters. Sub-threshold flutter around one baseline never becomes climb or drop.
     static let gpsStepMeters = 3.0
@@ -51,6 +51,21 @@ enum ElevationNoise {
             return true
         }
         return false
+    }
+
+    /// Same step rule as live GPS, for a stored point list (GPX / sidecar track).
+    /// `verticalAccuracy` is treated as perfect so every finite altitude can move the baseline.
+    static func totals(along points: [GeoPoint], stepMeters: Double = gpsStepMeters) -> Totals {
+        var totals = Totals()
+        for point in points {
+            note(
+                altitude: point.altitude,
+                verticalAccuracy: 0,
+                into: &totals,
+                stepMeters: stepMeters
+            )
+        }
+        return totals
     }
 }
 
@@ -132,23 +147,13 @@ enum RouteStats {
 
     static func ascent(_ points: [GeoPoint]) -> Double {
         guard points.count >= 2 else { return 0 }
-        var gain = 0.0
-        for index in 1..<points.count {
-            let delta = points[index].altitude - points[index - 1].altitude
-            if delta > 0 { gain += delta }
-        }
-        return gain
+        return ElevationNoise.totals(along: points).gainMeters
     }
 
     /// Meters of elevation lost. The same step rule as `ascent`, in the other direction.
     static func descent(_ points: [GeoPoint]) -> Double {
         guard points.count >= 2 else { return 0 }
-        var loss = 0.0
-        for index in 1..<points.count {
-            let delta = points[index].altitude - points[index - 1].altitude
-            if delta < 0 { loss -= delta }
-        }
-        return loss
+        return ElevationNoise.totals(along: points).lossMeters
     }
 
     static func metersBetween(_ start: GeoPoint, _ end: GeoPoint) -> Double {
@@ -808,10 +813,19 @@ enum RouteCheckpoints {
     private static func prefixElevation(_ points: [GeoPoint], loss: Bool) -> [Double] {
         var values = Array(repeating: 0.0, count: points.count)
         guard points.count >= 2 else { return values }
+        var totals = ElevationNoise.Totals()
+        ElevationNoise.note(
+            altitude: points[0].altitude,
+            verticalAccuracy: 0,
+            into: &totals
+        )
         for index in 1..<points.count {
-            let delta = points[index].altitude - points[index - 1].altitude
-            let step = loss ? (delta < 0 ? -delta : 0) : (delta > 0 ? delta : 0)
-            values[index] = values[index - 1] + step
+            ElevationNoise.note(
+                altitude: points[index].altitude,
+                verticalAccuracy: 0,
+                into: &totals
+            )
+            values[index] = loss ? totals.lossMeters : totals.gainMeters
         }
         return values
     }

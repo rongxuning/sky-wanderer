@@ -191,6 +191,7 @@ final class PhoneAppState: ObservableObject {
                     cutoffResolved: true
                 )
                 _ = RouteTrackStore.detach(&route)
+                Self.applyDeclaredRouteStats(item, to: &route)
                 if let trackFilename = route.trackFilename {
                     createdTracks.append(trackFilename)
                 }
@@ -219,6 +220,33 @@ final class PhoneAppState: ObservableObject {
             )
         }
         return identifiers
+    }
+
+    /// Prefer outdoor-app `<extensions>` distance / climb when the file declares them.
+    /// Seeds list caches and the totals / 终点 cards so import matches the published route.
+    private static func applyDeclaredRouteStats(_ track: GPXTrack, to route: inout SavedRoute) {
+        let distance = track.declaredDistanceMeters
+        let ascent = track.declaredAscentMeters
+        let descent = track.declaredDescentMeters
+        guard distance != nil || ascent != nil || descent != nil else { return }
+        if let distance, distance > 0 {
+            route.trackDistanceMeters = distance
+        }
+        if let ascent, ascent > 0 {
+            route.trackAscentMeters = ascent
+        }
+        var totals = route.factOverrides?.totals ?? RouteTotalOverrides()
+        if let distance, distance > 0 { totals.distanceMeters = distance }
+        if let ascent, ascent > 0 { totals.ascentMeters = ascent }
+        if let descent, descent > 0 { totals.descentMeters = descent }
+        var finish = route.factOverrides?.finish ?? RouteFinishFactOverride()
+        if let distance, distance > 0 { finish.cumulativeDistanceMeters = distance }
+        if let ascent, ascent > 0 { finish.cumulativeAscentMeters = ascent }
+        if let descent, descent > 0 { finish.cumulativeDescentMeters = descent }
+        var overrides = route.factOverrides ?? RouteFactOverrides()
+        overrides.totals = totals.isEmpty ? nil : totals
+        overrides.finish = finish.isEmpty ? nil : finish
+        route.factOverrides = overrides.isEmpty ? nil : overrides
     }
 
     /// Turns a finished workout GPS track into an imported GPX route.
