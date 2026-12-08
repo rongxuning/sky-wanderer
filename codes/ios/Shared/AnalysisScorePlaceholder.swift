@@ -1,10 +1,10 @@
 import Foundation
 
-/// Framework sample for the analysis radar outline.
+/// Axes, window, and chart geometry for the analysis score card.
 ///
-/// `compositeScore` and `series` give the eight axes a shape. They are not a
-/// training formula. `AnalysisPeriodScore` scales that outline by the selected
-/// period's training score and draws the bars from the workouts in that period.
+/// The radar numbers come from `AnalysisScore`, using the workouts in the
+/// period selected on the analysis page. `isFrameworkPlaceholder` stays on the
+/// model so a card still says it was measured from workouts.
 enum AnalysisScoreDimension: String, CaseIterable, Identifiable, Equatable {
     /// Clockwise from the top of the radar.
     case stamina = "体力"
@@ -20,7 +20,7 @@ enum AnalysisScoreDimension: String, CaseIterable, Identifiable, Equatable {
     var title: String { rawValue }
 }
 
-/// One sample on a dimension's three-month line. The score is a placeholder, not a formula.
+/// One point on a score chart. The score is 0...100.
 struct AnalysisScoreSample: Equatable {
     var date: Date
     /// 0...100 on the sparkline axis.
@@ -56,11 +56,11 @@ enum AnalysisScoreCalendar {
 
 /// What the score card draws.
 struct AnalysisScoreCardModel: Equatable {
-    /// True while the radar outline still comes from `AnalysisScorePlaceholder`.
+    /// False. Kept so a card still says whether it came from the old sample generator.
     var isFrameworkPlaceholder: Bool
-    /// Shown in primary next to 「综合评分」.
+    /// Weighted sum of the eight axis integers. Shown next to 「综合评分」.
     var composite: Int
-    /// Current score for each radar axis.
+    /// Current score for each axis, from the workouts in the selected period.
     var current: [AnalysisScoreDimension: Int]
     var trends: [AnalysisScoreTrend]
     var window: AnalysisScoreWindow
@@ -128,53 +128,12 @@ enum AnalysisSparklineLayout {
 }
 
 enum AnalysisScorePlaceholder {
-    /// The type is a stand-in. Callers should not treat `card(now:)` as a measured score.
-    static let isFrameworkPlaceholder = true
-    /// Hand-picked sample. Not the mean of the eight axes and not a load formula.
-    static let compositeScore = 73
-    static let sampleCount = 13
-
     /// Thirteen points from the start of the three-month window to `now`.
-    /// Each line is a different shape so the radar is not a regular octagon and the
-    /// sparklines are not flat. Still not derived from workouts.
-    static let series: [AnalysisScoreDimension: [Int]] = [
-        .stamina: [42, 45, 48, 52, 55, 58, 61, 64, 66, 69, 72, 75, 78],
-        .strength: [70, 68, 66, 69, 73, 71, 67, 64, 68, 72, 74, 73, 71],
-        .power: [38, 44, 72, 41, 49, 80, 46, 53, 76, 50, 43, 68, 62],
-        .variety: [28, 31, 34, 36, 40, 43, 47, 49, 52, 55, 58, 61, 64],
-        .technique: [84, 86, 85, 82, 79, 76, 80, 83, 87, 86, 84, 86, 88],
-        .experience: [46, 48, 49, 51, 52, 54, 55, 57, 58, 60, 62, 64, 67],
-        .will: [74, 68, 60, 52, 44, 40, 47, 55, 63, 69, 73, 75, 77],
-        .recovery: [61, 74, 52, 70, 48, 66, 57, 73, 51, 69, 60, 76, 64]
-    ]
-
-    /// Stable sample for `now`. The same instant always returns the same card.
-    /// There is no `workouts` argument: this does not read training records.
-    static func card(now: Date = Date(), calendar: Calendar = AnalysisScoreCalendar.shanghai) -> AnalysisScoreCardModel {
-        let window = AnalysisScoreWindow.lastThreeMonths(ending: now, calendar: calendar)
-        let dates = sampleDates(in: window)
-        let trends = AnalysisScoreDimension.allCases.map { dimension in
-            let values = series[dimension] ?? Array(repeating: 0, count: sampleCount)
-            let samples = zip(dates, values).map { AnalysisScoreSample(date: $0, score: $1) }
-            return AnalysisScoreTrend(dimension: dimension, samples: samples)
-        }
-        var current: [AnalysisScoreDimension: Int] = [:]
-        for trend in trends {
-            current[trend.dimension] = trend.samples.last?.score ?? 0
-        }
-        return AnalysisScoreCardModel(
-            isFrameworkPlaceholder: true,
-            composite: compositeScore,
-            current: current,
-            trends: trends,
-            window: window,
-            chartSamples: trends.first?.samples ?? []
-        )
-    }
+    static let sampleCount = AnalysisScore.trendSampleCount
 
     /// Current scores in radar order. A missing axis is 0 so the polygon still has eight vertices.
     static func orderedScores(_ current: [AnalysisScoreDimension: Int]) -> [Int] {
-        AnalysisScoreDimension.allCases.map { current[$0] ?? 0 }
+        AnalysisScore.orderedScores(current)
     }
 
     static func sampleDates(in window: AnalysisScoreWindow) -> [Date] {
@@ -192,12 +151,12 @@ enum AnalysisScorePlaceholder {
 /// Analysis page data. `window` selects both the summary and the score cards.
 struct AnalysisPageSnapshot {
     var stats: TrainingStats
-    /// Training score for `window`, plus bars across that same range.
+    /// Eight-axis score for `window`, plus training-score bars across that same range.
     var score: AnalysisScoreCardModel
 }
 
 enum AnalysisPageFrame {
-    /// Changing `window` changes `stats` and the score cards together.
+    /// Changing `window` changes `stats` and recomputes the eight axes from that period.
     static func snapshot(
         workouts: [WorkoutRecord],
         window: StatsWindow,
@@ -205,18 +164,17 @@ enum AnalysisPageFrame {
     ) -> AnalysisPageSnapshot {
         AnalysisPageSnapshot(
             stats: RecordStats.make(workouts: workouts, window: window, now: now),
-            score: AnalysisPeriodScore.card(workouts: workouts, window: window, anchor: now)
+            score: AnalysisPeriodScore.card(workouts: workouts, window: window, anchor: now, now: now)
         )
     }
 }
 
 /// 「综合评分」 and the bar chart under it, for the analysis period on screen.
 ///
-/// The number and the bars are the same training score as the summary
-/// （心率 / 180，上限 100，按经过时间加权）. Buckets follow the period:
-/// days in a week or month, months in a year, years across 总.
-/// The radar outline is still the framework sample, scaled by that score,
-/// until each axis has its own formula. An empty period scores 0.
+/// The radar and the composite use `AnalysisScore` on the workouts in this
+/// period only. 周 / 月 / 年 / 总 therefore recompute the eight axes. The bars
+/// stay the summary's training score (心率 / 180，上限 100，按经过时间加权),
+/// one sample per day, month, or year. An empty period scores 0.
 enum AnalysisPeriodScore {
     static func title(for window: StatsWindow) -> String {
         switch window {
@@ -231,10 +189,10 @@ enum AnalysisPeriodScore {
         workouts: [WorkoutRecord],
         window: StatsWindow,
         anchor: Date,
+        now: Date = Date(),
         calendar: Calendar = AnalysisPeriodCalendar.shanghai
     ) -> AnalysisScoreCardModel {
         let matched = RecordStats.matching(workouts, window: window, now: anchor)
-        let composite = Int(RecordStats.trainingScore(of: matched).rounded())
         let buckets = buckets(window: window, anchor: anchor, matched: matched, calendar: calendar)
         let samples = buckets.map { bucket in
             let inside = matched.filter { $0.start >= bucket.start && $0.start < bucket.end }
@@ -247,28 +205,18 @@ enum AnalysisPeriodScore {
             start: buckets.first?.start ?? anchor,
             end: samples.last?.date ?? buckets.first?.start ?? anchor
         )
+        let periodEnd = buckets.last?.end ?? anchor
+        // Score the whole period, but not days that have not happened yet.
+        let asOf = periodEnd > now ? now : periodEnd.addingTimeInterval(-1)
+        let axes = AnalysisScore.card(workouts: matched, now: asOf, calendar: calendar)
         return AnalysisScoreCardModel(
             isFrameworkPlaceholder: false,
-            composite: composite,
-            current: scaledRadar(score: composite),
-            trends: [AnalysisScoreTrend(dimension: .stamina, samples: samples)],
+            composite: axes.composite,
+            current: axes.current,
+            trends: axes.trends,
             window: scoreWindow,
             chartSamples: samples
         )
-    }
-
-    /// Framework axis shape, scaled so the outline tracks this period's training score.
-    private static func scaledRadar(score: Int) -> [AnalysisScoreDimension: Int] {
-        guard score > 0, AnalysisScorePlaceholder.compositeScore > 0 else {
-            return Dictionary(uniqueKeysWithValues: AnalysisScoreDimension.allCases.map { ($0, 0) })
-        }
-        let factor = Double(score) / Double(AnalysisScorePlaceholder.compositeScore)
-        var current: [AnalysisScoreDimension: Int] = [:]
-        for dimension in AnalysisScoreDimension.allCases {
-            let sample = AnalysisScorePlaceholder.series[dimension]?.last ?? 0
-            current[dimension] = min(100, max(0, Int((Double(sample) * factor).rounded())))
-        }
-        return current
     }
 
     private struct Bucket {

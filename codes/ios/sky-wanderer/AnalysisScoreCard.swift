@@ -55,7 +55,7 @@ private struct AnalysisPeriodSwitcher: View {
 struct AnalysisBoard: View {
     @EnvironmentObject private var app: PhoneAppState
     @State private var window: StatsWindow = .week
-    /// Anchor for the selected 周/月/年. Stats and calendar follow this day.
+    /// Anchor for the selected 周/月/年. Stats, calendar, and the eight-axis score follow this day.
     @State private var periodAnchor = Date()
     @State private var showsPeriodPicker = false
     /// Year shown in the header picker. In 年 mode the chevrons also move `periodAnchor`.
@@ -67,8 +67,16 @@ struct AnalysisBoard: View {
         RecordStats.make(workouts: app.workouts, window: window, now: periodAnchor)
     }
 
+    /// Eight axes for the selected period, from the workouts already stored in `phone.json`.
+    /// Nothing is written back, so an app update recomputes from those records.
+    /// `Date()` only cuts off a period that has not finished yet.
     private var scoreModel: AnalysisScoreCardModel {
-        AnalysisPeriodScore.card(workouts: app.workouts, window: window, anchor: periodAnchor)
+        AnalysisPeriodScore.card(
+            workouts: app.workouts,
+            window: window,
+            anchor: periodAnchor,
+            now: Date()
+        )
     }
 
     private var earliestWorkout: Date? {
@@ -105,7 +113,8 @@ struct AnalysisBoard: View {
                         .simultaneousGesture(periodSwipeGesture)
                     AnalysisTrendsCard(
                         model: scoreModel,
-                        title: AnalysisPeriodScore.title(for: window)
+                        title: AnalysisPeriodScore.title(for: window),
+                        trainingScore: Int(stats.trainingScore.rounded())
                     )
                         .simultaneousGesture(periodSwipeGesture)
                 }
@@ -633,6 +642,9 @@ struct AnalysisScoreCardView: View {
 struct AnalysisTrendsCard: View {
     var model: AnalysisScoreCardModel
     var title: String
+    /// Period training score (心率 / 180). The bars use the same measure.
+    /// This is not the eight-axis composite shown on the radar.
+    var trainingScore: Int
 
     var body: some View {
         VStack(alignment: .leading, spacing: SkyTheme.Spacing.screenInset) {
@@ -642,7 +654,7 @@ struct AnalysisTrendsCard: View {
                 dimension: .stamina,
                 samples: model.chartSamples,
                 window: model.window,
-                current: model.composite,
+                current: trainingScore,
                 label: "训练评分"
             )
             .padding(.horizontal, SkyTheme.Spacing.cardPadding)

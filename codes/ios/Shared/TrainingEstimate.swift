@@ -27,7 +27,8 @@ enum TrainingEstimate {
     /// - 近 7 日负荷 ≥ 1050 → 建议休息 48 小时
     /// - 近 7 日负荷 ≥ 600 → 建议休息 24 小时
     /// - 否则 → 可以正常训练
-    /// 训练评分仍是心率 / 180，不在这里改（见 `RecordStats`）。
+    /// 统计卡上的训练评分仍是心率 / 180，不在这里改（见 `RecordStats`）。
+    /// 分析页八维综合分在 `AnalysisScore`，不读这项汇总。
     static func sessionLoad(
         trainingDuration: TimeInterval,
         heartRate: [SeriesPoint],
