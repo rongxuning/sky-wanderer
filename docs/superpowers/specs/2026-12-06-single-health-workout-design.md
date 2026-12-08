@@ -23,11 +23,14 @@
 ```
 stopLocal()           // 停传感器；保留 HK builder；本机记录 healthKitUUID = nil
 addWorkout(本机)       // 先落 Sky
-commitHealthWrite()   // finishWorkout（早/晚两次 stamp IndoorWorkout + BrandName）
+commitHealthWrite()   // 镜像：手表 primary 只 finishWorkout 一次；手机 discard，不 finish
+                      // 无手表：手机 primary finishWorkout
+                      // 写出前 stamp IndoorWorkout + BrandName（含运动类型）
 attachHealthKitWrite  // 补 UUID + skyWritten；若曾误贴他源 UUID → denylist
 foldParallel…         // 查同窗：删 Sky 自有重复；他源 denylist；扫本机列表
 importFromApple()     // 再拉一次
 foldParallel…         // 再折一次；若仍有他源 → banner 提示去健康删除
+// commit 没有 UUID：导入后 absorbPendingHealthTwins（留下一条 Sky 来源，其余 denylist）
 ```
 
 所有权**禁止**用 `origin == .apple`。只认 `skyWrittenHealthKitUUIDs`（及刚写出的 UUID）。
@@ -44,6 +47,7 @@ foldParallel…         // 再折一次；若仍有他源 → banner 提示去�
 - `overlap / min(duration) ≥ 0.70`，且  
   - `|startA − startB| ≤ 15 分钟`，或  
   - 重叠比 ≥ 0.90 且起始偏差 ≤ 30 分钟  
+- 较短的一段不超过 3 分钟时，起始偏差 ≤ 2 分钟且重叠比 ≥ 0.40 也算同一趟（一两分钟的试跑否则对不齐）  
 - UUID ≠ 锚点
 
 动作：
@@ -54,7 +58,7 @@ foldParallel…         // 再折一次；若仍有他源 → banner 提示去�
 
 竞态：`pendingSkyHealthWriteIDs`；`attach` 覆盖误贴他源 UUID 时 denylist 旧 id。
 
-图标：开始采集与 finish 均写入 `HKMetadataKeyIndoorWorkout` + `HKMetadataKeyWorkoutBrandName = Sky`；App Icon 全尺寸 + `INCLUDE_ALL_APPICON_ASSETS`。
+图标：写出的那一条在采集前和 finish 前写入 `HKMetadataKeyIndoorWorkout` + `HKMetadataKeyWorkoutBrandName = Sky`。App Icon 用单张 1024，由系统生成列表要用的全部尺寸。摘要能显示山羊图标而「训练与练习」空白，是因为手机镜像又 finish 了一次、那条没有带上这些元数据，或图标尺寸不全。
 
 ---
 

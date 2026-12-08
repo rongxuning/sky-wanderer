@@ -1010,6 +1010,83 @@ final class PhoneAppState: ObservableObject {
         )
     }
 
+    /// Finish returned no UUID (watch reply missed, or the phone builder was only a mirror).
+    /// Keep one Sky-authored Health sample on the local row and denylist the other twins.
+    /// When Health has not synced yet, leave the row pending so the next import can reclaim it.
+    @discardableResult
+    func absorbPendingHealthTwins(workoutID: UUID, retries: Int = 0) async -> AppleHealth.FoldParallelOutcome {
+        guard let local = database.workouts.first(where: { $0.id == workoutID }) else {
+            clearPendingHealthWrite(workoutID: workoutID)
+            return .empty
+        }
+        if database.isSkyHealthWrite(local.healthKitUUID) {
+            let fold = await foldParallelHealthWorkouts(around: local)
+            clearPendingHealthWrite(workoutID: workoutID)
+            return fold
+        }
+        var twins: [AppleHealth.ParallelWorkout] = []
+        let attempts = max(retries, 0)
+        for attempt in 0...attempts {
+            twins = await AppleHealth.overlappingWorkouts(
+                sport: local.sport,
+                start: local.start,
+                end: local.end,
+                excluding: local.healthKitUUID
+            )
+            if twins.contains(where: \.ownedBySky) { break }
+            if attempt < attempts {
+                try? await Task.sleep(nanoseconds: 500_000_000)
+            }
+        }
+        let choice = HealthTwinPick.choose(twins: twins.map {
+            HealthTwinPick.Twin(healthKitUUID: $0.healthKitUUID, ownedBySky: $0.ownedBySky)
+        })
+        if let keep = choice.keep {
+            let extras = twins.compactMap { row -> String? in
+                guard row.ownedBySky else { return nil }
+                guard WorkoutDenylist.healthIdentity(row.healthKitUUID) != WorkoutDenylist.healthIdentity(keep) else {
+                    return nil
+                }
+                return row.healthKitUUID
+            }
+            _ = await AppleHealth.deleteOwnedWorkouts(uuids: extras)
+            attachHealthKitWrite(workoutID: workoutID, healthKitUUID: keep)
+        }
+        var deniedForeign: [String] = []
+        mutate { database in
+            for raw in choice.deny {
+                guard let healthID = WorkoutDenylist.healthIdentity(raw) else { continue }
+                if database.isSkyHealthWrite(healthID) { continue }
+                database.deletedWorkouts.rememberHealthKitUUID(healthID)
+                deniedForeign.append(healthID)
+                let removed = database.workouts.filter {
+                    WorkoutDenylist.healthIdentity($0.healthKitUUID) == healthID
+                }
+                database.workouts.removeAll {
+                    WorkoutDenylist.healthIdentity($0.healthKitUUID) == healthID
+                }
+                for row in removed {
+                    WorkoutTrackStore.delete(filename: row.routeTrackFilename)
+                    WorkoutTrackStore.delete(workoutID: row.id)
+                    RecordMapThumbnails.shared.forget(id: row.id)
+                }
+            }
+            if choice.keep != nil || !twins.isEmpty {
+                database.clearPendingSkyHealthWrite(workoutID)
+            }
+        }
+        guard choice.keep != nil || !twins.isEmpty else { return .empty }
+        if let latest = database.workouts.first(where: { $0.id == workoutID }),
+           database.isSkyHealthWrite(latest.healthKitUUID) {
+            return await foldParallelHealthWorkouts(around: latest)
+        }
+        return AppleHealth.FoldParallelOutcome(
+            foreignHealthUUIDs: deniedForeign,
+            deletedOwnedUUIDs: [],
+            undeletedOwnedUUIDs: []
+        )
+    }
+
     /// Removes the workout from this phone and remembers it so Health import cannot restore it.
     /// Apple Health is left unchanged.
     func deleteWorkout(id: UUID) {
@@ -1126,6 +1203,11 @@ final class PhoneAppState: ObservableObject {
             }
             last = outcome
             if unseen < AppleHealth.newBatchSize { break }
+        }
+        // A finish that never received the watch UUID leaves the row pending.
+        // Reclaim now that this import can see the Health samples.
+        for id in database.pendingSkyHealthWriteIDs {
+            _ = await absorbPendingHealthTwins(workoutID: id, retries: 0)
         }
         return last
     }

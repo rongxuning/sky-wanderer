@@ -131,12 +131,29 @@ enum AppleHealth {
 
     /// Overlapping Health workouts with ownership so Sky can delete its own duplicates.
     /// Foreign (Watch / Fitness auto-detect) samples cannot be deleted by this app.
+    /// An anchor with no Health id has nothing to compare, so this returns empty.
     static func parallelWorkouts(around anchor: WorkoutRecord) async -> [ParallelWorkout] {
-        guard available,
-              let exclude = WorkoutDenylist.healthIdentity(anchor.healthKitUUID) else { return [] }
+        guard let exclude = WorkoutDenylist.healthIdentity(anchor.healthKitUUID) else { return [] }
+        return await overlappingWorkouts(
+            sport: anchor.sport,
+            start: anchor.start,
+            end: anchor.end,
+            excluding: exclude
+        )
+    }
+
+    /// Same window as `parallelWorkouts`, including when the local row has no Health id yet.
+    static func overlappingWorkouts(
+        sport: SportKind,
+        start: Date,
+        end: Date,
+        excluding exclude: String? = nil
+    ) async -> [ParallelWorkout] {
+        guard available else { return [] }
+        let excluded = WorkoutDenylist.healthIdentity(exclude)
         let pad = WorkoutOverlap.wideStartSkewSeconds
-        let windowStart = anchor.start.addingTimeInterval(-pad)
-        let windowEnd = anchor.end.addingTimeInterval(pad)
+        let windowStart = start.addingTimeInterval(-pad)
+        let windowEnd = end.addingTimeInterval(pad)
         let samples: [HKWorkout] = await withCheckedContinuation { continuation in
             let predicate = HKQuery.predicateForSamples(
                 withStart: windowStart,
@@ -154,19 +171,36 @@ enum AppleHealth {
             execute(query)
         }
         return samples.compactMap { workout -> ParallelWorkout? in
-            guard let id = WorkoutDenylist.healthIdentity(workout.uuid.uuidString),
-                  id != exclude else { return nil }
-            let sport = SportKind.from(workout)
+            guard let id = WorkoutDenylist.healthIdentity(workout.uuid.uuidString) else { return nil }
+            if let excluded, id == excluded { return nil }
+            let sampled = SportKind.from(workout)
             guard WorkoutOverlap.isParallel(
-                sportA: anchor.sport,
-                startA: anchor.start,
-                endA: anchor.end,
-                sportB: sport,
+                sportA: sport,
+                startA: start,
+                endA: end,
+                sportB: sampled,
                 startB: workout.startDate,
                 endB: workout.endDate
             ) else { return nil }
             return ParallelWorkout(healthKitUUID: id, ownedBySky: isSkySource(workout))
         }
+    }
+
+    /// One workout by UUID, or nil when Health does not have it yet.
+    static func workout(uuid: String) async -> HKWorkout? {
+        guard available, let id = UUID(uuidString: uuid) else { return nil }
+        let found: [HKWorkout] = await withCheckedContinuation { continuation in
+            let query = HKSampleQuery(
+                sampleType: HKWorkoutType.workoutType(),
+                predicate: HKQuery.predicateForObject(with: id),
+                limit: 1,
+                sortDescriptors: nil
+            ) { _, samples, _ in
+                hop((samples as? [HKWorkout]) ?? [], to: continuation)
+            }
+            execute(query)
+        }
+        return found.first
     }
 
     /// Deletes Sky-authored Health workouts by UUID. Foreign samples are skipped
@@ -1015,10 +1049,11 @@ extension SportKind {
     /// Written beside the indoor/outdoor flags so a later import can rebuild the map.
     static let startLocationMetadataKey = "SkyWandererStartLocation"
 
-    /// Metadata the live builder must carry so Fitness can resolve the outdoor /
-    /// indoor activity glyph (e.g. outdoor run) instead of leaving the icon blank.
-    /// `HKMetadataKeyWorkoutBrandName` labels the row as Sky; the list still uses
-    /// this app's App Icon for the source glyph when assets are complete.
+    /// Metadata the live builder must carry so Fitness can resolve the list glyph.
+    /// Without `HKMetadataKeyIndoorWorkout`, a third-party outdoor run keeps the
+    /// title and shows a blank icon in 训练与练习 while 摘要 still draws the App Icon.
+    /// `HKMetadataKeyWorkoutBrandName` labels the row as Sky. The list glyph is
+    /// this app's App Icon, which only resolves when every size is in the catalog.
     var healthKitFinishMetadata: [String: Any] {
         let flags = healthKitFinishFlags
         var metadata: [String: Any] = [
@@ -1092,6 +1127,8 @@ final class AppleWorkoutRecorder: NSObject, HKWorkoutSessionDelegate, HKLiveWork
     private var collecting = false
     /// Sport recorded for this session. Finish metadata (indoor / trail) is built from it.
     private var recordedSport: SportKind = .other
+    /// Set while a mirrored session is waiting for the watch to finish the primary.
+    private var mirroredFinishWait: MirroredFinishWait?
 
     func start(sport: SportKind) async throws {
         recordedSport = sport
@@ -1242,33 +1279,31 @@ final class AppleWorkoutRecorder: NSObject, HKWorkoutSessionDelegate, HKLiveWork
 
     /// Persists the builder into Health / Fitness. Called from `LiveSession.commitHealthWrite`
     /// after the local Sky row is already saved.
+    ///
+    /// A mirrored session's primary lives on the watch. Finishing the phone builder
+    /// as well writes a second workout: one titled Sky with a blank list icon, and
+    /// one 户外跑步 with the activity glyph. The watch finishes once; this side discards.
     func finish(route: [GeoPoint]) async -> FinishOutcome {
         guard let session, let builder else { return FinishOutcome(healthID: nil, routeError: nil) }
         collecting = false
-        // Always stamp indoor/outdoor (and trail) before closing the builder. Fitness
-        // resolves the outdoor-run glyph from HKMetadataKeyIndoorWorkout; without it
-        // third-party outdoor runs can show the correct title with a blank icon.
-        // Strength / mixed keep a start pin in metadata so a later import can still
-        // draw the gym map when there is no multi-point route series.
         var sport = recordedSport
         if tagsTrailRun {
             sport = .trailRunning
         }
-        let startPin = route.first
-        let metadata = sport.healthKitFinishMetadata(startPin: startPin)
-        // Retry once — Fitness blank icons often follow a failed IndoorWorkout stamp.
-        var stamped = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
-            builder.addMetadata(metadata) { success, _ in
-                continuation.resume(returning: success)
-            }
+        if session.type == .mirrored {
+            return await finishMirrored(session: session, builder: builder, sport: sport, route: route)
         }
-        if !stamped {
-            stamped = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
-                builder.addMetadata(metadata) { success, _ in
-                    continuation.resume(returning: success)
-                }
-            }
-        }
+        return await finishOnThisDevice(session: session, builder: builder, sport: sport, route: route)
+    }
+
+    /// Phone-started session (no watch). This device is the primary and the only saver.
+    private func finishOnThisDevice(
+        session: HKWorkoutSession,
+        builder: HKLiveWorkoutBuilder,
+        sport: SportKind,
+        route: [GeoPoint]
+    ) async -> FinishOutcome {
+        await stamp(builder, sport: sport, startPin: route.first)
         session.end()
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             builder.endCollection(withEnd: Date()) { _, _ in
@@ -1285,7 +1320,6 @@ final class AppleWorkoutRecorder: NSObject, HKWorkoutSessionDelegate, HKLiveWork
         recordedSport = .other
         tagsTrailRun = false
         var routeError: String?
-        // One point is enough for the list start-pin map (力量 / 综合 / indoor).
         if let workout, !route.isEmpty {
             do {
                 try await save(route: route, workout: workout)
@@ -1296,7 +1330,86 @@ final class AppleWorkoutRecorder: NSObject, HKWorkoutSessionDelegate, HKLiveWork
         return FinishOutcome(healthID: workout?.uuid.uuidString, routeError: routeError)
     }
 
+    /// Ask the watch to finish the primary, then discard this mirror so it cannot save a twin.
+    private func finishMirrored(
+        session: HKWorkoutSession,
+        builder: HKLiveWorkoutBuilder,
+        sport: SportKind,
+        route: [GeoPoint]
+    ) async -> FinishOutcome {
+        let wait = MirroredFinishWait()
+        mirroredFinishWait = wait
+        let request = PhoneWatchHealthFinish.requestData(sport: sport, startPin: route.first)
+        session.sendToRemoteWorkoutSession(data: request) { _, _ in }
+        let healthID: String? = await withCheckedContinuation { continuation in
+            wait.bind(continuation)
+            Task {
+                try? await Task.sleep(nanoseconds: 12_000_000_000)
+                wait.resume(nil)
+            }
+        }
+        mirroredFinishWait = nil
+        recordedSport = .other
+        tagsTrailRun = false
+        self.session = nil
+        self.builder = nil
+        // Discard before the session ends so the mirror cannot auto-save when it stops.
+        builder.discardWorkout()
+        session.end()
+        guard let healthID else { return FinishOutcome(healthID: nil, routeError: nil) }
+        var routeError: String?
+        if !route.isEmpty {
+            if let workout = await pollSavedWorkout(uuid: healthID) {
+                do {
+                    try await save(route: route, workout: workout)
+                } catch {
+                    routeError = error.localizedDescription
+                }
+            } else {
+                routeError = "还在从手表同步"
+            }
+        }
+        return FinishOutcome(healthID: healthID, routeError: routeError)
+    }
+
+    /// Indoor / outdoor / brand / trail. Retried once — a missed stamp leaves a blank Fitness icon.
+    private func stamp(_ builder: HKLiveWorkoutBuilder, sport: SportKind, startPin: GeoPoint?) async {
+        let metadata = sport.healthKitFinishMetadata(startPin: startPin)
+        var stamped = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+            builder.addMetadata(metadata) { success, _ in
+                continuation.resume(returning: success)
+            }
+        }
+        if !stamped {
+            _ = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+                builder.addMetadata(metadata) { success, _ in
+                    continuation.resume(returning: success)
+                }
+            }
+        }
+    }
+
+    /// The watch writes the sample on its store. The phone route attach waits until it syncs.
+    private func pollSavedWorkout(uuid: String) async -> HKWorkout? {
+        for attempt in 0..<10 {
+            if let workout = await AppleHealth.workout(uuid: uuid) { return workout }
+            if attempt < 9 {
+                try? await Task.sleep(nanoseconds: 500_000_000)
+            }
+        }
+        return nil
+    }
+
     func workoutSession(_ workoutSession: HKWorkoutSession, didChangeTo toState: HKWorkoutSessionState, from fromState: HKWorkoutSessionState, date: Date) {}
+
+    func workoutSession(_ workoutSession: HKWorkoutSession, didReceiveDataFromRemoteWorkoutSession data: [Data]) {
+        for blob in data {
+            if let uuid = PhoneWatchHealthFinish.parseResult(blob) {
+                mirroredFinishWait?.resume(uuid)
+                return
+            }
+        }
+    }
 
     func workoutSession(_ workoutSession: HKWorkoutSession, didFailWithError error: Error) {
         onFailure?(error.localizedDescription)
@@ -1396,6 +1509,40 @@ private final class PointBag: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return points
+    }
+}
+
+/// One-shot bridge from the watch's finish reply (and a timeout) to `finishMirrored`.
+private final class MirroredFinishWait: @unchecked Sendable {
+    private var continuation: CheckedContinuation<String?, Never>?
+    private var value: String?
+    private var finished = false
+    private let lock = NSLock()
+
+    func bind(_ continuation: CheckedContinuation<String?, Never>) {
+        lock.lock()
+        if finished {
+            let value = self.value
+            lock.unlock()
+            continuation.resume(returning: value)
+            return
+        }
+        self.continuation = continuation
+        lock.unlock()
+    }
+
+    func resume(_ uuid: String?) {
+        lock.lock()
+        if finished {
+            lock.unlock()
+            return
+        }
+        finished = true
+        value = uuid
+        let continuation = self.continuation
+        self.continuation = nil
+        lock.unlock()
+        continuation?.resume(returning: uuid)
     }
 }
 

@@ -101,6 +101,18 @@ check(
     "GPS warm-up payload is not a sensor reading"
 )
 
+let finishRequest = PhoneWatchHealthFinish.requestData(
+    sport: .trailRunning,
+    startPin: GeoPoint(latitude: 31.2, longitude: 121.5, altitude: 4, timestamp: nil)
+)
+let parsedRequest = PhoneWatchHealthFinish.parseRequest(finishRequest)
+check(parsedRequest?.sport == .trailRunning, "finish request carries the sport")
+near(parsedRequest?.startPin?.latitude ?? 0, 31.2, 0.000001, "finish request pin latitude")
+check(PhoneWatchHealthFinish.parseResult(finishRequest) == nil, "a finish request is not a result")
+let finishResult = PhoneWatchHealthFinish.resultData(uuid: "ABC-1")
+check(PhoneWatchHealthFinish.parseResult(finishResult) == "ABC-1", "finish result carries the Health UUID")
+check(PhoneWatchHealthFinish.parseRequest(finishResult) == nil, "a finish result is not a request")
+
 if failures.isEmpty {
     print("phone-watch-live-check: ok")
     exit(0)

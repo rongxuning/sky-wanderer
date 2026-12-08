@@ -250,3 +250,68 @@ enum PhoneWatchSensorPush {
         return nil
     }
 }
+
+/// Phone → watch "save this mirrored session once" and the UUID the watch sends back.
+/// The watch is the primary session. Only that side calls `finishWorkout`.
+enum PhoneWatchHealthFinish {
+    static let requestMark = "sky.health.finish"
+    static let resultMark = "sky.health.finished"
+    private static let sportKey = "sport"
+    private static let pinKey = "pin"
+    private static let uuidKey = "uuid"
+
+    struct Request: Equatable {
+        var sport: SportKind
+        var startPin: GeoPoint?
+    }
+
+    static func requestData(sport: SportKind, startPin: GeoPoint?) -> Data {
+        var body: [String: String] = [
+            requestMark: "1",
+            sportKey: sport.rawValue
+        ]
+        if let pin = startPin.flatMap({
+            GeoPoint.valid(latitude: $0.latitude, longitude: $0.longitude, altitude: $0.altitude, timestamp: $0.timestamp)
+        }) {
+            body[pinKey] = String(
+                format: "%.6f,%.6f,%.2f",
+                locale: Locale(identifier: "en_US_POSIX"),
+                pin.latitude,
+                pin.longitude,
+                pin.altitude
+            )
+        }
+        return (try? JSONSerialization.data(withJSONObject: body)) ?? Data()
+    }
+
+    static func parseRequest(_ data: Data) -> Request? {
+        guard let body = json(data), body[requestMark] == "1" else { return nil }
+        let sport = SportKind(rawValue: body[sportKey] ?? "") ?? .other
+        return Request(sport: sport, startPin: pin(body[pinKey]))
+    }
+
+    static func resultData(uuid: String) -> Data {
+        let body = [resultMark: "1", uuidKey: uuid]
+        return (try? JSONSerialization.data(withJSONObject: body)) ?? Data()
+    }
+
+    static func parseResult(_ data: Data) -> String? {
+        guard let body = json(data), body[resultMark] == "1" else { return nil }
+        let uuid = body[uuidKey]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return uuid.isEmpty ? nil : uuid
+    }
+
+    private static func json(_ data: Data) -> [String: String]? {
+        try? JSONSerialization.jsonObject(with: data) as? [String: String]
+    }
+
+    private static func pin(_ raw: String?) -> GeoPoint? {
+        guard let raw else { return nil }
+        let parts = raw.split(separator: ",").map { String($0) }
+        guard parts.count == 3,
+              let latitude = Double(parts[0]),
+              let longitude = Double(parts[1]),
+              let altitude = Double(parts[2]) else { return nil }
+        return GeoPoint.valid(latitude: latitude, longitude: longitude, altitude: altitude, timestamp: nil)
+    }
+}

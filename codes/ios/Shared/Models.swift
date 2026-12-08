@@ -1918,6 +1918,11 @@ enum WorkoutOverlap {
     static let minOverlapRatio: Double = 0.70
     /// Near-containment ratio that unlocks `wideStartSkewSeconds`.
     static let strongOverlapRatio: Double = 0.90
+    /// A one-to-three minute outing. Mirrored and auto-detect twins of a short
+    /// session often miss the 70% bar when their starts differ by under a minute.
+    static let briefSessionSeconds: TimeInterval = 3 * 60
+    static let briefStartSkewSeconds: TimeInterval = 2 * 60
+    static let briefOverlapRatio: Double = 0.40
 
     /// Run family collapses outdoor / indoor / trail. Walk and run stay separate.
     /// `.other` never shares a family — Health maps many unrelated types there.
@@ -1965,7 +1970,10 @@ enum WorkoutOverlap {
         guard shorter > 0 else { return false }
         let overlap = overlapSeconds(startA: startA, endA: endA, startB: startB, endB: endB)
         let ratio = overlap / shorter
-        guard ratio >= minOverlapRatio else { return false }
+        guard ratio >= minOverlapRatio else {
+            let brief = shorter <= briefSessionSeconds && skew <= briefStartSkewSeconds
+            return brief && ratio >= briefOverlapRatio
+        }
         if skew <= maxStartSkewSeconds { return true }
         // Auto-detect that started earlier but still covers almost the whole Sky session.
         return ratio >= strongOverlapRatio && skew <= wideStartSkewSeconds
@@ -1980,6 +1988,24 @@ enum WorkoutOverlap {
             startB: b.start,
             endB: b.end
         )
+    }
+}
+
+/// Which overlapping Health sample to keep when the local row has no Sky-written id yet.
+enum HealthTwinPick {
+    struct Twin: Equatable {
+        var healthKitUUID: String
+        var ownedBySky: Bool
+    }
+
+    /// Keep the first Sky-authored id. Every other id is denied so it cannot
+    /// sit beside that row. With no Sky-authored sample, deny the foreign ones
+    /// and keep nothing — the device row stays the only list entry.
+    static func choose(twins: [Twin]) -> (keep: String?, deny: [String]) {
+        let sky = twins.filter(\.ownedBySky)
+        let foreign = twins.filter { !$0.ownedBySky }.map(\.healthKitUUID)
+        guard let first = sky.first else { return (nil, foreign) }
+        return (first.healthKitUUID, sky.dropFirst().map(\.healthKitUUID) + foreign)
     }
 }
 

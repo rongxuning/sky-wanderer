@@ -121,7 +121,15 @@ struct LiveWorkoutView: View {
             }
         } else {
             session.abandonHealthWrite()
-            app.clearPendingHealthWrite(workoutID: saved.id)
+            await app.importFromApple()
+            let fold = await app.absorbPendingHealthTwins(workoutID: saved.id, retries: 8)
+            if let warning = session.routeSaveWarning, !warning.isEmpty {
+                app.banner = warning
+            } else if !fold.foreignHealthUUIDs.isEmpty {
+                app.banner = "健身里若还有系统自动记录，请在健康 App 里删掉那一条，只留 Sky。"
+            } else if !fold.undeletedOwnedUUIDs.isEmpty {
+                app.banner = "健身里若还有多余的 Sky 记录，请在健康 App 里删掉重复的那一条。"
+            }
         }
         showEndReview = false
         completing = false
