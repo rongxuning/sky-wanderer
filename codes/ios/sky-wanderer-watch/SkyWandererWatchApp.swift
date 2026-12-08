@@ -400,6 +400,7 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
             self.builder = builder
             // Stamp before collection. A workout saved without IndoorWorkout shows a
             // blank icon in 健身「训练与练习」 even when 摘要 already has the App Icon.
+            // The glyph itself is the watch App Icon; the phone reads the companion-settings size.
             await stamp(builder, sport: SportKind.from(configuration), startPin: nil)
             // Warm sensors, then mirror before beginCollection so the phone
             // adopts this session without waiting on the collection handshake.

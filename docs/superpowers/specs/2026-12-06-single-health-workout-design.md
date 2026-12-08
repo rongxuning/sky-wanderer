@@ -61,14 +61,14 @@ foldParallel…         // 再折一次；若仍有他源 → banner 提示去�
 
 竞态：`pendingSkyHealthWriteIDs`。导入可以把同窗样本先贴到这条 pending 行上，但只有绑上 Sky 来源才清 pending。仅看到他源时拆掉误贴的 UUID 并 denylist，行继续等手表同步。`attach` 覆盖误贴他源 UUID 时 denylist 旧 id。
 
-图标：写出的那一条在采集前和 finish 前写入 `HKMetadataKeyIndoorWorkout` + `HKMetadataKeyWorkoutBrandName = Sky`。App Icon 用单张 1024，由系统生成列表要用的全部尺寸。摘要能显示山羊图标而「训练与练习」空白，是因为手机镜像又 finish 了一次、那条没有带上这些元数据，或图标尺寸不全。
+图标：写出的那一条在采集前和 finish 前写入 `HKMetadataKeyIndoorWorkout` + `HKMetadataKeyWorkoutBrandName = Sky`。健身「训练与练习」读的是来源 App 的小尺寸图标，不会从单张 1024 现切。手机目录要有 20/29/40/60pt，手表目录要有 companion settings（29pt）和各表盘 launcher。缺这些尺寸时，列表左侧是蓝色圆圈占位，摘要仍可能画出雪羊。摘要能显示山羊而列表是蓝圈，是因为手机镜像又 finish 了一次、那条没有带上这些元数据，或小尺寸图标不在目录里。
 
 ---
 
 ## 4. 验收
 
 1. 完成户外跑 → Sky 列表一条（有轨迹）。  
-2. 健身「训练与练习」→ Sky 写出的一条，左侧为 Sky 图标（非空白）。  
+2. 健身「训练与练习」→ Sky 写出的一条，左侧为雪羊 App Icon（不是蓝色圆圈占位）。  
 3. 若手表系统仍自动记了一条：Sky 列表仍一条；健身可能仍两条 → banner 提示；关掉开始提醒后新训练应只有 Sky。  
 4. 下拉导入不会把已 denylist 的他源复活。  
 5. Sky 自有误双写会被 delete，健身不留第二条 Sky。

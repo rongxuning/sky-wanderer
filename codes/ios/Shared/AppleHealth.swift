@@ -1252,7 +1252,9 @@ extension SportKind {
     /// Without `HKMetadataKeyIndoorWorkout`, a third-party outdoor run keeps the
     /// title and shows a blank icon in 训练与练习 while 摘要 still draws the App Icon.
     /// `HKMetadataKeyWorkoutBrandName` labels the row as Sky. The list glyph is
-    /// this app's App Icon, which only resolves when every size is in the catalog.
+    /// this app's App Icon. A 1024-only catalog leaves 训练与练习 on the blue
+    /// placeholder; the iPhone 20/29/40/60pt slots and the watch companion-settings
+    /// slots have to be in the catalogs, because the watch is usually the source.
     var healthKitFinishMetadata: [String: Any] {
         let flags = healthKitFinishFlags
         var metadata: [String: Any] = [
