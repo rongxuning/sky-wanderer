@@ -605,6 +605,7 @@ private struct LiveDetailModules: View {
     var body: some View {
         VStack(spacing: moduleGap) {
             splitsCard
+            paceCard
             heartCard
             cadenceCard
             if session.teammates.isEmpty {
@@ -673,12 +674,13 @@ private struct LiveDetailModules: View {
                         .accessibilityLabel(splitLabel(split))
                     }
                 }
-                .padding(.horizontal, contentInset)
             }
         }
         .liveCard()
     }
 
+    /// Same row chrome as the record-detail split table. Columns stay the live set:
+    /// kilometer, pace, heart rate, cadence, and active calories, plus 进行中.
     private func splitRow(
         index: String,
         pace: String,
@@ -688,34 +690,46 @@ private struct LiveDetailModules: View {
         header: Bool,
         partial: Bool
     ) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
+        HStack(alignment: .center, spacing: 6) {
             VStack(alignment: .leading, spacing: 0) {
-                Text(index)
-                    .lineLimit(1)
+                splitText(index, header: header, pace: false)
                 if partial {
                     Text("进行中")
                         .font(SkyTheme.Font.caption)
+                        .fontWeight(.semibold)
                         .foregroundStyle(SkyTheme.Color.primary)
                         .lineLimit(1)
                 }
             }
             .frame(width: 56, alignment: .leading)
-            Text(pace)
-                .foregroundStyle(header ? SkyTheme.Color.secondary : SkyTheme.Color.primary)
+            splitText(pace, header: header, pace: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Text(heart)
+            splitText(heart, header: header, pace: false)
                 .frame(width: 48, alignment: .leading)
-            Text(cadence)
+            splitText(cadence, header: header, pace: false)
                 .frame(width: 48, alignment: .leading)
-            Text(energy)
+            splitText(energy, header: header, pace: false)
                 .frame(width: 44, alignment: .trailing)
         }
-        .font(header ? SkyTheme.Font.caption : SkyTheme.Font.footnote.weight(.semibold))
-        .foregroundStyle(header ? SkyTheme.Color.secondary : SkyTheme.Color.ink)
-        .lineLimit(1)
-        .minimumScaleFactor(0.6)
-        .monospacedDigit()
-        .padding(.vertical, 4)
+        .padding(.horizontal, contentInset)
+        .frame(minHeight: 36)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func splitText(_ text: String, header: Bool, pace: Bool) -> some View {
+        Text(text)
+            .font(SkyTheme.Font.footnote)
+            .fontWeight(.semibold)
+            .foregroundStyle(splitColor(header: header, pace: pace, text: text))
+            .monospacedDigit()
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+    }
+
+    private func splitColor(header: Bool, pace: Bool, text: String) -> Color {
+        if header || text == "—" { return SkyTheme.Color.secondary }
+        if pace { return SkyTheme.Color.primary }
+        return SkyTheme.Color.ink
     }
 
     private func splitLabel(_ split: KilometerSplit) -> String {
@@ -723,17 +737,87 @@ private struct LiveDetailModules: View {
         return "第 \(split.index) 公里，\(state)，配速 \(Format.pace(split.paceSecPerKm))，心率 \(Format.integer(split.heartRate))，步频 \(Format.integer(split.cadence))，活动消耗 \(energyText(split.energyKilocalories)) 千卡"
     }
 
+    private var paceCard: some View {
+        let usable = session.paceSeries.filter { $0.value.isFinite && $0.value > 0 && $0.value < 3_600 }
+        let samples = LiveSeriesPlot.samples(usable)
+        let current = session.paceSecPerKm
+        let average = averagePaceSecPerKm
+        return VStack(alignment: .leading, spacing: 12) {
+            LiveSectionTitle(title: "配速区间（分钟/公里）")
+            Group {
+                if samples.count >= 2 {
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack(alignment: .top, spacing: 8) {
+                            LiveMetricHeadline(
+                                value: Format.pace(current),
+                                label: "当前",
+                                color: paceHeadlineColor(current)
+                            )
+                            LiveMetricHeadline(
+                                value: Format.pace(average),
+                                label: "平均",
+                                color: paceHeadlineColor(average)
+                            )
+                        }
+                        LiveTimeChart(
+                            samples: samples,
+                            accent: SkyTheme.Color.Metric.pace,
+                            zoneIndex: LivePaceZones.index(of:),
+                            invert: true,
+                            yDomainOverride: WorkoutChartMath.paceScale(usable).domain
+                        )
+                        .frame(height: 168)
+                        .accessibilityHidden(true)
+                        LivePaceZoneList(points: usable)
+                    }
+                } else {
+                    Text("配速还在采集")
+                        .font(SkyTheme.Font.subheadline)
+                        .foregroundStyle(SkyTheme.Color.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, SkyTheme.Spacing.related)
+                }
+            }
+            .padding(.horizontal, contentInset)
+        }
+        .liveCard()
+    }
+
+    /// Same formula as the summary grid and `WorkoutRecord.averagePaceSecPerKm`.
+    private var averagePaceSecPerKm: Double {
+        guard session.distanceMeters > 1, session.elapsed > 0 else { return 0 }
+        return session.elapsed / (session.distanceMeters / 1000)
+    }
+
+    private func paceHeadlineColor(_ pace: Double) -> Color {
+        let colors = SkyTheme.Color.Zone.Label.ordered
+        let index = LivePaceZones.index(of: pace)
+        guard pace > 0, pace < 3_600, colors.indices.contains(index) else { return SkyTheme.Color.Metric.pace }
+        return colors[index]
+    }
+
     private var heartCard: some View {
         let samples = LiveSeriesPlot.samples(session.heartSeries)
         let average = TrainingSeriesMath.displayAverage(stored: 0, points: session.heartSeries)
         return VStack(alignment: .leading, spacing: 12) {
-            LiveSectionTitle(title: "心率", trailing: "次/分")
+            LiveSectionTitle(title: "心率（次/分）")
             Group {
                 if samples.count >= 2 {
                     VStack(alignment: .leading, spacing: 12) {
-                        statLine("当前 \(Format.integer(session.heartRate))", "平均 \(Format.integer(average))")
-                        LiveTimeChart(samples: samples)
-                            .frame(height: 150)
+                        HStack(alignment: .top, spacing: 8) {
+                            LiveMetricHeadline(
+                                value: Format.integer(session.heartRate),
+                                label: "当前",
+                                color: heartHeadlineColor(session.heartRate)
+                            )
+                            LiveMetricHeadline(
+                                value: Format.integer(average),
+                                label: "平均",
+                                color: heartHeadlineColor(average)
+                            )
+                        }
+                        LiveTimeChart(samples: samples, zoneIndex: LiveHeartZones.index(of:))
+                            .frame(height: 168)
                             .accessibilityHidden(true)
                         LiveHeartZoneList(points: session.heartSeries)
                     }
@@ -751,17 +835,35 @@ private struct LiveDetailModules: View {
         .accessibilityElement(children: .contain)
     }
 
+    private func heartHeadlineColor(_ bpm: Double) -> Color {
+        let colors = SkyTheme.Color.Zone.Label.ordered
+        let index = LiveHeartZones.index(of: bpm)
+        guard bpm > 0, colors.indices.contains(index) else { return SkyTheme.Color.Metric.heartRate }
+        return colors[index]
+    }
+
     private var cadenceCard: some View {
         let samples = LiveSeriesPlot.samples(session.cadenceSeries)
         let average = TrainingSeriesMath.displayAverage(stored: 0, points: session.cadenceSeries)
         return VStack(alignment: .leading, spacing: 12) {
-            LiveSectionTitle(title: "步频", trailing: "步/分")
+            LiveSectionTitle(title: "步频（步/分）")
             Group {
                 if samples.count >= 2 {
                     VStack(alignment: .leading, spacing: 12) {
-                        statLine("当前 \(Format.integer(session.cadence))", "平均 \(Format.integer(average))")
-                        LiveTimeChart(samples: samples)
-                            .frame(height: 150)
+                        HStack(alignment: .top, spacing: 8) {
+                            LiveMetricHeadline(
+                                value: Format.integer(session.cadence),
+                                label: "当前",
+                                color: SkyTheme.Color.chartTrack
+                            )
+                            LiveMetricHeadline(
+                                value: Format.integer(average),
+                                label: "平均",
+                                color: SkyTheme.Color.chartTrack
+                            )
+                        }
+                        LiveTimeChart(samples: samples, accent: SkyTheme.Color.chartTrack)
+                            .frame(height: 168)
                             .accessibilityHidden(true)
                     }
                 } else {
@@ -792,19 +894,20 @@ private struct LiveDetailModules: View {
         let climb = Int(session.elevationGainMeters.rounded())
         let drop = Int(session.elevationLossMeters.rounded())
         return VStack(alignment: .leading, spacing: 12) {
-            LiveSectionTitle(title: "爬升下降", trailing: "米")
+            LiveSectionTitle(title: "爬升下降（米）")
             VStack(alignment: .leading, spacing: 12) {
-                Text("爬升 \(climb) 米 · 下降 \(drop) 米")
-                    .font(SkyTheme.Font.subheadline)
-                    .fontWeight(.semibold)
-                    .foregroundStyle(SkyTheme.Color.ink)
+                HStack(alignment: .top, spacing: 8) {
+                    LiveMetricHeadline(value: "\(climb)", label: "爬升", color: SkyTheme.Color.chartNeutral)
+                    LiveMetricHeadline(value: "\(drop)", label: "下降", color: SkyTheme.Color.chartNeutral)
+                }
                 if samples.count >= 2 {
                     LiveElevationChart(
                         samples: samples,
                         markerKilometers: fix.progressedKilometers,
-                        lineColor: SkyTheme.Color.chartNeutral
+                        lineColor: SkyTheme.Color.chartNeutral,
+                        detailChrome: true
                     )
-                    .frame(height: 150)
+                    .frame(height: 168)
                     .accessibilityHidden(true)
                 }
             }
@@ -817,21 +920,35 @@ private struct LiveDetailModules: View {
 
     private var trackedElevationCard: some View {
         let samples = RouteStats.profile(session.route)
+        let summary = climbSummary
         return VStack(alignment: .leading, spacing: 12) {
-            LiveSectionTitle(title: "爬升下降", trailing: "米")
+            LiveSectionTitle(title: "爬升下降（米）")
             VStack(alignment: .leading, spacing: 12) {
-                if let summary = climbSummary {
-                    Text(summary)
-                        .font(SkyTheme.Font.subheadline)
-                        .fontWeight(.semibold)
-                        .foregroundStyle(SkyTheme.Color.ink)
+                if let summary {
+                    HStack(alignment: .top, spacing: 8) {
+                        LiveMetricHeadline(
+                            value: "\(summary.climb)",
+                            label: "爬升",
+                            color: SkyTheme.Color.Metric.elevation
+                        )
+                        LiveMetricHeadline(
+                            value: "\(summary.drop)",
+                            label: "下降",
+                            color: SkyTheme.Color.Metric.elevation
+                        )
+                    }
                 }
                 if showsElevation(samples) {
-                    LiveElevationChart(samples: samples)
-                        .frame(height: 150)
+                    LiveElevationChart(
+                        samples: samples,
+                        lineColor: SkyTheme.Color.Metric.elevation,
+                        gradientFill: true,
+                        detailChrome: true
+                    )
+                        .frame(height: 168)
                         .accessibilityHidden(true)
                 } else {
-                    Text(climbSummary == nil ? "海拔还在采集" : "曲线还不明显")
+                    Text(summary == nil ? "海拔还在采集" : "曲线还不明显")
                         .font(SkyTheme.Font.subheadline)
                         .foregroundStyle(SkyTheme.Color.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -843,11 +960,11 @@ private struct LiveDetailModules: View {
         .liveCard()
     }
 
-    private var climbSummary: String? {
+    private var climbSummary: (climb: Int, drop: Int)? {
         let climb = Int(session.elevationGainMeters.rounded())
         let drop = Int(session.elevationLossMeters.rounded())
         guard climb >= 1 || drop >= 1 else { return nil }
-        return "爬升 \(climb) 米 · 下降 \(drop) 米"
+        return (climb, drop)
     }
 
     private func showsElevation(_ samples: [ElevationSample]) -> Bool {
@@ -856,16 +973,6 @@ private struct LiveDetailModules: View {
         let values = samples.map(\.changeMeters)
         guard let high = values.max(), let low = values.min() else { return false }
         return high - low >= ElevationNoise.gpsStepMeters
-    }
-
-    private func statLine(_ leading: String, _ trailing: String) -> some View {
-        HStack(spacing: 8) {
-            Text(leading).frame(maxWidth: .infinity, alignment: .leading)
-            Text(trailing).frame(maxWidth: .infinity, alignment: .trailing)
-        }
-        .font(SkyTheme.Font.subheadline)
-        .fontWeight(.semibold)
-        .foregroundStyle(SkyTheme.Color.ink)
     }
 
     private func energyText(_ kcal: Double) -> String {
@@ -1018,22 +1125,86 @@ private enum LiveSeriesPlot {
 
 private struct LiveTimeChart: View {
     var samples: [LivePlotPoint]
+    var accent: Color = SkyTheme.Color.chartTrack
+    /// When set, the stroke changes color at zone boundaries, matching the detail zone chart.
+    var zoneIndex: ((Double) -> Int)? = nil
+    /// Pace plots faster (smaller seconds) toward the top, same as the detail pace card.
+    var invert: Bool = false
+    /// Inverted pace domain from `WorkoutChartMath.paceScale`. Nil keeps a padded min–max.
+    var yDomainOverride: ClosedRange<Double>? = nil
 
     var body: some View {
-        Chart(samples) { sample in
-            LineMark(
-                x: .value("秒", sample.x),
-                y: .value("值", sample.y)
-            )
-            .interpolationMethod(.linear)
-            .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
-            .foregroundStyle(SkyTheme.Color.chartTrack)
+        Chart {
+            if let zoneIndex {
+                ForEach(Self.segments(samples, zoneIndex: zoneIndex)) { segment in
+                    ForEach(segment.points) { point in
+                        LineMark(
+                            x: .value("秒", point.x),
+                            y: .value("值", plotted(point.y)),
+                            series: .value("段", segment.id)
+                        )
+                        .interpolationMethod(.linear)
+                        .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+                        .foregroundStyle(Self.zoneColor(segment.zone, fallback: accent))
+                    }
+                }
+            } else {
+                ForEach(samples) { sample in
+                    LineMark(
+                        x: .value("秒", sample.x),
+                        y: .value("值", plotted(sample.y))
+                    )
+                    .interpolationMethod(.linear)
+                    .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+                    .foregroundStyle(accent)
+                }
+            }
         }
         .chartXScale(domain: xDomain)
-        .chartYScale(domain: yDomain)
+        .chartYScale(domain: resolvedYDomain)
+        .chartPlotStyle { plot in
+            plot.clipped()
+        }
         .chartLegend(.hidden)
         .chartXAxis { timeAxis }
         .chartYAxis { valueAxis }
+    }
+
+    private struct Segment: Identifiable {
+        var id: Int
+        var zone: Int
+        var points: [LivePlotPoint]
+    }
+
+    /// Repeats the boundary sample so the stroke stays continuous across a zone change.
+    private static func segments(_ samples: [LivePlotPoint], zoneIndex: (Double) -> Int) -> [Segment] {
+        guard let first = samples.first else { return [] }
+        var segments: [Segment] = []
+        var zone = zoneIndex(first.y)
+        var current: [LivePlotPoint] = [first]
+        var nextID = (samples.map(\.id).max() ?? 0) + 1
+        var segmentID = 0
+        for sample in samples.dropFirst() {
+            let sampleZone = zoneIndex(sample.y)
+            if sampleZone != zone {
+                segments.append(Segment(id: segmentID, zone: zone, points: current))
+                segmentID += 1
+                let bridge = LivePlotPoint(id: nextID, x: current[current.count - 1].x, y: current[current.count - 1].y)
+                nextID += 1
+                current = [bridge, sample]
+                zone = sampleZone
+            } else {
+                current.append(sample)
+            }
+        }
+        segments.append(Segment(id: segmentID, zone: zone, points: current))
+        return segments
+    }
+
+    private static func zoneColor(_ index: Int, fallback: Color) -> Color {
+        let colors = SkyTheme.Color.Zone.ordered
+        guard colors.indices.contains(index) else { return fallback }
+        return colors[index]
     }
 
     private var xDomain: ClosedRange<Double> {
@@ -1042,8 +1213,9 @@ private struct LiveTimeChart: View {
         return first...max(first + 1, last)
     }
 
-    private var yDomain: ClosedRange<Double> {
-        let values = samples.map(\.y)
+    private var resolvedYDomain: ClosedRange<Double> {
+        if let yDomainOverride { return yDomainOverride }
+        let values = samples.map { plotted($0.y) }
         let low = values.min() ?? 0
         let high = values.max() ?? 0
         let span = high - low
@@ -1051,10 +1223,15 @@ private struct LiveTimeChart: View {
         return (low - pad)...(high + pad)
     }
 
+    private func plotted(_ value: Double) -> Double {
+        invert ? -value : value
+    }
+
     private var timeAxis: some AxisContent {
         AxisMarks(values: .automatic(desiredCount: 4)) { value in
-            AxisGridLine().foregroundStyle(SkyTheme.Color.separator.opacity(0.7))
-            AxisValueLabel {
+            AxisGridLine(stroke: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                .foregroundStyle(SkyTheme.Color.separator.opacity(0.55))
+            AxisValueLabel(centered: false, anchor: .top, collisionResolution: .truncate) {
                 if let second = value.as(Double.self) {
                     Text(Format.clock(max(0, second)))
                         .font(SkyTheme.Font.caption)
@@ -1066,22 +1243,33 @@ private struct LiveTimeChart: View {
 
     private var valueAxis: some AxisContent {
         AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { value in
-            AxisGridLine().foregroundStyle(SkyTheme.Color.separator.opacity(0.55))
+            AxisGridLine().foregroundStyle(SkyTheme.Color.separator.opacity(0.45))
             AxisValueLabel {
                 if let number = value.as(Double.self) {
-                    Text(String(Int(number.rounded())))
+                    Text(axisText(number))
                         .font(SkyTheme.Font.caption)
                         .foregroundStyle(SkyTheme.Color.secondary)
                 }
             }
         }
     }
+
+    private func axisText(_ number: Double) -> String {
+        guard invert else { return String(Int(number.rounded())) }
+        let label = Format.pace(-number)
+        return label == "—" ? "" : label
+    }
 }
 
 private struct LiveElevationChart: View {
     var samples: [ElevationSample]
     var markerKilometers: Double? = nil
-    var lineColor: Color = SkyTheme.Color.chartTrack
+    var lineColor: Color = SkyTheme.Color.Metric.elevation
+    /// Recorded climb uses the detail elevation wash. The planned profile stays a flat tint.
+    var gradientFill: Bool = false
+    /// Dashed distance axis and a trailing meter axis, matching the detail elevation card.
+    /// The map strip leaves this off.
+    var detailChrome: Bool = false
 
     var body: some View {
         Chart {
@@ -1091,7 +1279,7 @@ private struct LiveElevationChart: View {
                     yStart: .value("基准", 0),
                     yEnd: .value("升降", sample.changeMeters)
                 )
-                .foregroundStyle(lineColor.opacity(0.18))
+                .foregroundStyle(areaStyle)
                 LineMark(
                     x: .value("公里", sample.distanceKilometers),
                     y: .value("升降", sample.changeMeters)
@@ -1115,9 +1303,37 @@ private struct LiveElevationChart: View {
         }
         .chartXScale(domain: xDomain)
         .chartYScale(domain: yDomain)
+        .chartPlotStyle { plot in
+            plot.clipped()
+        }
         .chartLegend(.hidden)
-        .chartXAxis { distanceAxis }
-        .chartYAxis { meterAxis }
+        .chartXAxis {
+            if detailChrome {
+                detailDistanceAxis
+            } else {
+                distanceAxis
+            }
+        }
+        .chartYAxis {
+            if detailChrome {
+                detailMeterAxis
+            } else {
+                meterAxis
+            }
+        }
+    }
+
+    private var areaStyle: AnyShapeStyle {
+        if gradientFill {
+            return AnyShapeStyle(
+                LinearGradient(
+                    colors: [lineColor.opacity(0.28), lineColor.opacity(0.04)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            )
+        }
+        return AnyShapeStyle(lineColor.opacity(0.18))
     }
 
     private var xDomain: ClosedRange<Double> {
@@ -1150,9 +1366,36 @@ private struct LiveElevationChart: View {
         }
     }
 
+    private var detailDistanceAxis: some AxisContent {
+        AxisMarks(values: .automatic(desiredCount: 4)) { value in
+            AxisGridLine(stroke: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                .foregroundStyle(SkyTheme.Color.separator.opacity(0.55))
+            AxisValueLabel(centered: false, anchor: .top, collisionResolution: .truncate) {
+                if let kilometers = value.as(Double.self) {
+                    Text(PlannedRouteProgress.axisLabel(distanceKilometers: kilometers))
+                        .font(SkyTheme.Font.caption)
+                        .foregroundStyle(SkyTheme.Color.secondary)
+                }
+            }
+        }
+    }
+
     private var meterAxis: some AxisContent {
         AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { value in
             AxisGridLine().foregroundStyle(SkyTheme.Color.separator.opacity(0.55))
+            AxisValueLabel {
+                if let number = value.as(Double.self) {
+                    Text(String(Int(number.rounded())))
+                        .font(SkyTheme.Font.caption)
+                        .foregroundStyle(SkyTheme.Color.secondary)
+                }
+            }
+        }
+    }
+
+    private var detailMeterAxis: some AxisContent {
+        AxisMarks(position: .trailing, values: .automatic(desiredCount: 4)) { value in
+            AxisGridLine().foregroundStyle(SkyTheme.Color.separator.opacity(0.45))
             AxisValueLabel {
                 if let number = value.as(Double.self) {
                     Text(String(Int(number.rounded())))
@@ -1207,6 +1450,63 @@ private enum LiveHeartZones {
             )
         }
     }
+
+    static func index(of value: Double) -> Int {
+        bands.firstIndex { value >= $0.lower && value < $0.upper } ?? 0
+    }
+}
+
+/// Same pace bands and order as the record-detail pace card.
+private enum LivePaceZones {
+    static let bands: [ZoneBand] = [
+        ZoneBand(name: "有氧基础", range: "≥7'00\"", lower: 420, upper: .infinity),
+        ZoneBand(name: "有氧耐力", range: "6'00\"–6'59\"", lower: 360, upper: 420),
+        ZoneBand(name: "乳酸阈值", range: "5'30\"–5'59\"", lower: 330, upper: 360),
+        ZoneBand(name: "速度耐力", range: "5'00\"–5'29\"", lower: 300, upper: 330),
+        ZoneBand(name: "冲刺能力", range: "<5'00\"", lower: 0.001, upper: 300)
+    ]
+
+    static func index(of pace: Double) -> Int {
+        bands.firstIndex { $0.contains(pace) } ?? 0
+    }
+}
+
+private struct LivePaceZoneList: View {
+    var points: [SeriesPoint]
+
+    var body: some View {
+        let shares = ZoneDwell.shares(points: points, bands: LivePaceZones.bands)
+        return VStack(spacing: SkyTheme.Spacing.related) {
+            ForEach(Array(shares.enumerated()), id: \.element.id) { index, share in
+                LiveZoneShareRow(
+                    name: share.name,
+                    range: share.range,
+                    time: Format.clock(share.seconds),
+                    percent: percentText(share.fraction),
+                    fraction: share.fraction,
+                    mark: zoneMark(index),
+                    label: zoneLabel(index)
+                )
+            }
+        }
+    }
+
+    private func zoneMark(_ index: Int) -> Color {
+        let colors = SkyTheme.Color.Zone.ordered
+        guard colors.indices.contains(index) else { return SkyTheme.Color.Zone.base }
+        return colors[index]
+    }
+
+    private func zoneLabel(_ index: Int) -> Color {
+        let colors = SkyTheme.Color.Zone.Label.ordered
+        guard colors.indices.contains(index) else { return SkyTheme.Color.Zone.Label.base }
+        return colors[index]
+    }
+
+    private func percentText(_ fraction: Double) -> String {
+        guard fraction > 0 else { return "0%" }
+        return String(format: "%.1f%%", fraction * 100)
+    }
 }
 
 private struct LiveHeartZoneList: View {
@@ -1217,47 +1517,117 @@ private struct LiveHeartZoneList: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("心率区间")
-                .font(SkyTheme.Font.headline)
-                .foregroundStyle(SkyTheme.Color.ink)
-            ForEach(shares) { share in
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 8) {
-                        Text(share.name)
-                            .frame(width: 48, alignment: .leading)
-                        Text(share.range)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.6)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        Text(Format.clock(share.seconds))
-                            .monospacedDigit()
-                        Text(percentText(share.fraction))
-                            .monospacedDigit()
-                            .frame(width: 52, alignment: .trailing)
-                    }
-                    .font(SkyTheme.Font.caption)
-                    .foregroundStyle(SkyTheme.Color.ink)
-                    GeometryReader { geo in
-                        ZStack(alignment: .leading) {
-                            Capsule().fill(SkyTheme.Color.separator.opacity(0.45))
-                            Capsule()
-                                .fill(SkyTheme.Color.primary)
-                                .frame(width: max(0, geo.size.width * share.fraction))
-                        }
-                    }
-                    .frame(height: 8)
-                    .accessibilityHidden(true)
-                }
-                .accessibilityElement(children: .combine)
+        VStack(spacing: SkyTheme.Spacing.related) {
+            ForEach(Array(shares.enumerated()), id: \.element.id) { index, share in
+                LiveZoneShareRow(
+                    name: share.name,
+                    range: share.range,
+                    time: Format.clock(share.seconds),
+                    percent: percentText(share.fraction),
+                    fraction: share.fraction,
+                    mark: zoneMark(index),
+                    label: zoneLabel(index)
+                )
             }
         }
-        .padding(.top, 4)
+    }
+
+    private func zoneMark(_ index: Int) -> Color {
+        let colors = SkyTheme.Color.Zone.ordered
+        guard colors.indices.contains(index) else { return SkyTheme.Color.Zone.base }
+        return colors[index]
+    }
+
+    private func zoneLabel(_ index: Int) -> Color {
+        let colors = SkyTheme.Color.Zone.Label.ordered
+        guard colors.indices.contains(index) else { return SkyTheme.Color.Zone.Label.base }
+        return colors[index]
     }
 
     private func percentText(_ fraction: Double) -> String {
         guard fraction > 0 else { return "0%" }
         return String(format: "%.1f%%", fraction * 100)
+    }
+}
+
+/// Figure, then caption. Same stack as the detail-page zone and elevation headlines.
+private struct LiveMetricHeadline: View {
+    var value: String
+    var label: String
+    var color: Color
+
+    private var missing: Bool { value == "—" }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(value)
+                .font(SkyTheme.Font.title2)
+                .fontWeight(.bold)
+                .foregroundStyle(missing ? SkyTheme.Color.secondary : color)
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+            Text(label)
+                .font(SkyTheme.Font.caption)
+                .fontWeight(.medium)
+                .foregroundStyle(SkyTheme.Color.secondary)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// Zone time sitting inside the bar, matching the detail-page share row.
+/// The name, range, duration, and percent stay the live values.
+private struct LiveZoneShareRow: View {
+    var name: String
+    var range: String
+    var time: String
+    var percent: String
+    var fraction: Double
+    var mark: Color
+    var label: Color
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(name)
+                .font(SkyTheme.Font.caption)
+                .fontWeight(.semibold)
+                .foregroundStyle(label)
+                .lineLimit(1)
+            Text(range)
+                .font(SkyTheme.Font.caption)
+                .foregroundStyle(SkyTheme.Color.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+            Spacer(minLength: 0)
+            HStack(spacing: 2) {
+                Text(time)
+                    .foregroundStyle(SkyTheme.Color.secondary)
+                Text(percent)
+                    .foregroundStyle(SkyTheme.Color.ink)
+            }
+            .font(SkyTheme.Font.caption)
+            .monospacedDigit()
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+        }
+        .padding(.horizontal, 8)
+        .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+        .background {
+            GeometryReader { geo in
+                let width = max(0, min(1, fraction.isFinite ? fraction : 0)) * geo.size.width
+                ZStack(alignment: .leading) {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(SkyTheme.Color.separator.opacity(0.28))
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(mark.opacity(0.35))
+                        .frame(width: width)
+                }
+            }
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 
