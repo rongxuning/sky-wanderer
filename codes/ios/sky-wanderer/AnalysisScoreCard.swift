@@ -66,6 +66,9 @@ struct AnalysisBoard: View {
         RecordStats.make(workouts: app.workouts, window: window, now: periodAnchor)
     }
 
+    /// Derived on each draw from the workouts already stored in `phone.json`.
+    /// Nothing about the eight axes is written back, so an app update recomputes
+    /// the radar from those records instead of keeping the old sample.
     private var scoreModel: AnalysisScoreCardModel {
         AnalysisScore.card(workouts: app.workouts, now: scoreClock)
     }

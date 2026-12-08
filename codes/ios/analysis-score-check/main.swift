@@ -397,6 +397,22 @@ let unrecovered = scoreCard([
 ])
 check(recovered.current[.recovery]! != unrecovered.current[.recovery]!, "a stored one-minute heart-rate drop changes 恢复")
 
+// An updated app reads the workout list it already saved. The file has no score field.
+let stored = session(start: shanghai(2026, 11, 10, 8), minutes: 50, heart: 128, cadence: 172, climb: 80)
+let encoder = JSONEncoder()
+encoder.dateEncodingStrategy = .iso8601
+let decoder = JSONDecoder()
+decoder.dateDecodingStrategy = .iso8601
+let archived = try! encoder.encode([stored])
+let archivedText = String(data: archived, encoding: .utf8)!
+check(!archivedText.contains("composite"), "a saved workout does not store the composite")
+check(!archivedText.contains("体力"), "a saved workout does not store axis scores")
+let restored = try! decoder.decode([WorkoutRecord].self, from: archived)
+let fromDisk = scoreCard(restored)
+check(fromDisk == scoreCard([stored]), "decoding the saved record reproduces the same score")
+check(fromDisk.composite != 73, "an update does not keep the old sample composite")
+check(fromDisk.current[.stamina]! > 0, "the saved heart rate still builds 体力")
+
 // MARK: - Period title + Monday-first calendar
 
 let periodCalendar = AnalysisPeriodCalendar.shanghai
