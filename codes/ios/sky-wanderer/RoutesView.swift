@@ -1172,16 +1172,12 @@ struct RouteDetailView: View {
     }
 
     private func elevationModule(_ route: SavedRoute) -> some View {
-        // Y-axis numbers share the title text's leading edge (card pad + accent + gap).
-        let titleTextLeading =
-            SkyTheme.Spacing.cardPadding
-            + 4
-            + SkyTheme.Spacing.related
+        // Y-axis numbers share the section accent's leading edge (same card pad as the title).
         return VStack(alignment: .leading, spacing: 12) {
             RouteDetailSectionTitle(title: "海拔信息")
             ElevationProfileChart(route: route)
                 .frame(height: RouteDetailChrome.elevationChartHeight)
-                .padding(.leading, titleTextLeading)
+                .padding(.leading, SkyTheme.Spacing.cardPadding)
                 .padding(.trailing, SkyTheme.Spacing.cardPadding)
         }
         .routeDetailCard()
@@ -1659,7 +1655,9 @@ private struct ElevationProfileChart: View {
     var route: SavedRoute
     @State private var plotWidth: CGFloat = 0
 
-    private static let yAxisWidth: CGFloat = 36
+    /// Fits four-digit meter labels at 10pt; keep tight against the plot.
+    private static let yAxisWidth: CGFloat = 28
+    private static let yAxisPlotGap: CGFloat = 2
     private static let axisSpacing: CGFloat = 4
     private static let tickBandHeight: CGFloat = 7
     private static let axisTextRowHeight: CGFloat = 16
@@ -1710,7 +1708,7 @@ private struct ElevationProfileChart: View {
             let labelBand = checkpointLabelBandHeight
             let axisHeight = Self.axisSpacing + distanceAxisHeight
             let curveHeight = max(64, outer.size.height - axisHeight - labelBand)
-            HStack(alignment: .top, spacing: 4) {
+            HStack(alignment: .top, spacing: Self.yAxisPlotGap) {
                 yAxis(low: low, high: high)
                     .frame(width: Self.yAxisWidth, height: curveHeight, alignment: .leading)
                     .padding(.top, labelBand)
