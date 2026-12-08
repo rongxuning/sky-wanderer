@@ -361,7 +361,10 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
     private var collecting = false
     /// True while `finishPrimary` is inside `finishWorkout`, so a session-end callback cannot discard it.
     private var finishing = false
-    /// UUID returned by the one `finishWorkout` on this primary. A later end must not discard it.
+    /// Phone ended the mirror, or sent abort, while `finishWorkout` was still running.
+    private var abortRequested = false
+    /// UUID returned by the one `finishWorkout` on this primary. Cleared when the session refs go away
+    /// so the next workout cannot reuse it and skip `finishWorkout`.
     private var savedHealthID: String?
     /// Last sensor payload pushed to the phone. Skip duplicates so WCSession is not flooded.
     private var lastPushed = PhoneWatchSensorPush.Reading()
@@ -376,6 +379,9 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
     @MainActor
     private func begin(_ configuration: HKWorkoutConfiguration) async {
         guard session == nil else { return }
+        savedHealthID = nil
+        finishing = false
+        abortRequested = false
         do {
             // Skip the permission sheet when share is already allowed so the
             // watch can enter workout mode as soon as startWatchApp lands.
@@ -423,14 +429,19 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
     @MainActor
     private func discard() {
         let wasCollecting = collecting
+        let saved = savedHealthID != nil
         collecting = false
+        finishing = false
+        abortRequested = false
+        savedHealthID = nil
         let builder = self.builder
         let session = self.session
         self.builder = nil
         self.session = nil
         lastPushed = PhoneWatchSensorPush.Reading()
+        WatchCompanionMirror.shared.apply(.idle())
         // A saved primary must not be discarded — that deletes the one Health workout.
-        if wasCollecting, savedHealthID == nil {
+        if wasCollecting, !saved {
             builder?.discardWorkout()
         }
         session?.end()
@@ -451,9 +462,15 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
     /// Session ended. Discard only when this primary never saved.
     /// `endCollection` alone lets watchOS write a second workout (户外跑步, activity icon)
     /// beside the phone's finish (Sky, blank list icon).
+    /// An end that arrives during `finishWorkout` is remembered. Ignoring it left the
+    /// session installed when `finishWorkout` then failed, so the next workout could not start.
     @MainActor
     private func releaseAfterRemoteEnd(_ date: Date) {
-        if finishing { return }
+        if finishing {
+            abortRequested = true
+            _ = date
+            return
+        }
         let builder = self.builder
         let wasCollecting = collecting
         let saved = savedHealthID != nil
@@ -468,8 +485,27 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
         session = nil
         builder = nil
         collecting = false
+        finishing = false
+        abortRequested = false
+        savedHealthID = nil
         lastPushed = PhoneWatchSensorPush.Reading()
         WatchCompanionMirror.shared.apply(.idle())
+    }
+
+    /// Phone timed out and is saving the mirror itself. Drop this primary unless it already saved.
+    @MainActor
+    private func abortPrimary() {
+        if let savedHealthID {
+            if let session {
+                sendFinished(uuid: savedHealthID, session: session)
+            }
+            return
+        }
+        if finishing {
+            abortRequested = true
+            return
+        }
+        discard()
     }
 
     /// Phone asked this primary to be the only saver. Stamp the real sport (trail / indoor)
@@ -482,13 +518,23 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
             }
             return
         }
+        if finishing || abortRequested { return }
         guard let session, let builder else { return }
         finishing = true
         await stamp(builder, sport: sport, startPin: startPin)
+        if abortRequested {
+            discard()
+            return
+        }
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             builder.endCollection(withEnd: Date()) { _, _ in
                 continuation.resume()
             }
+        }
+        if abortRequested {
+            // endCollection without finishWorkout. Discard so watchOS does not keep a second sample.
+            discard()
+            return
         }
         let workout: HKWorkout? = await withCheckedContinuation { continuation in
             builder.finishWorkout { workout, _ in
@@ -496,7 +542,8 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
             }
         }
         guard let id = workout?.uuid.uuidString else {
-            finishing = false
+            // Failed save must release the session. Leaving it installed blocks the next workout.
+            discard()
             return
         }
         // Set before clearing `finishing`, so an `.ended` callback cannot discard this sample.
@@ -511,9 +558,16 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
         session.sendToRemoteWorkoutSession(data: data) { _, _ in }
     }
 
+    /// Retried once. A missed indoor / brand stamp leaves a blank glyph in 健身「训练与练习」.
     @MainActor
     private func stamp(_ builder: HKLiveWorkoutBuilder, sport: SportKind, startPin: GeoPoint?) async {
         let metadata = sport.healthKitFinishMetadata(startPin: startPin)
+        let stamped = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+            builder.addMetadata(metadata) { success, _ in
+                continuation.resume(returning: success)
+            }
+        }
+        if stamped { return }
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             builder.addMetadata(metadata) { _, _ in
                 continuation.resume()
@@ -526,8 +580,16 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
         didReceiveDataFromRemoteWorkoutSession data: [Data]
     ) {
         for blob in data {
+            if PhoneWatchHealthFinish.isAbort(blob) {
+                Task { @MainActor in
+                    guard workoutSession === self.session else { return }
+                    self.abortPrimary()
+                }
+                return
+            }
             guard let request = PhoneWatchHealthFinish.parseRequest(blob) else { continue }
             Task { @MainActor in
+                guard workoutSession === self.session else { return }
                 await self.finishPrimary(sport: request.sport, startPin: request.startPin)
             }
             return

@@ -24,13 +24,15 @@
 stopLocal()           // 停传感器；保留 HK builder；本机记录 healthKitUUID = nil
 addWorkout(本机)       // 先落 Sky
 commitHealthWrite()   // 镜像：手表 primary 只 finishWorkout 一次；手机 discard，不 finish
+                      // 手表 12 秒内没回 UUID：手机发 abort，改由手机镜像 finish 这一次
                       // 无手表：手机 primary finishWorkout
-                      // 写出前 stamp IndoorWorkout + BrandName（含运动类型）
+                      // 写出前 stamp IndoorWorkout + BrandName（失败再写一次）
 attachHealthKitWrite  // 补 UUID + skyWritten；若曾误贴他源 UUID → denylist
 foldParallel…         // 查同窗：删 Sky 自有重复；他源 denylist；扫本机列表
 importFromApple()     // 再拉一次
 foldParallel…         // 再折一次；若仍有他源 → banner 提示去健康删除
-// commit 没有 UUID：导入后 absorbPendingHealthTwins（留下一条 Sky 来源，其余 denylist）
+// commit 没有 UUID：导入后 absorbPendingHealthTwins
+//   只在绑上 Sky 来源后清 pending；仅他源时拆掉误贴的 UUID，行继续等 Sky 样本
 ```
 
 所有权**禁止**用 `origin == .apple`。只认 `skyWrittenHealthKitUUIDs`（及刚写出的 UUID）。
@@ -56,7 +58,7 @@ foldParallel…         // 再折一次；若仍有他源 → banner 提示去�
 - **他源** UUID → 进 `deletedWorkouts`（Sky 列表不再导入）；健康 / 健身里可能仍可见  
 - fold **永不** delete / denylist 其他已登记的 `skyWritten` 会话
 
-竞态：`pendingSkyHealthWriteIDs`；`attach` 覆盖误贴他源 UUID 时 denylist 旧 id。
+竞态：`pendingSkyHealthWriteIDs`。导入可以把同窗样本先贴到这条 pending 行上，但只有绑上 Sky 来源才清 pending。仅看到他源时拆掉误贴的 UUID 并 denylist，行继续等手表同步。`attach` 覆盖误贴他源 UUID 时 denylist 旧 id。
 
 图标：写出的那一条在采集前和 finish 前写入 `HKMetadataKeyIndoorWorkout` + `HKMetadataKeyWorkoutBrandName = Sky`。App Icon 用单张 1024，由系统生成列表要用的全部尺寸。摘要能显示山羊图标而「训练与练习」空白，是因为手机镜像又 finish 了一次、那条没有带上这些元数据，或图标尺寸不全。
 

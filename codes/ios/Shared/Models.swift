@@ -2016,6 +2016,14 @@ enum HealthTwinPick {
         guard let first = sky.first else { return (nil, foreign) }
         return (first.healthKitUUID, sky.dropFirst().map(\.healthKitUUID) + foreign)
     }
+
+    /// Pending stays until a Sky sample is bound. Foreign twins alone must not
+    /// clear it: the Sky workout may still be syncing, and clearing lets that
+    /// sample append as a second row (and a later fold can delete it, because
+    /// the original row was never registered as Sky-written).
+    static func clearsPending(keep: String?) -> Bool {
+        keep != nil
+    }
 }
 
 enum WorkoutImport {
@@ -2054,11 +2062,15 @@ enum WorkoutImport {
                 continue
             }
             // Only reclaim onto rows still waiting for attachHealthKitWrite — never
-            // onto arbitrary device-only history.
-            if let index = workouts.firstIndex(where: {
-                pendingSkyHealthWriteIDs.contains($0.id)
-                    && WorkoutDenylist.healthIdentity($0.healthKitUUID) == nil
-                    && WorkoutOverlap.isParallel($0, record)
+            // onto arbitrary device-only history. A second parallel sample in the
+            // same batch replaces the id on that row instead of appending. Absorb
+            // then binds the Sky-authored sample from Health.
+            if let index = workouts.firstIndex(where: { workout in
+                guard pendingSkyHealthWriteIDs.contains(workout.id) else { return false }
+                if let id = WorkoutDenylist.healthIdentity(workout.healthKitUUID), written.contains(id) {
+                    return false
+                }
+                return WorkoutOverlap.isParallel(workout, record)
             }) {
                 var merged = merging(workouts[index], with: record)
                 merged.healthKitUUID = healthID

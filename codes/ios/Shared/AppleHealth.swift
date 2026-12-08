@@ -203,6 +203,99 @@ enum AppleHealth {
         return found.first
     }
 
+    /// Poll until the watch's sample has synced to this device, or the attempts run out.
+    static func pollWorkout(uuid: String, attempts: Int) async -> HKWorkout? {
+        let tries = max(attempts, 1)
+        for attempt in 0..<tries {
+            if let workout = await workout(uuid: uuid) { return workout }
+            if attempt + 1 < tries {
+                try? await Task.sleep(nanoseconds: 500_000_000)
+            }
+        }
+        return nil
+    }
+
+    private static let routeGate = NSLock()
+    /// GPS routes still waiting for the watch sample to appear in this device's Health store.
+    private static var pendingRoutes: [String: [GeoPoint]] = [:]
+    private static var flushingRoutes: Set<String> = []
+
+    /// Remember a route whose Health sample is not on this device yet.
+    /// A later `flushPendingRoutes` (finish's background retry, or the next import) writes it.
+    static func enqueueRouteAttach(uuid: String, route: [GeoPoint]) {
+        guard route.count >= 2, let id = WorkoutDenylist.healthIdentity(uuid) else { return }
+        routeGate.lock()
+        pendingRoutes[id] = route
+        routeGate.unlock()
+        Task { await flushPendingRoutes(attemptsEach: 40) }
+    }
+
+    /// Write any queued routes whose workouts are now visible. `attemptsEach` is per id.
+    /// Each id is tried once per call so a sample that is still absent cannot spin.
+    static func flushPendingRoutes(attemptsEach: Int = 1) async {
+        var tried: Set<String> = []
+        while let next = takePendingRoute(skipping: tried) {
+            tried.insert(next.id)
+            let workout = await pollWorkout(uuid: next.id, attempts: attemptsEach)
+            if let workout {
+                do {
+                    try await saveRoute(next.route, workout: workout)
+                    routeGate.lock()
+                    pendingRoutes[next.id] = nil
+                    routeGate.unlock()
+                } catch {
+                    // Keep the points. The next import tries again.
+                }
+            }
+            routeGate.lock()
+            flushingRoutes.remove(next.id)
+            routeGate.unlock()
+        }
+    }
+
+    private static func takePendingRoute(skipping tried: Set<String>) -> (id: String, route: [GeoPoint])? {
+        routeGate.lock()
+        defer { routeGate.unlock() }
+        guard let id = pendingRoutes.keys.first(where: { !flushingRoutes.contains($0) && !tried.contains($0) }),
+              let route = pendingRoutes[id] else { return nil }
+        flushingRoutes.insert(id)
+        return (id, route)
+    }
+
+    static func saveRoute(_ route: [GeoPoint], workout: HKWorkout) async throws {
+        let locations = route.map { point in
+            CLLocation(
+                coordinate: point.coordinate,
+                altitude: point.altitude,
+                horizontalAccuracy: 8,
+                verticalAccuracy: 8,
+                timestamp: point.timestamp ?? Date()
+            )
+        }
+        let builder = HKWorkoutRouteBuilder(healthStore: store, device: nil)
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            builder.insertRouteData(locations) { success, error in
+                if let error {
+                    continuation.resume(throwing: error)
+                    return
+                }
+                guard success else {
+                    continuation.resume(throwing: RecorderError.failed)
+                    return
+                }
+                builder.finishRoute(with: workout, metadata: nil) { saved, error in
+                    if let error {
+                        continuation.resume(throwing: error)
+                    } else if saved == nil {
+                        continuation.resume(throwing: RecorderError.failed)
+                    } else {
+                        continuation.resume()
+                    }
+                }
+            }
+        }
+    }
+
     /// Deletes Sky-authored Health workouts by UUID. Foreign samples are skipped
     /// (HealthKit only allows deleting objects this app saved).
     @discardableResult
@@ -1280,9 +1373,9 @@ final class AppleWorkoutRecorder: NSObject, HKWorkoutSessionDelegate, HKLiveWork
     /// Persists the builder into Health / Fitness. Called from `LiveSession.commitHealthWrite`
     /// after the local Sky row is already saved.
     ///
-    /// A mirrored session's primary lives on the watch. Finishing the phone builder
-    /// as well writes a second workout: one titled Sky with a blank list icon, and
-    /// one 户外跑步 with the activity glyph. The watch finishes once; this side discards.
+    /// A mirrored session's primary lives on the watch. Finishing both builders
+    /// writes two workouts. The watch finishes once and this side discards, unless
+    /// the watch does not answer — then the phone saves the mirror and the watch discards.
     func finish(route: [GeoPoint]) async -> FinishOutcome {
         guard let session, let builder else { return FinishOutcome(healthID: nil, routeError: nil) }
         collecting = false
@@ -1349,27 +1442,38 @@ final class AppleWorkoutRecorder: NSObject, HKWorkoutSessionDelegate, HKLiveWork
             }
         }
         mirroredFinishWait = nil
-        recordedSport = .other
-        tagsTrailRun = false
-        self.session = nil
-        self.builder = nil
-        // Discard before the session ends so the mirror cannot auto-save when it stops.
-        builder.discardWorkout()
-        session.end()
-        guard let healthID else { return FinishOutcome(healthID: nil, routeError: nil) }
-        var routeError: String?
-        if !route.isEmpty {
-            if let workout = await pollSavedWorkout(uuid: healthID) {
-                do {
-                    try await save(route: route, workout: workout)
-                } catch {
-                    routeError = error.localizedDescription
-                }
-            } else {
-                routeError = "还在从手表同步"
+        if let healthID {
+            recordedSport = .other
+            tagsTrailRun = false
+            self.session = nil
+            self.builder = nil
+            // Discard before the session ends so the mirror cannot auto-save when it stops.
+            builder.discardWorkout()
+            session.end()
+            let routeError = await attachMirroredRoute(uuid: healthID, route: route)
+            return FinishOutcome(healthID: healthID, routeError: routeError)
+        }
+        // The watch never confirmed. Ending the mirror here used to discard the unsaved
+        // primary and leave Health empty. Ask the watch to drop that primary, then save
+        // this mirror so the outing still lands once.
+        session.sendToRemoteWorkoutSession(data: PhoneWatchHealthFinish.abortData()) { _, _ in }
+        return await finishOnThisDevice(session: session, builder: builder, sport: sport, route: route)
+    }
+
+    /// Attach the phone's GPS once the watch sample has synced. A miss within the
+    /// finish wait is queued and retried; it is not reported as a failed write.
+    private func attachMirroredRoute(uuid: String, route: [GeoPoint]) async -> String? {
+        guard !route.isEmpty else { return nil }
+        if let workout = await AppleHealth.pollWorkout(uuid: uuid, attempts: 10) {
+            do {
+                try await AppleHealth.saveRoute(route, workout: workout)
+                return nil
+            } catch {
+                return error.localizedDescription
             }
         }
-        return FinishOutcome(healthID: healthID, routeError: routeError)
+        AppleHealth.enqueueRouteAttach(uuid: uuid, route: route)
+        return nil
     }
 
     /// Indoor / outdoor / brand / trail. Retried once — a missed stamp leaves a blank Fitness icon.
@@ -1387,17 +1491,6 @@ final class AppleWorkoutRecorder: NSObject, HKWorkoutSessionDelegate, HKLiveWork
                 }
             }
         }
-    }
-
-    /// The watch writes the sample on its store. The phone route attach waits until it syncs.
-    private func pollSavedWorkout(uuid: String) async -> HKWorkout? {
-        for attempt in 0..<10 {
-            if let workout = await AppleHealth.workout(uuid: uuid) { return workout }
-            if attempt < 9 {
-                try? await Task.sleep(nanoseconds: 500_000_000)
-            }
-        }
-        return nil
     }
 
     func workoutSession(_ workoutSession: HKWorkoutSession, didChangeTo toState: HKWorkoutSessionState, from fromState: HKWorkoutSessionState, date: Date) {}
@@ -1454,37 +1547,7 @@ final class AppleWorkoutRecorder: NSObject, HKWorkoutSessionDelegate, HKLiveWork
     }
 
     private func save(route: [GeoPoint], workout: HKWorkout) async throws {
-        let locations = route.map { point in
-            CLLocation(
-                coordinate: point.coordinate,
-                altitude: point.altitude,
-                horizontalAccuracy: 8,
-                verticalAccuracy: 8,
-                timestamp: point.timestamp ?? Date()
-            )
-        }
-        let builder = HKWorkoutRouteBuilder(healthStore: AppleHealth.store, device: nil)
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            builder.insertRouteData(locations) { success, error in
-                if let error {
-                    continuation.resume(throwing: error)
-                    return
-                }
-                guard success else {
-                    continuation.resume(throwing: RecorderError.failed)
-                    return
-                }
-                builder.finishRoute(with: workout, metadata: nil) { saved, error in
-                    if let error {
-                        continuation.resume(throwing: error)
-                    } else if saved == nil {
-                        continuation.resume(throwing: RecorderError.failed)
-                    } else {
-                        continuation.resume()
-                    }
-                }
-            }
-        }
+        try await AppleHealth.saveRoute(route, workout: workout)
     }
 }
 
