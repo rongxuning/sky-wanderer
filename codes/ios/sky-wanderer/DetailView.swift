@@ -15,7 +15,8 @@ import UIKit
 /// save the GPS track as a route, re-fit the track, or replay from the start.
 /// Strength / mixed workouts without a usable track omit the route tool. The
 /// route paints by pace (solid while replaying). Series that were never stored
-/// stay empty instead of drawing stand-in data.
+/// stay empty instead of drawing stand-in data. Once the summary mileage
+/// scrolls off the top, a fixed chip keeps that figure on screen.
 struct WorkoutDetailView: View {
     @EnvironmentObject private var app: PhoneAppState
     @Environment(\.dismiss) private var dismiss
@@ -42,6 +43,8 @@ struct WorkoutDetailView: View {
     @State private var showsScrollHint = true
     /// 回到轨迹 from below the first screen: refit once the scroll settles, so the zoom plays on the visible map.
     @State private var fitPendingAfterScroll = false
+    /// True after the summary mileage has left the top of the scroll view.
+    @State private var showsPersistentMileage = false
     /// Nil when idle. 0…1 while the track is replaying.
     @State private var replayProgress: Double? = nil
     @State private var replayTask: Task<Void, Never>? = nil
@@ -70,8 +73,12 @@ struct WorkoutDetailView: View {
                     }
                 }
                 .scrollIndicators(.hidden)
+                .coordinateSpace(name: TrackMileageSpace.name)
                 .ignoresSafeArea(.container, edges: .bottom)
                 .skyCollapseLeftTools(expanded: $leftToolsExpanded)
+                .onPreferenceChange(TrackMileageAnchorKey.self) { minY in
+                    showsPersistentMileage = TrackMileageSpace.shown(anchorMinY: minY)
+                }
                 .onScrollGeometryChange(for: CGFloat.self) { geometry in
                     geometry.contentOffset.y
                 } action: { _, offset in
@@ -92,6 +99,17 @@ struct WorkoutDetailView: View {
                     .padding(.leading, SkyTheme.Spacing.screenInset)
                     .padding(.top, SkyTheme.Spacing.related)
                     .zIndex(3)
+                }
+                .overlay(alignment: .top) {
+                    Group {
+                        if let workout, showsPersistentMileage, let kilometers = persistentKilometers(workout) {
+                            PersistentTrackMileageChip(kilometers: kilometers)
+                                .padding(.top, SkyTheme.Spacing.related)
+                                .transition(.opacity)
+                                .allowsHitTesting(false)
+                        }
+                    }
+                    .animation(.easeInOut(duration: 0.2), value: showsPersistentMileage)
                 }
                 .overlay {
                     // Fixed on screen like 返回: tip → physical bottom = bottomPad, no safe-area inset.
@@ -161,6 +179,7 @@ struct WorkoutDetailView: View {
             leftToolsExpanded = true
             fitPendingAfterScroll = false
             showsScrollHint = true
+            showsPersistentMileage = false
             stopTrackReplay(resetProgress: true)
             await loadContextIfNeeded()
         }
@@ -687,8 +706,18 @@ struct WorkoutDetailView: View {
         .frame(maxWidth: .infinity)
     }
 
-    private func metricRow(_ kinds: [DetailPrimaryMetricKind], workout: WorkoutRecord) -> some View {
-        let cells = kinds.map { detailMetric(for: $0, workout: workout) }
+    private func metricRow(
+        _ kinds: [DetailPrimaryMetricKind],
+        workout: WorkoutRecord,
+        anchorsMileage: Bool
+    ) -> some View {
+        let cells = kinds.map { kind in
+            detailMetric(
+                for: kind,
+                workout: workout,
+                anchorsMileage: anchorsMileage && kind == .distance
+            )
+        }
         return metricTriple(
             cells[0],
             cells.count > 1 ? cells[1] : nil,
@@ -696,14 +725,28 @@ struct WorkoutDetailView: View {
         )
     }
 
-    private func detailMetric(for kind: DetailPrimaryMetricKind, workout: WorkoutRecord) -> DetailMetric {
+    /// Same figure as the summary title (or the distance cell, when energy is the title).
+    private func persistentKilometers(_ workout: WorkoutRecord) -> String? {
+        guard workout.distanceMeters > 1 else { return nil }
+        return Format.kilometers(workout.distanceMeters)
+    }
+
+    private func detailMetric(
+        for kind: DetailPrimaryMetricKind,
+        workout: WorkoutRecord,
+        anchorsMileage: Bool = false
+    ) -> DetailMetric {
         switch kind {
         case .trainingTime:
             return DetailMetric(label: "训练时间", value: Format.clock(workout.trainingDuration))
         case .elapsedTime:
             return DetailMetric(label: "经过时间", value: Format.clock(workout.elapsedDuration))
         case .distance:
-            return DetailMetric(label: "距离（公里）", value: distanceText(workout))
+            return DetailMetric(
+                label: "距离（公里）",
+                value: distanceText(workout),
+                anchorsTrackMileage: anchorsMileage
+            )
         case .pace:
             return DetailMetric(label: "配速（/公里）", value: Format.pace(workout.averagePaceSecPerKm))
         case .heartRate:
@@ -731,7 +774,7 @@ struct WorkoutDetailView: View {
         let bottomPad = DetailHeroMetrics.metricsBottomPad
         let bottomRadius: CGFloat = overlapsMap ? 0 : SkyTheme.Radius.card
         return VStack(alignment: .leading, spacing: 0) {
-            summaryHeader(workout)
+            summaryHeader(workout, anchorsMileage: overlapsMap)
             Rectangle()
                 .fill(Color.white)
                 .frame(height: DetailHeroMetrics.summaryDividerHeight)
@@ -741,7 +784,7 @@ struct WorkoutDetailView: View {
                 .accessibilityHidden(true)
             VStack(spacing: DetailHeroMetrics.metricsGap) {
                 ForEach(DetailPrimaryMetricKind.rows(in: workout, climbMeters: displayedClimbMeters(workout)), id: \.self) { row in
-                    metricRow(row, workout: workout)
+                    metricRow(row, workout: workout, anchorsMileage: overlapsMap)
                 }
             }
             .frame(maxWidth: .infinity)
@@ -783,11 +826,13 @@ struct WorkoutDetailView: View {
     /// its bottom edge lines up with the nickname. Trailing clearance keeps the
     /// name off the avatar. Date left / place right share the row under the title.
     /// The figure is 38pt in map-track blue (`primary`); the unit stays title3 white.
-    private func summaryHeader(_ workout: WorkoutRecord) -> some View {
-        VStack(alignment: .leading, spacing: DetailHeroMetrics.titleToDateSpacing) {
+    private func summaryHeader(_ workout: WorkoutRecord, anchorsMileage: Bool) -> some View {
+        let mileageIsTitle = DetailPrimaryMetricKind.titleMetric(for: workout.sport) == .distance
+        return VStack(alignment: .leading, spacing: DetailHeroMetrics.titleToDateSpacing) {
             // Number and unit already share a baseline; that line is their bottom edge.
             HStack(alignment: .firstTextBaseline, spacing: SkyTheme.Spacing.related) {
                 summaryTitleLabel(workout)
+                    .trackMileageAnchor(anchorsMileage && mileageIsTitle)
                     .layoutPriority(1)
                 if let badge = originBadge(workout) {
                     Text(badge)
@@ -1320,6 +1365,71 @@ struct WorkoutDetailView: View {
     }
 }
 
+/// Scroll-viewport space shared by the record and route detail pages.
+enum TrackMileageSpace {
+    static let name = "trackMileageScroll"
+    /// The in-card mileage figure has left the top of the scroll viewport.
+    /// Large enough that the 38pt summary title is gone before the chip fades in.
+    static let reveal: CGFloat = -32
+
+    static func shown(anchorMinY: CGFloat) -> Bool {
+        anchorMinY < reveal
+    }
+}
+
+struct TrackMileageAnchorKey: PreferenceKey {
+    static var defaultValue: CGFloat = .greatestFiniteMagnitude
+
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = min(value, nextValue())
+    }
+}
+
+extension View {
+    /// Reports this view’s top edge in `TrackMileageSpace` while `enabled`.
+    @ViewBuilder
+    func trackMileageAnchor(_ enabled: Bool = true) -> some View {
+        if enabled {
+            background {
+                GeometryReader { geo in
+                    Color.clear.preference(
+                        key: TrackMileageAnchorKey.self,
+                        value: geo.frame(in: .named(TrackMileageSpace.name)).minY
+                    )
+                }
+            }
+        } else {
+            self
+        }
+    }
+}
+
+/// Fixed mileage chip. Same layer as 返回: stays put after the summary figure scrolls away.
+struct PersistentTrackMileageChip: View {
+    var kilometers: String
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            Text(kilometers)
+                .font(.system(size: 17, weight: .bold))
+                .foregroundStyle(SkyTheme.Color.primary)
+                .monospacedDigit()
+                .lineLimit(1)
+            Text("公里")
+                .font(SkyTheme.Font.footnote)
+                .fontWeight(.semibold)
+                .foregroundStyle(SkyTheme.Color.ink)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(SkyTheme.Color.card, in: Capsule())
+        .shadow(color: Color.black.opacity(0.12), radius: 8, y: 2)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("轨迹里程 \(kilometers) 公里")
+    }
+}
+
 /// Fixed scroll hint (overlay like the back button). Breathes while more modules sit below.
 /// `visible` fades the mark in/out without moving its fixed bottom overlay slot.
 /// Custom double-chevron (not SF Symbol) so the drawn tip sits on the layout bottom;
@@ -1387,6 +1497,7 @@ private struct ScrollHintDoubleChevron: Shape {
 private struct DetailMetric: View {
     var label: String
     var value: String
+    var anchorsTrackMileage: Bool = false
 
     private var missing: Bool { value == "—" }
 
@@ -1410,6 +1521,7 @@ private struct DetailMetric: View {
                 .frame(maxWidth: .infinity)
         }
         .frame(maxWidth: .infinity, alignment: .center)
+        .trackMileageAnchor(anchorsTrackMileage)
         .accessibilityElement(children: .combine)
     }
 }

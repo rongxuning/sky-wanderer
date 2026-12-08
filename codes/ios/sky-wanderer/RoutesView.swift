@@ -826,6 +826,10 @@ struct RouteDetailView: View {
     @State private var editTarget: RouteFactEditTarget?
     @State private var summaryHeight: CGFloat = 0
     @State private var leftToolsExpanded = true
+    /// True after the summary 距离 figure has left the top of the scroll view.
+    @State private var showsPersistentMileage = false
+    /// Kilometers text for the fixed chip. Kept off the scroll path so a long track is not remeasured every frame.
+    @State private var persistentKilometers: String?
     @State private var showingCheckpointList = false
     @State private var pendingEditTarget: RouteFactEditTarget?
     @State private var topInset: CGFloat = 0
@@ -854,14 +858,29 @@ struct RouteDetailView: View {
                 }
                 .scrollIndicators(.hidden)
                 .scrollDisabled(zoomArmed)
+                .coordinateSpace(name: TrackMileageSpace.name)
                 .ignoresSafeArea(.container, edges: .bottom)
                 .skyCollapseLeftTools(expanded: $leftToolsExpanded)
+                .onPreferenceChange(TrackMileageAnchorKey.self) { minY in
+                    showsPersistentMileage = TrackMileageSpace.shown(anchorMinY: minY)
+                }
                 .background(SkyTheme.Color.grouped)
                 .overlay(alignment: .topLeading) {
                     backButton
                         .padding(.leading, SkyTheme.Spacing.screenInset)
                         .padding(.top, SkyTheme.Spacing.related)
                         .zIndex(3)
+                }
+                .overlay(alignment: .top) {
+                    Group {
+                        if showsPersistentMileage, let kilometers = persistentKilometers {
+                            PersistentTrackMileageChip(kilometers: kilometers)
+                                .padding(.top, SkyTheme.Spacing.related)
+                                .transition(.opacity)
+                                .allowsHitTesting(false)
+                        }
+                    }
+                    .animation(.easeInOut(duration: 0.2), value: showsPersistentMileage)
                 }
                 .overlay {
                     // Tip → physical bottom = bottomPad, no safe-area inset.
@@ -919,6 +938,8 @@ struct RouteDetailView: View {
             zoomDragBase = nil
             fitToken = 0
             leftToolsExpanded = true
+            showsPersistentMileage = false
+            persistentKilometers = nil
         }
         .onChange(of: basemap.mode) { _, _ in
             multiplier = 1
@@ -1074,7 +1095,12 @@ struct RouteDetailView: View {
                 summaryMetric("创建人", route.creatorLabel, SkyTheme.Color.onRecordTrack)
             }
             HStack(alignment: .top, spacing: 10) {
-                summaryMetric("距离", routeKilometers(totals.distanceMeters), SkyTheme.Color.primary)
+                summaryMetric(
+                    "距离",
+                    routeKilometers(totals.distanceMeters),
+                    SkyTheme.Color.primary,
+                    anchorsMileage: true
+                )
                 summaryMetric("爬升", routeMeters(totals.ascentMeters), SkyTheme.Color.Metric.heartRate)
             }
             HStack(alignment: .top, spacing: 10) {
@@ -1114,6 +1140,18 @@ struct RouteDetailView: View {
             guard overlapsMap, abs(height - summaryHeight) > 0.5 else { return }
             summaryHeight = height
         }
+        .onAppear {
+            rememberMileage(totals.distanceMeters)
+        }
+        .onChange(of: totals.distanceMeters) { _, meters in
+            rememberMileage(meters)
+        }
+    }
+
+    private func rememberMileage(_ meters: Double) {
+        let text: String? = meters > 1 ? Format.kilometers(meters) : nil
+        guard text != persistentKilometers else { return }
+        persistentKilometers = text
     }
 
     /// Keep in sync with `DetailView.DetailHeroMetrics`.
@@ -1252,7 +1290,12 @@ struct RouteDetailView: View {
         .accessibilityLabel(label)
     }
 
-    private func summaryMetric(_ title: String, _ value: String, _ valueColor: Color) -> some View {
+    private func summaryMetric(
+        _ title: String,
+        _ value: String,
+        _ valueColor: Color,
+        anchorsMileage: Bool = false
+    ) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title)
                 .font(SkyTheme.Font.caption)
@@ -1268,6 +1311,7 @@ struct RouteDetailView: View {
                 .minimumScaleFactor(0.6)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .trackMileageAnchor(anchorsMileage)
         .accessibilityElement(children: .combine)
     }
 
