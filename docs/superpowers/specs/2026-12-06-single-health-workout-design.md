@@ -24,7 +24,8 @@
 stopLocal()           // 停传感器；保留 HK builder；本机记录 healthKitUUID = nil
 addWorkout(本机)       // 先落 Sky
 commitHealthWrite()   // 镜像：手表 primary 只 finishWorkout 一次；手机 discard，不 finish
-                      // 手表 12 秒内没回 UUID：手机发 abort，改由手机镜像 finish 这一次
+                      // 手表 12 秒内没回 UUID：手机发 abort，再等手表重发 UUID、busy 或确认已丢弃
+                      // 只有明确丢弃才由手机镜像 finish。busy 继续等。静默不保存镜像
                       // 无手表：手机 primary finishWorkout
                       // 写出前 stamp IndoorWorkout + BrandName（失败再写一次）
 attachHealthKitWrite  // 补 UUID + skyWritten；若曾误贴他源 UUID → denylist

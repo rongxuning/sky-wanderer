@@ -363,9 +363,11 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
     private var finishing = false
     /// Phone ended the mirror, or sent abort, while `finishWorkout` was still running.
     private var abortRequested = false
-    /// UUID returned by the one `finishWorkout` on this primary. Cleared when the session refs go away
-    /// so the next workout cannot reuse it and skip `finishWorkout`.
+    /// UUID from the one `finishWorkout` on this primary. Kept after the live refs are cleared
+    /// so a late abort can resend it. Cleared when the next session starts.
     private var savedHealthID: String?
+    /// Session that produced `savedHealthID`. Abort still arrives on this object after `session` is nil.
+    private var savedSession: HKWorkoutSession?
     /// Last sensor payload pushed to the phone. Skip duplicates so WCSession is not flooded.
     private var lastPushed = PhoneWatchSensorPush.Reading()
 
@@ -380,6 +382,7 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
     private func begin(_ configuration: HKWorkoutConfiguration) async {
         guard session == nil else { return }
         savedHealthID = nil
+        savedSession = nil
         finishing = false
         abortRequested = false
         do {
@@ -430,12 +433,15 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
     private func discard() {
         let wasCollecting = collecting
         let saved = savedHealthID != nil
+        let target = session
+        let builder = self.builder
         collecting = false
         finishing = false
         abortRequested = false
-        savedHealthID = nil
-        let builder = self.builder
-        let session = self.session
+        if !saved {
+            savedHealthID = nil
+            savedSession = nil
+        }
         self.builder = nil
         self.session = nil
         lastPushed = PhoneWatchSensorPush.Reading()
@@ -444,7 +450,10 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
         if wasCollecting, !saved {
             builder?.discardWorkout()
         }
-        session?.end()
+        if !saved, let target {
+            sendAborted(session: target)
+        }
+        target?.end()
     }
 
     func workoutSession(
@@ -472,11 +481,15 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
             return
         }
         let builder = self.builder
+        let target = session
         let wasCollecting = collecting
         let saved = savedHealthID != nil
         clearSessionRefs()
         guard wasCollecting, let builder, !saved else { return }
         builder.discardWorkout()
+        if let target {
+            sendAborted(session: target)
+        }
         _ = date
     }
 
@@ -487,22 +500,27 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
         collecting = false
         finishing = false
         abortRequested = false
-        savedHealthID = nil
+        // Keep `savedHealthID` and `savedSession`. The phone's abort often arrives after
+        // these live refs are gone, and it still needs the UUID resent.
         lastPushed = PhoneWatchSensorPush.Reading()
         WatchCompanionMirror.shared.apply(.idle())
     }
 
-    /// Phone timed out and is saving the mirror itself. Drop this primary unless it already saved.
+    /// Phone timed out and is waiting. Resend a saved UUID, or discard and say so.
+    /// Do not start a second save on the phone while this primary still has a sample.
     @MainActor
     private func abortPrimary() {
-        if let savedHealthID {
-            if let session {
-                sendFinished(uuid: savedHealthID, session: session)
-            }
+        if let savedHealthID, let target = session ?? savedSession {
+            sendFinished(uuid: savedHealthID, session: target)
             return
         }
         if finishing {
             abortRequested = true
+            // Still inside finishWorkout. Saying nothing looks like a discard, and the phone
+            // would save its mirror beside this sample.
+            if let target = session {
+                sendBusy(session: target)
+            }
             return
         }
         discard()
@@ -512,10 +530,8 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
     /// and finish once, then send the UUID back so the phone can discard its mirror.
     @MainActor
     private func finishPrimary(sport: SportKind, startPin: GeoPoint?) async {
-        if let savedHealthID {
-            if let session {
-                sendFinished(uuid: savedHealthID, session: session)
-            }
+        if let savedHealthID, let target = session ?? savedSession {
+            sendFinished(uuid: savedHealthID, session: target)
             return
         }
         if finishing || abortRequested { return }
@@ -547,7 +563,9 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
             return
         }
         // Set before clearing `finishing`, so an `.ended` callback cannot discard this sample.
+        // Keep the session object: abort arrives on it after `clearSessionRefs` nils `session`.
         savedHealthID = id
+        savedSession = session
         finishing = false
         sendFinished(uuid: id, session: session)
         clearSessionRefs()
@@ -555,6 +573,16 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
 
     private func sendFinished(uuid: String, session: HKWorkoutSession) {
         let data = PhoneWatchHealthFinish.resultData(uuid: uuid)
+        session.sendToRemoteWorkoutSession(data: data) { _, _ in }
+    }
+
+    private func sendAborted(session: HKWorkoutSession) {
+        let data = PhoneWatchHealthFinish.abortedData()
+        session.sendToRemoteWorkoutSession(data: data) { _, _ in }
+    }
+
+    private func sendBusy(session: HKWorkoutSession) {
+        let data = PhoneWatchHealthFinish.busyData()
         session.sendToRemoteWorkoutSession(data: data) { _, _ in }
     }
 
@@ -582,7 +610,8 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
         for blob in data {
             if PhoneWatchHealthFinish.isAbort(blob) {
                 Task { @MainActor in
-                    guard workoutSession === self.session else { return }
+                    // `clearSessionRefs` nils `session` after a save. Abort still arrives on that object.
+                    guard workoutSession === self.session || workoutSession === self.savedSession else { return }
                     self.abortPrimary()
                 }
                 return
