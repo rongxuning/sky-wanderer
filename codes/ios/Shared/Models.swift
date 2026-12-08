@@ -1427,6 +1427,8 @@ enum RecordCardSwipe {
 
     /// Whether the delete pan may leave `.possible`. Vertical and diagonal pans return false
     /// and never claim the touch, so the list scroll keeps it.
+    /// Requires real travel before claiming. A velocity-only path used to fire on quick button
+    /// taps and, with `cancelsTouchesInView`, cancelled 删除 / 收藏.
     static func shouldBeginDeletePan(
         translationX: Double,
         translationY: Double,
@@ -1434,11 +1436,10 @@ enum RecordCardSwipe {
         velocityY: Double
     ) -> Bool {
         let travel = (translationX * translationX + translationY * translationY).squareRoot()
-        if travel >= 8 {
-            return claimsHorizontal(dx: translationX, dy: translationY, threshold: 8)
-        }
-        // A fast sideways flick can be obvious before the finger has moved 8pt.
-        return claimsHorizontal(dx: velocityX, dy: velocityY, threshold: 120)
+        guard travel >= 8 else { return false }
+        // Velocity is unused for begin; callers still pass it for API stability.
+        _ = (velocityX, velocityY)
+        return claimsHorizontal(dx: translationX, dy: translationY, threshold: 8)
     }
 
     /// Where the finger would be after a short deceleration. Fed to `restingOffset`.

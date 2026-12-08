@@ -551,6 +551,7 @@ private struct RouteSwipeCard: View {
 
     private var deletePan: RecordDeletePan {
         RecordDeletePan(
+            excludedTrailingWidth: deleteArmed ? RouteSwipeMetrics.buttonWidth : 0,
             onBegan: {
                 dragBase = offset
                 gestureToken += 1
