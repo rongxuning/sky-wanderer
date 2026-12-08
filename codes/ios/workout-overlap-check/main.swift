@@ -85,6 +85,23 @@ let contained = makeWorkout(
 )
 check(WorkoutOverlap.isParallel(sky, contained), "20-minute earlier twin that contains Sky is parallel")
 
+let brief = makeWorkout(start: start, duration: 90, healthKitUUID: "BRIEF")
+let briefTwin = makeWorkout(start: start.addingTimeInterval(40), duration: 95, healthKitUUID: "BRIEF-2")
+check(WorkoutOverlap.isParallel(brief, briefTwin), "40s skew on a 90s run is still the same outing")
+let separatedBrief = makeWorkout(start: start.addingTimeInterval(120), duration: 90, healthKitUUID: "BRIEF-SEP")
+check(!WorkoutOverlap.isParallel(brief, separatedBrief), "two 90s runs two minutes apart stay separate")
+
+let picked = HealthTwinPick.choose(twins: [
+    .init(healthKitUUID: "SYS", ownedBySky: false),
+    .init(healthKitUUID: "SKY-A", ownedBySky: true),
+    .init(healthKitUUID: "SKY-B", ownedBySky: true)
+])
+check(picked.keep == "SKY-A", "unanchored absorb keeps the first Sky sample")
+check(picked.deny == ["SKY-B", "SYS"], "unanchored absorb denies the extra Sky sample and the foreign one")
+let foreignOnly = HealthTwinPick.choose(twins: [.init(healthKitUUID: "SYS", ownedBySky: false)])
+check(foreignOnly.keep == nil, "a foreign-only window keeps the device row")
+check(foreignOnly.deny == ["SYS"], "a foreign-only window is still denied")
+
 var rows = [sky]
 var denied = WorkoutDenylist()
 var database = Database()
