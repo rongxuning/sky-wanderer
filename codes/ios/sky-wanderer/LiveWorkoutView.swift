@@ -739,7 +739,7 @@ private struct LiveDetailModules: View {
 
     private var paceCard: some View {
         let usable = session.paceSeries.filter { $0.value.isFinite && $0.value > 0 && $0.value < 3_600 }
-        let samples = LiveSeriesPlot.samples(usable)
+        let samples = LiveSeriesPlot.paced(usable)
         let current = session.paceSecPerKm
         let average = averagePaceSecPerKm
         return VStack(alignment: .leading, spacing: 12) {
@@ -762,7 +762,7 @@ private struct LiveDetailModules: View {
                         LiveTimeChart(
                             samples: samples,
                             accent: SkyTheme.Color.Metric.pace,
-                            zoneIndex: LivePaceZones.index(of:),
+                            bands: LivePaceZones.bands,
                             invert: true,
                             yDomainOverride: WorkoutChartMath.paceScale(usable).domain
                         )
@@ -816,7 +816,7 @@ private struct LiveDetailModules: View {
                                 color: heartHeadlineColor(average)
                             )
                         }
-                        LiveTimeChart(samples: samples, zoneIndex: LiveHeartZones.index(of:))
+                        LiveTimeChart(samples: samples, bands: LiveHeartZones.strokeBands)
                             .frame(height: 168)
                             .accessibilityHidden(true)
                         LiveHeartZoneList(points: session.heartSeries)
@@ -1111,6 +1111,14 @@ private enum LiveSeriesPlot {
         }
     }
 
+    /// Pace axis comes from every usable sample. Keep the fastest and slowest
+    /// on the thinned line so a spike that sets the scale is also drawn.
+    static func paced(_ points: [SeriesPoint], limit: Int = 360) -> [LivePlotPoint] {
+        WorkoutChartMath.plotSamples(points, limit: limit).enumerated().map { offset, point in
+            LivePlotPoint(id: offset, x: point.second, y: point.value)
+        }
+    }
+
     private static func unique(_ points: [SeriesPoint]) -> [SeriesPoint] {
         var result: [SeriesPoint] = []
         var last = -Double.greatestFiniteMagnitude
@@ -1126,8 +1134,8 @@ private enum LiveSeriesPlot {
 private struct LiveTimeChart: View {
     var samples: [LivePlotPoint]
     var accent: Color = SkyTheme.Color.chartTrack
-    /// When set, the stroke changes color at zone boundaries, matching the detail zone chart.
-    var zoneIndex: ((Double) -> Int)? = nil
+    /// When set, the stroke changes color where it crosses a cutoff, matching the detail zone chart.
+    var bands: [ZoneBand]? = nil
     /// Pace plots faster (smaller seconds) toward the top, same as the detail pace card.
     var invert: Bool = false
     /// Inverted pace domain from `WorkoutChartMath.paceScale`. Nil keeps a padded min–max.
@@ -1135,8 +1143,8 @@ private struct LiveTimeChart: View {
 
     var body: some View {
         Chart {
-            if let zoneIndex {
-                ForEach(Self.segments(samples, zoneIndex: zoneIndex)) { segment in
+            if let bands, !bands.isEmpty {
+                ForEach(Self.segments(samples, bands: bands)) { segment in
                     ForEach(segment.points) { point in
                         LineMark(
                             x: .value("秒", point.x),
@@ -1176,28 +1184,49 @@ private struct LiveTimeChart: View {
         var points: [LivePlotPoint]
     }
 
-    /// Repeats the boundary sample so the stroke stays continuous across a zone change.
-    private static func segments(_ samples: [LivePlotPoint], zoneIndex: (Double) -> Int) -> [Segment] {
-        guard let first = samples.first else { return [] }
-        var segments: [Segment] = []
-        var zone = zoneIndex(first.y)
-        var current: [LivePlotPoint] = [first]
+    /// Splits each span where the straight line crosses a cutoff, same as the detail chart.
+    /// One segment between two samples can pass through several bands.
+    private static func segments(_ samples: [LivePlotPoint], bands: [ZoneBand]) -> [Segment] {
+        guard samples.count >= 2, !bands.isEmpty else { return [] }
         var nextID = (samples.map(\.id).max() ?? 0) + 1
-        var segmentID = 0
-        for sample in samples.dropFirst() {
-            let sampleZone = zoneIndex(sample.y)
-            if sampleZone != zone {
-                segments.append(Segment(id: segmentID, zone: zone, points: current))
-                segmentID += 1
-                let bridge = LivePlotPoint(id: nextID, x: current[current.count - 1].x, y: current[current.count - 1].y)
-                nextID += 1
-                current = [bridge, sample]
-                zone = sampleZone
-            } else {
-                current.append(sample)
+        func mint(_ x: Double, _ y: Double) -> LivePlotPoint {
+            defer { nextID += 1 }
+            return LivePlotPoint(id: nextID, x: x, y: y)
+        }
+        func zone(of value: Double) -> Int {
+            bands.firstIndex { $0.contains(value) } ?? 0
+        }
+        var segments: [Segment] = []
+        for index in 1..<samples.count {
+            let start = samples[index - 1]
+            let end = samples[index]
+            var knots: [(x: Double, y: Double)] = [(start.x, start.y)]
+            let deltaValue = end.y - start.y
+            let deltaTime = end.x - start.x
+            if deltaValue != 0 {
+                for edge in ZoneDwell.edges(between: start.y, and: end.y, bands: bands) {
+                    let t = (edge - start.y) / deltaValue
+                    knots.append((start.x + deltaTime * t, edge))
+                }
+            }
+            knots.append((end.x, end.y))
+            for knot in 1..<knots.count {
+                let left = knots[knot - 1]
+                let right = knots[knot]
+                let probe = left.y + (right.y - left.y) * 0.5
+                let band = zone(of: probe)
+                let endPoint = mint(right.x, right.y)
+                if let last = segments.indices.last, segments[last].zone == band {
+                    segments[last].points.append(endPoint)
+                } else {
+                    segments.append(Segment(
+                        id: segments.count,
+                        zone: band,
+                        points: [mint(left.x, left.y), endPoint]
+                    ))
+                }
             }
         }
-        segments.append(Segment(id: segmentID, zone: zone, points: current))
         return segments
     }
 
@@ -1453,6 +1482,11 @@ private enum LiveHeartZones {
 
     static func index(of value: Double) -> Int {
         bands.firstIndex { value >= $0.lower && value < $0.upper } ?? 0
+    }
+
+    /// Same cutoffs as `bands`. The stroke splits on these edges.
+    static var strokeBands: [ZoneBand] {
+        bands.map { ZoneBand(name: $0.name, range: $0.range, lower: $0.lower, upper: $0.upper) }
     }
 }
 
