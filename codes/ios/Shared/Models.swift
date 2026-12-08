@@ -2128,12 +2128,17 @@ enum WorkoutImport {
         fill(&merged.heartRate, imported.heartRate)
         // Recovery is not recorded on the phone. Health is the source, and the
         // first refresh can land before the two-minute window has finished.
-        // A later import that reaches further replaces that partial series.
+        // A later import replaces the stored series when it reaches further,
+        // or when it adds the finish anchor the stored series is missing.
         // A blank or shorter import leaves the stored series alone.
         if let incomingEnd = imported.heartRateRecovery.map(\.second).filter(\.isFinite).max(),
            imported.heartRateRecovery.contains(where: { $0.value.isFinite && $0.value > 0 }) {
             let storedEnd = merged.heartRateRecovery.map(\.second).filter(\.isFinite).max() ?? -1
-            if merged.heartRateRecovery.isEmpty || incomingEnd > storedEnd + 1 {
+            let incomingAnchored = recoveryHasFinishAnchor(imported.heartRateRecovery)
+            let storedAnchored = recoveryHasFinishAnchor(merged.heartRateRecovery)
+            if merged.heartRateRecovery.isEmpty
+                || incomingEnd > storedEnd + 1
+                || (incomingAnchored && !storedAnchored) {
                 merged.heartRateRecovery = imported.heartRateRecovery
             }
         }
@@ -2169,6 +2174,11 @@ enum WorkoutImport {
             merged.motivationLine = RecordMotivation.storedLine(imported.motivationLine)
         }
         return merged
+    }
+
+    /// A sample in the first five seconds is the finish rate the curve starts from.
+    private static func recoveryHasFinishAnchor(_ points: [SeriesPoint]) -> Bool {
+        points.contains { $0.second.isFinite && $0.second >= 0 && $0.second <= 5 && $0.value.isFinite && $0.value > 0 }
     }
 
     private static func fill<T>(_ existing: inout [T], _ incoming: [T]) {

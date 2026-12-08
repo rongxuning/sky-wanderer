@@ -342,6 +342,16 @@ check(
     extendedRecovery.heartRateRecovery.count == 2 && extendedRecovery.heartRateRecovery[1].second == 120,
     "a later import that reaches further replaces a partial recovery series"
 )
+var unanchoredRecovery = existing
+unanchoredRecovery.heartRateRecovery = [
+    SeriesPoint(second: 40, value: 150),
+    SeriesPoint(second: 120, value: 136)
+]
+let anchoredImport = WorkoutImport.merging(unanchoredRecovery, with: withRecovery)
+check(
+    anchoredImport.heartRateRecovery.contains { $0.second == 0 && $0.value == 160 },
+    "merge stores a finish anchor the stored series lacked"
+)
 check(filled.averageCadence == 172, "missing cadence scalar is filled")
 check(filled.distanceMeters == existing.distanceMeters, "merge does not rewrite summary scalars")
 
@@ -1194,6 +1204,22 @@ storedRecovery.heartRateRecovery = [
 ]
 let preferredRecovery = HealthSeries.Recovery.displayPoints(for: storedRecovery)
 check(preferredRecovery.last?.second == 120, "stored two-minute series wins over the one-minute scalar")
+var chartHeart = makeWorkout(heartRate: [SeriesPoint(second: 880, value: 172)])
+chartHeart.heartRateRecovery = [
+    SeriesPoint(second: 0, value: 155),
+    SeriesPoint(second: 120, value: 130)
+]
+let aligned = HealthSeries.Recovery.displayPoints(for: chartHeart)
+check(aligned.first?.second == 0 && aligned.first?.value == 172, "display anchors recovery to the heart chart, got \(aligned)")
+check(aligned.contains { $0.second == 120 && $0.value == 130 }, "display keeps the later recovery samples")
+var missingAnchor = chartHeart
+missingAnchor.heartRateRecovery = [
+    SeriesPoint(second: 40, value: 150),
+    SeriesPoint(second: 120, value: 140)
+]
+let anchoredDisplay = HealthSeries.Recovery.displayPoints(for: missingAnchor)
+check(anchoredDisplay.contains { $0.second == 0 && $0.value == 172 }, "a stored series without an anchor gains the chart finish")
+near(HealthSeries.Recovery.reading(anchoredDisplay).drop ?? -1, 32, tolerance: 0.01, "drop uses the chart finish")
 let seeded = SampleLibrary.workouts().first { !$0.heartRate.isEmpty }
 check(seeded?.heartRateRecovery.first?.second == 0, "sample recovery starts at the finish")
 check(seeded?.heartRateRecovery.last?.second == 120, "sample recovery covers two minutes")

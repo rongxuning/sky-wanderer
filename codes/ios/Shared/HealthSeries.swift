@@ -98,18 +98,40 @@ enum HealthSeries {
         /// Stored post-workout samples win. Older imports only kept the absolute
         /// rate about one minute later; that becomes a point at 60s until a refresh
         /// replaces it with the two-minute series.
+        ///
+        /// Second 0 is always the finish rate on the heart series this record
+        /// actually kept. Merge can keep the phone's heart chart and a recovery
+        /// series anchored to a different Health sample.
         static func displayPoints(for workout: WorkoutRecord) -> [SeriesPoint] {
             let stored = reading(workout.heartRateRecovery).points
-            if !stored.isEmpty { return stored }
-            let recovered = workout.aerobicRecoveryHeartRate
-            guard recovered.isFinite, recovered > 0,
-                  let finish = finishRate(workout.heartRate, elapsed: workout.elapsedDuration) else {
-                return []
+            let points: [SeriesPoint]
+            if !stored.isEmpty {
+                points = stored
+            } else {
+                let recovered = workout.aerobicRecoveryHeartRate
+                guard recovered.isFinite, recovered > 0,
+                      let finish = finishRate(workout.heartRate, elapsed: workout.elapsedDuration) else {
+                    return []
+                }
+                points = [
+                    SeriesPoint(second: 0, value: finish),
+                    SeriesPoint(second: 60, value: recovered)
+                ]
             }
-            return [
-                SeriesPoint(second: 0, value: finish),
-                SeriesPoint(second: 60, value: recovered)
-            ]
+            return withFinishAnchor(points, heartRate: workout.heartRate, elapsed: workout.elapsedDuration)
+        }
+
+        /// Puts the heart-chart finish at second 0. Later samples stay.
+        /// No finish in the last two minutes leaves the series as stored.
+        static func withFinishAnchor(
+            _ points: [SeriesPoint],
+            heartRate: [SeriesPoint],
+            elapsed: TimeInterval
+        ) -> [SeriesPoint] {
+            guard let finish = finishRate(heartRate, elapsed: elapsed) else { return points }
+            var rest = points.filter { $0.second > 0 }
+            rest.append(SeriesPoint(second: 0, value: finish))
+            return HealthSeries.capped(rest)
         }
 
         static func dropText(_ drop: Double?) -> String {
