@@ -104,19 +104,20 @@ enum DetailShareImage {
     @MainActor
     static func mapImage(
         route: [GeoPoint],
-        size: CGSize
+        size: CGSize,
+        overlap: CGFloat = SkyTheme.Radius.sheet
     ) async -> UIImage? {
         guard size.width > 1, size.height > 1 else { return nil }
         // Match the on-screen detail: no usable track → empty-track art, not a blank map.
         if route.count < 2 {
             return emptyTrackImage(size: size)
         }
-        if let first = await TrackMapImage.render(route: route, size: size, overlap: SkyTheme.Radius.sheet) {
+        if let first = await TrackMapImage.render(route: route, size: size, overlap: overlap) {
             return first
         }
         // Second pass: tiles sometimes miss the first paint window (solid black).
         try? await Task.sleep(nanoseconds: 400_000_000)
-        return await TrackMapImage.render(route: route, size: size, overlap: SkyTheme.Radius.sheet)
+        return await TrackMapImage.render(route: route, size: size, overlap: overlap)
     }
 
     /// Aspect-fills `DetailEmptyTrack` into the share map frame.
