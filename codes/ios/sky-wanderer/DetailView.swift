@@ -6,17 +6,20 @@ import UIKit
 /// Record detail. Map fills the first screen; the dark summary plate sits flush
 /// on the screen bottom. Weather is a vertical stack on the map, 8pt above the
 /// avatar, left edges aligned, on the same `detailSummary` fill as the plate.
-/// Missing weather readings hide the stack; missing place / coordinates hide
-/// the place row. No usable track replaces the map with `DetailEmptyTrack`
-/// without changing the first-screen layout. The card title is distance (or
-/// energy for strength / mixed training), 8pt under the card top, bottom-aligned
-/// with the nickname. Date and place share the next row. Primary metrics stay
-/// under the hairline. Splits and charts sit below the fold; left tools share,
-/// save the GPS track as a route, re-fit the track, or replay from the start.
-/// Strength / mixed workouts without a usable track omit the route tool. The
-/// route paints by pace (solid while replaying). Series that were never stored
-/// stay empty instead of drawing stand-in data. Once the summary mileage
-/// scrolls off the top, a fixed chip keeps that figure on screen.
+/// Share export lays that weather chip above the half-raised avatar in the
+/// summary image and overlaps the map by `DetailShareLayout` so the avatar
+/// stays circular and the map meets the card with no canvas gap. Missing
+/// weather readings hide the stack; missing place / coordinates hide the place
+/// row. No usable track replaces the map with `DetailEmptyTrack` without
+/// changing the first-screen layout. The card title is distance (or energy for
+/// strength / mixed training), 8pt under the card top, bottom-aligned with the
+/// nickname. Date and place share the next row. Primary metrics stay under the
+/// hairline. Splits and charts sit below the fold; left tools share, save the
+/// GPS track as a route, re-fit the track, or replay from the start. Strength /
+/// mixed workouts without a usable track omit the route tool. The route paints
+/// by pace (solid while replaying). Series that were never stored stay empty
+/// instead of drawing stand-in data. Once the summary mileage scrolls off the
+/// top, a fixed chip keeps that figure on screen.
 struct WorkoutDetailView: View {
     @EnvironmentObject private var app: PhoneAppState
     @Environment(\.dismiss) private var dismiss
@@ -765,14 +768,18 @@ struct WorkoutDetailView: View {
 
     /// Dark summary plate only. Sits flush on the screen bottom when overlapping
     /// the map; scroll hint is a fixed ScrollView overlay (like 返回).
+    /// Share export (`overlapsMap: false`) lifts the half-raised avatar above the
+    /// card and, when present, lays the weather chip out above that lift so the
+    /// share ImageRenderer keeps a circular avatar and a visible weather stack.
     private func summarySheet(
         _ workout: WorkoutRecord,
         overlapsMap: Bool
     ) -> some View {
-        let avatarLift = DetailHeroMetrics.avatar / 2
+        let shareWeather = !overlapsMap && hasWeatherInfo(workout)
+        let avatarLift = DetailShareLayout.avatarLift
         let bottomPad = DetailHeroMetrics.metricsBottomPad
         let bottomRadius: CGFloat = overlapsMap ? 0 : SkyTheme.Radius.card
-        return VStack(alignment: .leading, spacing: 0) {
+        let plate = VStack(alignment: .leading, spacing: 0) {
             summaryHeader(workout, anchorsMileage: overlapsMap)
             Rectangle()
                 .fill(Color.white)
@@ -805,9 +812,21 @@ struct WorkoutDetailView: View {
             .shadow(color: Color.black.opacity(0.08), radius: 12, y: -2)
         }
         .overlay(alignment: .topTrailing) {
-            profileOverlay(workout, showsWeather: !overlapsMap)
+            // Share weather is a sibling above the plate; on-screen weather rides the map.
+            profileOverlay(workout, showsWeather: false)
         }
         .padding(.top, overlapsMap ? -(SkyTheme.Radius.sheet) : avatarLift)
+
+        return VStack(alignment: .trailing, spacing: 0) {
+            if shareWeather {
+                weatherMapChip(workout)
+                    .fixedSize()
+                    .frame(width: DetailHeroMetrics.avatar, alignment: .leading)
+                    .padding(.trailing, SkyTheme.Spacing.screenInset)
+                    .padding(.bottom, DetailHeroMetrics.weatherAboveAvatarGap)
+            }
+            plate
+        }
         .background {
             if overlapsMap {
                 GeometryReader { geo in
@@ -893,9 +912,8 @@ struct WorkoutDetailView: View {
 
     /// Avatar’s vertical midpoint sits on the card’s top edge (half on the map).
     /// Right inset matches `screenInset`, the same edge as the weather stack.
-    /// `showsWeather` is for share export (on-screen weather rides the map instead).
-    /// The stack’s bottom stays `weatherAboveAvatarGap` above the avatar; left
-    /// edges stay aligned so the avatar does not shift when export includes weather.
+    /// `showsWeather` remains for call sites that still pass it; share export lays
+    /// weather out above the plate instead so the avatar stays a clean circle.
     private func profileOverlay(_ workout: WorkoutRecord, showsWeather: Bool = false) -> some View {
         let diameter = DetailHeroMetrics.avatar
         let inset = SkyTheme.Spacing.screenInset
@@ -903,10 +921,11 @@ struct WorkoutDetailView: View {
             .shadow(color: Color.black.opacity(0.16), radius: 6, y: 2)
             .accessibilityHidden(true)
             .allowsHitTesting(false)
-            .background(alignment: .topLeading) {
-                if showsWeather, hasWeatherInfo(workout) {
+            .overlay(alignment: .topLeading) {
+                if showsWeather {
                     weatherMapChip(workout)
                         .fixedSize()
+                        .frame(width: diameter, alignment: .leading)
                         .alignmentGuide(.top) { dimensions in
                             dimensions[.bottom] + DetailHeroMetrics.weatherAboveAvatarGap
                         }
@@ -918,7 +937,7 @@ struct WorkoutDetailView: View {
 
     /// 72pt avatar. Half sits on the map. Nickname shares the title row’s bottom edge.
     fileprivate enum DetailHeroMetrics {
-        static let avatar: CGFloat = 72
+        static let avatar: CGFloat = DetailShareLayout.avatarDiameter
         /// Gap between the nickname and the avatar.
         static let avatarNameGap: CGFloat = 6
         /// Pad from the card’s drawn top to the distance / energy figure.
@@ -928,7 +947,7 @@ struct WorkoutDetailView: View {
         /// Summary title figure (公里 / 千卡 number).
         static let titleValueSize: CGFloat = 38
         /// Gap between the weather stack’s bottom and the avatar’s top.
-        static let weatherAboveAvatarGap: CGFloat = 8
+        static let weatherAboveAvatarGap: CGFloat = DetailShareLayout.weatherAboveAvatarGap
         /// Fixed width for weather SF Symbols so values share one left edge.
         static let weatherIconColumn: CGFloat = 14
         /// Primary metrics figure size (was 24; −2 moves into `metricsGap`).
@@ -1291,6 +1310,11 @@ struct WorkoutDetailView: View {
         let width = viewport.width > 1 ? viewport.width : 390
         let viewportHeight = viewport.height > 1 ? viewport.height : 844
         let mapHeight = max(220, firstScreenMapHeight(viewportHeight: viewportHeight, topInset: topInset))
+        let shareWeather = hasWeatherInfo(workout)
+        let mapOverlap = DetailShareLayout.mapAssembleOverlap(
+            hasWeather: shareWeather,
+            sheetRadius: SkyTheme.Radius.sheet
+        )
         let summary = DetailShareImage.render(
             summarySheet(workout, overlapsMap: false),
             width: width
@@ -1308,7 +1332,8 @@ struct WorkoutDetailView: View {
         }
         guard let map = await DetailShareImage.mapImage(
             route: app.routePoints(for: workout),
-            size: CGSize(width: width, height: mapHeight)
+            size: CGSize(width: width, height: mapHeight),
+            overlap: mapOverlap
         ) else {
             saveMessage = "图片没有生成"
             return
@@ -1317,7 +1342,7 @@ struct WorkoutDetailView: View {
             map: map,
             summary: summary,
             charts: chartImage,
-            overlap: SkyTheme.Radius.sheet
+            overlap: mapOverlap
         )
         await finishShareSave(image)
     }
