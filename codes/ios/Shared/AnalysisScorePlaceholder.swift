@@ -109,12 +109,17 @@ enum AnalysisSparklineLayout {
 
     /// x is 0...1 across `window`. y is 0...1 where 0 is the axis minimum and 1 is 100.
     /// Samples outside the window are left out. Scores outside 0...100 clamp onto the axis.
+    /// A window that is a single instant still draws that sample at the trailing edge.
     static func normalized(samples: [AnalysisScoreSample], window: AnalysisScoreWindow) -> [AnalysisChartPoint] {
         let span = window.end.timeIntervalSince(window.start)
-        guard span > 0 else { return [] }
         return samples.compactMap { sample in
             guard sample.date >= window.start, sample.date <= window.end else { return nil }
-            let x = min(1, max(0, sample.date.timeIntervalSince(window.start) / span))
+            let x: Double
+            if span > 0 {
+                x = min(1, max(0, sample.date.timeIntervalSince(window.start) / span))
+            } else {
+                x = 1
+            }
             let clamped = min(axisMaximum, max(axisMinimum, sample.score))
             let y = Double(clamped - axisMinimum) / Double(axisMaximum - axisMinimum)
             return AnalysisChartPoint(x: x, y: y)
@@ -236,9 +241,11 @@ enum AnalysisPeriodScore {
             let score = Int(RecordStats.trainingScore(of: inside).rounded())
             return AnalysisScoreSample(date: bucket.start, score: score)
         }
+        // Inclusive, and only as far as the last bucket that belongs to this period.
+        // `bucket.end` is the next day, month, or year, which the chart would draw as a tick.
         let scoreWindow = AnalysisScoreWindow(
             start: buckets.first?.start ?? anchor,
-            end: buckets.last?.end ?? anchor
+            end: samples.last?.date ?? buckets.first?.start ?? anchor
         )
         return AnalysisScoreCardModel(
             isFrameworkPlaceholder: false,

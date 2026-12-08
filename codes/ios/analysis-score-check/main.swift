@@ -487,6 +487,32 @@ check(
     scoredDay.year == 2026 && scoredDay.month == 11 && scoredDay.day == 11,
     "the week bar sits on Nov 11, got \(scoredDay)"
 )
+let weekEnd = periodCalendar.dateComponents([.year, .month, .day], from: weekScore.window.end)
+check(
+    weekEnd.year == 2026 && weekEnd.month == 11 && weekEnd.day == 15,
+    "week chart ends on Sunday, not the next Monday, got \(weekEnd)"
+)
+let monthEnd = periodCalendar.dateComponents([.month, .day], from: snapshots[1].score.window.end)
+check(monthEnd.month == 11 && monthEnd.day == 30, "month chart ends on the last day, got \(monthEnd)")
+let yearEnd = periodCalendar.dateComponents([.year, .month, .day], from: snapshots[2].score.window.end)
+check(
+    yearEnd.year == 2026 && yearEnd.month == 12 && yearEnd.day == 1,
+    "year chart ends in December, got \(yearEnd)"
+)
+let allEnd = periodCalendar.dateComponents([.year, .month, .day], from: snapshots[3].score.window.end)
+check(
+    allEnd.year == 2026 && allEnd.month == 1 && allEnd.day == 1,
+    "all chart ends on the latest year, got \(allEnd)"
+)
+let plottedWeek = AnalysisSparklineLayout.normalized(samples: weekScore.chartSamples, window: weekScore.window)
+near(plottedWeek.last?.x ?? -1, 1, 0.000_001, "the last bar of the week sits on the trailing edge")
+let instant = AnalysisScoreWindow(start: now, end: now)
+let oneBar = AnalysisSparklineLayout.normalized(
+    samples: [AnalysisScoreSample(date: now, score: 40)],
+    window: instant
+)
+check(oneBar.count == 1, "a single instant still draws")
+near(oneBar.first?.x ?? -1, 1, 0.000_001, "the only bar is the latest")
 check(weekScore.current[.stamina] == 83, "the radar scales the sample by 78/73, got \(weekScore.current[.stamina] ?? -1)")
 check(
     weekScore.current.values.contains { $0 != (weekScore.current[.stamina] ?? 0) },
