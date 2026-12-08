@@ -328,6 +328,61 @@ check(
     ] == [.leading, .trailing],
     "two secondary cells are leading and trailing"
 )
+check(
+    RecordListSecondaryDistribution.resolve(count: 1) == .equalColumns
+        && RecordListSecondaryDistribution.resolve(count: 2) == .equalColumns
+        && RecordListSecondaryDistribution.resolve(count: 3) == .equalColumns,
+    "one to three secondary cells stay in equal columns"
+)
+check(
+    RecordListSecondaryDistribution.resolve(count: 4) == .evenGaps,
+    "four secondary cells use equal gaps instead of equal columns"
+)
+
+let fourWidths = [42.0, 64.0, 78.0, 36.0]
+let fourFrames = RecordListSecondarySpacing.evenGapFrames(cellWidths: fourWidths, rowWidth: 268)
+check(fourFrames.count == 4, "even gaps place heart rate, pace, load, and score")
+check(fourFrames.first?.x == 0, "the first secondary cell starts on the leading edge")
+if let last = fourFrames.last {
+    check(
+        abs((last.x + last.width) - 268) < 0.001,
+        "the last secondary cell ends on the trailing edge"
+    )
+}
+if fourFrames.count == 4 {
+    let gapHeartToPace = fourFrames[1].x - (fourFrames[0].x + fourFrames[0].width)
+    let gapPaceToLoad = fourFrames[2].x - (fourFrames[1].x + fourFrames[1].width)
+    let gapLoadToScore = fourFrames[3].x - (fourFrames[2].x + fourFrames[2].width)
+    check(gapHeartToPace > 1, "leftover width becomes the gap, not extra cell width")
+    check(
+        abs(gapHeartToPace - gapPaceToLoad) < 0.001 && abs(gapPaceToLoad - gapLoadToScore) < 0.001,
+        "heart rate, pace, load, and score have equal gaps"
+    )
+    check(abs(fourFrames[1].width - 64) < 0.001, "pace keeps its own width inside an even gap")
+    check(abs(fourFrames[2].width - 78) < 0.001, "load keeps its own width inside an even gap")
+}
+
+let overflowFrames = RecordListSecondarySpacing.evenGapFrames(
+    cellWidths: [80, 80, 80, 80],
+    rowWidth: 200
+)
+if overflowFrames.count == 4 {
+    let overflowGaps = (0..<3).map { index in
+        overflowFrames[index + 1].x - (overflowFrames[index].x + overflowFrames[index].width)
+    }
+    check(
+        overflowGaps.allSatisfy { abs($0) < 0.001 },
+        "cells wider than the row meet without overlap"
+    )
+    check(
+        abs((overflowFrames[3].x + overflowFrames[3].width) - 200) < 0.001,
+        "overflowing cells still end on the trailing edge"
+    )
+}
+check(
+    RecordListSecondarySpacing.evenGapFrames(cellWidths: [], rowWidth: 100).isEmpty,
+    "an empty secondary row has no frames"
+)
 
 check(RecordListCardLayout.standardTextBlock == 82, "standard text block matches the map height")
 check(RecordListCardLayout.standardMapBlock == 82, "map height equals the metrics stack height")

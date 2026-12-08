@@ -23,10 +23,11 @@ enum RecordListFilter {
 ///
 /// The map is a fixed rectangle on the left (`mapWidth` × `mapHeight`). The
 /// metrics stack height matches `mapHeight`. Distance is leading and duration
-/// is trailing in equal halves. Secondary metrics are the value row only:
-/// first leading, middle centered, last trailing so the last cell shares
-/// duration’s right edge. The map and the metrics together sit 10pt inside every
-/// card edge.
+/// is trailing in equal halves. Secondary metrics are the value row only.
+/// One to three cells use equal columns: first leading, middle centered, last
+/// trailing, so the last cell shares duration’s right edge. Four cells use
+/// equal gaps instead (`RecordListSecondarySpacing`). The map and the metrics
+/// together sit 10pt inside every card edge.
 enum RecordListCardLayout {
     /// Card height: vertical insets plus the fixed text / map height.
     static var standardHeight: Double {
@@ -271,6 +272,7 @@ struct RecordListSecondaryMetric: Equatable, Identifiable {
 /// Horizontal alignment inside an equal-width secondary column.
 /// First leading, middle centered, last trailing — so three cells read evenly
 /// and the last cell shares the duration’s right edge.
+/// Used only when `RecordListSecondaryDistribution` is `equalColumns`.
 enum RecordListSecondaryColumnAlign: Equatable {
     case leading
     case center
@@ -281,6 +283,60 @@ enum RecordListSecondaryColumnAlign: Equatable {
         if index == 0 { return .leading }
         if index == count - 1 { return .trailing }
         return .center
+    }
+}
+
+/// How the lower metric row shares the track.
+enum RecordListSecondaryDistribution: Equatable {
+    /// Equal-width columns. Alignment comes from `RecordListSecondaryColumnAlign`.
+    case equalColumns
+    /// Intrinsic widths and equal gaps. First cell leading, last cell trailing.
+    case evenGaps
+
+    /// Four cells in equal columns do not space evenly. The two centered
+    /// middles (配速 and 负荷) sit one column apart at their centers, so the
+    /// gap between them is tighter than the gaps beside 心率 and 评分.
+    /// Even gaps keep the first cell on the distance’s leading edge and the
+    /// last on the duration’s trailing edge, with the same space between each pair.
+    static func resolve(count: Int) -> RecordListSecondaryDistribution {
+        count >= 4 ? .evenGaps : .equalColumns
+    }
+}
+
+/// Frames for the even-gap secondary row. Foundation-only so the list check
+/// can lock the spacing without SwiftUI.
+enum RecordListSecondarySpacing {
+    struct Frame: Equatable {
+        var x: Double
+        var width: Double
+    }
+
+    /// Places each cell at its own width across `rowWidth`.
+    /// The first cell starts at 0. The last cell ends at `rowWidth`.
+    /// Leftover width is split into equal gaps. When the cells are wider
+    /// than the row, each width scales down by the same factor and the gaps
+    /// are 0, so the row still ends on the trailing edge.
+    static func evenGapFrames(cellWidths: [Double], rowWidth: Double) -> [Frame] {
+        guard !cellWidths.isEmpty else { return [] }
+        var widths = cellWidths.map { $0.isFinite ? max(0, $0) : 0 }
+        let row = rowWidth.isFinite ? max(0, rowWidth) : 0
+        if widths.count == 1 {
+            let width = row > 0 ? min(widths[0], row) : widths[0]
+            return [Frame(x: 0, width: width)]
+        }
+        let content = widths.reduce(0, +)
+        if content > row, content > 0 {
+            let scale = row / content
+            widths = widths.map { $0 * scale }
+        }
+        let fitted = widths.reduce(0, +)
+        let gap = (row - fitted) / Double(widths.count - 1)
+        var x = 0.0
+        return widths.map { width in
+            let frame = Frame(x: x, width: width)
+            x += width + gap
+            return frame
+        }
     }
 }
 
