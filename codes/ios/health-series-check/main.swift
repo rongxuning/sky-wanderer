@@ -1247,6 +1247,16 @@ let shortLine = HealthSeries.Recovery.minuteValues(in: [
     SeriesPoint(second: 40, value: 150)
 ])
 check(shortLine.isEmpty, "a line that ends before 1:00 has no minute mark")
+let almostOneMinute = HealthSeries.Recovery.minuteValues(in: [
+    SeriesPoint(second: 0, value: 160),
+    SeriesPoint(second: 59.6, value: 148)
+])
+check(almostOneMinute.isEmpty, "a sample just before 1:00 does not label a minute the line has not reached")
+let lateStart = HealthSeries.Recovery.minuteValues(in: [
+    SeriesPoint(second: 60.4, value: 150),
+    SeriesPoint(second: 120, value: 130)
+])
+check(lateStart.map(\.second) == [120.0], "a sample just after 1:00 does not label a minute before the line starts, got \(lateStart)")
 let seeded = SampleLibrary.workouts().first { !$0.heartRate.isEmpty }
 check(seeded?.heartRateRecovery.first?.second == 0, "sample recovery starts at the finish")
 check(seeded?.heartRateRecovery.last?.second == 120, "sample recovery covers two minutes")
