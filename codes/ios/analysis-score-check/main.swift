@@ -836,6 +836,8 @@ check(hardSession.axis(.recovery)?.score == 41, "Z5 lowers 恢复, got \(hardSes
 check(hardSession.composite == 29, "the hard outing composite is 29, got \(hardSession.composite)")
 check(hardSession.composite != easySession.composite, "easy and hard outings do not share a score")
 check(hardSession.axis(.power)?.note.contains("Z4–Z5") == true, "爆发 names the hard zones")
+check(hardSession.axis(.stamina)?.note.contains("Z4–Z5") == true, "体力 says the heart rate stayed anaerobic")
+check(hardSession.axis(.stamina)?.note.contains("没有可用心率") != true, "Z5 heart rate is not described as missing")
 
 let gymSession = AnalysisScore.session(
     session(start: now, sport: .functionalStrength, minutes: 40, heart: 110, climb: 0)
@@ -858,7 +860,15 @@ let hiitSession = AnalysisScore.session(
 check(hiitSession.axis(.power)!.score > 0, "综合训练 still scores 爆发 without a strap")
 check(hiitSession.axis(.stamina)?.score == 0, "no heart rate means no 体力")
 check(hiitSession.axis(.recovery)!.score < 92, "a tagged hard session lowers 恢复")
-check(hiitSession.axis(.power)?.note.contains("综合训练") == true, "爆发 explains the missing zones")
+check(hiitSession.axis(.power)?.note.contains("没有心率区间") == true, "strapless 综合训练 says zones are missing")
+let aerobicHiit = AnalysisScore.session(
+    session(start: now, sport: .hiit, minutes: 30, heart: 120)
+)
+check(aerobicHiit.axis(.stamina)!.score > 0, "Z2 综合训练 still builds 体力")
+check(aerobicHiit.axis(.power)?.note.contains("Z1–Z3") == true, "爆发 says the heart rate stayed aerobic")
+check(aerobicHiit.axis(.power)?.note.contains("没有心率区间") != true, "Z2 综合训练 does not claim missing zones on 爆发")
+check(aerobicHiit.axis(.recovery)?.note.contains("Z1–Z3") == true, "恢复 names the aerobic zones")
+check(aerobicHiit.axis(.recovery)?.note.contains("没有心率区间") != true, "Z2 综合训练 does not claim missing zones on 恢复")
 
 let dropped = AnalysisScore.session(
     session(start: now, minutes: 40, heart: 140, seriesHeart: 150, recoveryHeart: 120)

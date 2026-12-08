@@ -570,8 +570,13 @@ enum AnalysisScore {
     ) -> String {
         switch dimension {
         case .stamina:
-            guard fact.aerobic > 0 else { return "这次没有可用心率，体力不计。" }
-            return "有氧负荷 \(whole(fact.aerobic)) 点，来自 Z1–Z3。90 点大约到中段。"
+            if fact.aerobic > 0 {
+                return "有氧负荷 \(whole(fact.aerobic)) 点，来自 Z1–Z3。90 点大约到中段。"
+            }
+            if fact.anaerobic > 0 {
+                return "心率都在 Z4–Z5，没有计入体力。"
+            }
+            return "这次没有可用心率，体力不计。"
         case .strength:
             let lifted = strengthMinutes > 0
             let climbed = climb > 0
@@ -595,6 +600,9 @@ enum AnalysisScore {
                 return "高强度负荷 \(whole(fact.anaerobic)) 点，来自 Z4–Z5。80 点大约到中段。"
             }
             if hiit {
+                if fact.aerobic > 0 {
+                    return "这次是综合训练。心率在 Z1–Z3，仍按一次高强度记。"
+                }
                 return "这次是综合训练。没有心率区间时，仍按一次高强度记。"
             }
             return "这次没有 Z4–Z5，也不是综合训练。"
@@ -636,6 +644,12 @@ enum AnalysisScore {
         let unknown = fact.aerobic <= 0 && fact.anaerobic <= 0 && fact.sport != .hiit
         if unknown { return "没有心率，恢复记在中性，不记成 0。" }
         if fact.sport == .hiit && fact.anaerobic <= 0 {
+            if fact.aerobic > 0 {
+                if let drop = fact.recoveryDrop, drop > 0 {
+                    return "综合训练，心率在 Z1–Z3。结束一分钟心率下降 \(whole(drop)) 次。"
+                }
+                return "综合训练，心率在 Z1–Z3。恢复按一次高强度下调。"
+            }
             if let drop = fact.recoveryDrop, drop > 0 {
                 return "综合训练，没有心率区间。结束一分钟心率下降 \(whole(drop)) 次。"
             }
