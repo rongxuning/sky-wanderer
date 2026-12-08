@@ -219,20 +219,26 @@ enum AppleHealth {
     /// GPS routes still waiting for the watch sample to appear in this device's Health store.
     private static var pendingRoutes: [String: [GeoPoint]] = [:]
     private static var flushingRoutes: Set<String> = []
+    private static let pendingRouteFolder = "health-route-pending"
 
     /// Remember a route whose Health sample is not on this device yet.
-    /// A later `flushPendingRoutes` (finish's background retry, or the next import) writes it.
-    static func enqueueRouteAttach(uuid: String, route: [GeoPoint]) {
-        guard route.count >= 2, let id = WorkoutDenylist.healthIdentity(uuid) else { return }
+    /// The points are written to disk so a later launch can still attach them.
+    /// Returns false when the points could not be stored.
+    @discardableResult
+    static func enqueueRouteAttach(uuid: String, route: [GeoPoint]) -> Bool {
+        guard route.count >= 2, let id = pendingRouteFileID(uuid) else { return false }
+        let persisted = persistPendingRoute(id: id, route: route)
         routeGate.lock()
         pendingRoutes[id] = route
         routeGate.unlock()
         Task { await flushPendingRoutes(attemptsEach: 40) }
+        return persisted
     }
 
     /// Write any queued routes whose workouts are now visible. `attemptsEach` is per id.
     /// Each id is tried once per call so a sample that is still absent cannot spin.
     static func flushPendingRoutes(attemptsEach: Int = 1) async {
+        mergePersistedRoutes()
         var tried: Set<String> = []
         while let next = takePendingRoute(skipping: tried) {
             tried.insert(next.id)
@@ -243,6 +249,7 @@ enum AppleHealth {
                     routeGate.lock()
                     pendingRoutes[next.id] = nil
                     routeGate.unlock()
+                    deletePendingRouteFile(id: next.id)
                 } catch {
                     // Keep the points. The next import tries again.
                 }
@@ -260,6 +267,70 @@ enum AppleHealth {
               let route = pendingRoutes[id] else { return nil }
         flushingRoutes.insert(id)
         return (id, route)
+    }
+
+    private static func pendingRouteFileID(_ raw: String) -> String? {
+        guard let id = WorkoutDenylist.healthIdentity(raw),
+              id.count >= 32,
+              id.unicodeScalars.allSatisfy({ CharacterSet(charactersIn: "0123456789abcdef-").contains($0) }) else { return nil }
+        return id
+    }
+
+    private static func pendingRouteDirectory() -> URL? {
+        try? AppFiles.directory().appendingPathComponent(pendingRouteFolder, isDirectory: true)
+    }
+
+    private static func pendingRouteURL(id: String) -> URL? {
+        guard let id = pendingRouteFileID(id), let folder = pendingRouteDirectory() else { return nil }
+        return folder.appendingPathComponent("\(id).json")
+    }
+
+    private static func persistPendingRoute(id: String, route: [GeoPoint]) -> Bool {
+        guard let url = pendingRouteURL(id: id) else { return false }
+        do {
+            try FileManager.default.createDirectory(
+                at: url.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            let data = try encoder.encode(route)
+            try data.write(to: url, options: .atomic)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    private static func deletePendingRouteFile(id: String) {
+        guard let url = pendingRouteURL(id: id) else { return }
+        try? FileManager.default.removeItem(at: url)
+    }
+
+    /// Pull routes queued by a previous launch into the in-memory map.
+    private static func mergePersistedRoutes() {
+        guard let folder = pendingRouteDirectory(),
+              let files = try? FileManager.default.contentsOfDirectory(
+                at: folder,
+                includingPropertiesForKeys: nil
+              ) else { return }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        var loaded: [String: [GeoPoint]] = [:]
+        for url in files where url.pathExtension == "json" {
+            let id = url.deletingPathExtension().lastPathComponent
+            guard pendingRouteFileID(id) == id,
+                  let data = try? Data(contentsOf: url),
+                  let route = try? decoder.decode([GeoPoint].self, from: data),
+                  route.count >= 2 else { continue }
+            loaded[id] = route
+        }
+        guard !loaded.isEmpty else { return }
+        routeGate.lock()
+        for (id, route) in loaded where pendingRoutes[id] == nil {
+            pendingRoutes[id] = route
+        }
+        routeGate.unlock()
     }
 
     static func saveRoute(_ route: [GeoPoint], workout: HKWorkout) async throws {
@@ -1430,38 +1501,74 @@ final class AppleWorkoutRecorder: NSObject, HKWorkoutSessionDelegate, HKLiveWork
         sport: SportKind,
         route: [GeoPoint]
     ) async -> FinishOutcome {
-        let wait = MirroredFinishWait()
-        mirroredFinishWait = wait
         let request = PhoneWatchHealthFinish.requestData(sport: sport, startPin: route.first)
         session.sendToRemoteWorkoutSession(data: request) { _, _ in }
-        let healthID: String? = await withCheckedContinuation { continuation in
-            wait.bind(continuation)
-            Task {
-                try? await Task.sleep(nanoseconds: 12_000_000_000)
-                wait.resume(nil)
-            }
+        let first = await waitForWatch(nanoseconds: 12_000_000_000)
+        if let healthID = savedHealthID(from: first) {
+            return await closeDiscardedMirror(session: session, builder: builder, healthID: healthID, route: route)
         }
-        mirroredFinishWait = nil
-        if let healthID {
-            recordedSport = .other
-            tagsTrailRun = false
-            self.session = nil
-            self.builder = nil
-            // Discard before the session ends so the mirror cannot auto-save when it stops.
-            builder.discardWorkout()
-            session.end()
-            let routeError = await attachMirroredRoute(uuid: healthID, route: route)
-            return FinishOutcome(healthID: healthID, routeError: routeError)
+        if first == PhoneWatchHealthFinish.abortedToken {
+            mirroredFinishWait = nil
+            return await finishOnThisDevice(session: session, builder: builder, sport: sport, route: route)
         }
-        // The watch never confirmed. Ending the mirror here used to discard the unsaved
-        // primary and leave Health empty. Ask the watch to drop that primary, then save
-        // this mirror so the outing still lands once.
+        // The watch may be inside finishWorkout, or it may already have saved and cleared
+        // its live session. Saving this mirror before the reply writes a second Fitness workout.
+        // Abort asks it to resend the UUID or confirm the discard.
+        let follow = MirroredFinishWait()
+        mirroredFinishWait = follow
         session.sendToRemoteWorkoutSession(data: PhoneWatchHealthFinish.abortData()) { _, _ in }
+        let second = await waitForWatch(existing: follow, nanoseconds: 8_000_000_000)
+        mirroredFinishWait = nil
+        if let healthID = savedHealthID(from: second) {
+            return await closeDiscardedMirror(session: session, builder: builder, healthID: healthID, route: route)
+        }
+        // Watch confirmed the discard, or never answered. Save this mirror once.
         return await finishOnThisDevice(session: session, builder: builder, sport: sport, route: route)
     }
 
+    private func savedHealthID(from token: String?) -> String? {
+        guard let token, token != PhoneWatchHealthFinish.abortedToken else { return nil }
+        let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    private func waitForWatch(nanoseconds: UInt64) async -> String? {
+        let wait = MirroredFinishWait()
+        mirroredFinishWait = wait
+        return await waitForWatch(existing: wait, nanoseconds: nanoseconds)
+    }
+
+    private func waitForWatch(existing wait: MirroredFinishWait, nanoseconds: UInt64) async -> String? {
+        await withCheckedContinuation { continuation in
+            wait.bind(continuation)
+            Task {
+                try? await Task.sleep(nanoseconds: nanoseconds)
+                wait.resume(nil)
+            }
+        }
+    }
+
+    /// Discard the mirror only after the watch has saved. Ending first would drop the primary.
+    private func closeDiscardedMirror(
+        session: HKWorkoutSession,
+        builder: HKLiveWorkoutBuilder,
+        healthID: String,
+        route: [GeoPoint]
+    ) async -> FinishOutcome {
+        mirroredFinishWait = nil
+        recordedSport = .other
+        tagsTrailRun = false
+        self.session = nil
+        self.builder = nil
+        builder.discardWorkout()
+        session.end()
+        let routeError = await attachMirroredRoute(uuid: healthID, route: route)
+        return FinishOutcome(healthID: healthID, routeError: routeError)
+    }
+
     /// Attach the phone's GPS once the watch sample has synced. A miss within the
-    /// finish wait is queued and retried; it is not reported as a failed write.
+    /// finish wait is stored on disk and retried; it is not reported as a failed write
+    /// unless that store fails.
     private func attachMirroredRoute(uuid: String, route: [GeoPoint]) async -> String? {
         guard !route.isEmpty else { return nil }
         if let workout = await AppleHealth.pollWorkout(uuid: uuid, attempts: 10) {
@@ -1472,8 +1579,10 @@ final class AppleWorkoutRecorder: NSObject, HKWorkoutSessionDelegate, HKLiveWork
                 return error.localizedDescription
             }
         }
-        AppleHealth.enqueueRouteAttach(uuid: uuid, route: route)
-        return nil
+        if AppleHealth.enqueueRouteAttach(uuid: uuid, route: route) {
+            return nil
+        }
+        return "没能记下待补写的路线"
     }
 
     /// Indoor / outdoor / brand / trail. Retried once — a missed stamp leaves a blank Fitness icon.
@@ -1497,6 +1606,10 @@ final class AppleWorkoutRecorder: NSObject, HKWorkoutSessionDelegate, HKLiveWork
 
     func workoutSession(_ workoutSession: HKWorkoutSession, didReceiveDataFromRemoteWorkoutSession data: [Data]) {
         for blob in data {
+            if PhoneWatchHealthFinish.isAborted(blob) {
+                mirroredFinishWait?.resume(PhoneWatchHealthFinish.abortedToken)
+                return
+            }
             if let uuid = PhoneWatchHealthFinish.parseResult(blob) {
                 mirroredFinishWait?.resume(uuid)
                 return
