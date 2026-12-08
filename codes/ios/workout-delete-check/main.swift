@@ -339,8 +339,12 @@ check(
     "a diagonal pan does not begin"
 )
 check(
-    RecordCardSwipe.shouldBeginDeletePan(translationX: -1, translationY: 0.2, velocityX: -220, velocityY: 30),
-    "a fast sideways flick may begin before the finger has traveled far"
+    !RecordCardSwipe.shouldBeginDeletePan(translationX: -1, translationY: 0.2, velocityX: -220, velocityY: 30),
+    "velocity alone does not begin the pan, so a quick tap on 删除 / 收藏 is not cancelled"
+)
+check(
+    RecordCardSwipe.shouldBeginDeletePan(translationX: -12, translationY: 1, velocityX: -220, velocityY: 30),
+    "a fast sideways flick still begins once travel clears 8pt"
 )
 let flicked = RecordCardSwipe.predictedTranslation(translation: -30, velocity: -200)
 check(
