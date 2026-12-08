@@ -690,6 +690,8 @@ private struct RecordSwipeCard: View {
 
     private var deletePan: RecordDeletePan {
         RecordDeletePan(
+            // Keep 删除 taps out of the pan so cancelsTouchesInView cannot eat them.
+            excludedTrailingWidth: deleteArmed ? RecordSwipeMetrics.buttonWidth : 0,
             onBegan: {
                 dragBase = offset
                 gestureToken += 1
@@ -768,8 +770,11 @@ private struct RecordSwipeCard: View {
 /// Horizontal pan for 删除. `shouldBegin` returns false for a vertical or diagonal move,
 /// so the recognizer never claims that touch and the list scroll keeps it.
 /// When the pan begins, `cancelsTouchesInView` cancels the card's NavigationLink touch so a
-/// completed swipe cannot also push the detail page.
+/// completed swipe cannot also push the detail page. Trailing 删除 taps are excluded so that
+/// cancel does not eat the delete control.
 struct RecordDeletePan: UIGestureRecognizerRepresentable {
+    /// Trailing strip (pt) that must not start this pan — used for the revealed 删除 button.
+    var excludedTrailingWidth: CGFloat = 0
     var onBegan: () -> Void
     var onChanged: (CGFloat) -> Void
     var onEnded: (_ translation: CGFloat, _ velocity: CGFloat) -> Void
@@ -786,10 +791,13 @@ struct RecordDeletePan: UIGestureRecognizerRepresentable {
         pan.cancelsTouchesInView = true
         pan.delaysTouchesBegan = false
         pan.delaysTouchesEnded = false
+        context.coordinator.excludedTrailingWidth = excludedTrailingWidth
         return pan
     }
 
-    func updateUIGestureRecognizer(_ recognizer: UIPanGestureRecognizer, context: Context) {}
+    func updateUIGestureRecognizer(_ recognizer: UIPanGestureRecognizer, context: Context) {
+        context.coordinator.excludedTrailingWidth = excludedTrailingWidth
+    }
 
     func gestureRecognizerShouldBegin(_ recognizer: UIPanGestureRecognizer) -> Bool {
         Self.begins(recognizer)
@@ -832,10 +840,20 @@ struct RecordDeletePan: UIGestureRecognizerRepresentable {
 
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         var claimed = false
+        var excludedTrailingWidth: CGFloat = 0
 
         func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
             guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return false }
             return RecordDeletePan.begins(pan)
+        }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldReceive touch: UITouch
+        ) -> Bool {
+            guard excludedTrailingWidth > 0, let view = gestureRecognizer.view else { return true }
+            let point = touch.location(in: view)
+            return point.x < view.bounds.maxX - excludedTrailingWidth
         }
 
         func gestureRecognizer(

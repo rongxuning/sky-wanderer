@@ -32,6 +32,9 @@ final class PhoneAppState: ObservableObject {
     /// Bumped on every in-memory mutate; advanced after that snapshot reaches disk.
     private var memoryGeneration = 0
     private var persistedGeneration = 0
+    /// Track sidecars waiting for a successful `phone.json` write. Retried from any persist path
+    /// so a failed first save cannot leave GPS files after a later flush commits the deletion.
+    private var pendingTrackSidecarDeletes: [(id: UUID, filename: String?)] = []
 
     init() {
         var loaded: Database
@@ -1090,12 +1093,17 @@ final class PhoneAppState: ObservableObject {
     /// Removes the workout from this phone and remembers it so Health import cannot restore it.
     /// Apple Health is left unchanged.
     /// Publishes the list update first, then encodes `phone.json` on the persist queue. Track
-    /// sidecars drop only after that write succeeds — confirming delete no longer freezes the
-    /// feed on a full-database encode, and a failed write cannot orphan a still-listed workout.
+    /// sidecars are queued before that write is scheduled, and removed after any successful
+    /// persist — confirming delete no longer freezes the feed, and a failed first save still
+    /// cleans up once a later flush commits.
     func deleteWorkout(id: UUID) {
         var copy = database
         let removed = copy.deleteWorkout(id: id, deleteSidecars: false)
         guard !removed.isEmpty else { return }
+        // Queue before `schedulePersist` snapshots the pending list.
+        pendingTrackSidecarDeletes.append(
+            contentsOf: removed.map { (id: $0.id, filename: $0.routeTrackFilename) }
+        )
         if let credential = SessionContinuity.credential(in: copy) {
             SessionKeychain.store(credential)
         }
@@ -1103,20 +1111,7 @@ final class PhoneAppState: ObservableObject {
         let generation = memoryGeneration
         database = copy
         RecordMapThumbnails.shared.forget(id: id)
-        let name = filename
-        persistQueue.async { [weak self] in
-            let ok = AppFiles.save(copy, name: name)
-            if ok {
-                for row in removed {
-                    WorkoutTrackStore.delete(filename: row.routeTrackFilename)
-                    WorkoutTrackStore.delete(workoutID: row.id)
-                }
-            }
-            DispatchQueue.main.async {
-                guard ok else { return }
-                self?.notePersisted(generation)
-            }
-        }
+        schedulePersist(copy, generation: generation)
     }
 
     /// Writes cached weather or a start-place name onto one record. Other fields stay.
@@ -1657,12 +1652,17 @@ final class PhoneAppState: ObservableObject {
 
     private func schedulePersist(_ snapshot: Database, generation: Int) {
         let name = filename
+        let sidecars = pendingTrackSidecarDeletes
         persistQueue.async { [weak self] in
             let ok = AppFiles.save(snapshot, name: name)
+            if ok {
+                Self.deleteTrackSidecars(sidecars)
+            }
             DispatchQueue.main.async {
                 // Failed encodes must leave memoryGeneration ahead so flushPersist retries.
                 guard ok else { return }
                 self?.notePersisted(generation)
+                self?.clearPendingTrackSidecars(sidecars)
             }
         }
     }
@@ -1674,17 +1674,34 @@ final class PhoneAppState: ObservableObject {
     private func persistImmediately(_ snapshot: Database, generation: Int? = nil) -> Bool {
         let name = filename
         let generation = generation ?? memoryGeneration
+        let sidecars = pendingTrackSidecarDeletes
         let done = DispatchSemaphore(value: 0)
         var ok = false
         persistQueue.async {
             ok = AppFiles.save(snapshot, name: name)
+            if ok {
+                Self.deleteTrackSidecars(sidecars)
+            }
             done.signal()
         }
         done.wait()
         if ok {
             notePersisted(generation)
+            clearPendingTrackSidecars(sidecars)
         }
         return ok
+    }
+
+    private static func deleteTrackSidecars(_ sidecars: [(id: UUID, filename: String?)]) {
+        for item in sidecars {
+            WorkoutTrackStore.delete(filename: item.filename)
+            WorkoutTrackStore.delete(workoutID: item.id)
+        }
+    }
+
+    private func clearPendingTrackSidecars(_ sidecars: [(id: UUID, filename: String?)]) {
+        let ids = Set(sidecars.map(\.id))
+        pendingTrackSidecarDeletes.removeAll { ids.contains($0.id) }
     }
 
     private func notePersisted(_ generation: Int) {
