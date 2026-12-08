@@ -94,6 +94,14 @@ near(sensorDecoded?.power ?? -1, 255, 0.01, "sensor power")
 near(sensorDecoded?.stride ?? -1, 1.12, 0.001, "sensor stride")
 near(sensorDecoded?.groundContactMilliseconds ?? -1, 228, 0.01, "sensor contact")
 near(sensorDecoded?.verticalOscillationMillimeters ?? -1, 86, 0.01, "sensor oscillation")
+check(sensorDecoded?.distance == nil, "sensor without distance stays nil")
+var withDistance = sensor
+withDistance.distance = 23
+let distanceDecoded = PhoneWatchSensorPush.parse(PhoneWatchSensorPush.message(withDistance))
+near(distanceDecoded?.distance ?? -1, 23, 0.01, "sensor distance")
+let distanceOnly = PhoneWatchSensorPush.Reading(distance: 23)
+check(!PhoneWatchSensorPush.message(distanceOnly).isEmpty, "distance alone is a sensor reading")
+near(PhoneWatchSensorPush.parse(PhoneWatchSensorPush.message(distanceOnly))?.distance ?? -1, 23, 0.01, "distance-only payload")
 check(PhoneWatchSensorPush.message(.init()).isEmpty, "empty sensor reading sends nothing")
 check(PhoneWatchSensorPush.parse([:]) == nil, "unrelated dictionaries are ignored")
 check(

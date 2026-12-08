@@ -639,6 +639,7 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
         let reading = AppleWorkoutRecorder.liveReading(from: workoutBuilder)
         let push = PhoneWatchSensorPush.Reading(
             heartRate: reading.heartRate,
+            distance: reading.distance,
             steps: reading.steps,
             energy: reading.energy,
             power: reading.power,

@@ -316,6 +316,10 @@ final class LiveSession: ObservableObject {
             latestOscillation = oscillation
             metricsTouched = true
         }
+        if let distance = reading.distance, distance > healthDistance {
+            healthDistance = distance
+            refreshDistance()
+        }
         if metricsTouched {
             metricsPushFreshUntil = hold
         }
@@ -581,9 +585,11 @@ final class LiveSession: ObservableObject {
         recordedRoute = cleaned
         route = Self.displayRoute(recordedRoute)
         guard recordedRoute.count < 2 else { return }
+        // The collapsed path is GPS wander. The watch builder's walking distance
+        // is a separate measurement and stays, so a short effort the phone GPS
+        // rejected is still the saved distance.
         gpsDistance = 0
-        healthDistance = 0
-        distanceMeters = 0
+        distanceMeters = healthDistance
         elevationGainMeters = 0
         elevationLossMeters = 0
         elevationTotals = ElevationNoise.Totals()
@@ -594,7 +600,12 @@ final class LiveSession: ObservableObject {
         }
         kilometerMarks = []
         splits = []
-        paceSecPerKm = 0
+        splitStartDistance = 0
+        if distanceMeters > 1, elapsed > 0 {
+            paceSecPerKm = elapsed / (distanceMeters / 1000)
+        } else {
+            paceSecPerKm = 0
+        }
     }
 
     /// Drops the Apple session without saving it, then records only simulated points.
