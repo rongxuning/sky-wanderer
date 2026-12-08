@@ -50,6 +50,54 @@ check(heart.count == 2, "heart keeps two finite points, got \(heart)")
 check(heart.first?.second == 10 && heart.first?.value == 130, "same-second heart keeps the later sample")
 check(heart.last?.second == 50 && heart.last?.value == 140, "later heart sample kept")
 
+let recovery = HealthSeries.Recovery.series(
+    during: [
+        SeriesPoint(second: 700, value: 150),
+        SeriesPoint(second: 890, value: 168)
+    ],
+    after: [
+        HealthQuantitySample(start: end.addingTimeInterval(1), end: end.addingTimeInterval(30), value: 150),
+        HealthQuantitySample(start: end.addingTimeInterval(110), end: end.addingTimeInterval(121), value: 139),
+        HealthQuantitySample(start: end.addingTimeInterval(90), end: end.addingTimeInterval(120), value: 140),
+        HealthQuantitySample(start: end.addingTimeInterval(-10), end: end.addingTimeInterval(5), value: 160),
+        HealthQuantitySample(start: end, end: end.addingTimeInterval(60), value: 0),
+        HealthQuantitySample(start: end, end: end.addingTimeInterval(60), value: .nan),
+        HealthQuantitySample(start: end.addingTimeInterval(60), end: end.addingTimeInterval(60), value: 155),
+        HealthQuantitySample(start: end.addingTimeInterval(60), end: end.addingTimeInterval(60), value: 154)
+    ],
+    workoutEnd: end,
+    elapsed: 900
+)
+check(recovery.contains { $0.second == 0 && $0.value == 168 }, "recovery starts at the finish rate, got \(recovery)")
+check(recovery.contains { $0.second == 5 && $0.value == 160 }, "a sample ending just after the workout stays")
+check(recovery.contains { $0.second == 30 && $0.value == 150 }, "30s recovery sample stays")
+check(recovery.contains { $0.second == 120 && $0.value == 140 }, "the sample at 2:00 stays")
+check(!recovery.contains { $0.second > 120 }, "a sample past 2:00 is dropped")
+check(recovery.filter { $0.second == 60 }.count == 1, "two samples on the same recovery second collapse")
+check(!recovery.contains { $0.value == 0 }, "a zero recovery sample is dropped")
+let recoveryReading = HealthSeries.Recovery.reading(recovery)
+near(recoveryReading.finish, 168, tolerance: 0.01, "recovery reading uses the finish")
+near(recoveryReading.drop ?? -1, 28, tolerance: 0.01, "drop is finish minus the rate at 2:00")
+check(HealthSeries.Recovery.dropText(recoveryReading.drop) == "28", "drop text is the rounded bpm")
+check(HealthSeries.Recovery.dropText(0) == "0", "a flat recovery still shows 0")
+check(HealthSeries.Recovery.dropText(-8.2) == "-8", "a rise shows a negative drop")
+check(HealthSeries.Recovery.dropText(nil) == "—", "a missing drop stays —")
+let noAfter = HealthSeries.Recovery.series(
+    during: [SeriesPoint(second: 890, value: 168)],
+    after: [],
+    workoutEnd: end,
+    elapsed: 900
+)
+check(noAfter.isEmpty, "finish rate alone is not a recovery series")
+let unanchored = HealthSeries.Recovery.series(
+    during: [SeriesPoint(second: 100, value: 140)],
+    after: [HealthQuantitySample(start: end, end: end.addingTimeInterval(40), value: 130)],
+    workoutEnd: end,
+    elapsed: 900
+)
+check(unanchored.count == 1 && unanchored[0].second == 40, "a finish outside the last two minutes is not pinned at 0")
+check(HealthSeries.Recovery.reading(unanchored).drop == nil, "an unanchored recovery has no drop")
+
 let contact = HealthSeries.groundContactMilliseconds(
     [sample(0, 5, 0.228), sample(10, 15, 0)],
     workoutStart: start,
@@ -263,6 +311,47 @@ check(filled.heartRate == liveHeart, "non-empty heart series stays")
 check(filled.paceSeries == importedPace, "empty pace series is filled")
 check(filled.splits == tracked.splits, "empty splits are filled")
 check(filled.verticalOscillation == oscillation, "empty vertical oscillation is filled")
+var withRecovery = imported
+withRecovery.heartRateRecovery = [
+    SeriesPoint(second: 0, value: 160),
+    SeriesPoint(second: 120, value: 136)
+]
+let gainedRecovery = WorkoutImport.merging(existing, with: withRecovery)
+check(gainedRecovery.heartRateRecovery.count == 2, "merge stores heart-rate recovery")
+check(gainedRecovery.heartRateRecovery[1].value == 136, "merge keeps the stored recovery values")
+let keptRecovery = WorkoutImport.merging(gainedRecovery, with: makeWorkout(healthKitUUID: "health-1"))
+check(keptRecovery.heartRateRecovery.count == 2, "blank import does not clear heart-rate recovery")
+var replacementRecovery = withRecovery
+replacementRecovery.heartRateRecovery = [
+    SeriesPoint(second: 0, value: 150),
+    SeriesPoint(second: 60, value: 140),
+    SeriesPoint(second: 120, value: 130)
+]
+let alreadyRecovered = WorkoutImport.merging(gainedRecovery, with: replacementRecovery)
+check(
+    alreadyRecovered.heartRateRecovery.count == 2 && alreadyRecovered.heartRateRecovery[1].value == 136,
+    "merge keeps a recovery series that already reaches as far"
+)
+var partialRecovery = existing
+partialRecovery.heartRateRecovery = [
+    SeriesPoint(second: 0, value: 160),
+    SeriesPoint(second: 20, value: 154)
+]
+let extendedRecovery = WorkoutImport.merging(partialRecovery, with: withRecovery)
+check(
+    extendedRecovery.heartRateRecovery.count == 2 && extendedRecovery.heartRateRecovery[1].second == 120,
+    "a later import that reaches further replaces a partial recovery series"
+)
+var unanchoredRecovery = existing
+unanchoredRecovery.heartRateRecovery = [
+    SeriesPoint(second: 40, value: 150),
+    SeriesPoint(second: 120, value: 136)
+]
+let anchoredImport = WorkoutImport.merging(unanchoredRecovery, with: withRecovery)
+check(
+    anchoredImport.heartRateRecovery.contains { $0.second == 0 && $0.value == 160 },
+    "merge stores a finish anchor the stored series lacked"
+)
 check(filled.averageCadence == 172, "missing cadence scalar is filled")
 check(filled.distanceMeters == existing.distanceMeters, "merge does not rewrite summary scalars")
 
@@ -1101,6 +1190,60 @@ near(shownLaps[0].durationSeconds, 540, tolerance: 0.5, "display prefers stored 
 near(shownLaps[1].durationSeconds, 460, tolerance: 0.5, "display leaves the stored pause out of the lap kilometer")
 near(shownLaps[0].heartRate, 140, tolerance: 0.01, "display heart follows the lap window")
 check(storedLaps.splits[0].durationSeconds == 600, "lap rebuild does not rewrite the stored rows")
+
+var olderRecovery = makeWorkout(heartRate: [SeriesPoint(second: 880, value: 170)])
+olderRecovery.aerobicRecoveryHeartRate = 142
+let olderPoints = HealthSeries.Recovery.displayPoints(for: olderRecovery)
+check(olderPoints.count == 2, "older one-minute rate becomes a recovery curve, got \(olderPoints)")
+check(olderPoints[0].second == 0 && olderPoints[0].value == 170, "fallback starts at the finish")
+check(olderPoints[1].second == 60 && olderPoints[1].value == 142, "fallback marks one minute")
+var storedRecovery = olderRecovery
+storedRecovery.heartRateRecovery = [
+    SeriesPoint(second: 0, value: 170),
+    SeriesPoint(second: 120, value: 130)
+]
+let preferredRecovery = HealthSeries.Recovery.displayPoints(for: storedRecovery)
+check(preferredRecovery.last?.second == 120, "stored two-minute series wins over the one-minute scalar")
+var chartHeart = makeWorkout(heartRate: [SeriesPoint(second: 880, value: 172)])
+chartHeart.heartRateRecovery = [
+    SeriesPoint(second: 0, value: 155),
+    SeriesPoint(second: 120, value: 130)
+]
+let aligned = HealthSeries.Recovery.displayPoints(for: chartHeart)
+check(aligned.first?.second == 0 && aligned.first?.value == 172, "display anchors recovery to the heart chart, got \(aligned)")
+check(aligned.contains { $0.second == 120 && $0.value == 130 }, "display keeps the later recovery samples")
+var missingAnchor = chartHeart
+missingAnchor.heartRateRecovery = [
+    SeriesPoint(second: 40, value: 150),
+    SeriesPoint(second: 120, value: 140)
+]
+let anchoredDisplay = HealthSeries.Recovery.displayPoints(for: missingAnchor)
+check(anchoredDisplay.contains { $0.second == 0 && $0.value == 172 }, "a stored series without an anchor gains the chart finish")
+near(HealthSeries.Recovery.reading(anchoredDisplay).drop ?? -1, 32, tolerance: 0.01, "drop uses the chart finish")
+let seeded = SampleLibrary.workouts().first { !$0.heartRate.isEmpty }
+check(seeded?.heartRateRecovery.first?.second == 0, "sample recovery starts at the finish")
+check(seeded?.heartRateRecovery.last?.second == 120, "sample recovery covers two minutes")
+if let seeded, let finish = seeded.heartRate.last?.value, let recovered = seeded.heartRateRecovery.last?.value {
+    check(abs((seeded.heartRateRecovery.first?.value ?? 0) - finish) < 0.01, "sample recovery continues the heart series")
+    check(recovered < finish, "sample recovery falls after the workout")
+}
+do {
+    var record = makeWorkout()
+    record.heartRateRecovery = [
+        SeriesPoint(second: 0, value: 160),
+        SeriesPoint(second: 120, value: 132)
+    ]
+    let data = try JSONEncoder().encode(record)
+    let decoded = try JSONDecoder().decode(WorkoutRecord.self, from: data)
+    check(decoded.heartRateRecovery == record.heartRateRecovery, "recovery series round-trips")
+    var object = try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
+    object.removeValue(forKey: "heartRateRecovery")
+    let stripped = try JSONSerialization.data(withJSONObject: object)
+    let legacy = try JSONDecoder().decode(WorkoutRecord.self, from: stripped)
+    check(legacy.heartRateRecovery.isEmpty, "older files without recovery decode as empty")
+} catch {
+    check(false, "recovery coding failed: \(error)")
+}
 
 if failures.isEmpty {
     print("health-series-check ok")
