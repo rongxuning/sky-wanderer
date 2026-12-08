@@ -2138,6 +2138,12 @@ enum WorkoutImport {
 
     static func merging(_ existing: WorkoutRecord, with imported: WorkoutRecord) -> WorkoutRecord {
         var merged = existing
+        // A stationary GPS scrub can leave the local row at 0 m while the Health
+        // workout still has the watch distance. Fill only that empty distance.
+        // A distance Sky already recorded stays as recorded.
+        if merged.distanceMeters <= 1, imported.distanceMeters > 1 {
+            merged.distanceMeters = imported.distanceMeters
+        }
         if merged.cadenceSeries.isEmpty, imported.averageCadence > 0 {
             merged.averageCadence = imported.averageCadence
         }

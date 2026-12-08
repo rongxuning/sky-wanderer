@@ -167,6 +167,7 @@ protocol PhoneWatchLiveSink: AnyObject {
 enum PhoneWatchSensorPush {
     static let key = "sky.sensor.v1"
     static let heartKey = "hr"
+    static let distanceKey = "meters"
     static let stepsKey = "steps"
     static let energyKey = "kcal"
     static let powerKey = "watts"
@@ -176,6 +177,8 @@ enum PhoneWatchSensorPush {
 
     struct Reading: Equatable {
         var heartRate: Double? = nil
+        /// Walking and running distance from the watch builder, in meters.
+        var distance: Double? = nil
         var steps: Double? = nil
         var energy: Double? = nil
         var power: Double? = nil
@@ -188,6 +191,9 @@ enum PhoneWatchSensorPush {
         var body: [String: Any] = [:]
         if let heartRate = reading.heartRate, heartRate.isFinite, heartRate > 0 {
             body[heartKey] = heartRate
+        }
+        if let distance = reading.distance, distance.isFinite, distance > 0 {
+            body[distanceKey] = distance
         }
         if let steps = reading.steps, steps.isFinite, steps >= 0 {
             body[stepsKey] = steps
@@ -215,6 +221,7 @@ enum PhoneWatchSensorPush {
         guard let body = dictionary[key] as? [String: Any] else { return nil }
         let reading = Reading(
             heartRate: positive(body[heartKey]),
+            distance: positive(body[distanceKey]),
             steps: nonNegative(body[stepsKey]),
             energy: positive(body[energyKey]),
             power: positive(body[powerKey]),
@@ -223,6 +230,7 @@ enum PhoneWatchSensorPush {
             verticalOscillationMillimeters: positive(body[oscillationKey])
         )
         if reading.heartRate == nil,
+           reading.distance == nil,
            reading.steps == nil,
            reading.energy == nil,
            reading.power == nil,

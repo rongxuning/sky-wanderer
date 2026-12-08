@@ -353,7 +353,15 @@ check(
     "merge stores a finish anchor the stored series lacked"
 )
 check(filled.averageCadence == 172, "missing cadence scalar is filled")
-check(filled.distanceMeters == existing.distanceMeters, "merge does not rewrite summary scalars")
+check(filled.distanceMeters == existing.distanceMeters, "merge does not rewrite a recorded distance")
+var emptyDistance = existing
+emptyDistance.distanceMeters = 0
+var healthDistance = imported
+healthDistance.distanceMeters = 23
+let recoveredDistance = WorkoutImport.merging(emptyDistance, with: healthDistance)
+near(recoveredDistance.distanceMeters, 23, 0.01, "empty local distance takes the Health statistic")
+let keptDistance = WorkoutImport.merging(existing, with: healthDistance)
+check(keptDistance.distanceMeters == existing.distanceMeters, "Health does not replace a recorded distance")
 
 var withCurve = imported
 withCurve.distanceProgress = [
