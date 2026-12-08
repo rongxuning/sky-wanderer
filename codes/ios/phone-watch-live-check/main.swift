@@ -118,6 +118,13 @@ check(PhoneWatchHealthFinish.parseRequest(abort) == nil, "abort is not a finish 
 check(PhoneWatchHealthFinish.parseResult(abort) == nil, "abort is not a finish result")
 check(!PhoneWatchHealthFinish.isAbort(finishRequest), "finish request is not an abort")
 check(!PhoneWatchHealthFinish.isAbort(finishResult), "finish result is not an abort")
+let aborted = PhoneWatchHealthFinish.abortedData()
+check(PhoneWatchHealthFinish.isAborted(aborted), "aborted payload is recognized")
+check(!PhoneWatchHealthFinish.isAbort(aborted), "aborted is not an abort request")
+check(PhoneWatchHealthFinish.parseRequest(aborted) == nil, "aborted is not a finish request")
+check(PhoneWatchHealthFinish.parseResult(aborted) == nil, "aborted is not a saved UUID")
+check(!PhoneWatchHealthFinish.isAborted(abort), "abort request is not an aborted result")
+check(!PhoneWatchHealthFinish.isAborted(finishResult), "finish result is not aborted")
 
 if failures.isEmpty {
     print("phone-watch-live-check: ok")

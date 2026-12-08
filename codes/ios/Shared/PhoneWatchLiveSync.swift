@@ -258,6 +258,9 @@ enum PhoneWatchHealthFinish {
     static let requestMark = "sky.health.finish"
     static let resultMark = "sky.health.finished"
     static let abortMark = "sky.health.abort"
+    static let abortedMark = "sky.health.aborted"
+    /// `MirroredFinishWait` resume value when the watch discarded and did not save.
+    static let abortedToken = "sky.health.aborted"
     private static let sportKey = "sport"
     private static let pinKey = "pin"
     private static let uuidKey = "uuid"
@@ -313,6 +316,17 @@ enum PhoneWatchHealthFinish {
     static func isAbort(_ data: Data) -> Bool {
         guard let body = json(data) else { return false }
         return body[abortMark] == "1"
+    }
+
+    /// Watch dropped the unsaved primary. The phone may save its mirror.
+    static func abortedData() -> Data {
+        let body = [abortedMark: "1"]
+        return (try? JSONSerialization.data(withJSONObject: body)) ?? Data()
+    }
+
+    static func isAborted(_ data: Data) -> Bool {
+        guard let body = json(data) else { return false }
+        return body[abortedMark] == "1"
     }
 
     private static func json(_ data: Data) -> [String: String]? {
