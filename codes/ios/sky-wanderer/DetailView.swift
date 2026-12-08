@@ -2149,14 +2149,7 @@ private struct HeartRateRecoveryCard: View {
     private var chartLabel: String {
         var parts = ["心率恢复", "结束 \(finish)", "下降 \(drop)"]
         for mark in minuteMarks {
-            let bpm = Int(mark.value.rounded())
-            if abs(mark.second - 60) < 0.5 {
-                parts.append("1 分钟 \(bpm)")
-            } else if abs(mark.second - 120) < 0.5 {
-                parts.append("2 分钟 \(bpm)")
-            } else {
-                parts.append("\(Format.clock(mark.second)) \(bpm)")
-            }
+            parts.append(HealthSeries.Recovery.markPhrase(mark))
         }
         return parts.joined(separator: "，")
     }

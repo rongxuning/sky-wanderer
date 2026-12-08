@@ -139,6 +139,16 @@ enum HealthSeries {
             return String(Int(drop.rounded()))
         }
 
+        /// Spoken name for one chart mark.
+        /// "1 分钟" and "2 分钟" are only the marks that sit on those seconds.
+        /// A last sample at 59.6s or 119.6s keeps its own clock time.
+        static func markPhrase(_ mark: SeriesPoint) -> String {
+            let bpm = Int(mark.value.rounded())
+            if mark.second == 60 { return "1 分钟 \(bpm)" }
+            if mark.second == window { return "2 分钟 \(bpm)" }
+            return "\(Format.clock(mark.second)) \(bpm)"
+        }
+
         /// Heart rate labels on the drawn line.
         /// 1:00 and 2:00 are included when the line covers that second.
         /// A line that stops short of 2:00 labels the last sample instead.

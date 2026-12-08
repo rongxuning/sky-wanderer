@@ -1263,6 +1263,26 @@ let almostOneMinute = HealthSeries.Recovery.minuteValues(in: [
 ])
 check(almostOneMinute.map(\.second) == [59.6], "a sample just before 1:00 is labeled on that sample, got \(almostOneMinute)")
 near(almostOneMinute.first?.value ?? 0, 148, tolerance: 0.01, "the sample before 1:00 keeps its own heart rate")
+check(
+    HealthSeries.Recovery.markPhrase(SeriesPoint(second: 59.6, value: 148)) == "00:59 148",
+    "a sample just before 1:00 is not announced as one minute"
+)
+check(
+    HealthSeries.Recovery.markPhrase(SeriesPoint(second: 119.6, value: 133)) == "01:59 133",
+    "a sample just before 2:00 is not announced as two minutes"
+)
+check(
+    HealthSeries.Recovery.markPhrase(SeriesPoint(second: 60, value: 142)) == "1 分钟 142",
+    "the 1:00 mark is announced as one minute"
+)
+check(
+    HealthSeries.Recovery.markPhrase(SeriesPoint(second: 120, value: 130)) == "2 分钟 130",
+    "the 2:00 mark is announced as two minutes"
+)
+check(
+    HealthSeries.Recovery.markPhrase(SeriesPoint(second: 90, value: 140.4)) == "01:30 140",
+    "a mid-window sample is announced at its own clock time"
+)
 let endsBeforeTwoMinutes = HealthSeries.Recovery.minuteValues(in: [
     SeriesPoint(second: 0, value: 170),
     SeriesPoint(second: 30, value: 160),
