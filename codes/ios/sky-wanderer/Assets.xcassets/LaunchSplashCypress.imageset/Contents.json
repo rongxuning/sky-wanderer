@@ -1,0 +1,12 @@
+{
+  "images" : [
+    {
+      "filename" : "launch-splash-cypress.jpg",
+      "idiom" : "universal"
+    }
+  ],
+  "info" : {
+    "author" : "xcode",
+    "version" : 1
+  }
+}

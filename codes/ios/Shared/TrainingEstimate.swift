@@ -76,25 +76,10 @@ enum RecordStats {
     /// 没有步数时平均步幅为 0，界面显示「—」。
     /// 平均负荷 = 窗口内各次负荷的算术平均，包含负荷为 0 的记录。
     /// 总负荷 = 各次负荷之和。
+    /// 总消耗 = 各次能量之和（千卡）。训练次数是窗口内的记录条数（`count`）。
     /// 训练评分 = 有心率记录的时长加权强度（心率 / 180，上限 100）。还没有单独的评分字段。
     static func make(workouts: [WorkoutRecord], window: StatsWindow, now: Date = Date()) -> TrainingStats {
-        // Monday-first week, same as the analysis calendar header.
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.locale = Locale(identifier: "zh_CN")
-        calendar.timeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current
-        calendar.firstWeekday = 2
-        let matched = workouts.filter { workout in
-            switch window {
-            case .week:
-                return calendar.isDate(workout.start, equalTo: now, toGranularity: .weekOfYear)
-            case .month:
-                return calendar.isDate(workout.start, equalTo: now, toGranularity: .month)
-            case .year:
-                return calendar.isDate(workout.start, equalTo: now, toGranularity: .year)
-            case .all:
-                return true
-            }
-        }
+        let matched = matching(workouts, window: window, now: now)
         guard !matched.isEmpty else { return .empty }
         let heartPool = matched.filter { $0.resolvedAverageHeartRate > 0 }
         let cadencePool = matched.filter { $0.resolvedAverageCadence > 0 }
@@ -113,13 +98,7 @@ enum RecordStats {
             : 0
         let totalLoad = matched.reduce(0) { $0 + $1.sessionLoad }
         let load = Double(totalLoad) / Double(matched.count)
-        let scoreDuration = heartPool.reduce(0) { $0 + $1.duration }
-        let score = scoreDuration > 0
-            ? heartPool.reduce(0) { partial, workout in
-                let intensity = min(100, (workout.resolvedAverageHeartRate / 180) * 100)
-                return partial + intensity * workout.duration
-            } / scoreDuration
-            : 0
+        let score = trainingScore(of: matched)
         return TrainingStats(
             distanceMeters: matched.reduce(0) { $0 + $1.distanceMeters },
             averageHeartRate: heart,
@@ -130,7 +109,44 @@ enum RecordStats {
             averageStrideMeters: stride,
             averageSessionLoad: load,
             totalSessionLoad: Double(totalLoad),
-            trainingScore: score
+            trainingScore: score,
+            totalEnergyKilocalories: matched.reduce(0) { $0 + $1.energyKilocalories }
         )
+    }
+
+    /// Workouts whose start falls in `window` around `now`. Monday-first Shanghai weeks.
+    static func matching(
+        _ workouts: [WorkoutRecord],
+        window: StatsWindow,
+        now: Date = Date()
+    ) -> [WorkoutRecord] {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.locale = Locale(identifier: "zh_CN")
+        calendar.timeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current
+        calendar.firstWeekday = 2
+        return workouts.filter { workout in
+            switch window {
+            case .week:
+                return calendar.isDate(workout.start, equalTo: now, toGranularity: .weekOfYear)
+            case .month:
+                return calendar.isDate(workout.start, equalTo: now, toGranularity: .month)
+            case .year:
+                return calendar.isDate(workout.start, equalTo: now, toGranularity: .year)
+            case .all:
+                return true
+            }
+        }
+    }
+
+    /// Duration-weighted heart-rate intensity (HR / 180, capped at 100).
+    /// 0 when none of the workouts has a heart rate.
+    static func trainingScore(of workouts: [WorkoutRecord]) -> Double {
+        let heartPool = workouts.filter { $0.resolvedAverageHeartRate > 0 }
+        let scoreDuration = heartPool.reduce(0) { $0 + $1.duration }
+        guard scoreDuration > 0 else { return 0 }
+        return heartPool.reduce(0) { partial, workout in
+            let intensity = min(100, (workout.resolvedAverageHeartRate / 180) * 100)
+            return partial + intensity * workout.duration
+        } / scoreDuration
     }
 }

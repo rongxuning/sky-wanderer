@@ -100,7 +100,8 @@ enum AnalysisScore {
             composite: composite(current),
             current: current,
             trends: trends,
-            window: window
+            window: window,
+            chartSamples: []
         )
     }
 

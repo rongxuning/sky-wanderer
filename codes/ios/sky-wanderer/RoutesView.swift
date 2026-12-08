@@ -822,10 +822,13 @@ struct RouteDetailView: View {
     @State private var multiplier = 1.0
     @State private var zoomDragBase: Double?
     @State private var fitToken = 0
-    @State private var showsKilometerMarkers = false
     @State private var editTarget: RouteFactEditTarget?
     @State private var summaryHeight: CGFloat = 0
     @State private var leftToolsExpanded = true
+    /// True after the summary 距离 figure has fully left the top of the scroll view.
+    @State private var showsPersistentMileage = false
+    /// Kilometers text for the fixed chip. Kept off the scroll path so a long track is not remeasured every frame.
+    @State private var persistentKilometers: String?
     @State private var showingCheckpointList = false
     @State private var pendingEditTarget: RouteFactEditTarget?
     @State private var topInset: CGFloat = 0
@@ -854,14 +857,29 @@ struct RouteDetailView: View {
                 }
                 .scrollIndicators(.hidden)
                 .scrollDisabled(zoomArmed)
+                .coordinateSpace(name: TrackMileageSpace.name)
                 .ignoresSafeArea(.container, edges: .bottom)
                 .skyCollapseLeftTools(expanded: $leftToolsExpanded)
+                .onPreferenceChange(TrackMileageAnchorKey.self) { maxY in
+                    showsPersistentMileage = TrackMileageSpace.shown(anchorMaxY: maxY)
+                }
                 .background(SkyTheme.Color.grouped)
                 .overlay(alignment: .topLeading) {
                     backButton
                         .padding(.leading, SkyTheme.Spacing.screenInset)
                         .padding(.top, SkyTheme.Spacing.related)
                         .zIndex(3)
+                }
+                .overlay(alignment: .top) {
+                    Group {
+                        if showsPersistentMileage, let kilometers = persistentKilometers {
+                            PersistentTrackMileageChip(kilometers: kilometers)
+                                .padding(.top, SkyTheme.Spacing.related)
+                                .transition(.opacity)
+                                .allowsHitTesting(false)
+                        }
+                    }
+                    .animation(.easeInOut(duration: 0.2), value: showsPersistentMileage)
                 }
                 .overlay {
                     // Tip → physical bottom = bottomPad, no safe-area inset.
@@ -877,9 +895,8 @@ struct RouteDetailView: View {
                     }
                 }
                 .overlay(alignment: .topLeading) {
-                    if let route {
+                    if route != nil {
                         toolColumn(
-                            route,
                             in: geo,
                             onSegments: {
                                 withAnimation(.easeInOut(duration: 0.35)) {
@@ -913,12 +930,19 @@ struct RouteDetailView: View {
                 .allowsHitTesting(false)
         }
         .ignoresSafeArea(.keyboard)
-        .onChange(of: routeID) { _, _ in
+        .onChange(of: routeID) { _, newID in
             multiplier = 1
             zoomArmed = false
             zoomDragBase = nil
             fitToken = 0
             leftToolsExpanded = true
+            // Scroll position is unchanged, and the summary does not appear again,
+            // so keep the chip’s visibility and refresh its figure here.
+            if let route = app.importedRoutes.first(where: { $0.id == newID }) {
+                rememberMileage(RouteFacts.displayTotals(route).distanceMeters)
+            } else {
+                persistentKilometers = nil
+            }
         }
         .onChange(of: basemap.mode) { _, _ in
             multiplier = 1
@@ -1026,7 +1050,7 @@ struct RouteDetailView: View {
             routeID: route.id,
             points: RouteTrackStore.points(for: route),
             checkpoints: layout.marks,
-            showsKilometerMarkers: showsKilometerMarkers,
+            showsKilometerMarkers: true,
             zoomMultiplier: multiplier,
             zoomArmed: zoomArmed,
             basemapMode: basemap.mode,
@@ -1074,7 +1098,12 @@ struct RouteDetailView: View {
                 summaryMetric("创建人", route.creatorLabel, SkyTheme.Color.onRecordTrack)
             }
             HStack(alignment: .top, spacing: 10) {
-                summaryMetric("距离", routeKilometers(totals.distanceMeters), SkyTheme.Color.primary)
+                summaryMetric(
+                    "距离",
+                    routeKilometers(totals.distanceMeters),
+                    SkyTheme.Color.primary,
+                    anchorsMileage: true
+                )
                 summaryMetric("爬升", routeMeters(totals.ascentMeters), SkyTheme.Color.Metric.heartRate)
             }
             HStack(alignment: .top, spacing: 10) {
@@ -1114,6 +1143,18 @@ struct RouteDetailView: View {
             guard overlapsMap, abs(height - summaryHeight) > 0.5 else { return }
             summaryHeight = height
         }
+        .onAppear {
+            rememberMileage(totals.distanceMeters)
+        }
+        .onChange(of: totals.distanceMeters) { _, meters in
+            rememberMileage(meters)
+        }
+    }
+
+    private func rememberMileage(_ meters: Double) {
+        let text: String? = meters > 1 ? Format.kilometers(meters) : nil
+        guard text != persistentKilometers else { return }
+        persistentKilometers = text
     }
 
     /// Keep in sync with `DetailView.DetailHeroMetrics`.
@@ -1252,7 +1293,12 @@ struct RouteDetailView: View {
         .accessibilityLabel(label)
     }
 
-    private func summaryMetric(_ title: String, _ value: String, _ valueColor: Color) -> some View {
+    private func summaryMetric(
+        _ title: String,
+        _ value: String,
+        _ valueColor: Color,
+        anchorsMileage: Bool = false
+    ) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title)
                 .font(SkyTheme.Font.caption)
@@ -1268,6 +1314,7 @@ struct RouteDetailView: View {
                 .minimumScaleFactor(0.6)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .trackMileageAnchor(anchorsMileage)
         .accessibilityElement(children: .combine)
     }
 
@@ -1389,22 +1436,20 @@ struct RouteDetailView: View {
     }
 
     private func toolColumn(
-        _ route: SavedRoute,
         in geo: GeometryProxy,
         onSegments: @escaping () -> Void,
         onLocate: @escaping () -> Void
     ) -> some View {
-        let markerCount = RouteKilometers.markers(along: RouteTrackStore.points(for: route)).count
         let diameter = CGFloat(StartMapChrome.toolDiameter)
         let gap = CGFloat(StartMapChrome.toolGap)
-        let extraHint: CGFloat = (showsKilometerMarkers && markerCount == 0) ? 22 + gap : 0
         let floor = topInset + SkyTheme.Spacing.related + SkyTheme.Spacing.touchMin
         let screenBottom = geo.size.height + geo.safeAreaInsets.bottom
         let plate = summaryHeight > 1 ? summaryHeight : RouteDetailChrome.summaryFallback
         // Clear the drawn card top (layout plate + sheet overlap). Same seating as workout detail.
         let cardTop = screenBottom - plate - SkyTheme.Radius.sheet
         let band = cardTop - SkyTheme.Spacing.related - floor
-        let fixedHeight = CGFloat(4) * diameter + CGFloat(3) * gap + extraHint
+        // Zoom, segments, locate. Kilometer discs stay on the track, so there is no toggle.
+        let fixedHeight = CGFloat(3) * diameter + CGFloat(2) * gap
         let sliderHeight = zoomArmed
             ? min(RouteDetailChrome.zoomTrackHeight, max(RouteDetailChrome.zoomTrackMinHeight, band - fixedHeight - gap))
             : 0
@@ -1412,7 +1457,7 @@ struct RouteDetailView: View {
         let columnHeight = fixedHeight + extraZoom
         // First tool button top on the shared 35% line (same as workout detail /
         // `StartMapChrome.toolColumnOriginY`); optional chrome above it shifts the column up.
-        let aboveFirstButton = extraZoom + extraHint
+        let aboveFirstButton = extraZoom
         let idealFirstButtonTop = CGFloat(
             StartMapChrome.toolColumnOriginY(screenHeight: ChromeLength(geo.size.height))
         )
@@ -1431,15 +1476,6 @@ struct RouteDetailView: View {
             VStack(spacing: gap) {
                 if zoomArmed {
                     zoomScaleLine(height: sliderHeight)
-                }
-                if showsKilometerMarkers, markerCount == 0 {
-                    Text("不足 1 公里，没有路程点")
-                        .font(.system(size: 11, weight: .semibold, design: .rounded))
-                        .foregroundStyle(SkyTheme.Color.onStarryGray)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(SkyTheme.Color.starryGray.opacity(0.94), in: Capsule())
-                        .fixedSize(horizontal: true, vertical: false)
                 }
                 toolButton(
                     system: "plus.magnifyingglass",
@@ -1461,15 +1497,6 @@ struct RouteDetailView: View {
                     onSegments()
                 }
                 toolButton(
-                    system: showsKilometerMarkers ? "smallcircle.filled.circle.fill" : "smallcircle.filled.circle",
-                    label: "路程点",
-                    hint: "沿路线显示每公里的标记",
-                    active: showsKilometerMarkers
-                ) {
-                    showsKilometerMarkers.toggle()
-                }
-                .accessibilityValue(kilometerValue(markerCount))
-                toolButton(
                     system: "location.viewfinder",
                     label: "定位",
                     hint: "回到顶部并重新框住整条轨迹",
@@ -1486,12 +1513,6 @@ struct RouteDetailView: View {
             y: midY
         )
         .zIndex(2)
-    }
-
-    private func kilometerValue(_ markerCount: Int) -> String {
-        guard showsKilometerMarkers else { return "未显示" }
-        if markerCount == 0 { return "不足 1 公里，没有路程点" }
-        return "已显示"
     }
 
     private func toolButton(

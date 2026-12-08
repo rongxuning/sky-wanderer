@@ -52,6 +52,8 @@ enum MapRoute: Hashable {
 
 struct RootView: View {
     var body: some View {
-        SkyHome()
+        LaunchSplashGate {
+            SkyHome()
+        }
     }
 }
