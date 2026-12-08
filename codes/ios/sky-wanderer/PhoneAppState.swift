@@ -1024,6 +1024,17 @@ final class PhoneAppState: ObservableObject {
             clearPendingHealthWrite(workoutID: workoutID)
             return fold
         }
+        // Import may already have stamped this row. Excluding that id hid a Sky
+        // sample from the twin search, so it was never registered as Sky-written.
+        if let stamped = WorkoutDenylist.healthIdentity(local.healthKitUUID),
+           let sample = await AppleHealth.workout(uuid: stamped),
+           AppleHealth.isSkySource(sample) {
+            attachHealthKitWrite(workoutID: workoutID, healthKitUUID: stamped)
+            if let latest = database.workouts.first(where: { $0.id == workoutID }) {
+                return await foldParallelHealthWorkouts(around: latest)
+            }
+            return .empty
+        }
         var twins: [AppleHealth.ParallelWorkout] = []
         let attempts = max(retries, 0)
         for attempt in 0...attempts {
@@ -1031,7 +1042,7 @@ final class PhoneAppState: ObservableObject {
                 sport: local.sport,
                 start: local.start,
                 end: local.end,
-                excluding: local.healthKitUUID
+                excluding: nil
             )
             if twins.contains(where: \.ownedBySky) { break }
             if attempt < attempts {
@@ -1059,11 +1070,17 @@ final class PhoneAppState: ObservableObject {
                 if database.isSkyHealthWrite(healthID) { continue }
                 database.deletedWorkouts.rememberHealthKitUUID(healthID)
                 deniedForeign.append(healthID)
+                // A pending row may already carry this foreign id from import.
+                // Detach it so the row survives and a later Sky sample can reclaim.
+                if let index = database.workouts.firstIndex(where: { $0.id == workoutID }),
+                   WorkoutDenylist.healthIdentity(database.workouts[index].healthKitUUID) == healthID {
+                    database.workouts[index].healthKitUUID = nil
+                }
                 let removed = database.workouts.filter {
-                    WorkoutDenylist.healthIdentity($0.healthKitUUID) == healthID
+                    $0.id != workoutID && WorkoutDenylist.healthIdentity($0.healthKitUUID) == healthID
                 }
                 database.workouts.removeAll {
-                    WorkoutDenylist.healthIdentity($0.healthKitUUID) == healthID
+                    $0.id != workoutID && WorkoutDenylist.healthIdentity($0.healthKitUUID) == healthID
                 }
                 for row in removed {
                     WorkoutTrackStore.delete(filename: row.routeTrackFilename)
@@ -1071,7 +1088,7 @@ final class PhoneAppState: ObservableObject {
                     RecordMapThumbnails.shared.forget(id: row.id)
                 }
             }
-            if choice.keep != nil || !twins.isEmpty {
+            if HealthTwinPick.clearsPending(keep: choice.keep) {
                 database.clearPendingSkyHealthWrite(workoutID)
             }
         }
@@ -1209,6 +1226,7 @@ final class PhoneAppState: ObservableObject {
         for id in database.pendingSkyHealthWriteIDs {
             _ = await absorbPendingHealthTwins(workoutID: id, retries: 0)
         }
+        await AppleHealth.flushPendingRoutes(attemptsEach: 1)
         return last
     }
 
