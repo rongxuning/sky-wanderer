@@ -112,6 +112,12 @@ check(PhoneWatchHealthFinish.parseResult(finishRequest) == nil, "a finish reques
 let finishResult = PhoneWatchHealthFinish.resultData(uuid: "ABC-1")
 check(PhoneWatchHealthFinish.parseResult(finishResult) == "ABC-1", "finish result carries the Health UUID")
 check(PhoneWatchHealthFinish.parseRequest(finishResult) == nil, "a finish result is not a request")
+let abort = PhoneWatchHealthFinish.abortData()
+check(PhoneWatchHealthFinish.isAbort(abort), "abort payload is recognized")
+check(PhoneWatchHealthFinish.parseRequest(abort) == nil, "abort is not a finish request")
+check(PhoneWatchHealthFinish.parseResult(abort) == nil, "abort is not a finish result")
+check(!PhoneWatchHealthFinish.isAbort(finishRequest), "finish request is not an abort")
+check(!PhoneWatchHealthFinish.isAbort(finishResult), "finish result is not an abort")
 
 if failures.isEmpty {
     print("phone-watch-live-check: ok")

@@ -252,10 +252,12 @@ enum PhoneWatchSensorPush {
 }
 
 /// Phone → watch "save this mirrored session once" and the UUID the watch sends back.
-/// The watch is the primary session. Only that side calls `finishWorkout`.
+/// The watch is the primary session. Only that side calls `finishWorkout`, unless the
+/// phone times out and sends `abort` so it can save the mirror itself.
 enum PhoneWatchHealthFinish {
     static let requestMark = "sky.health.finish"
     static let resultMark = "sky.health.finished"
+    static let abortMark = "sky.health.abort"
     private static let sportKey = "sport"
     private static let pinKey = "pin"
     private static let uuidKey = "uuid"
@@ -299,6 +301,18 @@ enum PhoneWatchHealthFinish {
         guard let body = json(data), body[resultMark] == "1" else { return nil }
         let uuid = body[uuidKey]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return uuid.isEmpty ? nil : uuid
+    }
+
+    /// Phone gave up waiting. The watch must discard the unsaved primary so it does not
+    /// also `finishWorkout` after the phone saves the mirror.
+    static func abortData() -> Data {
+        let body = [abortMark: "1"]
+        return (try? JSONSerialization.data(withJSONObject: body)) ?? Data()
+    }
+
+    static func isAbort(_ data: Data) -> Bool {
+        guard let body = json(data) else { return false }
+        return body[abortMark] == "1"
     }
 
     private static func json(_ data: Data) -> [String: String]? {
