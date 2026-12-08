@@ -516,6 +516,11 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
         }
         if finishing {
             abortRequested = true
+            // Still inside finishWorkout. Saying nothing looks like a discard, and the phone
+            // would save its mirror beside this sample.
+            if let target = session {
+                sendBusy(session: target)
+            }
             return
         }
         discard()
@@ -573,6 +578,11 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
 
     private func sendAborted(session: HKWorkoutSession) {
         let data = PhoneWatchHealthFinish.abortedData()
+        session.sendToRemoteWorkoutSession(data: data) { _, _ in }
+    }
+
+    private func sendBusy(session: HKWorkoutSession) {
+        let data = PhoneWatchHealthFinish.busyData()
         session.sendToRemoteWorkoutSession(data: data) { _, _ in }
     }
 
