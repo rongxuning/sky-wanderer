@@ -139,15 +139,44 @@ enum HealthSeries {
             return String(Int(drop.rounded()))
         }
 
-        /// Heart rate on the drawn line at 1:00 and 2:00.
-        /// A minute is omitted when that second sits outside the line.
-        /// Inside the line, a sample within half a second wins; otherwise the
+        /// Heart rate labels on the drawn line.
+        /// 1:00 and 2:00 are included when the line covers that second.
+        /// A line that stops short of 2:00 labels the last sample instead.
+        /// Inside a minute, a sample within half a second wins; otherwise the
         /// value is the straight segment between the samples on either side.
+        /// A minute caption within 12 seconds of the last sample is left off,
+        /// so the two numbers do not sit on the same part of the line.
         static func minuteValues(in points: [SeriesPoint]) -> [SeriesPoint] {
-            [60.0, 120.0].compactMap { second in
+            var marks = [60.0, 120.0].compactMap { second -> SeriesPoint? in
                 guard let value = value(at: second, points: points) else { return nil }
                 return SeriesPoint(second: second, value: value)
             }
+            guard !marks.contains(where: { abs($0.second - window) < 0.5 }),
+                  let last = lastSample(in: points) else {
+                return marks
+            }
+            if marks.contains(where: { abs($0.second - last.second) < 0.5 }) {
+                return marks
+            }
+            marks.removeAll { abs($0.second - last.second) <= 12 }
+            marks.append(SeriesPoint(second: last.second, value: last.value))
+            return marks.sorted { $0.second < $1.second }
+        }
+
+        /// Latest usable sample. Two readings at the same second keep the later one.
+        /// A single sample is not a line, so it is not labeled.
+        private static func lastSample(in points: [SeriesPoint]) -> SeriesPoint? {
+            var last: SeriesPoint?
+            var count = 0
+            for point in points {
+                guard point.second.isFinite, point.value.isFinite, point.value > 0,
+                      point.second >= 0, point.second <= window + 0.5 else { continue }
+                count += 1
+                if let current = last, point.second < current.second { continue }
+                last = point
+            }
+            guard count >= 2 else { return nil }
+            return last
         }
 
         static func value(at target: Double, points: [SeriesPoint]) -> Double? {
