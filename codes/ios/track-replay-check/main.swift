@@ -98,6 +98,37 @@ near(TrackReplay.durationSeconds(distanceMeters: 20_000), 20, tolerance: 0.01, "
 check(TrackReplay.frame(route: [], progress: 0.5).cursor == nil, "empty route has no cursor")
 check(TrackReplay.frame(route: [point(0, 0)], progress: 0).cursor != nil, "single point still shows a cursor")
 
+var vertexMeters = [0.0]
+var vertexTraveled = 0.0
+for index in 1..<outAndBack.count {
+    vertexTraveled += RouteStats.metersBetween(outAndBack[index - 1], outAndBack[index])
+    vertexMeters.append(vertexTraveled)
+}
+check(TrackReveal.cut(meters: vertexMeters, limit: 0) == nil, "no stroke while the cursor is still on the start")
+let firstStep = TrackReveal.cut(meters: vertexMeters, limit: 1)
+check(firstStep != nil, "the stroke exists as soon as the cursor leaves the start")
+check(firstStep?.included == 1, "the first step still starts on the opening vertex")
+check((firstStep?.tip ?? 0) > 0 && (firstStep?.tip ?? 1) < 0.01, "the first step is a short tip, not a whole segment")
+
+let limit = total * 0.37
+let cut = TrackReveal.cut(meters: vertexMeters, limit: limit)
+let cursor = TrackReplay.point(along: outAndBack, meters: limit)
+check(cut != nil && cursor != nil, "mid-run stroke and cursor both exist")
+if let cut, let cursor, let tip = cut.tip {
+    let start = outAndBack[cut.included - 1]
+    let end = outAndBack[cut.included]
+    let latitude = start.latitude + (end.latitude - start.latitude) * tip
+    let longitude = start.longitude + (end.longitude - start.longitude) * tip
+    near(latitude, cursor.point.latitude, tolerance: 0.000_000_1, "stroke tip latitude matches the cursor")
+    near(longitude, cursor.point.longitude, tolerance: 0.000_000_1, "stroke tip longitude matches the cursor")
+} else {
+    check(false, "mid-run cut ends on an interpolated tip")
+}
+check(
+    TrackReveal.cut(meters: vertexMeters, limit: vertexMeters.last ?? 0) == TrackReveal.Cut(included: vertexMeters.count, tip: nil),
+    "the finish includes every vertex"
+)
+
 if failures.isEmpty {
     print("track-replay-check: ok")
 } else {
