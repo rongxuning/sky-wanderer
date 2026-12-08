@@ -20,12 +20,20 @@ func near(_ actual: DetailShareLength, _ expected: DetailShareLength, _ message:
 near(DetailShareLayout.avatarDiameter, 72, "share avatar matches the on-screen 72pt hero")
 near(DetailShareLayout.avatarLift, 36, "half the avatar sits above the card")
 near(DetailShareLayout.weatherAboveAvatarGap, 8, "weather stack clears the avatar by 8pt")
-near(DetailShareLayout.weatherBlockMaxHeight, 68, "three-reading weather chip fits in 68pt")
+near(DetailShareLayout.weatherRowHeight, 18, "share weather rows use an 18pt footnote box")
+near(DetailShareLayout.weatherRowSpacing, 4, "weather rows are 4pt apart")
+near(DetailShareLayout.weatherVerticalPadding, 12, "weather chip vertical padding is 12pt")
+// 3×18 + 2×4 + 12 + 6 buffer = 80
+near(DetailShareLayout.weatherBlockMaxHeight, 80, "three-reading weather chip reserve is 80pt")
+check(
+    DetailShareLayout.weatherBlockMaxHeight > 3 * 18 + 2 * 4 + 12,
+    "reserve is taller than the bare three-row stack so the sheet radius still tucks"
+)
 
 near(DetailShareLayout.summaryTopLift(hasWeather: false), 36, "no weather: only the avatar lift")
 near(
     DetailShareLayout.summaryTopLift(hasWeather: true),
-    68 + 8 + 36,
+    80 + 8 + 36,
     "with weather: chip + gap + avatar lift"
 )
 
@@ -39,7 +47,7 @@ near(
 )
 near(
     DetailShareLayout.mapAssembleOverlap(hasWeather: true, sheetRadius: sheetRadius),
-    68 + 8 + 36 + 24,
+    80 + 8 + 36 + 24,
     "with weather: full chrome + sheet corner under the map"
 )
 check(
@@ -55,6 +63,43 @@ near(
     DetailShareLayout.mapAssembleOverlap(hasWeather: false, sheetRadius: -4),
     36,
     "negative sheet radius clamps to the avatar lift"
+)
+
+// Assembling must keep the full layout overlap on a short plate. The old 45%
+// cap would shrink 148pt to ~90pt on a 200pt summary and reopen the canvas gap.
+let weatherOverlap = DetailShareLayout.mapAssembleOverlap(hasWeather: true, sheetRadius: sheetRadius)
+near(weatherOverlap, 148, "weather overlap is 148pt with a 24pt sheet radius")
+near(
+    DetailShareLayout.clampedAssembleOverlap(
+        requested: weatherOverlap,
+        mapHeight: 600,
+        summaryHeight: 200
+    ),
+    weatherOverlap,
+    "short summary keeps the full weather overlap (no 45% cut)"
+)
+near(
+    DetailShareLayout.clampedAssembleOverlap(
+        requested: weatherOverlap,
+        mapHeight: 100,
+        summaryHeight: 200
+    ),
+    100,
+    "overlap cannot exceed the map height"
+)
+near(
+    DetailShareLayout.clampedAssembleOverlap(
+        requested: weatherOverlap,
+        mapHeight: 600,
+        summaryHeight: 120
+    ),
+    120,
+    "overlap cannot exceed the summary height"
+)
+near(
+    DetailShareLayout.clampedAssembleOverlap(requested: -10, mapHeight: 600, summaryHeight: 200),
+    0,
+    "negative requested overlap clamps to zero"
 )
 
 if failures.isEmpty {
