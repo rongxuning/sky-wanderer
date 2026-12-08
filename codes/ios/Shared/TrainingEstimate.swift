@@ -77,7 +77,7 @@ enum RecordStats {
     /// 平均负荷 = 窗口内各次负荷的算术平均，包含负荷为 0 的记录。
     /// 总负荷 = 各次负荷之和。
     /// 总消耗 = 各次能量之和（千卡）。训练次数是窗口内的记录条数（`count`）。
-    /// 训练评分 = 有心率记录的时长加权强度（心率 / 180，上限 100）。还没有单独的评分字段。
+    /// 训练评分 = 有心率记录的时长加权强度（心率 / 180，上限 100）。这不是列表上的单次八维综合分。
     static func make(workouts: [WorkoutRecord], window: StatsWindow, now: Date = Date()) -> TrainingStats {
         let matched = matching(workouts, window: window, now: now)
         guard !matched.isEmpty else { return .empty }

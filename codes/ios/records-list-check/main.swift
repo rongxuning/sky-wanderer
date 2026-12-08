@@ -5,6 +5,9 @@ import Foundation
 //   codes/ios/Shared/SampleLibrary.swift codes/ios/Shared/Database.swift \
 //   codes/ios/Shared/AccountIdentity.swift codes/ios/Shared/Formatting.swift \
 //   codes/ios/Shared/RecordFeedList.swift \
+//   codes/ios/Shared/AnalysisPeriod.swift \
+//   codes/ios/Shared/AnalysisScorePlaceholder.swift \
+//   codes/ios/Shared/AnalysisScore.swift \
 //   codes/ios/Shared/RecordListCard.swift \
 //   codes/ios/Shared/RecordListThumbnailFile.swift \
 //   codes/ios/Shared/RecordListThumbnailQuality.swift \
@@ -272,7 +275,31 @@ check(
     SportKind.allCases.filter { !$0.listShowsRouteMetrics } == [.functionalStrength, .hiit, .other],
     "strength, mixed training, and other use the energy card"
 )
-check(RecordListCardText.score == "—", "the list has no per-record score")
+check(
+    RecordListCardText.score(of: WorkoutRecord(
+        id: UUID(),
+        sport: .outdoorRunning,
+        start: Date(timeIntervalSince1970: 0),
+        end: Date(timeIntervalSince1970: 0),
+        distanceMeters: 0,
+        energyKilocalories: 0,
+        averageHeartRate: 0,
+        averageCadence: 0,
+        elevationGainMeters: 0,
+        route: [],
+        splits: [],
+        heartRate: [],
+        cadenceSeries: [],
+        paceSeries: [],
+        stride: [],
+        elevation: [],
+        groundContact: [],
+        power: [],
+        origin: .apple,
+        healthKitUUID: nil
+    )) == "—",
+    "a blank record has no score cell"
+)
 
 check(
     RecordListMetricColumn.allCases.map(\.rawValue) == ["heartRate", "pace", "load", "score"],
@@ -498,7 +525,8 @@ check(!help.contains("AU"), "help does not call the load AU")
 check(!help.contains("此稿"), "help does not quote the design draft")
 check(!help.contains("任意单位"), "help does not invent an arbitrary unit")
 check(RecordMetricHelp.loadBody.contains("Edwards TRIMP"), "load help names the existing calculation")
-check(RecordMetricHelp.scoreBody.contains("不展示"), "score help says the list omits the cell")
+check(RecordMetricHelp.scoreBody.contains("不展示"), "score help says a zero composite is omitted")
+check(RecordMetricHelp.scoreBody.contains("这一次"), "score help describes this workout, not a period")
 check(RecordMetricHelp.missing.contains("不是 0"), "missing values are not zero")
 
 check(
@@ -551,13 +579,27 @@ check(
 )
 
 let withHeart = listedWorkout(sport: .outdoorRunning, start: saturday)
+let heartScore = AnalysisScore.session(withHeart)
+check(heartScore.composite > 0, "a one-minute run with heart rate has a session score")
 check(
-    RecordListSecondaryMetric.visible(in: withHeart).map(\.column) == [.heartRate, .pace, .load],
-    "running shows heart rate, pace, and load when each has a value"
+    RecordListSecondaryMetric.visible(in: withHeart).map(\.column) == [.heartRate, .pace, .load, .score],
+    "running shows heart rate, pace, load, and score when each has a value"
 )
 check(
-    !RecordListSecondaryMetric.visible(in: withHeart).contains { $0.column == .score },
-    "missing score is omitted from the secondary row"
+    RecordListSecondaryMetric.visible(in: withHeart).last?.value == "\(heartScore.composite)",
+    "the score cell is this session's composite"
+)
+var blankScore = withHeart
+blankScore.end = blankScore.start
+blankScore.distanceMeters = 0
+blankScore.averageHeartRate = 0
+blankScore.averageCadence = 0
+blankScore.heartRate = []
+blankScore.elevationGainMeters = 0
+check(AnalysisScore.session(blankScore).composite == 0, "a zero-length record scores 0")
+check(
+    !RecordListSecondaryMetric.visible(in: blankScore).contains { $0.column == .score },
+    "a zero composite is omitted from the secondary row"
 )
 var noHeart = withHeart
 noHeart.averageHeartRate = 0

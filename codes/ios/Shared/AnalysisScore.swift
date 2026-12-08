@@ -1,12 +1,16 @@
 import Foundation
 
-/// Eight-axis training score for the analysis radar.
+/// Eight-axis training score for the analysis radar, and the same axes for one workout.
 ///
 /// The axes stay the ones the score card already draws. This file turns recorded
 /// workouts into those numbers. It is not a medical assessment and it does not
 /// predict injury. Published models supply the shape; the 0…100 anchors are Sky's,
 /// chosen so a recreational outdoor week lands in the middle of the scale rather
 /// than at the ceiling.
+///
+/// `session` scores one workout alone. It keeps the axes, the weights, and the
+/// saturate curve, with scales chosen for a single outing. It does not read
+/// other days, and it is not stored on the record.
 ///
 /// Load is Edwards TRIMP on the same zones as `TrainingEstimate.sessionLoad`
 /// (reference max heart rate 190). Z1–Z3 minutes are aerobic load. Z4–Z5 minutes
@@ -30,6 +34,29 @@ import Foundation
 /// mean. Recovery weighs more than variety because freshness decides whether the
 /// other work can be used, which is the performance-manager split between
 /// fitness and form.
+
+/// One axis of a single workout. `note` says what in this outing produced `score`.
+struct SessionScoreAxis: Equatable, Identifiable {
+    var dimension: AnalysisScoreDimension
+    var score: Int
+    var note: String
+
+    var id: AnalysisScoreDimension { dimension }
+}
+
+/// Eight axes for one workout, in radar order, plus their weighted composite.
+struct SessionScoreReport: Equatable {
+    var composite: Int
+    var axes: [SessionScoreAxis]
+
+    /// Clockwise from the top, matching `AnalysisScoreDimension.allCases`.
+    var orderedScores: [Int] { axes.map(\.score) }
+
+    func axis(_ dimension: AnalysisScoreDimension) -> SessionScoreAxis? {
+        axes.first { $0.dimension == dimension }
+    }
+}
+
 enum AnalysisScore {
     static let trendSampleCount = 13
     /// Edwards TRIMP per day. About three hours of Z2 a week (192 min × weight 2).
@@ -65,6 +92,42 @@ enum AnalysisScore {
     /// Monotony is ignored until a few sessions exist, so one outing plus rest
     /// days is not treated as a varied week.
     static let monotonySessionFloor = 4.0
+
+    /// Aerobic Edwards points in one outing. 45 minutes of Z2.
+    static let sessionStaminaScale = 90.0
+    /// Strength-sport minutes in one outing.
+    static let sessionStrengthMinutesScale = 45.0
+    /// Climb in one outing, meters. Gains under `sessionClimbFloor` stay off 力量.
+    static let sessionClimbScale = 450.0
+    static let sessionClimbFloor = 30.0
+    /// Z4–Z5 Edwards points in one outing. 20 minutes of Z4.
+    static let sessionAnaerobicScale = 80.0
+    /// 综合训练 with no heart-rate zones, already on the 0…100 power axis.
+    static let sessionHiitPower = 57.0
+    /// Distinct stimuli in one outing. Two is the middle of 多样.
+    static let sessionVarietyScale = 2.0
+    /// Minutes that count as a finished practice.
+    static let sessionExperienceScale = 45.0
+    static let sessionWillLongWeight = 0.55
+    static let sessionWillHardWeight = 0.45
+    /// Minutes on the long half of 意志.
+    static let sessionWillMinutesScale = 75.0
+    /// Anaerobic points on the hard half of 意志. About 10 minutes of Z4.
+    static let sessionWillHardScale = 40.0
+    /// 综合训练 with no zones, on the 0…100 hard axis of 意志.
+    static let sessionHiitWill = 70.0
+    /// Easy outing that has a heart rate. Below 100 so one ordinary session is not a finished recovery.
+    static let sessionRecoveryEasy = 92.0
+    /// No heart rate, but the outing is real. Same neutral as an unproven chronic base.
+    static let sessionRecoveryNeutral = 70.0
+    /// How far a full hardness mark pulls recovery down from `sessionRecoveryEasy`.
+    static let sessionRecoveryHardWeight = 0.72
+    /// Z4–Z5 points that press 恢复. 20 minutes of Z4.
+    static let sessionRecoveryHardScale = 80.0
+    /// 综合训练 with no zones, on the 0…100 hardness axis.
+    static let sessionHiitRecoveryHardness = 60.0
+    /// Share of 恢复 taken from a stored one-minute heart-rate drop. The rest stays the hardness curve.
+    static let sessionRecoveryDropWeight = 0.25
 
     static let weights: [AnalysisScoreDimension: Double] = [
         .stamina: 0.20,
@@ -384,6 +447,225 @@ enum AnalysisScore {
     private static func clamp(_ value: Double) -> Int {
         guard value.isFinite else { return 0 }
         return Int(min(100, max(0, value)).rounded())
+    }
+
+    // MARK: - This workout
+
+    /// Eight axes for `workout` alone. A blank record — no minute of training,
+    /// no heart rate, no real climb, no run form — is composite 0.
+    static func session(_ workout: WorkoutRecord) -> SessionScoreReport {
+        let fact = Fact(workout)
+        guard sessionExists(fact) else {
+            let axes = AnalysisScoreDimension.allCases.map { dimension in
+                SessionScoreAxis(dimension: dimension, score: 0, note: sessionEmptyNote(dimension))
+            }
+            return SessionScoreReport(composite: 0, axes: axes)
+        }
+
+        let climb = fact.climb >= sessionClimbFloor ? fact.climb : 0
+        let strengthMinutes = fact.sport == .functionalStrength ? fact.minutes : 0
+        let stimuli = sessionStimuli(fact, climb: climb)
+        let hardFill = sessionHardFill(fact)
+        var raw: [AnalysisScoreDimension: Double] = [:]
+        raw[.stamina] = saturate(fact.aerobic, scale: sessionStaminaScale)
+        raw[.strength] = either(
+            saturate(strengthMinutes, scale: sessionStrengthMinutesScale),
+            saturate(climb, scale: sessionClimbScale)
+        )
+        let zonePower = saturate(fact.anaerobic, scale: sessionAnaerobicScale)
+        raw[.power] = fact.sport == .hiit ? either(zonePower, sessionHiitPower) : zonePower
+        raw[.variety] = saturate(Double(stimuli.count), scale: sessionVarietyScale)
+        raw[.technique] = fact.technique ?? 0
+        raw[.experience] = saturate(fact.minutes, scale: sessionExperienceScale)
+        raw[.will] = sessionWillLongWeight * saturate(fact.minutes, scale: sessionWillMinutesScale)
+            + sessionWillHardWeight * hardFill
+        raw[.recovery] = sessionRecovery(fact)
+
+        let scores = Dictionary(uniqueKeysWithValues: AnalysisScoreDimension.allCases.map { dimension in
+            (dimension, clamp(raw[dimension] ?? 0))
+        })
+        let axes = AnalysisScoreDimension.allCases.map { dimension in
+            SessionScoreAxis(
+                dimension: dimension,
+                score: scores[dimension] ?? 0,
+                note: sessionNote(
+                    dimension,
+                    fact: fact,
+                    climb: climb,
+                    strengthMinutes: strengthMinutes,
+                    stimuli: stimuli
+                )
+            )
+        }
+        return SessionScoreReport(composite: composite(scores), axes: axes)
+    }
+
+    private static func sessionExists(_ fact: Fact) -> Bool {
+        if fact.minutes >= 1 { return true }
+        if fact.aerobic > 0 || fact.anaerobic > 0 { return true }
+        if fact.climb >= sessionClimbFloor { return true }
+        if fact.technique != nil { return true }
+        return false
+    }
+
+    /// 有氧, 力量, 高强度, 跑姿 — only the ones this outing actually contained.
+    private static func sessionStimuli(_ fact: Fact, climb: Double) -> [String] {
+        var names: [String] = []
+        if fact.aerobic > 0 { names.append("有氧") }
+        if fact.sport == .functionalStrength || climb > 0 { names.append("力量") }
+        if fact.anaerobic > 0 || fact.sport == .hiit { names.append("高强度") }
+        if fact.technique != nil { names.append("跑姿") }
+        return names
+    }
+
+    /// Continuous hardness for 意志. A 综合训练 tag fills part of the axis, including when zones are missing.
+    private static func sessionHardFill(_ fact: Fact) -> Double {
+        let fromZones = saturate(fact.anaerobic, scale: sessionWillHardScale)
+        guard fact.sport == .hiit else { return fromZones }
+        return either(fromZones, sessionHiitWill)
+    }
+
+    /// Easy heart-rate work stays near `sessionRecoveryEasy`. Hard zones and a
+    /// 综合训练 tag pull it down. A stored one-minute drop then takes a quarter.
+    private static func sessionRecovery(_ fact: Fact) -> Double {
+        let unknown = fact.aerobic <= 0 && fact.anaerobic <= 0 && fact.sport != .hiit
+        if unknown { return sessionRecoveryNeutral }
+        let fromZones = saturate(fact.anaerobic, scale: sessionRecoveryHardScale)
+        let hardness = fact.sport == .hiit
+            ? either(fromZones, sessionHiitRecoveryHardness)
+            : fromZones
+        let base = sessionRecoveryEasy - hardness * sessionRecoveryHardWeight
+        guard let drop = fact.recoveryDrop, drop > 0 else { return base }
+        let dropScore = heartRateRecovery(drop)
+        return (1 - sessionRecoveryDropWeight) * base + sessionRecoveryDropWeight * dropScore
+    }
+
+    private static func sessionEmptyNote(_ dimension: AnalysisScoreDimension) -> String {
+        switch dimension {
+        case .stamina:
+            return "这次没有可用心率，体力不计。"
+        case .strength:
+            return "这次不是力量训练，爬升也不足 30 米。"
+        case .power:
+            return "这次没有 Z4–Z5，也不是综合训练。"
+        case .variety:
+            return "这次没有可分开计数的刺激。"
+        case .technique:
+            return "这次没有步频、触地、垂直振幅或配速平稳度。"
+        case .experience:
+            return "这次没有训练时间。"
+        case .will:
+            return "这次没有足够的时长或强度。"
+        case .recovery:
+            return "这次没有可评分的训练数据。"
+        }
+    }
+
+    private static func sessionNote(
+        _ dimension: AnalysisScoreDimension,
+        fact: Fact,
+        climb: Double,
+        strengthMinutes: Double,
+        stimuli: [String]
+    ) -> String {
+        switch dimension {
+        case .stamina:
+            guard fact.aerobic > 0 else { return "这次没有可用心率，体力不计。" }
+            return "有氧负荷 \(whole(fact.aerobic)) 点，来自 Z1–Z3。90 点大约到中段。"
+        case .strength:
+            let lifted = strengthMinutes > 0
+            let climbed = climb > 0
+            if lifted && climbed {
+                return "力量训练 \(whole(strengthMinutes)) 分钟，爬升 \(whole(climb)) 米。两项都能填这一维。"
+            }
+            if lifted {
+                return "力量训练 \(whole(strengthMinutes)) 分钟。45 分钟大约到中段。"
+            }
+            if climbed {
+                return "爬升 \(whole(climb)) 米。450 米大约到中段。"
+            }
+            return "这次不是力量训练，爬升也不足 30 米。"
+        case .power:
+            let zones = fact.anaerobic > 0
+            let hiit = fact.sport == .hiit
+            if zones && hiit {
+                return "高强度负荷 \(whole(fact.anaerobic)) 点（Z4–Z5），并且是综合训练。"
+            }
+            if zones {
+                return "高强度负荷 \(whole(fact.anaerobic)) 点，来自 Z4–Z5。80 点大约到中段。"
+            }
+            if hiit {
+                return "这次是综合训练。没有心率区间时，仍按一次高强度记。"
+            }
+            return "这次没有 Z4–Z5，也不是综合训练。"
+        case .variety:
+            guard !stimuli.isEmpty else { return "这次没有可分开计数的刺激。" }
+            return "这次有\(stimuli.joined(separator: "、"))。两种刺激大约到中段。"
+        case .technique:
+            guard fact.run else { return "这次不是跑步，技术不计。" }
+            guard fact.technique != nil else { return "这次没有步频、触地、垂直振幅或配速平稳度。" }
+            return "按这次记到的跑姿信号计。没有记到的不记成 0。"
+        case .experience:
+            guard fact.minutes > 0 else { return "这次没有训练时间。" }
+            return "\(trained(fact.minutes))。45 分钟大约到中段。只看这一次是否练完。"
+        case .will:
+            return willNote(fact)
+        case .recovery:
+            return recoveryNote(fact)
+        }
+    }
+
+    private static func willNote(_ fact: Fact) -> String {
+        let time = trained(fact.minutes)
+        if fact.minutes >= longSessionMinutes && fact.hard {
+            return "\(time)，并且强度高。"
+        }
+        if fact.minutes >= longSessionMinutes {
+            return "\(time)，强度不高。"
+        }
+        if fact.hard {
+            return "\(time)，时间不长，但强度高。"
+        }
+        if fact.minutes <= 0 {
+            return "这次没有足够的时长或强度。"
+        }
+        return "\(time)，不到 75 分钟，也没有明显的高强度。"
+    }
+
+    private static func recoveryNote(_ fact: Fact) -> String {
+        let unknown = fact.aerobic <= 0 && fact.anaerobic <= 0 && fact.sport != .hiit
+        if unknown { return "没有心率，恢复记在中性，不记成 0。" }
+        if fact.sport == .hiit && fact.anaerobic <= 0 {
+            if let drop = fact.recoveryDrop, drop > 0 {
+                return "综合训练，没有心率区间。结束一分钟心率下降 \(whole(drop)) 次。"
+            }
+            return "综合训练，没有心率区间。恢复按一次高强度下调。"
+        }
+        if fact.anaerobic > 0 {
+            if let drop = fact.recoveryDrop, drop > 0 {
+                return "高强度负荷 \(whole(fact.anaerobic)) 点，结束一分钟心率下降 \(whole(drop)) 次。"
+            }
+            return "高强度负荷 \(whole(fact.anaerobic)) 点，恢复随之下降。没有结束后的心率样本。"
+        }
+        if let drop = fact.recoveryDrop, drop > 0 {
+            return "以有氧为主。结束一分钟心率下降 \(whole(drop)) 次。"
+        }
+        return "以有氧为主，恢复留在高位。"
+    }
+
+    /// Shown minutes. A positive fraction under 30 seconds still reads as under a minute.
+    private static func trained(_ minutes: Double) -> String {
+        let rounded = Int(minutes.rounded())
+        if minutes > 0 && rounded == 0 { return "练了不到 1 分钟" }
+        if rounded <= 0 { return "没有训练时间" }
+        return "练了 \(rounded) 分钟"
+    }
+
+    /// Positive amounts round to at least 1 so a note does not say 0 beside a non-zero score.
+    private static func whole(_ value: Double) -> Int {
+        let rounded = Int(value.rounded())
+        if value > 0 && rounded == 0 { return 1 }
+        return max(0, rounded)
     }
 
     // MARK: - One workout

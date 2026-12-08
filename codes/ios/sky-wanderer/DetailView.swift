@@ -419,13 +419,14 @@ struct WorkoutDetailView: View {
                     digits: 0,
                     accent: SkyTheme.Color.chartTrack
                 )
-                // Last module: white fill continues through the home-indicator band.
                 elevationCard(workout)
-                    .detailModuleBottomBleed(bottomInset)
             } else {
                 heartCard(workout)
-                    .detailModuleBottomBleed(bottomInset)
             }
+            // After 爬升 when that module is on the page; otherwise after the
+            // heart module. White fill continues through the home-indicator band.
+            SessionScoreCard(report: AnalysisScore.session(workout))
+                .detailModuleBottomBleed(bottomInset)
         }
         // Full-bleed modules: white cards reach the screen edges; titles pin their
         // leading mark to the left edge. Body content keeps its own horizontal inset.
