@@ -50,10 +50,12 @@ enum AnalysisScore {
     static let experienceHalfLifeDays = 180.0
     static let chronicDays = 42.0
     static let acuteDays = 7.0
-    /// Below this chronic load, and with fewer than `unprovenSessions`, recovery
-    /// stays neutral: there is not enough history to call someone fresh or buried.
-    static let unprovenChronicLoad = 5.0
-    static let unprovenSessions = 4
+    /// Chronic TRIMP below this is still the ramp from zero, not a base the
+    /// acute:chronic ratio can be divided by. Both averages start at zero, so
+    /// one ordinary week reads as a spike of about 6. A 45-minute Z2 run every
+    /// third day takes about six weeks to clear this line. Below it — a new
+    /// history, or a comeback after the base has decayed — recovery stays neutral.
+    static let unprovenChronicLoad = 18.0
     static let longSessionMinutes = 75.0
     /// About five minutes in Z4, or four minutes in Z5.
     static let hardAnaerobicTrimp = 20.0
@@ -208,7 +210,7 @@ enum AnalysisScore {
         score[.technique] = clamp(technique(recent))
         score[.experience] = clamp(experience(seen, asOf: asOf))
         score[.will] = clamp(will(willing, calendar: calendar))
-        score[.recovery] = clamp(recovery(acute: acute, chronic: chronic, sessions: seen.count, recent: recent))
+        score[.recovery] = clamp(recovery(acute: acute, chronic: chronic, recent: recent))
         return score
     }
 
@@ -302,13 +304,12 @@ enum AnalysisScore {
             + 0.2 * saturate(Double(hardCount), scale: 8)
     }
 
-    private static func recovery(acute: Double, chronic: Double, sessions: Int, recent: [Fact]) -> Double {
+    private static func recovery(acute: Double, chronic: Double, recent: [Fact]) -> Double {
         let ratioScore: Double
-        if chronic < unprovenChronicLoad, sessions < unprovenSessions {
+        if chronic < unprovenChronicLoad {
             ratioScore = 70
         } else {
-            let base = max(chronic, unprovenChronicLoad)
-            ratioScore = recovery(acuteToChronic: acute / base)
+            ratioScore = recovery(acuteToChronic: acute / chronic)
         }
         let drop = recent
             .filter { $0.recoveryDrop != nil }
@@ -411,13 +412,24 @@ enum AnalysisScore {
             climb = workout.elevationGainMeters.isFinite ? max(0, workout.elevationGainMeters) : 0
             run = workout.sport.isRunFamily
             technique = Self.technique(workout, run: run)
-            let heart = workout.resolvedAverageHeartRate
             let recovered = workout.aerobicRecoveryHeartRate
-            if heart > 0, recovered > 0, heart > recovered {
-                recoveryDrop = heart - recovered
+            if let finish = Self.finishHeartRate(workout), recovered > 0, finish > recovered {
+                recoveryDrop = finish - recovered
             } else {
                 recoveryDrop = nil
             }
+        }
+
+        /// Heart rate at the end of the workout. Cole's one-minute drop is this
+        /// value minus the absolute heart rate stored about a minute later.
+        /// The session average sits below the finish, so it is not a stand-in.
+        /// No sample in the last two minutes means the drop is unknown.
+        private static func finishHeartRate(_ workout: WorkoutRecord) -> Double? {
+            let elapsed = workout.elapsedDuration
+            guard elapsed.isFinite, elapsed > 0 else { return nil }
+            let samples = workout.heartRate.filter { $0.second.isFinite && $0.value.isFinite && $0.value > 0 }
+            let nearEnd = samples.filter { $0.second >= elapsed - 120 && $0.second <= elapsed + 5 }
+            return nearEnd.max { $0.second < $1.second }?.value
         }
 
         /// Mean of whichever run signals exist. Nil when this is not a run or

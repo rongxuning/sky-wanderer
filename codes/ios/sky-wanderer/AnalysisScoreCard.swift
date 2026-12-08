@@ -56,9 +56,8 @@ struct AnalysisBoard: View {
     @EnvironmentObject private var app: PhoneAppState
     @State private var window: StatsWindow = .week
     /// Anchor for the selected 周/月/年. Stats and calendar follow this day.
+    /// The score card does not: it always ends at the current moment.
     @State private var periodAnchor = Date()
-    /// Fixed when the page appears, so a period tap cannot move the score sample.
-    @State private var scoreClock = Date()
     /// Same Dynamic Type base as the records sticky month title.
     @ScaledMetric(relativeTo: .title3) private var periodTitleSize: CGFloat = 20
 
@@ -67,10 +66,12 @@ struct AnalysisBoard: View {
     }
 
     /// Derived on each draw from the workouts already stored in `phone.json`.
-    /// Nothing about the eight axes is written back, so an app update recomputes
-    /// the radar from those records instead of keeping the old sample.
+    /// The anchor is the current moment, so a session saved after this screen
+    /// opened is included on the next draw. A period tap changes `periodAnchor`
+    /// only and leaves this card where it is. Nothing about the eight axes is
+    /// written back, so an app update recomputes from those records.
     private var scoreModel: AnalysisScoreCardModel {
-        AnalysisScore.card(workouts: app.workouts, now: scoreClock)
+        AnalysisScore.card(workouts: app.workouts, now: Date())
     }
 
     private var earliestWorkout: Date? {

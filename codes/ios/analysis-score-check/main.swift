@@ -389,13 +389,45 @@ check(
     "every axis stays on 0…100"
 )
 
+let pair = scoreCard([
+    session(start: shanghai(2026, 11, 9, 8), minutes: 60, heart: 128),
+    session(start: shanghai(2026, 11, 10, 8), minutes: 60, heart: 128)
+])
+check(pair.current[.recovery]! == 70, "two ordinary sessions do not zero 恢复, got \(pair.current[.recovery]!)")
+
+let earlier = (0..<4).map { index in
+    session(start: shanghai(2026, 5, 1 + index * 3, 8), minutes: 45, heart: 130)
+}
+let comeback = scoreCard(earlier + [
+    session(start: shanghai(2026, 11, 10, 8), minutes: 45, heart: 130)
+])
+check(comeback.current[.recovery]! == 70, "a comeback after the base has faded stays at 70, got \(comeback.current[.recovery]!)")
+
 let recovered = scoreCard([
-    session(start: shanghai(2026, 11, 10, 8), minutes: 40, heart: 150, recoveryHeart: 120)
+    session(start: shanghai(2026, 11, 10, 8), minutes: 40, heart: 140, seriesHeart: 158, recoveryHeart: 128)
 ])
 let unrecovered = scoreCard([
-    session(start: shanghai(2026, 11, 10, 8), minutes: 40, heart: 150, recoveryHeart: 0)
+    session(start: shanghai(2026, 11, 10, 8), minutes: 40, heart: 140, seriesHeart: 158, recoveryHeart: 0)
 ])
-check(recovered.current[.recovery]! != unrecovered.current[.recovery]!, "a stored one-minute heart-rate drop changes 恢复")
+check(recovered.current[.recovery]! > unrecovered.current[.recovery]!, "a stored one-minute heart-rate drop raises 恢复")
+
+let finishDrop = scoreCard([
+    session(start: shanghai(2026, 11, 10, 8), minutes: 40, heart: 130, seriesHeart: 155, recoveryHeart: 140)
+])
+let averageOnly = scoreCard([
+    session(start: shanghai(2026, 11, 10, 8), minutes: 40, heart: 155, recoveryHeart: 140)
+])
+let noRecoverySample = scoreCard([
+    session(start: shanghai(2026, 11, 10, 8), minutes: 40, heart: 155)
+])
+check(
+    finishDrop.current[.recovery]! != averageOnly.current[.recovery]!,
+    "the one-minute drop starts from the finishing heart rate"
+)
+check(
+    averageOnly.current[.recovery]! == noRecoverySample.current[.recovery]!,
+    "the session average is not a finishing heart rate"
+)
 
 // An updated app reads the workout list it already saved. The file has no score field.
 let stored = session(start: shanghai(2026, 11, 10, 8), minutes: 50, heart: 128, cadence: 172, climb: 80)
