@@ -43,7 +43,7 @@ struct WorkoutDetailView: View {
     @State private var showsScrollHint = true
     /// 回到轨迹 from below the first screen: refit once the scroll settles, so the zoom plays on the visible map.
     @State private var fitPendingAfterScroll = false
-    /// True after the summary mileage has left the top of the scroll view.
+    /// True after the summary mileage figure has fully left the top of the scroll view.
     @State private var showsPersistentMileage = false
     /// Nil when idle. 0…1 while the track is replaying.
     @State private var replayProgress: Double? = nil
@@ -76,8 +76,8 @@ struct WorkoutDetailView: View {
                 .coordinateSpace(name: TrackMileageSpace.name)
                 .ignoresSafeArea(.container, edges: .bottom)
                 .skyCollapseLeftTools(expanded: $leftToolsExpanded)
-                .onPreferenceChange(TrackMileageAnchorKey.self) { minY in
-                    showsPersistentMileage = TrackMileageSpace.shown(anchorMinY: minY)
+                .onPreferenceChange(TrackMileageAnchorKey.self) { maxY in
+                    showsPersistentMileage = TrackMileageSpace.shown(anchorMaxY: maxY)
                 }
                 .onScrollGeometryChange(for: CGFloat.self) { geometry in
                     geometry.contentOffset.y
@@ -179,7 +179,6 @@ struct WorkoutDetailView: View {
             leftToolsExpanded = true
             fitPendingAfterScroll = false
             showsScrollHint = true
-            showsPersistentMileage = false
             stopTrackReplay(resetProgress: true)
             await loadContextIfNeeded()
         }
@@ -1368,12 +1367,12 @@ struct WorkoutDetailView: View {
 /// Scroll-viewport space shared by the record and route detail pages.
 enum TrackMileageSpace {
     static let name = "trackMileageScroll"
-    /// The in-card mileage figure has left the top of the scroll viewport.
-    /// Large enough that the 38pt summary title is gone before the chip fades in.
-    static let reveal: CGFloat = -32
+    /// Chip appears once the anchored figure’s bottom has left the scroll viewport.
+    /// Using the bottom edge covers both the 38pt record title and the shorter route stack.
+    static let reveal: CGFloat = 0
 
-    static func shown(anchorMinY: CGFloat) -> Bool {
-        anchorMinY < reveal
+    static func shown(anchorMaxY: CGFloat) -> Bool {
+        anchorMaxY < reveal
     }
 }
 
@@ -1386,7 +1385,7 @@ struct TrackMileageAnchorKey: PreferenceKey {
 }
 
 extension View {
-    /// Reports this view’s top edge in `TrackMileageSpace` while `enabled`.
+    /// Reports this view’s bottom edge in `TrackMileageSpace` while `enabled`.
     @ViewBuilder
     func trackMileageAnchor(_ enabled: Bool = true) -> some View {
         if enabled {
@@ -1394,7 +1393,7 @@ extension View {
                 GeometryReader { geo in
                     Color.clear.preference(
                         key: TrackMileageAnchorKey.self,
-                        value: geo.frame(in: .named(TrackMileageSpace.name)).minY
+                        value: geo.frame(in: .named(TrackMileageSpace.name)).maxY
                     )
                 }
             }

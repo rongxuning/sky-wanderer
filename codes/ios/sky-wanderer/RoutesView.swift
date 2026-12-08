@@ -826,7 +826,7 @@ struct RouteDetailView: View {
     @State private var editTarget: RouteFactEditTarget?
     @State private var summaryHeight: CGFloat = 0
     @State private var leftToolsExpanded = true
-    /// True after the summary 距离 figure has left the top of the scroll view.
+    /// True after the summary 距离 figure has fully left the top of the scroll view.
     @State private var showsPersistentMileage = false
     /// Kilometers text for the fixed chip. Kept off the scroll path so a long track is not remeasured every frame.
     @State private var persistentKilometers: String?
@@ -861,8 +861,8 @@ struct RouteDetailView: View {
                 .coordinateSpace(name: TrackMileageSpace.name)
                 .ignoresSafeArea(.container, edges: .bottom)
                 .skyCollapseLeftTools(expanded: $leftToolsExpanded)
-                .onPreferenceChange(TrackMileageAnchorKey.self) { minY in
-                    showsPersistentMileage = TrackMileageSpace.shown(anchorMinY: minY)
+                .onPreferenceChange(TrackMileageAnchorKey.self) { maxY in
+                    showsPersistentMileage = TrackMileageSpace.shown(anchorMaxY: maxY)
                 }
                 .background(SkyTheme.Color.grouped)
                 .overlay(alignment: .topLeading) {
@@ -932,14 +932,19 @@ struct RouteDetailView: View {
                 .allowsHitTesting(false)
         }
         .ignoresSafeArea(.keyboard)
-        .onChange(of: routeID) { _, _ in
+        .onChange(of: routeID) { _, newID in
             multiplier = 1
             zoomArmed = false
             zoomDragBase = nil
             fitToken = 0
             leftToolsExpanded = true
-            showsPersistentMileage = false
-            persistentKilometers = nil
+            // Scroll position is unchanged, and the summary does not appear again,
+            // so keep the chip’s visibility and refresh its figure here.
+            if let route = app.importedRoutes.first(where: { $0.id == newID }) {
+                rememberMileage(RouteFacts.displayTotals(route).distanceMeters)
+            } else {
+                persistentKilometers = nil
+            }
         }
         .onChange(of: basemap.mode) { _, _ in
             multiplier = 1
