@@ -808,17 +808,22 @@ private struct LiveDetailModules: View {
                             LiveMetricHeadline(
                                 value: Format.integer(session.heartRate),
                                 label: "当前",
-                                color: heartHeadlineColor(session.heartRate)
+                                color: SkyTheme.Color.Metric.heartRate
                             )
                             LiveMetricHeadline(
                                 value: Format.integer(average),
                                 label: "平均",
-                                color: heartHeadlineColor(average)
+                                color: SkyTheme.Color.chartTrack
                             )
                         }
-                        LiveTimeChart(samples: samples, bands: LiveHeartZones.strokeBands)
-                            .frame(height: 168)
-                            .accessibilityHidden(true)
+                        LiveTimeChart(
+                            samples: samples,
+                            accent: SkyTheme.Color.Metric.heartRate,
+                            average: LiveSeriesPlot.samples(TrainingSeriesMath.runningAverage(session.heartSeries)),
+                            averageColor: SkyTheme.Color.chartTrack
+                        )
+                        .frame(height: 188)
+                        .accessibilityHidden(true)
                         LiveHeartZoneList(points: session.heartSeries)
                     }
                 } else {
@@ -833,13 +838,6 @@ private struct LiveDetailModules: View {
         }
         .liveCard()
         .accessibilityElement(children: .contain)
-    }
-
-    private func heartHeadlineColor(_ bpm: Double) -> Color {
-        let colors = SkyTheme.Color.Zone.Label.ordered
-        let index = LiveHeartZones.index(of: bpm)
-        guard bpm > 0, colors.indices.contains(index) else { return SkyTheme.Color.Metric.heartRate }
-        return colors[index]
     }
 
     private var cadenceCard: some View {
@@ -859,12 +857,17 @@ private struct LiveDetailModules: View {
                             LiveMetricHeadline(
                                 value: Format.integer(average),
                                 label: "平均",
-                                color: SkyTheme.Color.chartTrack
+                                color: SkyTheme.Color.nickname
                             )
                         }
-                        LiveTimeChart(samples: samples, accent: SkyTheme.Color.chartTrack)
-                            .frame(height: 168)
-                            .accessibilityHidden(true)
+                        LiveTimeChart(
+                            samples: samples,
+                            accent: SkyTheme.Color.chartTrack,
+                            average: LiveSeriesPlot.samples(TrainingSeriesMath.runningAverage(session.cadenceSeries)),
+                            averageColor: SkyTheme.Color.nickname
+                        )
+                        .frame(height: 188)
+                        .accessibilityHidden(true)
                     }
                 } else {
                     Text("步频还在采集")
@@ -1134,6 +1137,9 @@ private enum LiveSeriesPlot {
 private struct LiveTimeChart: View {
     var samples: [LivePlotPoint]
     var accent: Color = SkyTheme.Color.chartTrack
+    /// Cumulative training average. Drawn with `averageColor` and named in the legend.
+    var average: [LivePlotPoint] = []
+    var averageColor: Color = SkyTheme.Color.chartNeutral
     /// When set, the stroke changes color where it crosses a cutoff, matching the detail zone chart.
     var bands: [ZoneBand]? = nil
     /// Pace plots faster (smaller seconds) toward the top, same as the detail pace card.
@@ -1141,9 +1147,46 @@ private struct LiveTimeChart: View {
     /// Inverted pace domain from `WorkoutChartMath.paceScale`. Nil keeps a padded min–max.
     var yDomainOverride: ClosedRange<Double>? = nil
 
+    private var showsAverage: Bool { average.count >= 2 }
+
     var body: some View {
+        if showsAverage {
+            chart
+                .chartLegend(position: .top, alignment: .leading, spacing: 4) {
+                    HStack(spacing: 12) {
+                        LiveChartKey(title: "实时", color: accent)
+                        LiveChartKey(title: "平均", color: averageColor)
+                    }
+                }
+        } else {
+            chart.chartLegend(.hidden)
+        }
+    }
+
+    private var chart: some View {
         Chart {
-            if let bands, !bands.isEmpty {
+            if showsAverage {
+                ForEach(averageMarks) { point in
+                    LineMark(
+                        x: .value("秒", point.x),
+                        y: .value("值", plotted(point.y)),
+                        series: .value("曲线", "平均")
+                    )
+                    .interpolationMethod(.linear)
+                    .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+                    .foregroundStyle(averageColor)
+                }
+                ForEach(samples) { sample in
+                    LineMark(
+                        x: .value("秒", sample.x),
+                        y: .value("值", plotted(sample.y)),
+                        series: .value("曲线", "实时")
+                    )
+                    .interpolationMethod(.linear)
+                    .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+                    .foregroundStyle(accent)
+                }
+            } else if let bands, !bands.isEmpty {
                 ForEach(Self.segments(samples, bands: bands)) { segment in
                     ForEach(segment.points) { point in
                         LineMark(
@@ -1173,9 +1216,15 @@ private struct LiveTimeChart: View {
         .chartPlotStyle { plot in
             plot.clipped()
         }
-        .chartLegend(.hidden)
         .chartXAxis { timeAxis }
         .chartYAxis { valueAxis }
+    }
+
+    /// Offset ids so the average line does not collide with the live samples in one chart.
+    private var averageMarks: [LivePlotPoint] {
+        average.enumerated().map { offset, point in
+            LivePlotPoint(id: offset + 10_000_000, x: point.x, y: point.y)
+        }
     }
 
     private struct Segment: Identifiable {
@@ -1237,14 +1286,19 @@ private struct LiveTimeChart: View {
     }
 
     private var xDomain: ClosedRange<Double> {
-        let first = samples.first?.x ?? 0
-        let last = samples.last?.x ?? 0
+        let xs = plottedPoints.map(\.x)
+        let first = xs.min() ?? 0
+        let last = xs.max() ?? 0
         return first...max(first + 1, last)
+    }
+
+    private var plottedPoints: [LivePlotPoint] {
+        showsAverage ? samples + average : samples
     }
 
     private var resolvedYDomain: ClosedRange<Double> {
         if let yDomainOverride { return yDomainOverride }
-        let values = samples.map { plotted($0.y) }
+        let values = plottedPoints.map { plotted($0.y) }
         let low = values.min() ?? 0
         let high = values.max() ?? 0
         let span = high - low
@@ -1287,6 +1341,23 @@ private struct LiveTimeChart: View {
         guard invert else { return String(Int(number.rounded())) }
         let label = Format.pace(-number)
         return label == "—" ? "" : label
+    }
+}
+
+private struct LiveChartKey: View {
+    var title: String
+    var color: Color
+
+    var body: some View {
+        HStack(spacing: 4) {
+            RoundedRectangle(cornerRadius: 1, style: .continuous)
+                .fill(color)
+                .frame(width: 12, height: 3)
+            Text(title)
+                .font(SkyTheme.Font.caption)
+                .foregroundStyle(SkyTheme.Color.secondary)
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -1478,15 +1549,6 @@ private enum LiveHeartZones {
                 fraction: total > 0 ? time / total : 0
             )
         }
-    }
-
-    static func index(of value: Double) -> Int {
-        bands.firstIndex { value >= $0.lower && value < $0.upper } ?? 0
-    }
-
-    /// Same cutoffs as `bands`. The stroke splits on these edges.
-    static var strokeBands: [ZoneBand] {
-        bands.map { ZoneBand(name: $0.name, range: $0.range, lower: $0.lower, upper: $0.upper) }
     }
 }
 
