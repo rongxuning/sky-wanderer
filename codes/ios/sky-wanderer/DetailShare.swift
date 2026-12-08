@@ -104,19 +104,20 @@ enum DetailShareImage {
     @MainActor
     static func mapImage(
         route: [GeoPoint],
-        size: CGSize
+        size: CGSize,
+        overlap: CGFloat = SkyTheme.Radius.sheet
     ) async -> UIImage? {
         guard size.width > 1, size.height > 1 else { return nil }
         // Match the on-screen detail: no usable track → empty-track art, not a blank map.
         if route.count < 2 {
             return emptyTrackImage(size: size)
         }
-        if let first = await TrackMapImage.render(route: route, size: size, overlap: SkyTheme.Radius.sheet) {
+        if let first = await TrackMapImage.render(route: route, size: size, overlap: overlap) {
             return first
         }
         // Second pass: tiles sometimes miss the first paint window (solid black).
         try? await Task.sleep(nanoseconds: 400_000_000)
-        return await TrackMapImage.render(route: route, size: size, overlap: SkyTheme.Radius.sheet)
+        return await TrackMapImage.render(route: route, size: size, overlap: overlap)
     }
 
     /// Aspect-fills `DetailEmptyTrack` into the share map frame.
@@ -154,6 +155,8 @@ enum DetailShareImage {
                 }
             }
             .environment(\.colorScheme, .light)
+            // Lock type size so weather / metrics match `DetailShareLayout` reserves.
+            .environment(\.sizeCategory, .large)
         if let image = renderWithImageRenderer(rooted, width: width, scale: scale, opaque: backdrop != nil),
            isPaintedFrame(image) {
             return image
@@ -164,7 +167,13 @@ enum DetailShareImage {
     static func assemble(map: UIImage, summary: UIImage, charts: UIImage?, overlap: CGFloat) -> UIImage {
         let scale = map.scale > 0 ? map.scale : 3
         let width = max(map.size.width, summary.size.width, charts?.size.width ?? 0)
-        let overlapUsed = min(max(0, overlap), map.size.height * 0.45, summary.size.height * 0.45)
+        // Bound to image sizes only — a 45% cap would drop the sheet-radius tuck
+        // on short plates once weather chrome is included in the overlap.
+        let overlapUsed = DetailShareLayout.clampedAssembleOverlap(
+            requested: overlap,
+            mapHeight: map.size.height,
+            summaryHeight: summary.size.height
+        )
         let chartsHeight = charts?.size.height ?? 0
         let height = map.size.height - overlapUsed + summary.size.height + chartsHeight
         let format = UIGraphicsImageRendererFormat()

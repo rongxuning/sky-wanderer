@@ -801,6 +801,93 @@ check(
 check(easyScore.composite > 0, "that week still has an eight-axis score, got \(easyScore.composite)")
 check(easyScore.composite != 50, "the radar is not the heart-rate training score")
 
+// MARK: - One workout, eight axes
+
+let blankSession = session(start: now, minutes: 0, heart: 0, cadence: 0)
+check(AnalysisScore.session(blankSession).composite == 0, "a blank outing scores 0")
+check(AnalysisScore.session(blankSession).axes.count == 8, "a blank outing still has eight notes")
+check(
+    AnalysisScore.session(blankSession).axes.allSatisfy { !$0.note.isEmpty },
+    "every axis explains a blank outing"
+)
+
+let easySession = AnalysisScore.session(session(start: now, minutes: 45, heart: 125, cadence: 172))
+check(
+    easySession.axes.map(\.dimension) == AnalysisScoreDimension.allCases,
+    "session axes stay in radar order"
+)
+check(easySession.axis(.stamina)?.score == 63, "45 min Z2 is stamina 63, got \(easySession.axis(.stamina)?.score ?? -1)")
+check(easySession.axis(.strength)?.score == 0, "a flat run does not score 力量")
+check(easySession.axis(.power)?.score == 0, "Z2 does not score 爆发")
+check(easySession.axis(.variety)?.score == 63, "aerobic plus run form is two stimuli, got \(easySession.axis(.variety)?.score ?? -1)")
+check(easySession.axis(.technique)?.score == 100, "cadence 172 fills 技术")
+check(easySession.axis(.experience)?.score == 63, "45 minutes is the middle of 经验")
+check(easySession.axis(.will)?.score == 25, "45 easy minutes stay low on 意志, got \(easySession.axis(.will)?.score ?? -1)")
+check(easySession.axis(.recovery)?.score == 92, "easy aerobic work keeps recovery high, got \(easySession.axis(.recovery)?.score ?? -1)")
+check(easySession.composite == 54, "the easy run composite is 54, got \(easySession.composite)")
+check(easySession.axis(.stamina)?.note.contains("Z1–Z3") == true, "体力 names the aerobic zones")
+check(easySession.axis(.technique)?.note.contains("不记成 0") == true, "技术 says a missing signal is left out")
+
+let hardSession = AnalysisScore.session(session(start: now, minutes: 20, heart: 175))
+check(hardSession.axis(.stamina)?.score == 0, "Z5 does not raise this outing's 体力")
+check(hardSession.axis(.power)?.score == 71, "20 min Z5 is power 71, got \(hardSession.axis(.power)?.score ?? -1)")
+check(hardSession.axis(.will)?.score == 54, "a short hard outing still raises 意志, got \(hardSession.axis(.will)?.score ?? -1)")
+check(hardSession.axis(.recovery)?.score == 41, "Z5 lowers 恢复, got \(hardSession.axis(.recovery)?.score ?? -1)")
+check(hardSession.composite == 29, "the hard outing composite is 29, got \(hardSession.composite)")
+check(hardSession.composite != easySession.composite, "easy and hard outings do not share a score")
+check(hardSession.axis(.power)?.note.contains("Z4–Z5") == true, "爆发 names the hard zones")
+check(hardSession.axis(.stamina)?.note.contains("Z4–Z5") == true, "体力 says the heart rate stayed anaerobic")
+check(hardSession.axis(.stamina)?.note.contains("没有可用心率") != true, "Z5 heart rate is not described as missing")
+
+let gymSession = AnalysisScore.session(
+    session(start: now, sport: .functionalStrength, minutes: 40, heart: 110, climb: 0)
+)
+let flatSession = AnalysisScore.session(session(start: now, minutes: 40, heart: 110, climb: 0))
+check(gymSession.axis(.strength)!.score > flatSession.axis(.strength)!.score, "a strength session outranks a flat run on 力量")
+check(flatSession.axis(.strength)?.score == 0, "40 flat minutes do not invent climb")
+
+let hillSession = AnalysisScore.session(
+    session(start: now, sport: .hiking, minutes: 90, heart: 120, climb: 600)
+)
+check(hillSession.axis(.strength)!.score > flatSession.axis(.strength)!.score, "600 m of climb scores 力量")
+check(hillSession.axis(.technique)?.score == 0, "a hike is not scored as run form")
+check(hillSession.axis(.strength)?.note.contains("450") == true, "力量 explains the climb scale")
+check(hillSession.axis(.will)?.note.contains("强度不高") == true, "a long easy hike is not called hard")
+
+let hiitSession = AnalysisScore.session(
+    session(start: now, sport: .hiit, minutes: 30, heart: 0, cadence: 0)
+)
+check(hiitSession.axis(.power)!.score > 0, "综合训练 still scores 爆发 without a strap")
+check(hiitSession.axis(.stamina)?.score == 0, "no heart rate means no 体力")
+check(hiitSession.axis(.recovery)!.score < 92, "a tagged hard session lowers 恢复")
+check(hiitSession.axis(.power)?.note.contains("没有心率区间") == true, "strapless 综合训练 says zones are missing")
+let aerobicHiit = AnalysisScore.session(
+    session(start: now, sport: .hiit, minutes: 30, heart: 120)
+)
+check(aerobicHiit.axis(.stamina)!.score > 0, "Z2 综合训练 still builds 体力")
+check(aerobicHiit.axis(.power)?.note.contains("Z1–Z3") == true, "爆发 says the heart rate stayed aerobic")
+check(aerobicHiit.axis(.power)?.note.contains("没有心率区间") != true, "Z2 综合训练 does not claim missing zones on 爆发")
+check(aerobicHiit.axis(.recovery)?.note.contains("Z1–Z3") == true, "恢复 names the aerobic zones")
+check(aerobicHiit.axis(.recovery)?.note.contains("没有心率区间") != true, "Z2 综合训练 does not claim missing zones on 恢复")
+
+let dropped = AnalysisScore.session(
+    session(start: now, minutes: 40, heart: 140, seriesHeart: 150, recoveryHeart: 120)
+)
+let noDrop = AnalysisScore.session(
+    session(start: now, minutes: 40, heart: 140, seriesHeart: 150)
+)
+check(dropped.axis(.recovery)!.score > noDrop.axis(.recovery)!.score, "a one-minute drop raises an easy outing's 恢复")
+check(dropped.axis(.recovery)?.note.contains("下降") == true, "恢复 names the measured drop")
+
+let noisyClimb = AnalysisScore.session(session(start: now, minutes: 30, heart: 125, climb: 12))
+check(noisyClimb.axis(.strength)?.score == 0, "12 m of climb is not 力量")
+
+let periodBefore = scoreCard([session(start: now, minutes: 45, heart: 125, cadence: 172)])
+check(
+    periodBefore.composite != easySession.composite,
+    "the period card and this outing do not share one number"
+)
+
 if failures.isEmpty {
     print("analysis-score-check ok")
 } else {
