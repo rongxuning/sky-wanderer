@@ -6,7 +6,9 @@ import SwiftUI
 /// same empty plate as other sports. The metrics stack keeps the same fixed
 /// height as the map (`RecordListCardLayout.mapHeight`). Date sits on the right
 /// of the title row. Secondary metrics are the value only; load appends TL.
-/// Missing values are omitted. Overflowing copy truncates with an ellipsis.
+/// Missing values are omitted. One to three cells use equal columns. Four
+/// cells (心率、配速、负荷、评分) share the row with equal gaps. Overflowing
+/// copy truncates with an ellipsis.
 struct RecordSummaryCard: View {
     var workout: WorkoutRecord
     var explainSpace: String
@@ -115,22 +117,8 @@ struct RecordSummaryCard: View {
             .frame(height: CGFloat(RecordListCardLayout.upperLine), alignment: .bottom)
             Spacer()
                 .frame(height: CGFloat(RecordListCardLayout.middleToBottom))
-            // Equal-width columns. First leading, middle centered, last trailing
-            // so gaps read evenly and the last cell shares duration’s right edge.
-            HStack(alignment: .top, spacing: 0) {
-                ForEach(Array(secondaryMetrics.enumerated()), id: \.element.id) { index, item in
-                    secondaryCell(
-                        item,
-                        alignment: Self.frameAlignment(
-                            RecordListSecondaryColumnAlign.resolve(
-                                index: index,
-                                count: secondaryMetrics.count
-                            )
-                        )
-                    )
-                }
-            }
-            .frame(height: CGFloat(RecordListCardLayout.lowerBlock), alignment: .top)
+            secondaryRow
+                .frame(height: CGFloat(RecordListCardLayout.lowerBlock), alignment: .top)
         }
     }
 
@@ -175,27 +163,65 @@ struct RecordSummaryCard: View {
         }
     }
 
+    /// One to three cells: equal columns, first leading, middles centered, last trailing.
+    /// Four cells: intrinsic widths and equal gaps, so 心率 / 配速 / 负荷 / 评分
+    /// are not pulled together in the middle. `RecordListEvenGapLayout` places
+    /// them with `RecordListSecondarySpacing.evenGapFrames`.
     @ViewBuilder
-    private func secondaryCell(_ item: RecordListSecondaryMetric, alignment: Alignment) -> some View {
-        let content = HStack(alignment: .center, spacing: 4) {
-            RecordListMetricIcon(column: item.column)
-            HStack(alignment: .firstTextBaseline, spacing: 2) {
-                Text(item.value)
-                    .font(lowerFont)
-                    .foregroundStyle(SkyTheme.Color.ink)
-                    .monospacedDigit()
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                if item.column == .load {
-                    Text(item.unit)
-                        .font(lowerFont)
-                        .foregroundStyle(SkyTheme.Color.ink)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
+    private var secondaryRow: some View {
+        let metrics = secondaryMetrics
+        if RecordListSecondaryDistribution.resolve(count: metrics.count) == .evenGaps {
+            RecordListEvenGapLayout {
+                ForEach(metrics) { item in
+                    secondaryCell(item, expands: false)
+                }
+            }
+        } else {
+            HStack(alignment: .top, spacing: 0) {
+                ForEach(Array(metrics.enumerated()), id: \.element.id) { index, item in
+                    secondaryCell(
+                        item,
+                        expands: true,
+                        alignment: Self.frameAlignment(
+                            RecordListSecondaryColumnAlign.resolve(
+                                index: index,
+                                count: metrics.count
+                            )
+                        )
+                    )
                 }
             }
         }
-        .frame(maxWidth: .infinity, alignment: alignment)
+    }
+
+    @ViewBuilder
+    private func secondaryCell(
+        _ item: RecordListSecondaryMetric,
+        expands: Bool,
+        alignment: Alignment = .leading
+    ) -> some View {
+        let content = secondaryWidth(
+            HStack(alignment: .center, spacing: 4) {
+                RecordListMetricIcon(column: item.column)
+                HStack(alignment: .firstTextBaseline, spacing: 2) {
+                    Text(item.value)
+                        .font(lowerFont)
+                        .foregroundStyle(SkyTheme.Color.ink)
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    if item.column == .load {
+                        Text(item.unit)
+                            .font(lowerFont)
+                            .foregroundStyle(SkyTheme.Color.ink)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                }
+            },
+            expands: expands,
+            alignment: alignment
+        )
 
         if item.column == .load || item.column == .score {
             Button(action: onExplainMetrics) {
@@ -212,6 +238,21 @@ struct RecordSummaryCard: View {
                 }
             }
             .accessibilityHidden(true)
+        } else {
+            content
+        }
+    }
+
+    /// Equal columns stretch. Even gaps keep the glyph’s own width so the
+    /// leftover track can be split between the cells.
+    @ViewBuilder
+    private func secondaryWidth<V: View>(
+        _ content: V,
+        expands: Bool,
+        alignment: Alignment
+    ) -> some View {
+        if expands {
+            content.frame(maxWidth: .infinity, alignment: alignment)
         } else {
             content
         }
@@ -293,6 +334,42 @@ private struct RecordRowBox: ViewModifier {
 
     func body(content: Content) -> some View {
         content.frame(height: CGFloat(height), alignment: .center)
+    }
+}
+
+/// Equal gaps for the four-metric row. Each cell keeps the width it asks for,
+/// and `RecordListSecondarySpacing.evenGapFrames` splits the leftover track
+/// so 心率、配速、负荷、评分 sit the same distance apart.
+private struct RecordListEvenGapLayout: Layout {
+    func sizeThatFits(
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache _: inout ()
+    ) -> CGSize {
+        let ideals = subviews.map { $0.sizeThatFits(.unspecified) }
+        let height = ideals.map(\.height).max() ?? 0
+        let width = proposal.width ?? ideals.map(\.width).reduce(0, +)
+        return CGSize(width: width, height: height)
+    }
+
+    func placeSubviews(
+        in bounds: CGRect,
+        proposal _: ProposedViewSize,
+        subviews: Subviews,
+        cache _: inout ()
+    ) {
+        let ideals = subviews.map { Double($0.sizeThatFits(.unspecified).width) }
+        let frames = RecordListSecondarySpacing.evenGapFrames(
+            cellWidths: ideals,
+            rowWidth: Double(bounds.width)
+        )
+        for (subview, frame) in zip(subviews, frames) {
+            subview.place(
+                at: CGPoint(x: bounds.minX + CGFloat(frame.x), y: bounds.minY),
+                anchor: .topLeading,
+                proposal: ProposedViewSize(width: CGFloat(frame.width), height: bounds.height)
+            )
+        }
     }
 }
 
