@@ -113,7 +113,8 @@ struct AnalysisBoard: View {
                         .simultaneousGesture(periodSwipeGesture)
                     AnalysisTrendsCard(
                         model: scoreModel,
-                        title: AnalysisPeriodScore.title(for: window)
+                        title: AnalysisPeriodScore.title(for: window),
+                        trainingScore: Int(stats.trainingScore.rounded())
                     )
                         .simultaneousGesture(periodSwipeGesture)
                 }
@@ -641,6 +642,9 @@ struct AnalysisScoreCardView: View {
 struct AnalysisTrendsCard: View {
     var model: AnalysisScoreCardModel
     var title: String
+    /// Period training score (心率 / 180). The bars use the same measure.
+    /// This is not the eight-axis composite shown on the radar.
+    var trainingScore: Int
 
     var body: some View {
         VStack(alignment: .leading, spacing: SkyTheme.Spacing.screenInset) {
@@ -650,7 +654,7 @@ struct AnalysisTrendsCard: View {
                 dimension: .stamina,
                 samples: model.chartSamples,
                 window: model.window,
-                current: model.composite,
+                current: trainingScore,
                 label: "训练评分"
             )
             .padding(.horizontal, SkyTheme.Spacing.cardPadding)

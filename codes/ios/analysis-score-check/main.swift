@@ -755,6 +755,14 @@ let oneBar = AnalysisSparklineLayout.normalized(
 )
 check(oneBar.count == 1, "a single instant still draws")
 near(oneBar.first?.x ?? -1, 1, 0.000_001, "the only bar is the latest")
+check(
+    Int(snapshots[0].stats.trainingScore.rounded()) == 78,
+    "the week training score stays heart rate / 180, got \(snapshots[0].stats.trainingScore)"
+)
+check(
+    weekScore.composite != Int(snapshots[0].stats.trainingScore.rounded()),
+    "the radar composite is not the training score shown beside the bars"
+)
 check(weekScore.composite > 0, "the week radar is the eight-axis score, got \(weekScore.composite)")
 check(weekScore.current != snapshots[1].score.current, "the month radar is not the week radar")
 check(
