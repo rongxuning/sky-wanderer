@@ -2108,7 +2108,8 @@ private struct HeartRateRecoveryCard: View {
         WorkoutDetailMath.plotSamples(points)
     }
 
-    /// Heart rate on the line at 1:00 and 2:00, when the series reaches that minute.
+    /// Heart rate on the line at 1:00 and 2:00.
+    /// A series that stops before 2:00 labels its last sample instead.
     private var minuteMarks: [SeriesPoint] {
         HealthSeries.Recovery.minuteValues(in: points)
     }
@@ -2148,8 +2149,14 @@ private struct HeartRateRecoveryCard: View {
     private var chartLabel: String {
         var parts = ["心率恢复", "结束 \(finish)", "下降 \(drop)"]
         for mark in minuteMarks {
-            let minute = Int((mark.second / 60).rounded())
-            parts.append("\(minute) 分钟 \(Int(mark.value.rounded()))")
+            let bpm = Int(mark.value.rounded())
+            if abs(mark.second - 60) < 0.5 {
+                parts.append("1 分钟 \(bpm)")
+            } else if abs(mark.second - 120) < 0.5 {
+                parts.append("2 分钟 \(bpm)")
+            } else {
+                parts.append("\(Format.clock(mark.second)) \(bpm)")
+            }
         }
         return parts.joined(separator: "，")
     }
@@ -2214,7 +2221,7 @@ private struct HeartRateRecoveryCard: View {
         let high = values.max() ?? 1
         let span = high - low
         let pad = span > 0 ? max(span * 0.18, 0.5) : max(abs(high) * 0.08, 1)
-        // The 1:00 / 2:00 numbers sit above the dots. Extra headroom keeps them in the plot.
+        // The minute and last-sample numbers sit above the dots. Extra headroom keeps them in the plot.
         let headroom = minuteMarks.isEmpty ? pad : max(pad, 10)
         return (low - pad, high + headroom)
     }

@@ -359,7 +359,7 @@ emptyDistance.distanceMeters = 0
 var healthDistance = imported
 healthDistance.distanceMeters = 23
 let recoveredDistance = WorkoutImport.merging(emptyDistance, with: healthDistance)
-near(recoveredDistance.distanceMeters, 23, 0.01, "empty local distance takes the Health statistic")
+near(recoveredDistance.distanceMeters, 23, tolerance: 0.01, "empty local distance takes the Health statistic")
 let keptDistance = WorkoutImport.merging(existing, with: healthDistance)
 check(keptDistance.distanceMeters == existing.distanceMeters, "Health does not replace a recorded distance")
 
@@ -1250,16 +1250,47 @@ let oneMinuteOnly = HealthSeries.Recovery.minuteValues(in: [
     SeriesPoint(second: 60, value: 142)
 ])
 check(oneMinuteOnly.map(\.second) == [60.0], "a line that stops at 1:00 does not invent 2:00, got \(oneMinuteOnly)")
+check(oneMinuteOnly.count == 1, "the 1:00 sample is not labeled a second time")
 let shortLine = HealthSeries.Recovery.minuteValues(in: [
     SeriesPoint(second: 0, value: 160),
     SeriesPoint(second: 40, value: 150)
 ])
-check(shortLine.isEmpty, "a line that ends before 1:00 has no minute mark")
+check(shortLine.map(\.second) == [40.0], "a line shorter than a minute labels the last sample, got \(shortLine)")
+near(shortLine.first?.value ?? 0, 150, tolerance: 0.01, "the early last sample keeps its heart rate")
 let almostOneMinute = HealthSeries.Recovery.minuteValues(in: [
     SeriesPoint(second: 0, value: 160),
     SeriesPoint(second: 59.6, value: 148)
 ])
-check(almostOneMinute.isEmpty, "a sample just before 1:00 does not label a minute the line has not reached")
+check(almostOneMinute.map(\.second) == [59.6], "a sample just before 1:00 is labeled on that sample, got \(almostOneMinute)")
+near(almostOneMinute.first?.value ?? 0, 148, tolerance: 0.01, "the sample before 1:00 keeps its own heart rate")
+let endsBeforeTwoMinutes = HealthSeries.Recovery.minuteValues(in: [
+    SeriesPoint(second: 0, value: 170),
+    SeriesPoint(second: 30, value: 160),
+    SeriesPoint(second: 90, value: 140)
+])
+check(endsBeforeTwoMinutes.map(\.second) == [60.0, 90.0], "a line that stops at 1:30 keeps 1:00 and the last sample, got \(endsBeforeTwoMinutes)")
+near(endsBeforeTwoMinutes.first?.value ?? -1, 150, tolerance: 0.01, "1:00 is still the segment when a later sample exists")
+near(endsBeforeTwoMinutes.dropFirst().first?.value ?? -1, 140, tolerance: 0.01, "the last sample is the stand-in for 2:00")
+let justAfterOneMinute = HealthSeries.Recovery.minuteValues(in: [
+    SeriesPoint(second: 0, value: 160),
+    SeriesPoint(second: 30, value: 150),
+    SeriesPoint(second: 70, value: 142)
+])
+check(justAfterOneMinute.map(\.second) == [70.0], "a last sample near 1:00 keeps one label, on the sample, got \(justAfterOneMinute)")
+near(justAfterOneMinute.first?.value ?? 0, 142, tolerance: 0.01, "the nearby last sample keeps its measured heart rate")
+let nearTwoMinutes = HealthSeries.Recovery.minuteValues(in: [
+    SeriesPoint(second: 0, value: 160),
+    SeriesPoint(second: 119.4, value: 133)
+])
+check(nearTwoMinutes.map(\.second) == [60.0, 119.4], "a sample just before 2:00 is labeled there, not at 2:00, got \(nearTwoMinutes)")
+near(nearTwoMinutes.dropFirst().first?.value ?? -1, 133, tolerance: 0.01, "the last sample before 2:00 keeps its heart rate")
+let repeatedEnd = HealthSeries.Recovery.minuteValues(in: [
+    SeriesPoint(second: 0, value: 160),
+    SeriesPoint(second: 90, value: 140),
+    SeriesPoint(second: 90, value: 136)
+])
+check(repeatedEnd.map(\.second) == [60.0, 90.0], "repeated end samples collapse to one label, got \(repeatedEnd)")
+near(repeatedEnd.dropFirst().first?.value ?? -1, 136, tolerance: 0.01, "the later sample at the same second wins")
 let lateStart = HealthSeries.Recovery.minuteValues(in: [
     SeriesPoint(second: 60.4, value: 150),
     SeriesPoint(second: 120, value: 130)
