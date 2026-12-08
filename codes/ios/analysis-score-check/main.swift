@@ -166,7 +166,7 @@ check(
 
 // MARK: - The period control changes stats only
 
-func workout(start: Date, meters: Double) -> WorkoutRecord {
+func workout(start: Date, meters: Double, heart: Double = 140) -> WorkoutRecord {
     WorkoutRecord(
         id: UUID(),
         sport: .outdoorRunning,
@@ -174,7 +174,7 @@ func workout(start: Date, meters: Double) -> WorkoutRecord {
         end: start.addingTimeInterval(1800),
         distanceMeters: meters,
         energyKilocalories: 120,
-        averageHeartRate: 140,
+        averageHeartRate: heart,
         averageCadence: 170,
         elevationGainMeters: 20,
         route: [],
@@ -208,11 +208,24 @@ check(
     distances == [5_000, 8_000, 10_000, 11_000],
     "each period keeps a different training total \(distances)"
 )
-check(snapshots.allSatisfy { $0.score == card }, "every period reads the same placeholder score card")
+check(
+    snapshots.map(\.score.composite) == [78, 78, 78, 78],
+    "same heart rate keeps the period score, got \(snapshots.map(\.score.composite))"
+)
+check(
+    snapshots.map(\.score.chartSamples.count) == [7, 30, 12, 2],
+    "week, month, year, and all use their own buckets \(snapshots.map(\.score.chartSamples.count))"
+)
+check(snapshots.allSatisfy { !$0.score.isFrameworkPlaceholder }, "period scores are not the frozen sample")
+check(snapshots[0].score.window != snapshots[1].score.window, "week and month score windows differ")
+check(snapshots[1].score.window != snapshots[2].score.window, "month and year score windows differ")
+check(snapshots[2].score.window != snapshots[3].score.window, "year and all score windows differ")
 
 let empty = AnalysisPageFrame.snapshot(workouts: [], window: .week, now: now)
 check(empty.stats.distanceMeters == 0, "a period with no workouts still has empty stats")
-check(empty.score == card, "clearing workouts does not change the placeholder score")
+check(empty.score.composite == 0, "a period with no workouts scores 0")
+check(empty.score.current.values.allSatisfy { $0 == 0 }, "an empty period collapses the radar")
+check(empty.score != snapshots[0].score, "clearing workouts changes the score card")
 check(empty.stats.distanceMeters != snapshots[0].stats.distanceMeters, "the week control still changes the stats card")
 
 // MARK: - Period title + Monday-first calendar
@@ -457,6 +470,54 @@ check(snapshots[3].stats.count == 4, "all-time training count")
 check(snapshots[3].stats.totalEnergyKilocalories == 480, "all-time energy")
 check(empty.stats.count == 0, "an empty period counts zero workouts")
 check(empty.stats.totalEnergyKilocalories == 0, "an empty period has no energy")
+
+// MARK: - Score cards follow the selected period
+
+check(AnalysisPeriodScore.title(for: .week) == "本周", "week score section title")
+check(AnalysisPeriodScore.title(for: .month) == "本月", "month score section title")
+check(AnalysisPeriodScore.title(for: .year) == "本年", "year score section title")
+check(AnalysisPeriodScore.title(for: .all) == "全部", "all score section title")
+
+let weekScore = snapshots[0].score
+check(weekScore.chartSamples.count == 7, "a week draws seven score bars")
+let scoredDays = weekScore.chartSamples.filter { $0.score == 78 }
+check(scoredDays.count == 1, "only the workout day scores in that week, got \(scoredDays.count)")
+let scoredDay = periodCalendar.dateComponents([.year, .month, .day], from: scoredDays[0].date)
+check(
+    scoredDay.year == 2026 && scoredDay.month == 11 && scoredDay.day == 11,
+    "the week bar sits on Nov 11, got \(scoredDay)"
+)
+check(weekScore.current[.stamina] == 83, "the radar scales the sample by 78/73, got \(weekScore.current[.stamina] ?? -1)")
+check(
+    weekScore.current.values.contains { $0 != (weekScore.current[.stamina] ?? 0) },
+    "scaled axes are not one repeated value"
+)
+
+let nextWeekAnchor = AnalysisPeriodAnchor.shift(anchor: now, window: .week, by: 1, calendar: periodCalendar)!
+let nextWeekScore = AnalysisPeriodScore.card(
+    workouts: workouts,
+    window: .week,
+    anchor: nextWeekAnchor,
+    calendar: periodCalendar
+)
+check(nextWeekScore.composite == 0, "the next week has no workouts, so the score is 0")
+check(nextWeekScore.chartSamples.allSatisfy { $0.score == 0 }, "the next week bars are empty")
+check(nextWeekScore.composite != weekScore.composite, "swiping to the next week changes the score")
+
+let monthScore = snapshots[1].score
+check(monthScore.chartSamples.filter { $0.score == 78 }.count == 2, "November scores the 1st and the 11th")
+let yearScore = snapshots[2].score
+check(yearScore.chartSamples.filter { $0.score == 78 }.count == 2, "2026 scores January and November")
+check(snapshots[3].score.chartSamples.count == 2, "总 draws one bar per year")
+
+let easyAnchor = shanghai(2026, 11, 18, 7, 0)
+let easyScore = AnalysisPeriodScore.card(
+    workouts: [workout(start: easyAnchor, meters: 1_000, heart: 90)],
+    window: .week,
+    anchor: easyAnchor,
+    calendar: periodCalendar
+)
+check(easyScore.composite == 50, "heart rate 90 is a training score of 50, got \(easyScore.composite)")
 
 if failures.isEmpty {
     print("analysis-score-check ok")

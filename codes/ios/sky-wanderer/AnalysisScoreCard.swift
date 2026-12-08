@@ -57,8 +57,6 @@ struct AnalysisBoard: View {
     @State private var window: StatsWindow = .week
     /// Anchor for the selected 周/月/年. Stats and calendar follow this day.
     @State private var periodAnchor = Date()
-    /// Fixed when the page appears, so a period tap cannot move the score sample.
-    @State private var scoreClock = Date()
     @State private var showsPeriodPicker = false
     /// Year shown in the header picker. In 年 mode the chevrons also move `periodAnchor`.
     @State private var pickerYear = AnalysisPeriodCalendar.shanghai.component(.year, from: Date())
@@ -70,7 +68,7 @@ struct AnalysisBoard: View {
     }
 
     private var scoreModel: AnalysisScoreCardModel {
-        AnalysisScorePlaceholder.card(now: scoreClock)
+        AnalysisPeriodScore.card(workouts: app.workouts, window: window, anchor: periodAnchor)
     }
 
     private var earliestWorkout: Date? {
@@ -105,7 +103,10 @@ struct AnalysisBoard: View {
                         .simultaneousGesture(periodSwipeGesture)
                     AnalysisScoreCardView(model: scoreModel)
                         .simultaneousGesture(periodSwipeGesture)
-                    AnalysisTrendsCard(model: scoreModel)
+                    AnalysisTrendsCard(
+                        model: scoreModel,
+                        title: AnalysisPeriodScore.title(for: window)
+                    )
                         .simultaneousGesture(periodSwipeGesture)
                 }
                 .padding(.top, CGFloat(RecordListCardLayout.firstCardGap))
@@ -626,25 +627,24 @@ struct AnalysisScoreCardView: View {
     }
 }
 
-/// 「近三个月」module. Layout follows the contribution reference (value + bar chart
-/// rows); surface stays Sky `card` white — no tinted background from the reference.
+/// Training-score bars for the period selected above. Title follows 周/月/年/总.
+/// Layout follows the contribution reference (value + bar chart); surface stays
+/// Sky `card` white — no tinted background from the reference.
 struct AnalysisTrendsCard: View {
     var model: AnalysisScoreCardModel
+    var title: String
 
     var body: some View {
         VStack(alignment: .leading, spacing: SkyTheme.Spacing.screenInset) {
-            AnalysisModuleTitle(title: "近三个月") { EmptyView() }
+            AnalysisModuleTitle(title: title) { EmptyView() }
                 .accessibilityAddTraits(.isHeader)
-            VStack(spacing: SkyTheme.Spacing.screenInset) {
-                ForEach(model.trends, id: \.dimension) { trend in
-                    AnalysisTrendChart(
-                        dimension: trend.dimension,
-                        samples: trend.samples,
-                        window: model.window,
-                        current: model.current[trend.dimension] ?? 0
-                    )
-                }
-            }
+            AnalysisTrendChart(
+                dimension: .stamina,
+                samples: model.chartSamples,
+                window: model.window,
+                current: model.composite,
+                label: "训练评分"
+            )
             .padding(.horizontal, SkyTheme.Spacing.cardPadding)
         }
         .analysisTitledCard()
@@ -895,6 +895,9 @@ struct AnalysisTrendChart: View {
     var samples: [AnalysisScoreSample]
     var window: AnalysisScoreWindow
     var current: Int
+    var label: String = ""
+
+    private var rowTitle: String { label.isEmpty ? dimension.title : label }
 
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
@@ -906,7 +909,7 @@ struct AnalysisTrendChart: View {
                 .accessibilityHidden(true)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(dimension.title) \(current)%")
+        .accessibilityLabel("\(rowTitle) \(current)%")
     }
 
     private var valueColumn: some View {
@@ -924,7 +927,7 @@ struct AnalysisTrendChart: View {
             .foregroundStyle(SkyTheme.Color.primary)
             .lineLimit(1)
             .minimumScaleFactor(0.7)
-            Text(dimension.title)
+            Text(rowTitle)
                 .font(SkyTheme.Font.caption)
                 .fontWeight(.medium)
                 .foregroundStyle(SkyTheme.Color.ink)
