@@ -171,7 +171,7 @@ enum TrackReplay {
         guard let first = route.first else { return nil }
         guard route.count >= 2 else { return (first, nil) }
         if meters <= 0 {
-            return (first, course(from: route[0], to: route[1]))
+            return (first, headingDegrees(from: route[0], to: route[1]))
         }
         var traveled = 0.0
         for index in 1..<route.count {
@@ -181,13 +181,13 @@ enum TrackReplay {
             guard length.isFinite, length > 0 else { continue }
             if traveled + length >= meters - 0.000_000_1 {
                 let fraction = min(1, max(0, (meters - traveled) / length))
-                return (interpolate(start, end, fraction), course(from: start, to: end))
+                return (interpolate(start, end, fraction), headingDegrees(from: start, to: end))
             }
             traveled += length
         }
         let last = route[route.count - 1]
         let previous = route[route.count - 2]
-        return (last, course(from: previous, to: last))
+        return (last, headingDegrees(from: previous, to: last))
     }
 
     private static func interpolate(_ start: GeoPoint, _ end: GeoPoint, _ fraction: Double) -> GeoPoint {
@@ -199,7 +199,7 @@ enum TrackReplay {
         )
     }
 
-    private static func course(from start: GeoPoint, to end: GeoPoint) -> Double? {
+    static func headingDegrees(from start: GeoPoint, to end: GeoPoint) -> Double? {
         let dLat = end.latitude - start.latitude
         let dLon = end.longitude - start.longitude
         guard abs(dLat) > 0.000_000_1 || abs(dLon) > 0.000_000_1 else { return nil }
@@ -209,5 +209,46 @@ enum TrackReplay {
         var degrees = atan2(east, north) * 180 / .pi
         if degrees < 0 { degrees += 360 }
         return degrees
+    }
+}
+
+/// Clips a cumulative-meter polyline to the distance the replay cursor has reached.
+/// The map strokes this cut and parks the avatar on the same tip, so the line cannot lag behind.
+enum TrackReveal {
+    struct Cut: Equatable {
+        /// Leading vertices that lie on the revealed path.
+        /// When `tip` is nil, stroke exactly these vertices.
+        /// When `tip` is set, stroke them and blend from the last toward the next vertex.
+        var included: Int
+        var tip: Double?
+    }
+
+    /// `meters` is path distance at each vertex, starting at 0.
+    /// Returns nil while `limit` is still on the first vertex, so nothing is stroked ahead of a stationary cursor.
+    static func cut(meters: [Double], limit: Double) -> Cut? {
+        guard meters.count >= 2, limit.isFinite else { return nil }
+        if !(limit > meters[0]) { return nil }
+        let lastIndex = meters.count - 1
+        if limit >= meters[lastIndex] {
+            return Cut(included: meters.count, tip: nil)
+        }
+        var index = 1
+        while index < lastIndex, meters[index] < limit {
+            index += 1
+        }
+        let start = meters[index - 1]
+        let end = meters[index]
+        let span = end - start
+        guard span > 0 else {
+            return Cut(included: min(meters.count, index + 1), tip: nil)
+        }
+        let tip = (limit - start) / span
+        if tip <= 0.000_000_1 {
+            return Cut(included: index, tip: nil)
+        }
+        if tip >= 1 - 0.000_000_1 {
+            return Cut(included: min(meters.count, index + 1), tip: nil)
+        }
+        return Cut(included: index, tip: tip)
     }
 }

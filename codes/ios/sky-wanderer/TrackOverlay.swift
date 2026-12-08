@@ -30,6 +30,9 @@ enum TrackStyle {
 
 struct ElevationTrackRun {
     var coordinates: [CLLocationCoordinate2D]
+    /// Path distance from the start of the route, one entry per coordinate.
+    /// Empty asks the overlay to measure the coordinates itself.
+    var meters: [Double] = []
     var color: UIColor
 }
 
@@ -115,18 +118,21 @@ enum PaceTrack {
         guard let first = vertices.first else { return [] }
         var runs: [ElevationTrackRun] = []
         var coordinates: [CLLocationCoordinate2D] = [first.coordinate]
+        var meters: [Double] = [first.meters]
         var runBucket = first.bucket
         func flush() {
             guard coordinates.count >= 2 else { return }
-            runs.append(ElevationTrackRun(coordinates: coordinates, color: color(for: runBucket)))
+            runs.append(ElevationTrackRun(coordinates: coordinates, meters: meters, color: color(for: runBucket)))
         }
         for vertex in vertices.dropFirst() {
             if vertex.bucket != runBucket {
                 flush()
                 coordinates = [coordinates.last ?? vertex.coordinate, vertex.coordinate]
+                meters = [meters.last ?? vertex.meters, vertex.meters]
                 runBucket = vertex.bucket
             } else {
                 coordinates.append(vertex.coordinate)
+                meters.append(vertex.meters)
             }
         }
         flush()
@@ -178,16 +184,19 @@ enum PaceTrack {
     private static func coloredVertices(
         _ points: [GeoPoint],
         paces: [Double?]
-    ) -> [(coordinate: CLLocationCoordinate2D, bucket: Int)] {
-        var vertices: [(coordinate: CLLocationCoordinate2D, bucket: Int)] = []
+    ) -> [(coordinate: CLLocationCoordinate2D, bucket: Int, meters: Double)] {
+        var vertices: [(coordinate: CLLocationCoordinate2D, bucket: Int, meters: Double)] = []
         /// Fallback stays in Z1 (有氧基础) when a vertex still has no pace.
         func pace(at index: Int) -> Double {
             paces[index] ?? PaceScale.edges[0]
         }
-        vertices.append((points[0].coordinate, PaceScale.bucket(pace: pace(at: 0), steps: steps)))
+        var traveled = 0.0
+        vertices.append((points[0].coordinate, PaceScale.bucket(pace: pace(at: 0), steps: steps), 0))
         for index in 1..<points.count {
             let previous = points[index - 1]
             let point = points[index]
+            let segment = RouteStats.metersBetween(previous, point)
+            let length = segment.isFinite && segment > 0 ? segment : 0
             let fromPace = pace(at: index - 1)
             let toPace = pace(at: index)
             let from = PaceScale.bucket(pace: fromPace, steps: steps)
@@ -199,11 +208,13 @@ enum PaceTrack {
                     let blended = fromPace + (toPace - fromPace) * fraction
                     vertices.append((
                         interpolate(previous, point, fraction),
-                        PaceScale.bucket(pace: blended, steps: steps)
+                        PaceScale.bucket(pace: blended, steps: steps),
+                        traveled + length * fraction
                     ))
                 }
             }
-            vertices.append((point.coordinate, to))
+            traveled += length
+            vertices.append((point.coordinate, to, traveled))
         }
         return vertices
     }
@@ -240,11 +251,19 @@ enum PaceTrack {
 final class TrackOverlay: NSObject, MKOverlay {
     struct Run {
         var mapPoints: [MKMapPoint]
+        var meters: [Double]
         var color: UIColor
         var bounds: MKMapRect
     }
 
+    struct Sample {
+        var coordinate: CLLocationCoordinate2D
+        var courseDegrees: Double?
+    }
+
     private(set) var casing: [MKMapPoint]
+    /// Path meters along `casing`. Replay clips the stroke with these instead of rebuilding the line.
+    private(set) var casingMeters: [Double]
     private(set) var runs: [Run]
     let innerWidth: CGFloat
     let casingWidth: CGFloat
@@ -252,9 +271,13 @@ final class TrackOverlay: NSObject, MKOverlay {
     private(set) var coordinate: CLLocationCoordinate2D
     /// Solid strokes can grow in place during track replay without remove/add flicker.
     let isSolid: Bool
+    /// 0…1 draws the pace (or solid) stroke from the start through this fraction of the path.
+    /// Nil draws the whole track. The avatar uses `sample(atFraction:)` so it sits on the same tip.
+    var revealFraction: Double?
 
     init(points: [GeoPoint], style: TrackStyle, lockedBounds: MKMapRect? = nil) {
         let source = points.filter { $0.latitude.isFinite && $0.longitude.isFinite }
+        let measured = Self.cumulativeMeters(source)
         var built: [ElevationTrackRun]
         switch style {
         case .solid(let color):
@@ -262,7 +285,7 @@ final class TrackOverlay: NSObject, MKOverlay {
             casingWidth = TrackPaint.casingPoints
             isSolid = true
             if source.count >= 2 {
-                built = [ElevationTrackRun(coordinates: source.map(\.coordinate), color: color)]
+                built = [ElevationTrackRun(coordinates: source.map(\.coordinate), meters: measured, color: color)]
             } else {
                 built = []
             }
@@ -271,7 +294,7 @@ final class TrackOverlay: NSObject, MKOverlay {
             casingWidth = TrackPaint.recordListCasingPoints
             isSolid = false
             if source.count >= 2 {
-                built = [ElevationTrackRun(coordinates: source.map(\.coordinate), color: TrackPaint.recordList)]
+                built = [ElevationTrackRun(coordinates: source.map(\.coordinate), meters: measured, color: TrackPaint.recordList)]
             } else {
                 built = []
             }
@@ -285,6 +308,7 @@ final class TrackOverlay: NSObject, MKOverlay {
                 built = [
                     ElevationTrackRun(
                         coordinates: source.map(\.coordinate),
+                        meters: measured,
                         color: UIColor(red: rgb.red, green: rgb.green, blue: rgb.blue, alpha: 1)
                     )
                 ]
@@ -298,17 +322,85 @@ final class TrackOverlay: NSObject, MKOverlay {
                 built = [
                     ElevationTrackRun(
                         coordinates: source.map(\.coordinate),
+                        meters: measured,
                         color: TrackPaint.primary
                     )
                 ]
             }
         }
-        let assembled = Self.assemble(source: source, built: built, lockedBounds: lockedBounds)
+        let assembled = Self.assemble(source: source, measured: measured, built: built, lockedBounds: lockedBounds)
         casing = assembled.casing
+        casingMeters = assembled.casingMeters
         runs = assembled.runs
         boundingMapRect = assembled.boundingMapRect
         coordinate = assembled.coordinate
+        revealFraction = nil
         super.init()
+    }
+
+    /// Point on the casing at `fraction` of path length. Display-space, same tip the renderer strokes.
+    func sample(atFraction fraction: Double) -> Sample? {
+        guard let first = casing.first, casing.count >= 2, casingMeters.count == casing.count else {
+            return casing.first.map { Sample(coordinate: $0.coordinate, courseDegrees: nil) }
+        }
+        let total = casingMeters[casingMeters.count - 1]
+        let clamped = min(1, max(0, fraction))
+        if clamped <= 0 || total <= 0 {
+            return Sample(
+                coordinate: first.coordinate,
+                courseDegrees: Self.heading(from: first.coordinate, to: casing[1].coordinate)
+            )
+        }
+        guard let cut = TrackReveal.cut(meters: casingMeters, limit: clamped * total) else {
+            return Sample(
+                coordinate: first.coordinate,
+                courseDegrees: Self.heading(from: first.coordinate, to: casing[1].coordinate)
+            )
+        }
+        if let tip = cut.tip, cut.included < casing.count {
+            let start = casing[cut.included - 1]
+            let end = casing[cut.included]
+            return Sample(
+                coordinate: Self.blend(start, end, tip).coordinate,
+                courseDegrees: Self.heading(from: start.coordinate, to: end.coordinate)
+            )
+        }
+        let index = min(casing.count - 1, max(0, cut.included - 1))
+        let previous = max(0, index - 1)
+        return Sample(
+            coordinate: casing[index].coordinate,
+            courseDegrees: Self.heading(from: casing[previous].coordinate, to: casing[index].coordinate)
+        )
+    }
+
+    static func blend(_ start: MKMapPoint, _ end: MKMapPoint, _ fraction: Double) -> MKMapPoint {
+        MKMapPoint(
+            x: start.x + (end.x - start.x) * fraction,
+            y: start.y + (end.y - start.y) * fraction
+        )
+    }
+
+    private static func heading(from start: CLLocationCoordinate2D, to end: CLLocationCoordinate2D) -> Double? {
+        TrackReplay.headingDegrees(
+            from: GeoPoint(latitude: start.latitude, longitude: start.longitude, altitude: 0),
+            to: GeoPoint(latitude: end.latitude, longitude: end.longitude, altitude: 0)
+        )
+    }
+
+    static func cumulativeMeters(_ points: [GeoPoint]) -> [Double] {
+        var meters: [Double] = []
+        meters.reserveCapacity(points.count)
+        var traveled = 0.0
+        for index in points.indices {
+            if index > 0 {
+                let step = RouteStats.metersBetween(points[index - 1], points[index])
+                if step.isFinite, step > 0 {
+                    traveled += step
+                }
+            }
+            meters.append(traveled)
+        }
+        return meters
     }
 
     /// Rewrites a solid stroke’s geometry and keeps `boundingMapRect` unchanged. MapKit
@@ -317,14 +409,16 @@ final class TrackOverlay: NSObject, MKOverlay {
     func updateSolid(points: [GeoPoint], color: UIColor) {
         guard isSolid else { return }
         let source = points.filter { $0.latitude.isFinite && $0.longitude.isFinite }
+        let measured = Self.cumulativeMeters(source)
         let built: [ElevationTrackRun]
         if source.count >= 2 {
-            built = [ElevationTrackRun(coordinates: source.map(\.coordinate), color: color)]
+            built = [ElevationTrackRun(coordinates: source.map(\.coordinate), meters: measured, color: color)]
         } else {
             built = []
         }
-        let assembled = Self.assemble(source: source, built: built, lockedBounds: boundingMapRect)
+        let assembled = Self.assemble(source: source, measured: measured, built: built, lockedBounds: boundingMapRect)
         casing = assembled.casing
+        casingMeters = assembled.casingMeters
         runs = assembled.runs
         boundingMapRect = assembled.boundingMapRect
         coordinate = assembled.coordinate
@@ -332,10 +426,12 @@ final class TrackOverlay: NSObject, MKOverlay {
 
     private static func assemble(
         source: [GeoPoint],
+        measured: [Double],
         built: [ElevationTrackRun],
         lockedBounds: MKMapRect?
-    ) -> (casing: [MKMapPoint], runs: [Run], boundingMapRect: MKMapRect, coordinate: CLLocationCoordinate2D) {
+    ) -> (casing: [MKMapPoint], casingMeters: [Double], runs: [Run], boundingMapRect: MKMapRect, coordinate: CLLocationCoordinate2D) {
         let casing = source.map { MKMapPoint($0.coordinate) }
+        let casingMeters = measured.count == casing.count ? measured : cumulativeMeters(source)
         var runs: [Run] = []
         var minX = Double.greatestFiniteMagnitude
         var minY = Double.greatestFiniteMagnitude
@@ -351,6 +447,7 @@ final class TrackOverlay: NSObject, MKOverlay {
         for piece in built {
             let mapPoints = piece.coordinates.map { MKMapPoint($0) }
             guard let first = mapPoints.first, mapPoints.count >= 2 else { continue }
+            let meters = piece.meters.count == mapPoints.count ? piece.meters : measure(piece.coordinates)
             var left = first.x
             var right = first.x
             var top = first.y
@@ -365,6 +462,7 @@ final class TrackOverlay: NSObject, MKOverlay {
             runs.append(
                 Run(
                     mapPoints: mapPoints,
+                    meters: meters,
                     color: piece.color,
                     bounds: MKMapRect(x: left, y: top, width: max(right - left, 1), height: max(bottom - top, 1))
                 )
@@ -372,7 +470,7 @@ final class TrackOverlay: NSObject, MKOverlay {
         }
         if let lockedBounds, lockedBounds.size.width > 1, lockedBounds.size.height > 1 {
             let mid = MKMapPoint(x: lockedBounds.midX, y: lockedBounds.midY)
-            return (casing, runs, lockedBounds, mid.coordinate)
+            return (casing, casingMeters, runs, lockedBounds, mid.coordinate)
         }
         if minX <= maxX, casing.count >= 2 {
             let pad = 512.0
@@ -382,10 +480,18 @@ final class TrackOverlay: NSObject, MKOverlay {
                 width: max(maxX - minX, 1) + pad * 2,
                 height: max(maxY - minY, 1) + pad * 2
             )
-            return (casing, runs, rect, MKMapPoint(x: rect.midX, y: rect.midY).coordinate)
+            return (casing, casingMeters, runs, rect, MKMapPoint(x: rect.midX, y: rect.midY).coordinate)
         }
         let fallback = source.first?.coordinate ?? CLLocationCoordinate2D()
-        return (casing, runs, .world, fallback)
+        return (casing, casingMeters, runs, .world, fallback)
+    }
+
+    /// Path meters for a coordinate chain that did not bring its own distances.
+    private static func measure(_ coordinates: [CLLocationCoordinate2D]) -> [Double] {
+        let points = coordinates.map {
+            GeoPoint(latitude: $0.latitude, longitude: $0.longitude, altitude: 0)
+        }
+        return cumulativeMeters(points)
     }
 }
 
@@ -395,16 +501,11 @@ final class TrackOverlayRenderer: MKOverlayRenderer {
         let scale = max(zoomScale, 0.000001)
         context.setLineCap(.round)
         context.setLineJoin(.round)
-        guard let first = track.casing.first else { return }
+        let limit = revealLimit(track)
         if track.casingWidth > 0 {
-            context.beginPath()
             context.setStrokeColor(TrackPaint.casing.cgColor)
             context.setLineWidth(track.casingWidth / scale)
-            context.move(to: point(for: first))
-            for mapPoint in track.casing.dropFirst() {
-                context.addLine(to: point(for: mapPoint))
-            }
-            context.strokePath()
+            stroke(track.casing, meters: track.casingMeters, limit: limit, in: context)
         }
 
         let pad = 64 / Double(scale)
@@ -416,15 +517,51 @@ final class TrackOverlayRenderer: MKOverlayRenderer {
         )
         context.setLineWidth(track.innerWidth / scale)
         for run in track.runs where run.bounds.intersects(visible) {
-            guard let start = run.mapPoints.first else { continue }
-            context.beginPath()
+            if let limit, let opened = run.meters.first, opened > limit {
+                continue
+            }
             context.setStrokeColor(run.color.cgColor)
-            context.move(to: point(for: start))
-            for mapPoint in run.mapPoints.dropFirst() {
+            stroke(run.mapPoints, meters: run.meters, limit: limit, in: context)
+        }
+    }
+
+    /// Nil draws the whole stroke. A fraction clips every colored run to the same path distance.
+    private func revealLimit(_ track: TrackOverlay) -> Double? {
+        guard let fraction = track.revealFraction, let total = track.casingMeters.last, total > 0 else {
+            return nil
+        }
+        return min(1, max(0, fraction)) * total
+    }
+
+    private func stroke(
+        _ mapPoints: [MKMapPoint],
+        meters: [Double],
+        limit: Double?,
+        in context: CGContext
+    ) {
+        guard mapPoints.count >= 2, let start = mapPoints.first else { return }
+        let cut: TrackReveal.Cut?
+        if let limit {
+            guard meters.count == mapPoints.count else { return }
+            cut = TrackReveal.cut(meters: meters, limit: limit)
+        } else {
+            cut = TrackReveal.Cut(included: mapPoints.count, tip: nil)
+        }
+        guard let cut, cut.included >= 1 else { return }
+        context.beginPath()
+        context.move(to: point(for: start))
+        let full = min(cut.included, mapPoints.count)
+        if full > 1 {
+            for mapPoint in mapPoints[1..<full] {
                 context.addLine(to: point(for: mapPoint))
             }
-            context.strokePath()
         }
+        if let tip = cut.tip, cut.included < mapPoints.count {
+            let from = mapPoints[cut.included - 1]
+            let to = mapPoints[cut.included]
+            context.addLine(to: point(for: TrackOverlay.blend(from, to, tip)))
+        }
+        context.strokePath()
     }
 }
 

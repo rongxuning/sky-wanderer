@@ -14,7 +14,7 @@ import UIKit
 /// under the hairline. Splits and charts sit below the fold; left tools share,
 /// save the GPS track as a route, re-fit the track, or replay from the start.
 /// Strength / mixed workouts without a usable track omit the route tool. The
-/// route paints by pace (solid while replaying). Series that were never stored
+/// route paints by pace, including while it is replaying. Series that were never stored
 /// stay empty instead of drawing stand-in data. Once the summary mileage
 /// scrolls off the top, a fixed chip keeps that figure on screen.
 struct WorkoutDetailView: View {
@@ -45,9 +45,8 @@ struct WorkoutDetailView: View {
     @State private var fitPendingAfterScroll = false
     /// True after the summary mileage figure has fully left the top of the scroll view.
     @State private var showsPersistentMileage = false
-    /// Nil when idle. 0…1 while the track is replaying.
-    @State private var replayProgress: Double? = nil
-    @State private var replayTask: Task<Void, Never>? = nil
+    /// Nil when idle. Set while the map plays the track back from the start.
+    @State private var replayToken: Int? = nil
 
     private var workout: WorkoutRecord? {
         app.workouts.first { $0.id == workoutID }
@@ -144,8 +143,8 @@ struct WorkoutDetailView: View {
                             },
                             onReplayToggle: {
                                 fitPendingAfterScroll = false
-                                if replayProgress != nil {
-                                    stopTrackReplay(resetProgress: true)
+                                if replayToken != nil {
+                                    stopTrackReplay()
                                 } else {
                                     withAnimation(.easeInOut(duration: 0.35)) {
                                         proxy.scrollTo(DetailScrollID.top, anchor: .top)
@@ -179,7 +178,7 @@ struct WorkoutDetailView: View {
             leftToolsExpanded = true
             fitPendingAfterScroll = false
             showsScrollHint = true
-            stopTrackReplay(resetProgress: true)
+            stopTrackReplay()
             await loadContextIfNeeded()
         }
         .onChange(of: summaryHeight) { _, _ in
@@ -189,7 +188,7 @@ struct WorkoutDetailView: View {
             updateScrollHintVisibility(offset: scrollOffsetY)
         }
         .onDisappear {
-            stopTrackReplay(resetProgress: true)
+            stopTrackReplay()
         }
         .sheet(isPresented: $showShare) {
             DetailSharePickerSheet(exporting: exporting) { kind in
@@ -472,41 +471,28 @@ struct WorkoutDetailView: View {
         coveredBottom: CGFloat
     ) -> some View {
         let band = obscuredMapBand(height: height, topInset: topInset, coveredBottom: coveredBottom)
-        let allKilometers = RouteKilometers.markers(along: route)
-        let replaying = replayProgress != nil
-        let frame = replaying
-            ? TrackReplay.frame(route: route, progress: replayProgress ?? 0)
-            : nil
-        let drawnRoute = frame?.drawnRoute ?? route
-        let kilometers = frame.map {
-            TrackReplay.revealedKilometers(allKilometers, traveledMeters: $0.traveledMeters)
-        } ?? allKilometers
-        let showStart = frame?.showsStart ?? true
-        let showEnd = frame?.showsEnd ?? true
-        let cursor = frame?.cursor
+        let kilometers = RouteKilometers.markers(along: route)
         return SkyTrackMap(
-            route: drawnRoute,
+            route: route,
             kilometers: kilometers,
             kilometerStyle: .route,
-            showsUser: cursor != nil,
-            userCoordinate: cursor?.coordinate,
-            liveUserMarker: cursor != nil,
-            userCourseDegrees: frame?.courseDegrees,
             userName: app.account?.name ?? "",
             userAvatar: app.accountAvatar,
             showsEndpoints: false,
-            showsStartEndpoint: showStart,
-            showsEndEndpoint: showEnd,
+            showsStartEndpoint: true,
+            showsEndEndpoint: true,
             endpointSource: route,
             fitSource: route,
-            paintsPace: !replaying,
+            paintsPace: true,
             basemapMode: basemap.mode,
             bottomInset: coveredBottom,
             obscuredTopFraction: band.top,
             obscuredBottomFraction: band.bottom,
             fitToken: fitToken,
             creditBottomInset: coveredBottom,
-            refitsOnChange: !replaying
+            refitsOnChange: replayToken == nil,
+            replayToken: replayToken,
+            onReplayFinished: { replayToken = nil }
         )
         .frame(maxWidth: .infinity)
         .frame(height: height)
@@ -561,7 +547,7 @@ struct WorkoutDetailView: View {
         let showRoute = route.count >= 2
         let showFit = route.count >= 2
         let showReplay = route.count >= 2
-        let replaying = replayProgress != nil
+        let replaying = replayToken != nil
         let count = 1 + (showRoute ? 1 : 0) + (showFit ? 1 : 0) + (showReplay ? 1 : 0)
         let columnHeight = CGFloat(count) * diameter + CGFloat(max(0, count - 1)) * gap
         let floor = topInset + SkyTheme.Spacing.related + SkyTheme.Spacing.touchMin
@@ -625,39 +611,14 @@ struct WorkoutDetailView: View {
     private func startTrackReplay(for workout: WorkoutRecord) {
         let route = app.routePoints(for: workout)
         guard route.count >= 2 else { return }
-        stopTrackReplay(resetProgress: false)
         withAnimation(.easeInOut(duration: 0.35)) {
             fitToken += 1
         }
-        let duration = TrackReplay.durationSeconds(distanceMeters: RouteStats.distance(route))
-        replayProgress = 0
-        replayTask = Task { @MainActor in
-            let started = Date()
-            // ~60 fps so the solid stroke tip advances continuously.
-            let frameNanos: UInt64 = 16_000_000
-            while !Task.isCancelled {
-                let elapsed = Date().timeIntervalSince(started)
-                let progress = min(1, elapsed / duration)
-                replayProgress = progress
-                if progress >= 1 {
-                    try? await Task.sleep(nanoseconds: 450_000_000)
-                    if !Task.isCancelled {
-                        replayProgress = nil
-                        replayTask = nil
-                    }
-                    return
-                }
-                try? await Task.sleep(nanoseconds: frameNanos)
-            }
-        }
+        replayToken = (replayToken ?? 0) + 1
     }
 
-    private func stopTrackReplay(resetProgress: Bool) {
-        replayTask?.cancel()
-        replayTask = nil
-        if resetProgress {
-            replayProgress = nil
-        }
+    private func stopTrackReplay() {
+        replayToken = nil
     }
 
     private func detailToolButton(

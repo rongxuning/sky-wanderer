@@ -71,6 +71,9 @@ struct SkyTrackMap: UIViewRepresentable {
     var vertices: [TrackVertex] = []
     /// Library editing fits once. The other maps follow `RouteMap`'s refit.
     var refitsOnChange: Bool = true
+    /// Detail playback. A new value starts from the beginning; nil restores the full pace stroke.
+    var replayToken: Int? = nil
+    var onReplayFinished: (() -> Void)? = nil
     /// Live workout. After a pinch or drag, the camera stays put until locate.
     var suspendRefitAfterGesture: Bool = false
     /// Locate. Keeps the user in the middle of the map area above `bottomInset`.
@@ -141,6 +144,8 @@ struct SkyTrackMap: UIViewRepresentable {
         coordinator.obscuredBottomFraction = obscuredBottomFraction
         coordinator.fitToken = fitToken
         coordinator.refitsOnChange = refitsOnChange
+        coordinator.replayToken = replayToken
+        coordinator.onReplayFinished = onReplayFinished
         coordinator.suspendRefitAfterGesture = suspendRefitAfterGesture
         coordinator.followsUser = followsUser
         coordinator.locateToken = locateToken
@@ -223,6 +228,14 @@ final class SkyMapContainer: UIView {
     }
 }
 
+final class ReplayTickProxy: NSObject {
+    weak var owner: SkyTrackMapCoordinator?
+
+    @objc func tick(_ link: CADisplayLink) {
+        owner?.replayTick(link)
+    }
+}
+
 final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
     var onTap: ((CLLocationCoordinate2D) -> Void)?
     var onVertexDrag: ((Int, CLLocationCoordinate2D) -> Void)?
@@ -247,6 +260,8 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
     var obscuredBottomFraction = 0.0
     var fitToken = 0
     var refitsOnChange = true
+    var replayToken: Int?
+    var onReplayFinished: (() -> Void)?
     var suspendRefitAfterGesture = false
     var followsUser = false
     var locateToken = 0
@@ -280,6 +295,21 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
     private var appliedFitSource: [GeoPoint] = []
     private var appliedPaintsPace = false
     private var appliedPaintsElevation = false
+    private var activeReplayToken: Int?
+    private var replayLink: CADisplayLink?
+    private var replayProxy: ReplayTickProxy?
+    private weak var replayMap: MKMapView?
+    private var replayEpoch: CFTimeInterval?
+    private var replayHoldEpoch: CFTimeInterval?
+    private var replayHolding = false
+    private var replayStoredMeters = 0.0
+    private var replayDuration = 0.0
+    private var replayKilometers: [KilometerMarker] = []
+    private var replayProgress = 0.0
+
+    deinit {
+        replayLink?.invalidate()
+    }
 
     private var resolvedShowStart: Bool { showsStartEndpoint ?? showsEndpoints }
     private var resolvedShowEnd: Bool { showsEndEndpoint ?? showsEndpoints }
@@ -343,10 +373,11 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
             didFit = false
             tiles = SkyBasemapInstaller.attach(to: map, mode: mode, removing: tiles)
         }
-        // Apply before route replace so solid replay can lock the full-course bounds.
+        // Apply before route replace so a growing solid stroke can lock the full-course bounds.
         if fitSourceDirty {
             appliedFitSource = fitSource
         }
+        var replacedRoute = false
         if modeChanged || routeDirty || paceDirty || elevationDirty {
             appliedRoute = route
             appliedPaintsPace = paintsPace
@@ -360,8 +391,11 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
                 style = .solid(TrackPaint.primary)
             }
             replace(route, style: style, existing: &routeOverlay, on: map, locksToCourse: true)
+            replacedRoute = true
         }
-        if modeChanged || endpointsDirty {
+        syncReplay(kilometers: kilometers, route: route, map: map, replacedRoute: replacedRoute)
+        let replayOwnsChrome = replayLink != nil
+        if !replayOwnsChrome, modeChanged || endpointsDirty {
             appliedShowStart = showStart
             appliedShowEnd = showEnd
             appliedEndpointSource = resolvedEndpointSource
@@ -384,7 +418,7 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
             replaceVertices(vertices, on: map)
         }
         let styleChanged = appliedKilometerStyle != kilometerStyle
-        if modeChanged || styleChanged || kilometers != appliedKilometers {
+        if !replayOwnsChrome, modeChanged || styleChanged || kilometers != appliedKilometers {
             appliedKilometers = kilometers
             appliedKilometerStyle = kilometerStyle
             if (modeChanged || styleChanged), !kilometerAnnotations.isEmpty {
@@ -394,10 +428,12 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
             }
             refreshKilometers(on: map)
         }
-        syncLiveUser(on: map)
-        syncStartUser(on: map)
-        // Restack above tiles / planned. Skip routeDirty — solid replay updates in place
-        // and a remove/add every frame makes the stroke flicker.
+        if !replayOwnsChrome {
+            syncLiveUser(on: map)
+            syncStartUser(on: map)
+        }
+        // Restack above tiles / planned. Replay keeps the pace overlay in place and
+        // only changes how far `draw` strokes it.
         if modeChanged || plannedDirty, let routeOverlay {
             map.removeOverlay(routeOverlay)
             map.addOverlay(routeOverlay)
@@ -518,6 +554,203 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
         return best?.0
     }
 
+    fileprivate func replayTick(_ link: CADisplayLink) {
+        guard replayLink != nil else { return }
+        guard let map = replayMap else {
+            stopReplayLink()
+            let finish = onReplayFinished
+            DispatchQueue.main.async { finish?() }
+            return
+        }
+        if replayEpoch == nil {
+            replayEpoch = link.timestamp
+        }
+        if replayHolding {
+            let hold = replayHoldEpoch ?? link.timestamp
+            if link.timestamp - hold >= 0.45 {
+                replayLink?.invalidate()
+                replayLink = nil
+                replayProxy = nil
+                let finish = onReplayFinished
+                DispatchQueue.main.async {
+                    finish?()
+                }
+            }
+            return
+        }
+        let elapsed = link.timestamp - (replayEpoch ?? link.timestamp)
+        let progress = min(1, elapsed / max(replayDuration, 0.001))
+        replayProgress = progress
+        if progress >= 1 {
+            showReplayFinished(on: map)
+            replayHolding = true
+            replayHoldEpoch = link.timestamp
+            return
+        }
+        paintReplay(progress: progress, on: map)
+    }
+
+    private func syncReplay(
+        kilometers: [KilometerMarker],
+        route: [GeoPoint],
+        map: MKMapView,
+        replacedRoute: Bool
+    ) {
+        if let token = replayToken {
+            if token != activeReplayToken {
+                beginReplay(token: token, kilometers: kilometers, route: route, map: map)
+            } else if replacedRoute, replayLink != nil {
+                if replayHolding {
+                    routeOverlay?.revealFraction = nil
+                    redrawRoute(on: map)
+                } else {
+                    paintReplay(progress: replayProgress, on: map)
+                }
+            }
+            return
+        }
+        guard activeReplayToken != nil || replayLink != nil else { return }
+        stopReplayLink()
+        activeReplayToken = nil
+        replayHolding = false
+        replayProgress = 0
+        if let overlay = routeOverlay {
+            overlay.revealFraction = nil
+            if !replacedRoute {
+                redrawRoute(on: map)
+            }
+        }
+        removeReplayAvatar(on: map)
+    }
+
+    private func beginReplay(
+        token: Int,
+        kilometers: [KilometerMarker],
+        route: [GeoPoint],
+        map: MKMapView
+    ) {
+        stopReplayLink()
+        activeReplayToken = token
+        replayMap = map
+        replayKilometers = kilometers
+        replayStoredMeters = RouteStats.distance(route)
+        replayDuration = TrackReplay.durationSeconds(distanceMeters: replayStoredMeters)
+        replayEpoch = nil
+        replayHolding = false
+        replayHoldEpoch = nil
+        replayProgress = 0
+        appliedKilometers = []
+        if !kilometerAnnotations.isEmpty {
+            map.removeAnnotations(kilometerAnnotations)
+            kilometerAnnotations = []
+        }
+        appliedShowStart = false
+        appliedShowEnd = false
+        let resolvedEndpointSource = endpointSource.isEmpty ? route : endpointSource
+        appliedEndpointSource = resolvedEndpointSource
+        replaceEndpoints(on: map)
+        paintReplay(progress: 0, on: map)
+        let proxy = ReplayTickProxy()
+        proxy.owner = self
+        replayProxy = proxy
+        let link = CADisplayLink(target: proxy, selector: #selector(ReplayTickProxy.tick(_:)))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
+        link.add(to: .main, forMode: .common)
+        replayLink = link
+    }
+
+    private func paintReplay(progress: Double, on map: MKMapView) {
+        let clamped = min(1, max(0, progress))
+        if let overlay = routeOverlay {
+            overlay.revealFraction = clamped
+            if map.overlays.contains(where: { $0 === overlay }) == false {
+                map.addOverlay(overlay)
+            }
+            redrawRoute(on: map)
+        }
+        placeReplayAvatar(atFraction: clamped, on: map)
+        let traveled = clamped * replayStoredMeters
+        let showStart = traveled >= TrackReplay.startRevealMeters
+        if showStart != appliedShowStart || appliedShowEnd {
+            appliedShowStart = showStart
+            appliedShowEnd = false
+            replaceEndpoints(on: map)
+        }
+        let revealed = TrackReplay.revealedKilometers(replayKilometers, traveledMeters: traveled)
+        if revealed.count != appliedKilometers.count {
+            appliedKilometers = revealed
+            refreshKilometers(on: map)
+        }
+    }
+
+    private func showReplayFinished(on map: MKMapView) {
+        if let overlay = routeOverlay {
+            overlay.revealFraction = nil
+            redrawRoute(on: map)
+        }
+        removeReplayAvatar(on: map)
+        if !appliedShowStart || !appliedShowEnd {
+            appliedShowStart = true
+            appliedShowEnd = true
+            replaceEndpoints(on: map)
+        }
+        if appliedKilometers.count != replayKilometers.count {
+            appliedKilometers = replayKilometers
+            refreshKilometers(on: map)
+        }
+    }
+
+    private func placeReplayAvatar(atFraction fraction: Double, on map: MKMapView) {
+        guard let sample = routeOverlay?.sample(atFraction: fraction) else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        UIView.performWithoutAnimation {
+            if let note = liveUserAnnotation {
+                note.coordinate = sample.coordinate
+                note.courseDegrees = sample.courseDegrees
+                note.accuracyMeters = nil
+                note.userName = userName
+                note.avatar = userAvatar
+                if let view = map.view(for: note) as? LiveUserMarkerAnnotationView {
+                    view.apply(
+                        name: userName,
+                        image: userAvatar,
+                        courseDegrees: sample.courseDegrees,
+                        accuracyMeters: nil
+                    )
+                }
+            } else {
+                let note = LiveUserAnnotation(
+                    coordinate: sample.coordinate,
+                    courseDegrees: sample.courseDegrees,
+                    accuracyMeters: nil,
+                    userName: userName,
+                    avatar: userAvatar
+                )
+                liveUserAnnotation = note
+                map.addAnnotation(note)
+            }
+        }
+        CATransaction.commit()
+    }
+
+    private func removeReplayAvatar(on map: MKMapView) {
+        guard let liveUserAnnotation else { return }
+        map.removeAnnotation(liveUserAnnotation)
+        self.liveUserAnnotation = nil
+    }
+
+    private func stopReplayLink() {
+        replayLink?.invalidate()
+        replayLink = nil
+        replayProxy = nil
+    }
+
+    private func redrawRoute(on map: MKMapView) {
+        guard let overlay = routeOverlay, let renderer = map.renderer(for: overlay) else { return }
+        renderer.setNeedsDisplay(overlay.boundingMapRect)
+    }
+
     private func replace(
         _ points: [GeoPoint],
         style: TrackStyle,
@@ -560,8 +793,8 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
             && lhs.size.height == rhs.size.height
     }
 
-    /// Full-course map rect for track replay, when `drawn` lies inside it. A fixed rect
-    /// lets the solid stroke grow in place: MapKit only reads the bounds on add.
+    /// Full-course map rect when `drawn` lies inside `fitSource`. A fixed rect lets a solid
+    /// stroke grow in place: MapKit only reads the bounds when the overlay is added.
     private func courseBounds(containing drawn: [GeoPoint]) -> MKMapRect? {
         let course = TrackDatum.displayed(fitSource, mode: mode)
         guard course.count >= 2, drawn.count >= 2 else { return nil }
