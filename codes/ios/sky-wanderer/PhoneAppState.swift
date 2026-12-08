@@ -1089,11 +1089,34 @@ final class PhoneAppState: ObservableObject {
 
     /// Removes the workout from this phone and remembers it so Health import cannot restore it.
     /// Apple Health is left unchanged.
+    /// Publishes the list update first, then encodes `phone.json` on the persist queue. Track
+    /// sidecars drop only after that write succeeds — confirming delete no longer freezes the
+    /// feed on a full-database encode, and a failed write cannot orphan a still-listed workout.
     func deleteWorkout(id: UUID) {
-        mutate(persist: .immediate) { database in
-            database.deleteWorkout(id: id)
+        var copy = database
+        let removed = copy.deleteWorkout(id: id, deleteSidecars: false)
+        guard !removed.isEmpty else { return }
+        if let credential = SessionContinuity.credential(in: copy) {
+            SessionKeychain.store(credential)
         }
+        memoryGeneration += 1
+        let generation = memoryGeneration
+        database = copy
         RecordMapThumbnails.shared.forget(id: id)
+        let name = filename
+        persistQueue.async { [weak self] in
+            let ok = AppFiles.save(copy, name: name)
+            if ok {
+                for row in removed {
+                    WorkoutTrackStore.delete(filename: row.routeTrackFilename)
+                    WorkoutTrackStore.delete(workoutID: row.id)
+                }
+            }
+            DispatchQueue.main.async {
+                guard ok else { return }
+                self?.notePersisted(generation)
+            }
+        }
     }
 
     /// Writes cached weather or a start-place name onto one record. Other fields stay.

@@ -444,6 +444,10 @@ private struct RouteSwipeCard: View {
         reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.32, dampingFraction: 0.86)
     }
 
+    private var deleteHitHeight: CGFloat {
+        rowHeight > 0 ? rowHeight : RouteCardLayout.height
+    }
+
     var body: some View {
         ZStack(alignment: .topTrailing) {
             NavigationLink(value: MapRoute.detail(route.id)) {
@@ -479,11 +483,13 @@ private struct RouteSwipeCard: View {
         }
         .overlay(alignment: .trailing) {
             if deleteArmed {
-                Color.clear
-                    .frame(width: RouteSwipeMetrics.buttonWidth, height: rowHeight)
-                    .contentShape(Rectangle())
-                    .onTapGesture { onDelete() }
-                    .accessibilityLabel("删除")
+                Button(action: onDelete) {
+                    Color.clear
+                        .frame(width: RouteSwipeMetrics.buttonWidth, height: deleteHitHeight)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("删除")
             }
         }
         .contentShape(Rectangle())
@@ -533,7 +539,7 @@ private struct RouteSwipeCard: View {
             .fontWeight(.semibold)
             .foregroundStyle(SkyTheme.Color.onPrimary)
             .frame(width: RouteSwipeMetrics.buttonWidth)
-            .frame(height: rowHeight > 0 ? rowHeight : nil)
+            .frame(height: deleteHitHeight)
             .background(
                 SkyTheme.Color.danger,
                 in: RoundedRectangle(cornerRadius: SkyTheme.Radius.card, style: .continuous)
@@ -576,11 +582,17 @@ private struct RouteSwipeCard: View {
                 } else if revealedID == route.id {
                     revealedID = nil
                 }
+                deleteArmed = RecordCardSwipe.deleteControlArmed(open: open, offset: resting)
+                if open {
+                    suppressNavigation = true
+                    return
+                }
                 let token = gestureToken
                 Task { @MainActor in
-                    try? await Task.sleep(for: .milliseconds(120))
+                    try? await Task.sleep(
+                        for: .milliseconds(RecordCardSwipe.navigationSuppressionMilliseconds)
+                    )
                     guard token == gestureToken else { return }
-                    deleteArmed = open && offset != 0
                     if offset == 0 {
                         suppressNavigation = false
                     }
@@ -590,11 +602,22 @@ private struct RouteSwipeCard: View {
     }
 
     private func close() {
+        gestureToken += 1
         withAnimation(snap) { offset = 0 }
         deleteArmed = false
-        suppressNavigation = false
+        suppressNavigation = true
         if revealedID == route.id {
             revealedID = nil
+        }
+        let token = gestureToken
+        Task { @MainActor in
+            try? await Task.sleep(
+                for: .milliseconds(RecordCardSwipe.navigationSuppressionMilliseconds)
+            )
+            guard token == gestureToken else { return }
+            if offset == 0 {
+                suppressNavigation = false
+            }
         }
     }
 }
