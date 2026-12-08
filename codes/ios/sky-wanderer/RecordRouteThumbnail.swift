@@ -243,10 +243,22 @@ final class RecordMapThumbnails: ObservableObject {
     }
 
     func forget(id: UUID) {
-        RecordListThumbnailStore.deleteAll(for: id)
-        // NSCache has no prefix purge; drop the session plates for this id.
-        cache.removeAllObjects()
-        revision &+= 1
+        // Drop only this workout's plates. Clearing the whole cache and bumping `revision`
+        // forced every remaining list card to reload after a delete and froze the feed.
+        let sizeToken = RecordListCardLayout.mapSizeToken
+        for basemapToken in ["t", "s"] {
+            cache.removeObject(forKey: Self.key(id: id, basemapToken: basemapToken, sizeToken: sizeToken))
+            cache.removeObject(
+                forKey: Self.key(
+                    id: id,
+                    basemapToken: basemapToken,
+                    sizeToken: "\(Int(RecordListCardLayout.mapHeight))"
+                )
+            )
+        }
+        Task.detached(priority: .utility) {
+            RecordListThumbnailStore.deleteAll(for: id)
+        }
     }
 
     private static var basemapToken: String {

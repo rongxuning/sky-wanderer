@@ -32,8 +32,12 @@ extension Database {
     /// Drops the workout from this device and remembers it so a later import cannot restore it.
     /// A Health row is remembered by `healthKitUUID`. A row with no Health id is remembered by its id.
     /// Does not delete the workout from HealthKit.
-    mutating func deleteWorkout(id: UUID) {
-        guard let workout = workouts.first(where: { $0.id == id }) else { return }
+    /// - Parameter deleteSidecars: When false, only the denylist and row are updated. The caller
+    ///   deletes track files after `phone.json` is written, so confirming delete can publish the
+    ///   list immediately without waiting on disk.
+    @discardableResult
+    mutating func deleteWorkout(id: UUID, deleteSidecars: Bool = true) -> [WorkoutRecord] {
+        guard let workout = workouts.first(where: { $0.id == id }) else { return [] }
         deletedWorkouts.remember(workout)
         let removed: [WorkoutRecord]
         if let healthID = WorkoutDenylist.healthIdentity(workout.healthKitUUID) {
@@ -43,10 +47,13 @@ extension Database {
             removed = [workout]
             workouts.removeAll { $0.id == id }
         }
-        for row in removed {
-            WorkoutTrackStore.delete(filename: row.routeTrackFilename)
-            WorkoutTrackStore.delete(workoutID: row.id)
+        if deleteSidecars {
+            for row in removed {
+                WorkoutTrackStore.delete(filename: row.routeTrackFilename)
+                WorkoutTrackStore.delete(workoutID: row.id)
+            }
         }
+        return removed
     }
 
     /// Remembers a Health UUID that Sky finished into HealthKit.

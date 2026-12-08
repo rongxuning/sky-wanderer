@@ -1398,6 +1398,9 @@ enum RecordCardSwipe {
     /// Travel, in points, before a drag may choose an axis.
     /// Below this, and whenever vertical travel wins, the list scroll keeps the touch.
     static let axisThreshold: Double = 18
+    /// After a claimed pan snaps closed, keep NavigationLink hit-testing off this long so the
+    /// finger-up that ended the swipe cannot open the detail page.
+    static let navigationSuppressionMilliseconds: Int = 280
 
     static func restingOffset(base: Double, translation: Double, predicted: Double, revealed: Double) -> Double {
         guard revealed > 0 else { return 0 }
@@ -1441,6 +1444,12 @@ enum RecordCardSwipe {
     /// Where the finger would be after a short deceleration. Fed to `restingOffset`.
     static func predictedTranslation(translation: Double, velocity: Double) -> Double {
         translation + velocity * 0.2
+    }
+
+    /// Whether 删除 may receive taps after a pan ends. Open cards arm immediately so the first
+    /// tap is not lost to a settle delay.
+    static func deleteControlArmed(open: Bool, offset: Double) -> Bool {
+        open && offset != 0
     }
 }
 

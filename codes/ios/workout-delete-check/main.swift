@@ -352,6 +352,44 @@ check(
     RecordCardSwipe.restingOffset(base: 0, translation: -10, predicted: nudged, revealed: 80) == 0,
     "a short slow drag stays closed"
 )
+check(
+    RecordCardSwipe.deleteControlArmed(open: true, offset: -80),
+    "an open swipe arms 删除 immediately"
+)
+check(
+    !RecordCardSwipe.deleteControlArmed(open: false, offset: 0),
+    "a closed swipe does not arm 删除"
+)
+check(
+    !RecordCardSwipe.deleteControlArmed(open: true, offset: 0),
+    "a zero offset does not arm 删除"
+)
+check(
+    RecordCardSwipe.navigationSuppressionMilliseconds >= 200,
+    "navigation stays suppressed briefly after a claimed pan so finger-up cannot open detail"
+)
+
+var sidecarDatabase = Database()
+let sidecarID = UUID(uuidString: "CAFECAFE-CAFE-CAFE-CAFE-CAFECAFECAFE")!
+var sidecarWorkout = makeWorkout(id: sidecarID, start: start, healthKitUUID: nil, origin: .simulated)
+sidecarWorkout.routeTrackFilename = WorkoutTrackStore.filename(for: sidecarID)
+_ = WorkoutTrackStore.save(
+    [GeoPoint(latitude: 31.2, longitude: 121.5, altitude: 0, timestamp: nil)],
+    workoutID: sidecarID
+)
+sidecarDatabase.workouts = [sidecarWorkout]
+let keptSidecars = sidecarDatabase.deleteWorkout(id: sidecarID, deleteSidecars: false)
+check(keptSidecars.map(\.id) == [sidecarID], "delete without sidecars still returns the removed row")
+check(sidecarDatabase.workouts.isEmpty, "delete without sidecars still removes the row")
+check(
+    WorkoutTrackStore.load(filename: WorkoutTrackStore.filename(for: sidecarID)) != nil,
+    "delete without sidecars leaves the track file for the caller"
+)
+WorkoutTrackStore.delete(workoutID: sidecarID)
+check(
+    WorkoutTrackStore.load(filename: WorkoutTrackStore.filename(for: sidecarID)) == nil,
+    "the caller can remove the deferred sidecar"
+)
 
 var shanghai = Calendar(identifier: .gregorian)
 shanghai.timeZone = TimeZone(identifier: "Asia/Shanghai")!
