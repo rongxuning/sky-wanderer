@@ -138,6 +138,40 @@ enum HealthSeries {
             guard let drop, drop.isFinite else { return "—" }
             return String(Int(drop.rounded()))
         }
+
+        /// Heart rate on the drawn line at 1:00 and 2:00.
+        /// A minute is omitted when that second sits outside the line.
+        /// Inside the line, a sample within half a second wins; otherwise the
+        /// value is the straight segment between the samples on either side.
+        static func minuteValues(in points: [SeriesPoint]) -> [SeriesPoint] {
+            [60.0, 120.0].compactMap { second in
+                guard let value = value(at: second, points: points) else { return nil }
+                return SeriesPoint(second: second, value: value)
+            }
+        }
+
+        static func value(at target: Double, points: [SeriesPoint]) -> Double? {
+            guard target.isFinite else { return nil }
+            let usable = points.filter { point in
+                point.second.isFinite && point.value.isFinite && point.value > 0
+                    && point.second >= 0 && point.second <= window + 0.5
+            }.sorted { $0.second < $1.second }
+            guard let first = usable.first, let last = usable.last, usable.count >= 2 else { return nil }
+            // The label sits on the line. A nearby sample past either end does not extend it.
+            guard target >= first.second, target <= last.second else { return nil }
+            if let nearest = usable.min(by: { abs($0.second - target) < abs($1.second - target) }),
+               abs(nearest.second - target) < 0.5 {
+                return nearest.value
+            }
+            guard let upper = usable.firstIndex(where: { $0.second >= target }), upper > 0 else { return nil }
+            let left = usable[upper - 1]
+            let right = usable[upper]
+            let span = right.second - left.second
+            guard span > 0 else { return nil }
+            let value = left.value + (target - left.second) / span * (right.value - left.value)
+            guard value.isFinite, value > 0 else { return nil }
+            return value
+        }
     }
 
     /// HealthKit reports running ground-contact time in seconds.

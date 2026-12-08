@@ -2108,6 +2108,11 @@ private struct HeartRateRecoveryCard: View {
         WorkoutDetailMath.plotSamples(points)
     }
 
+    /// Heart rate on the line at 1:00 and 2:00, when the series reaches that minute.
+    private var minuteMarks: [SeriesPoint] {
+        HealthSeries.Recovery.minuteValues(in: points)
+    }
+
     private var showsChart: Bool { samples.count >= 2 }
 
     private var showsHeadlines: Bool { finish != "—" || drop != "—" }
@@ -2126,7 +2131,7 @@ private struct HeartRateRecoveryCard: View {
                     chart
                         .frame(height: 168)
                         .accessibilityElement(children: .ignore)
-                        .accessibilityLabel("心率恢复，结束 \(finish)，下降 \(drop)")
+                        .accessibilityLabel(chartLabel)
                 } else {
                     Text("这次没有采集到")
                         .font(SkyTheme.Font.subheadline)
@@ -2140,31 +2145,58 @@ private struct HeartRateRecoveryCard: View {
         .detailCard()
     }
 
+    private var chartLabel: String {
+        var parts = ["心率恢复", "结束 \(finish)", "下降 \(drop)"]
+        for mark in minuteMarks {
+            let minute = Int((mark.second / 60).rounded())
+            parts.append("\(minute) 分钟 \(Int(mark.value.rounded()))")
+        }
+        return parts.joined(separator: "，")
+    }
+
     private var chart: some View {
         let domain = yDomain
-        return Chart(samples) { sample in
-            AreaMark(
-                x: .value("秒", sample.second),
-                yStart: .value("底", domain.lower),
-                yEnd: .value("值", sample.value)
-            )
-            .foregroundStyle(
-                LinearGradient(
-                    colors: [
-                        SkyTheme.Color.Metric.heartRate.opacity(0.28),
-                        SkyTheme.Color.Metric.heartRate.opacity(0.04)
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
+        let marks = minuteMarks
+        return Chart {
+            ForEach(samples) { sample in
+                AreaMark(
+                    x: .value("秒", sample.second),
+                    yStart: .value("底", domain.lower),
+                    yEnd: .value("值", sample.value)
                 )
-            )
-            LineMark(
-                x: .value("秒", sample.second),
-                y: .value("值", sample.value)
-            )
-            .interpolationMethod(.linear)
-            .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
-            .foregroundStyle(SkyTheme.Color.Metric.heartRate)
+                .foregroundStyle(
+                    LinearGradient(
+                        colors: [
+                            SkyTheme.Color.Metric.heartRate.opacity(0.28),
+                            SkyTheme.Color.Metric.heartRate.opacity(0.04)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+                LineMark(
+                    x: .value("秒", sample.second),
+                    y: .value("值", sample.value)
+                )
+                .interpolationMethod(.linear)
+                .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+                .foregroundStyle(SkyTheme.Color.Metric.heartRate)
+            }
+            ForEach(marks) { mark in
+                PointMark(
+                    x: .value("秒", mark.second),
+                    y: .value("值", mark.value)
+                )
+                .foregroundStyle(SkyTheme.Color.Metric.heartRate)
+                .symbolSize(36)
+                .annotation(position: .top, alignment: mark.second >= 110 ? .trailing : .center, spacing: 2) {
+                    Text(String(Int(mark.value.rounded())))
+                        .font(SkyTheme.Font.caption)
+                        .fontWeight(.bold)
+                        .foregroundStyle(SkyTheme.Color.Metric.heartRate)
+                        .monospacedDigit()
+                }
+            }
         }
         .chartXScale(domain: 0...HealthSeries.Recovery.window)
         .chartYScale(domain: domain.lower...domain.upper)
@@ -2182,7 +2214,9 @@ private struct HeartRateRecoveryCard: View {
         let high = values.max() ?? 1
         let span = high - low
         let pad = span > 0 ? max(span * 0.18, 0.5) : max(abs(high) * 0.08, 1)
-        return (low - pad, high + pad)
+        // The 1:00 / 2:00 numbers sit above the dots. Extra headroom keeps them in the plot.
+        let headroom = minuteMarks.isEmpty ? pad : max(pad, 10)
+        return (low - pad, high + headroom)
     }
 
     private var timeAxis: some AxisContent {

@@ -1220,6 +1220,43 @@ missingAnchor.heartRateRecovery = [
 let anchoredDisplay = HealthSeries.Recovery.displayPoints(for: missingAnchor)
 check(anchoredDisplay.contains { $0.second == 0 && $0.value == 172 }, "a stored series without an anchor gains the chart finish")
 near(HealthSeries.Recovery.reading(anchoredDisplay).drop ?? -1, 32, tolerance: 0.01, "drop uses the chart finish")
+let minuteLine = [
+    SeriesPoint(second: 0, value: 170),
+    SeriesPoint(second: 30, value: 160),
+    SeriesPoint(second: 90, value: 140),
+    SeriesPoint(second: 120, value: 130)
+]
+let minutes = HealthSeries.Recovery.minuteValues(in: minuteLine)
+check(minutes.map(\.second) == [60.0, 120.0], "both minutes are marked when the line covers them, got \(minutes)")
+near(minutes[0].value, 150, tolerance: 0.01, "1:00 is the straight segment between 30s and 90s")
+near(minutes[1].value, 130, tolerance: 0.01, "2:00 uses the sample on that second")
+let exactMinute = HealthSeries.Recovery.minuteValues(in: [
+    SeriesPoint(second: 0, value: 180),
+    SeriesPoint(second: 59.7, value: 151),
+    SeriesPoint(second: 90, value: 140),
+    SeriesPoint(second: 120, value: 128)
+])
+near(exactMinute[0].value, 151, tolerance: 0.01, "a sample within half a second of 1:00 wins")
+let oneMinuteOnly = HealthSeries.Recovery.minuteValues(in: [
+    SeriesPoint(second: 0, value: 160),
+    SeriesPoint(second: 60, value: 142)
+])
+check(oneMinuteOnly.map(\.second) == [60.0], "a line that stops at 1:00 does not invent 2:00, got \(oneMinuteOnly)")
+let shortLine = HealthSeries.Recovery.minuteValues(in: [
+    SeriesPoint(second: 0, value: 160),
+    SeriesPoint(second: 40, value: 150)
+])
+check(shortLine.isEmpty, "a line that ends before 1:00 has no minute mark")
+let almostOneMinute = HealthSeries.Recovery.minuteValues(in: [
+    SeriesPoint(second: 0, value: 160),
+    SeriesPoint(second: 59.6, value: 148)
+])
+check(almostOneMinute.isEmpty, "a sample just before 1:00 does not label a minute the line has not reached")
+let lateStart = HealthSeries.Recovery.minuteValues(in: [
+    SeriesPoint(second: 60.4, value: 150),
+    SeriesPoint(second: 120, value: 130)
+])
+check(lateStart.map(\.second) == [120.0], "a sample just after 1:00 does not label a minute before the line starts, got \(lateStart)")
 let seeded = SampleLibrary.workouts().first { !$0.heartRate.isEmpty }
 check(seeded?.heartRateRecovery.first?.second == 0, "sample recovery starts at the finish")
 check(seeded?.heartRateRecovery.last?.second == 120, "sample recovery covers two minutes")
