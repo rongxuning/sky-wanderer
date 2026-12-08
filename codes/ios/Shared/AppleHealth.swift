@@ -568,11 +568,23 @@ enum AppleHealth {
         async let oscillationSamples = quantitySamples(.runningVerticalOscillation, unit: .meter(), start: windowStart, end: windowEnd)
         async let linkedDistance = distanceSamples(for: workout)
         async let recoveryTask = aerobicRecoveryHeartRate(endingAt: windowEnd)
+        async let recoverySeriesTask = quantitySamples(
+            .heartRate,
+            unit: beatsPerMinute,
+            start: windowEnd,
+            end: windowEnd.addingTimeInterval(HealthSeries.Recovery.window)
+        )
         async let vo2Task = vo2Max(atOrBefore: windowEnd)
 
         let route = await routeTask
         let stepCadence = await cadenceTask
         let heartRate = HealthSeries.instantaneous(await heartSamples, workoutStart: windowStart, workoutEnd: windowEnd)
+        let heartRateRecovery = HealthSeries.Recovery.series(
+            during: heartRate,
+            after: await recoverySeriesTask,
+            workoutEnd: windowEnd,
+            elapsed: windowEnd.timeIntervalSince(windowStart)
+        )
         let cadenceSeries = HealthSeries.cadence(stepSamples: await stepSamples, workoutStart: windowStart, workoutEnd: windowEnd)
         let stride = HealthSeries.instantaneous(await strideSamples, workoutStart: windowStart, workoutEnd: windowEnd)
         let power = HealthSeries.instantaneous(await powerSamples, workoutStart: windowStart, workoutEnd: windowEnd)
@@ -627,7 +639,8 @@ enum AppleHealth {
             pauseIntervals: track.pauseIntervals,
             lapMarks: laps,
             aerobicRecoveryHeartRate: await recoveryTask,
-            vo2Max: await vo2Task
+            vo2Max: await vo2Task,
+            heartRateRecovery: heartRateRecovery
         )
     }
 

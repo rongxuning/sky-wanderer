@@ -513,6 +513,10 @@ struct WorkoutRecord: Codable, Hashable, Identifiable {
     /// Estimated VO2 max near this workout, mL/(kg·min).
     /// `0` means unknown; the detail grid omits this cell when missing.
     var vo2Max: Double = 0
+    /// Heart rate from the workout end through the next two minutes, beats/min.
+    /// `SeriesPoint.second` is seconds after `end`. Empty when HealthKit had no
+    /// samples in that window, or this file was saved before the series existed.
+    var heartRateRecovery: [SeriesPoint] = []
 
     /// Wall-clock span from `start` to `end`, including any pauses.
     var elapsedDuration: TimeInterval { end.timeIntervalSince(start) }
@@ -760,7 +764,7 @@ extension WorkoutRecord {
         case stride, elevation, groundContact, power, verticalOscillation
         case origin, healthKitUUID, trainingDurationSeconds, conditions, startPlace
         case distanceProgress, pauseIntervals, lapMarks, motivationLine, plannedRouteID
-        case aerobicRecoveryHeartRate, vo2Max
+        case aerobicRecoveryHeartRate, vo2Max, heartRateRecovery
     }
 
     init(from decoder: Decoder) throws {
@@ -808,6 +812,7 @@ extension WorkoutRecord {
         }
         aerobicRecoveryHeartRate = try container.decodeIfPresent(Double.self, forKey: .aerobicRecoveryHeartRate) ?? 0
         vo2Max = try container.decodeIfPresent(Double.self, forKey: .vo2Max) ?? 0
+        heartRateRecovery = try container.decodeIfPresent([SeriesPoint].self, forKey: .heartRateRecovery) ?? []
     }
 
     func encode(to encoder: Encoder) throws {
@@ -845,6 +850,7 @@ extension WorkoutRecord {
         try container.encodeIfPresent(plannedRouteID, forKey: .plannedRouteID)
         try container.encode(aerobicRecoveryHeartRate, forKey: .aerobicRecoveryHeartRate)
         try container.encode(vo2Max, forKey: .vo2Max)
+        try container.encode(heartRateRecovery, forKey: .heartRateRecovery)
     }
 }
 
@@ -2120,6 +2126,17 @@ enum WorkoutImport {
         }
         fill(&merged.splits, imported.splits)
         fill(&merged.heartRate, imported.heartRate)
+        // Recovery is not recorded on the phone. Health is the source, and the
+        // first refresh can land before the two-minute window has finished.
+        // A later import that reaches further replaces that partial series.
+        // A blank or shorter import leaves the stored series alone.
+        if let incomingEnd = imported.heartRateRecovery.map(\.second).filter(\.isFinite).max(),
+           imported.heartRateRecovery.contains(where: { $0.value.isFinite && $0.value > 0 }) {
+            let storedEnd = merged.heartRateRecovery.map(\.second).filter(\.isFinite).max() ?? -1
+            if merged.heartRateRecovery.isEmpty || incomingEnd > storedEnd + 1 {
+                merged.heartRateRecovery = imported.heartRateRecovery
+            }
+        }
         fill(&merged.cadenceSeries, imported.cadenceSeries)
         fill(&merged.paceSeries, imported.paceSeries)
         fill(&merged.stride, imported.stride)

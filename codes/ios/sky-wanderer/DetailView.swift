@@ -378,6 +378,7 @@ struct WorkoutDetailView: View {
             }
             if showRouteModules {
                 heartCard(workout)
+                heartRecoveryCard(workout)
                 seriesCard(
                     title: "步频（步/分）",
                     points: WorkoutDetailMath.positive(workout.cadenceSeries),
@@ -421,9 +422,10 @@ struct WorkoutDetailView: View {
                 elevationCard(workout)
             } else {
                 heartCard(workout)
+                heartRecoveryCard(workout)
             }
-            // After 爬升 when that module is on the page; otherwise after the
-            // heart module. White fill continues through the home-indicator band.
+            // After 爬升 when that module is on the page; otherwise after
+            // 心率恢复. White fill continues through the home-indicator band.
             SessionScoreCard(report: AnalysisScore.session(workout))
                 .detailModuleBottomBleed(bottomInset)
         }
@@ -1228,6 +1230,15 @@ struct WorkoutDetailView: View {
             bands: WorkoutDetailMath.heartBands,
             invert: false,
             paintCrossings: true
+        )
+    }
+
+    private func heartRecoveryCard(_ workout: WorkoutRecord) -> some View {
+        let reading = HealthSeries.Recovery.reading(HealthSeries.Recovery.displayPoints(for: workout))
+        return HeartRateRecoveryCard(
+            points: reading.points,
+            finish: Format.integer(reading.finish),
+            drop: HealthSeries.Recovery.dropText(reading.drop)
         )
     }
 
@@ -2082,6 +2093,123 @@ private struct ZoneShareRow: View {
 
     private var percentText: String {
         "\(Int((fraction * 100).rounded()))%"
+    }
+}
+
+/// Heart rate from the workout end through the next two minutes.
+/// The horizontal scale stays 0…2:00 even when the last sample arrives earlier,
+/// so a one-minute reading does not stretch across the whole window.
+private struct HeartRateRecoveryCard: View {
+    var points: [SeriesPoint]
+    var finish: String
+    var drop: String
+
+    private var samples: [ChartSample] {
+        WorkoutDetailMath.plotSamples(points)
+    }
+
+    private var showsChart: Bool { samples.count >= 2 }
+
+    private var showsHeadlines: Bool { finish != "—" || drop != "—" }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            DetailSectionTitle(title: "心率恢复（次/分）")
+            VStack(alignment: .leading, spacing: 12) {
+                if showsHeadlines {
+                    HStack(alignment: .top, spacing: 8) {
+                        MetricHeadline(value: finish, label: "结束", color: SkyTheme.Color.Metric.heartRate)
+                        MetricHeadline(value: drop, label: "下降", color: SkyTheme.Color.Metric.heartRate)
+                    }
+                }
+                if showsChart {
+                    chart
+                        .frame(height: 168)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("心率恢复，结束 \(finish)，下降 \(drop)")
+                } else {
+                    Text("这次没有采集到")
+                        .font(SkyTheme.Font.subheadline)
+                        .foregroundStyle(SkyTheme.Color.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, SkyTheme.Spacing.related)
+                }
+            }
+            .padding(.horizontal, SkyTheme.Spacing.cardPadding)
+        }
+        .detailCard()
+    }
+
+    private var chart: some View {
+        let domain = yDomain
+        return Chart(samples) { sample in
+            AreaMark(
+                x: .value("秒", sample.second),
+                yStart: .value("底", domain.lower),
+                yEnd: .value("值", sample.value)
+            )
+            .foregroundStyle(
+                LinearGradient(
+                    colors: [
+                        SkyTheme.Color.Metric.heartRate.opacity(0.28),
+                        SkyTheme.Color.Metric.heartRate.opacity(0.04)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            )
+            LineMark(
+                x: .value("秒", sample.second),
+                y: .value("值", sample.value)
+            )
+            .interpolationMethod(.linear)
+            .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+            .foregroundStyle(SkyTheme.Color.Metric.heartRate)
+        }
+        .chartXScale(domain: 0...HealthSeries.Recovery.window)
+        .chartYScale(domain: domain.lower...domain.upper)
+        .chartPlotStyle { plot in
+            plot.clipped()
+        }
+        .chartXAxis { timeAxis }
+        .chartYAxis { valueAxis }
+        .chartLegend(.hidden)
+    }
+
+    private var yDomain: (lower: Double, upper: Double) {
+        let values = points.map(\.value).filter { $0.isFinite && $0 > 0 }
+        let low = values.min() ?? 0
+        let high = values.max() ?? 1
+        let span = high - low
+        let pad = span > 0 ? max(span * 0.18, 0.5) : max(abs(high) * 0.08, 1)
+        return (low - pad, high + pad)
+    }
+
+    private var timeAxis: some AxisContent {
+        AxisMarks(values: [0.0, 60.0, 120.0]) { value in
+            AxisGridLine(stroke: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                .foregroundStyle(SkyTheme.Color.separator.opacity(0.55))
+            AxisValueLabel(centered: false, anchor: .top, collisionResolution: .truncate) {
+                if let second = value.as(Double.self) {
+                    Text(Format.clock(second))
+                        .font(SkyTheme.Font.caption)
+                        .foregroundStyle(SkyTheme.Color.secondary)
+                }
+            }
+        }
+    }
+
+    private var valueAxis: some AxisContent {
+        AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { value in
+            AxisGridLine().foregroundStyle(SkyTheme.Color.separator.opacity(0.45))
+            AxisValueLabel {
+                if let number = value.as(Double.self) {
+                    Text(String(Int(number.rounded())))
+                        .font(SkyTheme.Font.caption)
+                        .foregroundStyle(SkyTheme.Color.secondary)
+                }
+            }
+        }
     }
 }
 
