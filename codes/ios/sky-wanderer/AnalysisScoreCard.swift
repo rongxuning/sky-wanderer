@@ -67,7 +67,7 @@ struct AnalysisBoard: View {
     }
 
     private var scoreModel: AnalysisScoreCardModel {
-        AnalysisScorePlaceholder.card(now: scoreClock)
+        AnalysisScore.card(workouts: app.workouts, now: scoreClock)
     }
 
     private var earliestWorkout: Date? {

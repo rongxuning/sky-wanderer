@@ -2,8 +2,10 @@ import Foundation
 
 // swiftc codes/ios/Shared/Models.swift codes/ios/Shared/TrainingEstimate.swift \
 //   codes/ios/Shared/ZoneDwell.swift \
+//   codes/ios/Shared/WorkoutTrackStore.swift \
 //   codes/ios/Shared/SampleLibrary.swift \
 //   codes/ios/Shared/AnalysisScorePlaceholder.swift \
+//   codes/ios/Shared/AnalysisScore.swift \
 //   codes/ios/Shared/AnalysisPeriod.swift \
 //   codes/ios/analysis-score-check/main.swift \
 //   -o /tmp/analysis-score-check && /tmp/analysis-score-check
@@ -11,6 +13,13 @@ import Foundation
 /// SampleLibrary's preset route names this. The check does not compile LiveSession.
 enum MapOrigin {
     static let fallback = GeoPoint(latitude: 31.24, longitude: 121.49, altitude: 12, timestamp: nil)
+}
+
+/// `WorkoutTrackStore` asks for the app folder. The check never reads a track.
+enum AppFiles {
+    static func directory() throws -> URL {
+        FileManager.default.temporaryDirectory
+    }
 }
 
 var failures: [String] = []
@@ -39,36 +48,17 @@ check(
     "radar axes stay in clockwise order \(titles)"
 )
 check(AnalysisScoreDimension.allCases.count == 8, "eight dimensions")
-check(AnalysisScorePlaceholder.isFrameworkPlaceholder, "score card is marked as a framework placeholder")
 
 let now = shanghai(2026, 11, 11, 16, 40)
-let card = AnalysisScorePlaceholder.card(now: now)
-check(card.isFrameworkPlaceholder, "card carries the placeholder mark")
-check(card.composite == AnalysisScorePlaceholder.compositeScore, "composite is the stored sample, not a training formula")
-check(card.composite > 0 && card.composite < 100, "composite sample is neither empty nor full")
-
-let ordered = AnalysisScorePlaceholder.orderedScores(card.current)
-check(ordered.count == 8, "one current score per axis")
-check(ordered.allSatisfy { $0 > 0 && $0 < 100 }, "current scores stay off 0 and 100, \(ordered)")
-check(Set(ordered).count >= 5, "current scores are not one repeated value \(ordered)")
+let card = AnalysisScore.card(workouts: [], now: now)
+check(!card.isFrameworkPlaceholder, "the score card is calculated, not a sample")
+check(card.composite == 0, "no workouts is a zero composite")
+check(card.current.values.allSatisfy { $0 == 0 }, "no workouts leaves every axis at 0")
+check(card.trends.allSatisfy { $0.samples.count == AnalysisScore.trendSampleCount }, "each trend has the full sample")
 check(
-    ordered == AnalysisScoreDimension.allCases.map { AnalysisScorePlaceholder.series[$0]!.last! },
-    "current score is the last sample of that axis, still not a workout calculation"
+    card.trends.allSatisfy { trend in trend.samples.allSatisfy { $0.score == 0 } },
+    "an empty history draws a zero line"
 )
-
-check(card.trends.map(\.dimension) == AnalysisScoreDimension.allCases, "trends follow the radar order")
-check(card.trends.allSatisfy { $0.samples.count == AnalysisScorePlaceholder.sampleCount }, "each trend has the full sample")
-for trend in card.trends {
-    let scores = trend.samples.map(\.score)
-    check(scores.allSatisfy { $0 > 0 && $0 < 100 }, "\(trend.dimension.title) samples stay inside 1...99")
-    check((scores.max() ?? 0) - (scores.min() ?? 0) >= 8, "\(trend.dimension.title) line has a shape \(scores)")
-    check(
-        zip(trend.samples, trend.samples.dropFirst()).allSatisfy { $0.date < $1.date },
-        "\(trend.dimension.title) samples move forward in time"
-    )
-}
-let shapes = Set(card.trends.map { $0.samples.map(\.score) })
-check(shapes.count == 8, "the eight lines are not copies of one series")
 
 // MARK: - The sparkline window is the last three calendar months
 
@@ -148,6 +138,7 @@ let overScore = AnalysisRadarLayout.point(index: 2, score: 140)
 near(overScore.x, 1, 0.000_001, "a score above 100 stays on the ring")
 near(overScore.y, 0, 0.000_001, "爆发 is the right-hand vertex")
 
+let ordered = [78, 71, 62, 64, 88, 67, 77, 64]
 let samplePolygon = AnalysisRadarLayout.polygon(scores: ordered)
 check(samplePolygon.count == 8, "the sample draws one vertex per axis")
 check(
@@ -205,12 +196,206 @@ check(
     distances == [5_000, 8_000, 10_000, 11_000],
     "each period keeps a different training total \(distances)"
 )
-check(snapshots.allSatisfy { $0.score == card }, "every period reads the same placeholder score card")
+check(
+    snapshots.dropFirst().allSatisfy { $0.score == snapshots[0].score },
+    "every period reads the same score card"
+)
+check(snapshots[0].score != card, "recorded workouts change the score")
+check(snapshots[0].score.composite > 0, "the sample history scores above zero")
 
 let empty = AnalysisPageFrame.snapshot(workouts: [], window: .week, now: now)
 check(empty.stats.distanceMeters == 0, "a period with no workouts still has empty stats")
-check(empty.score == card, "clearing workouts does not change the placeholder score")
+check(empty.score == card, "clearing workouts returns the empty score")
 check(empty.stats.distanceMeters != snapshots[0].stats.distanceMeters, "the week control still changes the stats card")
+
+// MARK: - Score formula
+
+let weightSum = AnalysisScoreDimension.allCases.reduce(0.0) { $0 + (AnalysisScore.weights[$1] ?? 0) }
+near(weightSum, 1, 0.000_001, "axis weights sum to 1")
+
+func axes(_ fill: Int, only: AnalysisScoreDimension? = nil) -> [AnalysisScoreDimension: Int] {
+    Dictionary(uniqueKeysWithValues: AnalysisScoreDimension.allCases.map { dimension in
+        (dimension, only == nil || only == dimension ? fill : 0)
+    })
+}
+check(AnalysisScore.composite(axes(50)) == 50, "an even radar is its own composite")
+check(AnalysisScore.composite(axes(100, only: .recovery)) == 18, "recovery weighs 0.18")
+check(AnalysisScore.composite(axes(100, only: .stamina)) == 20, "stamina weighs 0.20")
+check(AnalysisScore.composite(axes(100, only: .variety)) == 8, "variety weighs 0.08")
+check(
+    AnalysisScore.composite(axes(100, only: .recovery)) > AnalysisScore.composite(axes(100, only: .variety)),
+    "recovery moves the composite more than variety"
+)
+
+near(AnalysisScore.recovery(acuteToChronic: 0.4), 85, 0.001, "prolonged rest is fresh but not full")
+near(AnalysisScore.recovery(acuteToChronic: 0.8), 100, 0.001, "the low end of the 0.8–1.3 band is full")
+near(AnalysisScore.recovery(acuteToChronic: 1.3), 100, 0.001, "the high end of the 0.8–1.3 band is full")
+near(AnalysisScore.recovery(acuteToChronic: 1.5), 60, 0.001, "a 1.5 spike steps down")
+near(AnalysisScore.recovery(acuteToChronic: 2), 25, 0.001, "double the chronic load is low")
+near(AnalysisScore.recovery(acuteToChronic: 3), 0, 0.001, "a threefold spike is empty")
+near(AnalysisScore.saturate(0, scale: 55), 0, 0.001, "no load is zero")
+near(AnalysisScore.saturate(55, scale: 55), 100 * (1 - exp(-1)), 0.001, "the scale point is 1 − 1/e")
+near(AnalysisScore.either(0, 0), 0, 0.001, "two empty signals stay empty")
+near(AnalysisScore.either(100, 40), 100, 0.001, "one full signal fills the axis")
+near(AnalysisScore.heartRateRecovery(12), 20, 0.001, "a 12 bpm drop is the floor")
+near(AnalysisScore.heartRateRecovery(30), 100, 0.001, "a 30 bpm drop fills recovery")
+check(AnalysisScore.monotonyScore(Array(repeating: 0, count: 28)) == 0, "a blank month has no variation to score")
+check(AnalysisScore.monotonyScore(Array(repeating: 50, count: 28)) == 15, "the same load every day is flat")
+
+func session(
+    start: Date,
+    sport: SportKind = .outdoorRunning,
+    minutes: Double = 30,
+    heart: Double = 140,
+    cadence: Double = 0,
+    climb: Double = 0,
+    seriesHeart: Double? = nil,
+    recoveryHeart: Double = 0
+) -> WorkoutRecord {
+    let duration = minutes * 60
+    let heartRate: [SeriesPoint]
+    if let seriesHeart {
+        heartRate = [SeriesPoint(second: 0, value: seriesHeart), SeriesPoint(second: duration, value: seriesHeart)]
+    } else {
+        heartRate = []
+    }
+    return WorkoutRecord(
+        id: UUID(),
+        sport: sport,
+        start: start,
+        end: start.addingTimeInterval(duration),
+        distanceMeters: sport.isRunFamily ? 5_000 : 0,
+        energyKilocalories: 200,
+        averageHeartRate: heart,
+        averageCadence: cadence,
+        elevationGainMeters: climb,
+        route: [],
+        splits: [],
+        heartRate: heartRate,
+        cadenceSeries: [],
+        paceSeries: [],
+        stride: [],
+        elevation: [],
+        groundContact: [],
+        power: [],
+        origin: .apple,
+        healthKitUUID: nil,
+        aerobicRecoveryHeartRate: recoveryHeart
+    )
+}
+
+let easy = session(start: now, minutes: 60, heart: 120)
+let easyImpulse = AnalysisScore.impulse(of: easy)
+near(easyImpulse.aerobic, 120, 0.001, "60 min at 120 bpm is Z2, 60 × 2")
+near(easyImpulse.anaerobic, 0, 0.001, "Z2 does not count as anaerobic")
+check(easy.sessionLoad == Int((easyImpulse.aerobic + easyImpulse.anaerobic).rounded()), "impulse rounds to session load")
+
+let zoned = session(start: now, minutes: 10, heart: 100, seriesHeart: 160)
+let zonedImpulse = AnalysisScore.impulse(of: zoned)
+check(
+    zoned.sessionLoad == Int((zonedImpulse.aerobic + zonedImpulse.anaerobic).rounded()),
+    "a heart-rate series uses the same Edwards total as session load"
+)
+check(zonedImpulse.anaerobic > zonedImpulse.aerobic, "a flat 160 bpm series sits in Z4")
+
+func scoreCard(_ rows: [WorkoutRecord], at instant: Date = now) -> AnalysisScoreCardModel {
+    AnalysisScore.card(workouts: rows, now: instant, calendar: calendar)
+}
+
+let z2 = scoreCard([session(start: shanghai(2026, 11, 10, 8), minutes: 20, heart: 125)])
+let z5 = scoreCard([session(start: shanghai(2026, 11, 10, 8), minutes: 20, heart: 175)])
+check(z5.current[.power]! > z2.current[.power]!, "Z5 outranks the same Z2 minutes on 爆发, \(z5.current[.power]!) vs \(z2.current[.power]!)")
+check(z2.current[.power]! == 0, "Z2 does not raise 爆发")
+check(z2.current[.stamina]! > z5.current[.stamina]!, "Z2 builds 体力 and Z5 does not")
+
+let gym = scoreCard([
+    session(start: shanghai(2026, 11, 10, 8), sport: .functionalStrength, minutes: 40, heart: 110, climb: 0)
+])
+let flat = scoreCard([
+    session(start: shanghai(2026, 11, 10, 8), minutes: 40, heart: 110, climb: 0)
+])
+check(gym.current[.strength]! > 0, "a strength session raises 力量")
+check(flat.current[.strength]! == 0, "a flat run does not raise 力量")
+
+let hill = scoreCard([
+    session(start: shanghai(2026, 11, 10, 8), sport: .hiking, minutes: 90, heart: 120, climb: 600)
+])
+check(hill.current[.strength]! > flat.current[.strength]!, "climbing raises 力量 without a strength session")
+
+var runs: [WorkoutRecord] = []
+var mixed: [WorkoutRecord] = []
+for index in 0..<8 {
+    let day = shanghai(2026, 10, 12 + index * 3, 8)
+    runs.append(session(start: day, minutes: 40, heart: 130))
+    mixed.append(session(
+        start: day,
+        sport: index.isMultiple(of: 2) ? .outdoorRunning : .hiking,
+        minutes: 40,
+        heart: 130
+    ))
+}
+let runScore = scoreCard(runs)
+let mixedScore = scoreCard(mixed)
+check(mixedScore.current[.variety]! > runScore.current[.variety]!, "two sports outrank one sport on the same load")
+
+let strapless = scoreCard([
+    session(start: shanghai(2026, 11, 10, 8), minutes: 30, heart: 0, cadence: 174)
+])
+check(strapless.current[.stamina]! == 0, "no heart rate means no aerobic load")
+check(strapless.current[.technique]! > 0, "cadence still scores 技术")
+
+func steadyWeek(_ extra: [WorkoutRecord] = []) -> [WorkoutRecord] {
+    var rows = extra
+    var day = shanghai(2026, 9, 14, 7)
+    while day < shanghai(2026, 11, 10, 0) {
+        rows.append(session(start: day, minutes: 45, heart: 130))
+        day = calendar.date(byAdding: .day, value: 3, to: day)!
+    }
+    return rows
+}
+let steady = scoreCard(steadyWeek())
+let spiked = scoreCard(steadyWeek([
+    session(start: shanghai(2026, 11, 8, 8), minutes: 90, heart: 175),
+    session(start: shanghai(2026, 11, 9, 8), minutes: 90, heart: 175),
+    session(start: shanghai(2026, 11, 10, 8), minutes: 90, heart: 175)
+]))
+check(spiked.current[.recovery]! < steady.current[.recovery]!, "a three-day spike lowers 恢复")
+check(spiked.current[.power]! > steady.current[.power]!, "the spike raises 爆发")
+check(spiked.current[.stamina]! == steady.current[.stamina]!, "Z5 minutes do not change 体力")
+
+let later = scoreCard(steadyWeek([
+    session(start: shanghai(2026, 11, 12, 8), minutes: 90, heart: 175)
+]))
+check(later == steady, "a workout after the anchor does not move the card")
+
+let ten = (0..<10).map { index in
+    session(start: shanghai(2026, 11, 1 + index, 8), minutes: 30, heart: 130)
+}
+let practiced = scoreCard(ten)
+let rusty = scoreCard(ten, at: shanghai(2027, 6, 1, 8))
+check(practiced.current[.experience]! > scoreCard([ten[0]]).current[.experience]!, "more sessions raise 经验")
+check(rusty.current[.experience]! < practiced.current[.experience]!, "a layoff fades 经验")
+
+let recentOnly = scoreCard([session(start: shanghai(2026, 11, 10, 8), minutes: 40, heart: 140, cadence: 174)])
+check(recentOnly.composite == AnalysisScore.composite(recentOnly.current), "综合分 is the weighted sum of the eight shown integers")
+check(
+    recentOnly.trends.allSatisfy { $0.samples.last?.score == recentOnly.current[$0.dimension] },
+    "the last trend point is the current score"
+)
+let staminaLine = recentOnly.trends.first { $0.dimension == .stamina }!.samples.map(\.score)
+check(staminaLine.first! < staminaLine.last!, "体力 is lower before the only workout")
+check(
+    recentOnly.current.values.allSatisfy { $0 >= 0 && $0 <= 100 },
+    "every axis stays on 0…100"
+)
+
+let recovered = scoreCard([
+    session(start: shanghai(2026, 11, 10, 8), minutes: 40, heart: 150, recoveryHeart: 120)
+])
+let unrecovered = scoreCard([
+    session(start: shanghai(2026, 11, 10, 8), minutes: 40, heart: 150, recoveryHeart: 0)
+])
+check(recovered.current[.recovery]! != unrecovered.current[.recovery]!, "a stored one-minute heart-rate drop changes 恢复")
 
 // MARK: - Period title + Monday-first calendar
 
