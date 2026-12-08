@@ -57,8 +57,9 @@ struct AnalysisBoard: View {
     @State private var window: StatsWindow = .week
     /// Anchor for the selected 周/月/年. Stats and calendar follow this day.
     @State private var periodAnchor = Date()
-    /// Fixed when the page appears, so a period tap cannot move the score sample.
-    @State private var scoreClock = Date()
+    @State private var showsPeriodPicker = false
+    /// Year shown in the header picker. In 年 mode the chevrons also move `periodAnchor`.
+    @State private var pickerYear = AnalysisPeriodCalendar.shanghai.component(.year, from: Date())
     /// Same Dynamic Type base as the records sticky month title.
     @ScaledMetric(relativeTo: .title3) private var periodTitleSize: CGFloat = 20
 
@@ -67,7 +68,7 @@ struct AnalysisBoard: View {
     }
 
     private var scoreModel: AnalysisScoreCardModel {
-        AnalysisScorePlaceholder.card(now: scoreClock)
+        AnalysisPeriodScore.card(workouts: app.workouts, window: window, anchor: periodAnchor)
     }
 
     private var earliestWorkout: Date? {
@@ -93,15 +94,19 @@ struct AnalysisBoard: View {
             periodHeader
             ScrollView {
                 VStack(spacing: moduleGap) {
-                    // Year-card row keeps its own horizontal scroll; period swipe
-                    // lives on the modules below (and on calendar grids).
+                    // Year cards keep their own horizontal scroll.
+                    // Week and month calendars swipe to the adjacent week or month.
+                    // Stats and score modules still swipe across 周/月/年/总.
                     periodBody
                         .simultaneousGesture(calendarPeriodSwipeGesture)
                     statsCard(stats)
                         .simultaneousGesture(periodSwipeGesture)
                     AnalysisScoreCardView(model: scoreModel)
                         .simultaneousGesture(periodSwipeGesture)
-                    AnalysisTrendsCard(model: scoreModel)
+                    AnalysisTrendsCard(
+                        model: scoreModel,
+                        title: AnalysisPeriodScore.title(for: window)
+                    )
                         .simultaneousGesture(periodSwipeGesture)
                 }
                 .padding(.top, CGFloat(RecordListCardLayout.firstCardGap))
@@ -114,21 +119,51 @@ struct AnalysisBoard: View {
             .contentMargins(.top, 0, for: .scrollContent)
         }
         .background(SkyTheme.Color.grouped)
+        .sheet(isPresented: $showsPeriodPicker) {
+            AnalysisYearMonthPicker(
+                year: pickerYear,
+                highlightedMonth: highlightedPickerMonth,
+                canRetreatYear: pickerYear > selectableYears.lowerBound,
+                canAdvanceYear: pickerYear < selectableYears.upperBound,
+                onRetreatYear: { movePickerYear(by: -1) },
+                onAdvanceYear: { movePickerYear(by: 1) },
+                onSelectMonth: selectPickerMonth
+            )
+            .presentationDetents([.height(336)])
+            .presentationDragIndicator(.visible)
+            .presentationBackground(SkyTheme.Color.background)
+        }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .animation(.easeInOut(duration: 0.18), value: window)
+        .animation(.easeInOut(duration: 0.18), value: periodAnchor)
     }
 
     /// Same 40pt top mask as records: leading date, trailing period capsule.
+    /// The date opens a year-month picker. 周/月 stay on that mode; 年/总 land on 月.
     private var periodHeader: some View {
         HStack(alignment: .center, spacing: CGFloat(RecordListCardLayout.headerGap)) {
-            Text(periodTitle)
-                .font(.system(size: periodTitleSize, weight: .bold))
-                .foregroundStyle(SkyTheme.Color.starryGray)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-                .layoutPriority(1)
-                .accessibilityAddTraits(.isHeader)
-            Spacer(minLength: 0)
+            Button {
+                pickerYear = AnalysisPeriodCalendar.shanghai.component(.year, from: periodAnchor)
+                showsPeriodPicker = true
+            } label: {
+                HStack(spacing: 4) {
+                    Text(periodTitle)
+                        .font(.system(size: periodTitleSize, weight: .bold))
+                        .foregroundStyle(SkyTheme.Color.starryGray)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(SkyTheme.Color.starryGray)
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .layoutPriority(1)
+            .accessibilityLabel(periodTitle)
+            .accessibilityHint("选择年月")
+            .accessibilityAddTraits(.isHeader)
             AnalysisPeriodSwitcher(window: $window)
         }
         .padding(.leading, SkyTheme.Spacing.screenInset)
@@ -143,13 +178,78 @@ struct AnalysisBoard: View {
             .onEnded(handlePeriodSwipe)
     }
 
-    /// Same paging swipe, but ignored in 总 so year-card horizontal scrolling wins.
+    /// Week and month calendars page to the neighbor. Year still changes 周/月/年/总.
+    /// Ignored in 总 so year-card horizontal scrolling wins.
     private var calendarPeriodSwipeGesture: some Gesture {
         DragGesture(minimumDistance: 40)
             .onEnded { value in
-                guard window != .all else { return }
-                handlePeriodSwipe(value)
+                switch window {
+                case .week, .month:
+                    shiftCalendar(by: value.translation)
+                case .year:
+                    handlePeriodSwipe(value)
+                case .all:
+                    break
+                }
             }
+    }
+
+    private var selectableYears: ClosedRange<Int> {
+        AnalysisPeriodAnchor.selectableYears(
+            anchor: periodAnchor,
+            earliestWorkout: earliestWorkout,
+            now: Date()
+        )
+    }
+
+    /// Month cell to mark. Only while the picker year is the week or month on screen.
+    private var highlightedPickerMonth: Int? {
+        guard window == .week || window == .month else { return nil }
+        let parts = AnalysisPeriodCalendar.shanghai.dateComponents([.year, .month], from: periodAnchor)
+        guard parts.year == pickerYear else { return nil }
+        return parts.month
+    }
+
+    private func movePickerYear(by delta: Int) {
+        let next = pickerYear + delta
+        guard selectableYears.contains(next) else { return }
+        pickerYear = next
+        if window == .year {
+            periodAnchor = AnalysisPeriodAnchor.year(next)
+        }
+    }
+
+    private func selectPickerMonth(_ month: Int) {
+        periodAnchor = AnalysisPeriodAnchor.anchored(
+            year: pickerYear,
+            month: month,
+            preservingDayFrom: periodAnchor
+        )
+        if window == .year || window == .all {
+            window = .month
+        }
+        showsPeriodPicker = false
+    }
+
+    private func shiftCalendar(by translation: CGSize) {
+        let horizontal = abs(translation.width)
+        let vertical = abs(translation.height)
+        guard horizontal > vertical else { return }
+        guard let next = AnalysisPeriodAnchor.shift(
+            anchor: periodAnchor,
+            window: window,
+            translationWidth: Double(translation.width)
+        ) else { return }
+        periodAnchor = next
+    }
+
+    private func shiftCalendar(by delta: Int) {
+        guard let next = AnalysisPeriodAnchor.shift(
+            anchor: periodAnchor,
+            window: window,
+            by: delta
+        ) else { return }
+        periodAnchor = next
     }
 
     private func handlePeriodSwipe(_ value: DragGesture.Value) {
@@ -174,6 +274,8 @@ struct AnalysisBoard: View {
                     trainingDays: trainingDayKeys
                 )
             )
+            .accessibilityAction(named: "上一周") { shiftCalendar(by: -1) }
+            .accessibilityAction(named: "下一周") { shiftCalendar(by: 1) }
         case .month:
             AnalysisCalendarModule(
                 weekdayOnly: false,
@@ -182,6 +284,8 @@ struct AnalysisBoard: View {
                     trainingDays: trainingDayKeys
                 )
             )
+            .accessibilityAction(named: "上一月") { shiftCalendar(by: -1) }
+            .accessibilityAction(named: "下一月") { shiftCalendar(by: 1) }
         case .year:
             AnalysisYearMonthsModule(
                 months: AnalysisCalendarLayout.yearMonths(
@@ -222,10 +326,12 @@ struct AnalysisBoard: View {
             ("平均步频", Format.integer(stats.averageCadence)),
             ("平均步幅", strideText(stats)),
             ("总负荷", loadText(stats)),
-            ("训练评分", scoreText(stats))
+            ("训练评分", scoreText(stats)),
+            ("总消耗", energyText(stats)),
+            ("总训练次数", countText(stats))
         ]
         return VStack(alignment: .leading, spacing: SkyTheme.Spacing.screenInset) {
-            ForEach(0..<4, id: \.self) { row in
+            ForEach(0..<(cells.count / 2), id: \.self) { row in
                 HStack(alignment: .top, spacing: 12) {
                     statCell(cells[row * 2].0, cells[row * 2].1)
                     statCell(cells[row * 2 + 1].0, cells[row * 2 + 1].1)
@@ -275,6 +381,15 @@ struct AnalysisBoard: View {
     private func scoreText(_ stats: TrainingStats) -> String {
         guard stats.trainingScore > 0 else { return "—" }
         return String(Int(stats.trainingScore.rounded()))
+    }
+
+    private func energyText(_ stats: TrainingStats) -> String {
+        guard stats.totalEnergyKilocalories > 0 else { return "—" }
+        return "\(Int(stats.totalEnergyKilocalories.rounded())) 千卡"
+    }
+
+    private func countText(_ stats: TrainingStats) -> String {
+        "\(stats.count) 次"
     }
 }
 
@@ -491,18 +606,14 @@ struct AnalysisScoreCardView: View {
         VStack(alignment: .leading, spacing: SkyTheme.Spacing.screenInset) {
             header
             AnalysisRadarChart(scores: AnalysisScorePlaceholder.orderedScores(model.current))
+                .padding(.horizontal, SkyTheme.Spacing.cardPadding)
         }
-        .analysisCardSurface()
+        .analysisTitledCard()
         .accessibilityElement(children: .contain)
     }
 
     private var header: some View {
-        HStack(alignment: .firstTextBaseline, spacing: SkyTheme.Spacing.related) {
-            Text("综合评分")
-                .font(SkyTheme.Font.headline)
-                .fontWeight(.semibold)
-                .foregroundStyle(SkyTheme.Color.ink)
-            Spacer(minLength: SkyTheme.Spacing.related)
+        AnalysisModuleTitle(title: "综合评分") {
             Text("\(model.composite)")
                 .font(SkyTheme.Font.title2)
                 .fontWeight(.bold)
@@ -516,31 +627,151 @@ struct AnalysisScoreCardView: View {
     }
 }
 
-/// 「近三个月」module. Layout follows the contribution reference (value + bar chart
-/// rows); surface stays Sky `card` white — no tinted background from the reference.
+/// Training-score bars for the period selected above. Title follows 周/月/年/总.
+/// Layout follows the contribution reference (value + bar chart); surface stays
+/// Sky `card` white — no tinted background from the reference.
 struct AnalysisTrendsCard: View {
     var model: AnalysisScoreCardModel
+    var title: String
 
     var body: some View {
         VStack(alignment: .leading, spacing: SkyTheme.Spacing.screenInset) {
-            Text("近三个月")
-                .font(SkyTheme.Font.headline)
-                .fontWeight(.semibold)
-                .foregroundStyle(SkyTheme.Color.ink)
+            AnalysisModuleTitle(title: title) { EmptyView() }
                 .accessibilityAddTraits(.isHeader)
-            VStack(spacing: SkyTheme.Spacing.screenInset) {
-                ForEach(model.trends, id: \.dimension) { trend in
-                    AnalysisTrendChart(
-                        dimension: trend.dimension,
-                        samples: trend.samples,
-                        window: model.window,
-                        current: model.current[trend.dimension] ?? 0
-                    )
+            AnalysisTrendChart(
+                dimension: .stamina,
+                samples: model.chartSamples,
+                window: model.window,
+                current: model.composite,
+                label: "训练评分"
+            )
+            .padding(.horizontal, SkyTheme.Spacing.cardPadding)
+        }
+        .analysisTitledCard()
+        .accessibilityElement(children: .contain)
+    }
+}
+
+/// Leading mark + title, same as record-detail `DetailSectionTitle`.
+/// The mark sits on the screen edge; trailing content keeps card padding.
+private struct AnalysisModuleTitle<Trailing: View>: View {
+    var title: String
+    @ViewBuilder var trailing: () -> Trailing
+
+    init(title: String, @ViewBuilder trailing: @escaping () -> Trailing) {
+        self.title = title
+        self.trailing = trailing
+    }
+
+    var body: some View {
+        HStack(spacing: SkyTheme.Spacing.related) {
+            RoundedRectangle(cornerRadius: 2, style: .continuous)
+                .fill(SkyTheme.Color.primary)
+                .frame(width: 4, height: 16)
+                .accessibilityHidden(true)
+            Text(title)
+                .font(SkyTheme.Font.title3)
+                .foregroundStyle(SkyTheme.Color.ink)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            Spacer(minLength: 8)
+            trailing()
+                .padding(.trailing, SkyTheme.Spacing.cardPadding)
+        }
+    }
+}
+
+/// Year and month grid opened from the analysis date. Tapping a month applies it.
+private struct AnalysisYearMonthPicker: View {
+    var year: Int
+    var highlightedMonth: Int?
+    var canRetreatYear: Bool
+    var canAdvanceYear: Bool
+    var onRetreatYear: () -> Void
+    var onAdvanceYear: () -> Void
+    var onSelectMonth: (Int) -> Void
+
+    private let columns = Array(
+        repeating: GridItem(.flexible(), spacing: 8),
+        count: 4
+    )
+
+    var body: some View {
+        VStack(spacing: SkyTheme.Spacing.screenInset) {
+            HStack(spacing: 0) {
+                yearStep(
+                    systemName: "chevron.left",
+                    enabled: canRetreatYear,
+                    label: "上一年",
+                    action: onRetreatYear
+                )
+                Spacer(minLength: 0)
+                Text("\(year)年")
+                    .font(SkyTheme.Font.title2)
+                    .foregroundStyle(SkyTheme.Color.ink)
+                    .monospacedDigit()
+                Spacer(minLength: 0)
+                yearStep(
+                    systemName: "chevron.right",
+                    enabled: canAdvanceYear,
+                    label: "下一年",
+                    action: onAdvanceYear
+                )
+            }
+            LazyVGrid(columns: columns, spacing: 12) {
+                ForEach(1...12, id: \.self) { month in
+                    monthCell(month)
                 }
             }
         }
-        .analysisCardSurface()
+        .padding(.horizontal, SkyTheme.Spacing.screenInset)
+        .padding(.top, SkyTheme.Spacing.related)
+        .padding(.bottom, SkyTheme.Spacing.screenInset)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(SkyTheme.Color.background)
         .accessibilityElement(children: .contain)
+        .accessibilityLabel("选择年月")
+    }
+
+    private func yearStep(
+        systemName: String,
+        enabled: Bool,
+        label: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(enabled ? SkyTheme.Color.ink : SkyTheme.Color.tertiary)
+                .frame(width: SkyTheme.Spacing.touchMin, height: SkyTheme.Spacing.touchMin)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .accessibilityLabel(label)
+    }
+
+    private func monthCell(_ month: Int) -> some View {
+        let selected = highlightedMonth == month
+        return Button {
+            onSelectMonth(month)
+        } label: {
+            Text("\(month)月")
+                .font(SkyTheme.Font.subheadline)
+                .fontWeight(selected ? .semibold : .regular)
+                .foregroundStyle(selected ? SkyTheme.Color.primary : SkyTheme.Color.ink)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .background {
+                    if selected {
+                        RoundedRectangle(cornerRadius: SkyTheme.Radius.chip, style: .continuous)
+                            .fill(SkyTheme.Color.primary.opacity(0.12))
+                    }
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(year)年\(month)月")
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
@@ -664,6 +895,9 @@ struct AnalysisTrendChart: View {
     var samples: [AnalysisScoreSample]
     var window: AnalysisScoreWindow
     var current: Int
+    var label: String = ""
+
+    private var rowTitle: String { label.isEmpty ? dimension.title : label }
 
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
@@ -675,7 +909,7 @@ struct AnalysisTrendChart: View {
                 .accessibilityHidden(true)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(dimension.title) \(current)%")
+        .accessibilityLabel("\(rowTitle) \(current)%")
     }
 
     private var valueColumn: some View {
@@ -693,7 +927,7 @@ struct AnalysisTrendChart: View {
             .foregroundStyle(SkyTheme.Color.primary)
             .lineLimit(1)
             .minimumScaleFactor(0.7)
-            Text(dimension.title)
+            Text(rowTitle)
                 .font(SkyTheme.Font.caption)
                 .fontWeight(.medium)
                 .foregroundStyle(SkyTheme.Color.ink)
@@ -846,6 +1080,14 @@ private extension View {
     /// or rounded frame. Content keeps `cardPadding` so text clears the screen edge.
     func analysisCardSurface() -> some View {
         padding(SkyTheme.Spacing.cardPadding)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(SkyTheme.Color.card)
+    }
+
+    /// Same white band, but only vertical padding, so a section mark can sit on the
+    /// leading edge the way record-detail `DetailSectionTitle` does.
+    func analysisTitledCard() -> some View {
+        padding(.vertical, SkyTheme.Spacing.cardPadding)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(SkyTheme.Color.card)
     }

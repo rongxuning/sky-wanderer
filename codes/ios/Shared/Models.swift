@@ -1183,6 +1183,8 @@ struct TrainingStats {
     /// Duration-weighted mean of heart-rate intensity (HR / 180, capped at 100).
     /// 0 when no workout in the window has a heart rate.
     var trainingScore: Double
+    /// Sum of active energy in the window, kilocalories.
+    var totalEnergyKilocalories: Double
 
     static let empty = TrainingStats(
         distanceMeters: 0,
@@ -1194,7 +1196,8 @@ struct TrainingStats {
         averageStrideMeters: 0,
         averageSessionLoad: 0,
         totalSessionLoad: 0,
-        trainingScore: 0
+        trainingScore: 0,
+        totalEnergyKilocalories: 0
     )
 }
 

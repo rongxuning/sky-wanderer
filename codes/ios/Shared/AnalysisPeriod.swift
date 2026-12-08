@@ -12,6 +12,7 @@ enum AnalysisPeriodCalendar {
 }
 
 /// Builds a `periodAnchor` for drill-down: 总 → 年, 年 → 月.
+/// Also pages the week/month calendar and jumps from the header year-month picker.
 enum AnalysisPeriodAnchor {
     /// First day of `year` in Shanghai (year mode / year stats follow this year).
     static func year(
@@ -30,6 +31,72 @@ enum AnalysisPeriodAnchor {
     ) -> Date {
         calendar.date(from: DateComponents(year: year, month: month, day: 1))
             ?? Date()
+    }
+
+    /// Header picker. Keeps the source day-of-month when that day exists,
+    /// otherwise the last day of the target month (Jan 31 → Feb 28/29).
+    static func anchored(
+        year: Int,
+        month: Int,
+        preservingDayFrom source: Date,
+        calendar: Calendar = AnalysisPeriodCalendar.shanghai
+    ) -> Date {
+        let desiredDay = calendar.component(.day, from: source)
+        let start = calendar.date(from: DateComponents(year: year, month: month, day: 1)) ?? source
+        let length = calendar.range(of: .day, in: .month, for: start)?.count ?? desiredDay
+        let day = min(max(desiredDay, 1), length)
+        return calendar.date(from: DateComponents(year: year, month: month, day: day)) ?? start
+    }
+
+    /// Years the header picker offers: earliest workout through today, widened
+    /// so a week or month already on screen stays reachable.
+    static func selectableYears(
+        anchor: Date,
+        earliestWorkout: Date?,
+        now: Date = Date(),
+        calendar: Calendar = AnalysisPeriodCalendar.shanghai
+    ) -> ClosedRange<Int> {
+        let anchorYear = calendar.component(.year, from: anchor)
+        let nowYear = calendar.component(.year, from: now)
+        let earliestYear = earliestWorkout.map { calendar.component(.year, from: $0) } ?? nowYear
+        let lower = min(anchorYear, earliestYear, nowYear)
+        let upper = max(anchorYear, nowYear)
+        return lower...upper
+    }
+
+    /// Adjacent week or month. `delta` +1 is later. Year and total do not page here.
+    static func shift(
+        anchor: Date,
+        window: StatsWindow,
+        by delta: Int,
+        calendar: Calendar = AnalysisPeriodCalendar.shanghai
+    ) -> Date? {
+        guard delta != 0 else { return nil }
+        switch window {
+        case .week:
+            return calendar.date(byAdding: .day, value: delta * 7, to: anchor)
+        case .month:
+            return calendar.date(byAdding: .month, value: delta, to: anchor)
+        case .year, .all:
+            return nil
+        }
+    }
+
+    /// Horizontal calendar swipe. Finger left (`translationWidth` < 0) moves later.
+    static func shift(
+        anchor: Date,
+        window: StatsWindow,
+        translationWidth: Double,
+        calendar: Calendar = AnalysisPeriodCalendar.shanghai
+    ) -> Date? {
+        let threshold = 60.0
+        if translationWidth <= -threshold {
+            return shift(anchor: anchor, window: window, by: 1, calendar: calendar)
+        }
+        if translationWidth >= threshold {
+            return shift(anchor: anchor, window: window, by: -1, calendar: calendar)
+        }
+        return nil
     }
 }
 

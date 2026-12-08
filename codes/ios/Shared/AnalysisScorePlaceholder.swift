@@ -1,11 +1,10 @@
 import Foundation
 
-/// Framework placeholder for the analysis score card.
+/// Framework sample for the analysis radar outline.
 ///
-/// `compositeScore`, `series`, and the dates on `AnalysisScoreCardModel` are a fixed
-/// sample so the radar and the sparklines have a shape. They are not computed from
-/// `WorkoutRecord`, HealthKit, or `TrainingStats`. Replace this file when the
-/// scoring algorithm is implemented. `isFrameworkPlaceholder` stays true until then.
+/// `compositeScore` and `series` give the eight axes a shape. They are not a
+/// training formula. `AnalysisPeriodScore` scales that outline by the selected
+/// period's training score and draws the bars from the workouts in that period.
 enum AnalysisScoreDimension: String, CaseIterable, Identifiable, Equatable {
     /// Clockwise from the top of the radar.
     case stamina = "体力"
@@ -55,16 +54,18 @@ enum AnalysisScoreCalendar {
     }
 }
 
-/// What the score card draws. Independent of `StatsWindow` and of the workout list.
+/// What the score card draws.
 struct AnalysisScoreCardModel: Equatable {
-    /// True while these numbers come from `AnalysisScorePlaceholder` rather than a score algorithm.
+    /// True while the radar outline still comes from `AnalysisScorePlaceholder`.
     var isFrameworkPlaceholder: Bool
-    /// Placeholder composite, shown in primary next to 「综合评分」.
+    /// Shown in primary next to 「综合评分」.
     var composite: Int
-    /// Placeholder current score for each axis. Not a training-record aggregate.
+    /// Current score for each radar axis.
     var current: [AnalysisScoreDimension: Int]
     var trends: [AnalysisScoreTrend]
     var window: AnalysisScoreWindow
+    /// Bars under the score module. Period cards use one training-score sample per bucket.
+    var chartSamples: [AnalysisScoreSample]
 }
 
 /// y is up. Radar vertices and sparkline samples both use this.
@@ -108,12 +109,17 @@ enum AnalysisSparklineLayout {
 
     /// x is 0...1 across `window`. y is 0...1 where 0 is the axis minimum and 1 is 100.
     /// Samples outside the window are left out. Scores outside 0...100 clamp onto the axis.
+    /// A window that is a single instant still draws that sample at the trailing edge.
     static func normalized(samples: [AnalysisScoreSample], window: AnalysisScoreWindow) -> [AnalysisChartPoint] {
         let span = window.end.timeIntervalSince(window.start)
-        guard span > 0 else { return [] }
         return samples.compactMap { sample in
             guard sample.date >= window.start, sample.date <= window.end else { return nil }
-            let x = min(1, max(0, sample.date.timeIntervalSince(window.start) / span))
+            let x: Double
+            if span > 0 {
+                x = min(1, max(0, sample.date.timeIntervalSince(window.start) / span))
+            } else {
+                x = 1
+            }
             let clamped = min(axisMaximum, max(axisMinimum, sample.score))
             let y = Double(clamped - axisMinimum) / Double(axisMaximum - axisMinimum)
             return AnalysisChartPoint(x: x, y: y)
@@ -161,7 +167,8 @@ enum AnalysisScorePlaceholder {
             composite: compositeScore,
             current: current,
             trends: trends,
-            window: window
+            window: window,
+            chartSamples: trends.first?.samples ?? []
         )
     }
 
@@ -182,16 +189,15 @@ enum AnalysisScorePlaceholder {
     }
 }
 
-/// Analysis page data. `window` selects training stats only.
+/// Analysis page data. `window` selects both the summary and the score cards.
 struct AnalysisPageSnapshot {
     var stats: TrainingStats
-    /// Placeholder score card. Ignores `window` and the workout list.
+    /// Training score for `window`, plus bars across that same range.
     var score: AnalysisScoreCardModel
 }
 
 enum AnalysisPageFrame {
-    /// Changing `window` changes `stats` and leaves `score` on `AnalysisScorePlaceholder`.
-    /// The score card does not read `workouts`.
+    /// Changing `window` changes `stats` and the score cards together.
     static func snapshot(
         workouts: [WorkoutRecord],
         window: StatsWindow,
@@ -199,7 +205,135 @@ enum AnalysisPageFrame {
     ) -> AnalysisPageSnapshot {
         AnalysisPageSnapshot(
             stats: RecordStats.make(workouts: workouts, window: window, now: now),
-            score: AnalysisScorePlaceholder.card(now: now)
+            score: AnalysisPeriodScore.card(workouts: workouts, window: window, anchor: now)
         )
+    }
+}
+
+/// 「综合评分」 and the bar chart under it, for the analysis period on screen.
+///
+/// The number and the bars are the same training score as the summary
+/// （心率 / 180，上限 100，按经过时间加权）. Buckets follow the period:
+/// days in a week or month, months in a year, years across 总.
+/// The radar outline is still the framework sample, scaled by that score,
+/// until each axis has its own formula. An empty period scores 0.
+enum AnalysisPeriodScore {
+    static func title(for window: StatsWindow) -> String {
+        switch window {
+        case .week: return "本周"
+        case .month: return "本月"
+        case .year: return "本年"
+        case .all: return "全部"
+        }
+    }
+
+    static func card(
+        workouts: [WorkoutRecord],
+        window: StatsWindow,
+        anchor: Date,
+        calendar: Calendar = AnalysisPeriodCalendar.shanghai
+    ) -> AnalysisScoreCardModel {
+        let matched = RecordStats.matching(workouts, window: window, now: anchor)
+        let composite = Int(RecordStats.trainingScore(of: matched).rounded())
+        let buckets = buckets(window: window, anchor: anchor, matched: matched, calendar: calendar)
+        let samples = buckets.map { bucket in
+            let inside = matched.filter { $0.start >= bucket.start && $0.start < bucket.end }
+            let score = Int(RecordStats.trainingScore(of: inside).rounded())
+            return AnalysisScoreSample(date: bucket.start, score: score)
+        }
+        // Inclusive, and only as far as the last bucket that belongs to this period.
+        // `bucket.end` is the next day, month, or year, which the chart would draw as a tick.
+        let scoreWindow = AnalysisScoreWindow(
+            start: buckets.first?.start ?? anchor,
+            end: samples.last?.date ?? buckets.first?.start ?? anchor
+        )
+        return AnalysisScoreCardModel(
+            isFrameworkPlaceholder: false,
+            composite: composite,
+            current: scaledRadar(score: composite),
+            trends: [AnalysisScoreTrend(dimension: .stamina, samples: samples)],
+            window: scoreWindow,
+            chartSamples: samples
+        )
+    }
+
+    /// Framework axis shape, scaled so the outline tracks this period's training score.
+    private static func scaledRadar(score: Int) -> [AnalysisScoreDimension: Int] {
+        guard score > 0, AnalysisScorePlaceholder.compositeScore > 0 else {
+            return Dictionary(uniqueKeysWithValues: AnalysisScoreDimension.allCases.map { ($0, 0) })
+        }
+        let factor = Double(score) / Double(AnalysisScorePlaceholder.compositeScore)
+        var current: [AnalysisScoreDimension: Int] = [:]
+        for dimension in AnalysisScoreDimension.allCases {
+            let sample = AnalysisScorePlaceholder.series[dimension]?.last ?? 0
+            current[dimension] = min(100, max(0, Int((Double(sample) * factor).rounded())))
+        }
+        return current
+    }
+
+    private struct Bucket {
+        var start: Date
+        var end: Date
+    }
+
+    private static func buckets(
+        window: StatsWindow,
+        anchor: Date,
+        matched: [WorkoutRecord],
+        calendar: Calendar
+    ) -> [Bucket] {
+        switch window {
+        case .week:
+            let start = AnalysisCalendarLayout.startOfWeek(containing: anchor, calendar: calendar)
+            return dayBuckets(from: start, count: 7, calendar: calendar)
+        case .month:
+            guard let monthStart = calendar.date(from: calendar.dateComponents([.year, .month], from: anchor)),
+                  let days = calendar.range(of: .day, in: .month, for: monthStart)
+            else { return dayBuckets(from: anchor, count: 1, calendar: calendar) }
+            return dayBuckets(from: monthStart, count: days.count, calendar: calendar)
+        case .year:
+            let year = calendar.component(.year, from: anchor)
+            return (1...12).compactMap { month in
+                guard let start = calendar.date(from: DateComponents(year: year, month: month, day: 1)),
+                      let end = calendar.date(byAdding: .month, value: 1, to: start)
+                else { return nil }
+                return Bucket(start: start, end: end)
+            }
+        case .all:
+            let years = matched.map { calendar.component(.year, from: $0.start) }
+            guard let low = years.min(), let high = years.max() else {
+                return dayBuckets(from: calendar.startOfDay(for: anchor), count: 1, calendar: calendar)
+            }
+            if low == high {
+                guard let start = calendar.date(from: DateComponents(year: low, month: 1, day: 1)) else {
+                    return dayBuckets(from: anchor, count: 1, calendar: calendar)
+                }
+                return monthBuckets(from: start, count: 12, calendar: calendar)
+            }
+            return (low...high).compactMap { year in
+                guard let start = calendar.date(from: DateComponents(year: year, month: 1, day: 1)),
+                      let end = calendar.date(byAdding: .year, value: 1, to: start)
+                else { return nil }
+                return Bucket(start: start, end: end)
+            }
+        }
+    }
+
+    private static func dayBuckets(from start: Date, count: Int, calendar: Calendar) -> [Bucket] {
+        (0..<count).compactMap { offset in
+            guard let day = calendar.date(byAdding: .day, value: offset, to: start),
+                  let end = calendar.date(byAdding: .day, value: 1, to: day)
+            else { return nil }
+            return Bucket(start: day, end: end)
+        }
+    }
+
+    private static func monthBuckets(from start: Date, count: Int, calendar: Calendar) -> [Bucket] {
+        (0..<count).compactMap { offset in
+            guard let month = calendar.date(byAdding: .month, value: offset, to: start),
+                  let end = calendar.date(byAdding: .month, value: 1, to: month)
+            else { return nil }
+            return Bucket(start: month, end: end)
+        }
     }
 }

@@ -1,10 +1,13 @@
 import Foundation
 
-// swiftc codes/ios/Shared/Models.swift codes/ios/Shared/TrainingEstimate.swift \
+// swiftc -swift-version 5 codes/ios/Shared/Models.swift codes/ios/Shared/TrainingEstimate.swift \
 //   codes/ios/Shared/ZoneDwell.swift \
 //   codes/ios/Shared/SampleLibrary.swift \
 //   codes/ios/Shared/AnalysisScorePlaceholder.swift \
 //   codes/ios/Shared/AnalysisPeriod.swift \
+//   codes/ios/Shared/WorkoutTrackStore.swift \
+//   codes/ios/Shared/Database.swift \
+//   codes/ios/Shared/AccountIdentity.swift \
 //   codes/ios/analysis-score-check/main.swift \
 //   -o /tmp/analysis-score-check && /tmp/analysis-score-check
 
@@ -163,7 +166,7 @@ check(
 
 // MARK: - The period control changes stats only
 
-func workout(start: Date, meters: Double) -> WorkoutRecord {
+func workout(start: Date, meters: Double, heart: Double = 140) -> WorkoutRecord {
     WorkoutRecord(
         id: UUID(),
         sport: .outdoorRunning,
@@ -171,7 +174,7 @@ func workout(start: Date, meters: Double) -> WorkoutRecord {
         end: start.addingTimeInterval(1800),
         distanceMeters: meters,
         energyKilocalories: 120,
-        averageHeartRate: 140,
+        averageHeartRate: heart,
         averageCadence: 170,
         elevationGainMeters: 20,
         route: [],
@@ -205,11 +208,24 @@ check(
     distances == [5_000, 8_000, 10_000, 11_000],
     "each period keeps a different training total \(distances)"
 )
-check(snapshots.allSatisfy { $0.score == card }, "every period reads the same placeholder score card")
+check(
+    snapshots.map(\.score.composite) == [78, 78, 78, 78],
+    "same heart rate keeps the period score, got \(snapshots.map(\.score.composite))"
+)
+check(
+    snapshots.map(\.score.chartSamples.count) == [7, 30, 12, 2],
+    "week, month, year, and all use their own buckets \(snapshots.map(\.score.chartSamples.count))"
+)
+check(snapshots.allSatisfy { !$0.score.isFrameworkPlaceholder }, "period scores are not the frozen sample")
+check(snapshots[0].score.window != snapshots[1].score.window, "week and month score windows differ")
+check(snapshots[1].score.window != snapshots[2].score.window, "month and year score windows differ")
+check(snapshots[2].score.window != snapshots[3].score.window, "year and all score windows differ")
 
 let empty = AnalysisPageFrame.snapshot(workouts: [], window: .week, now: now)
 check(empty.stats.distanceMeters == 0, "a period with no workouts still has empty stats")
-check(empty.score == card, "clearing workouts does not change the placeholder score")
+check(empty.score.composite == 0, "a period with no workouts scores 0")
+check(empty.score.current.values.allSatisfy { $0 == 0 }, "an empty period collapses the radar")
+check(empty.score != snapshots[0].score, "clearing workouts changes the score card")
 check(empty.stats.distanceMeters != snapshots[0].stats.distanceMeters, "the week control still changes the stats card")
 
 // MARK: - Period title + Monday-first calendar
@@ -332,6 +348,202 @@ check(
     AnalysisPeriodPaging.shift(from: .week, translationWidth: -20) == nil,
     "short horizontal drag does not page"
 )
+
+// MARK: - Calendar swipe pages the adjacent week or month
+
+let nextWeek = AnalysisPeriodAnchor.shift(anchor: now, window: .week, by: 1, calendar: periodCalendar)
+let nextWeekParts = periodCalendar.dateComponents([.year, .month, .day], from: nextWeek!)
+check(
+    nextWeekParts.year == 2026 && nextWeekParts.month == 11 && nextWeekParts.day == 18,
+    "week swipe forward is seven days later, got \(nextWeekParts)"
+)
+check(
+    AnalysisPeriodTitle.make(
+        window: .week,
+        anchor: nextWeek!,
+        earliestWorkout: nil,
+        now: now,
+        calendar: periodCalendar
+    ) == "2026年11月16日 ~ 22日",
+    "the next week title follows the shifted anchor"
+)
+let previousWeek = AnalysisPeriodAnchor.shift(anchor: now, window: .week, by: -1, calendar: periodCalendar)
+let previousWeekParts = periodCalendar.dateComponents([.year, .month, .day], from: previousWeek!)
+check(
+    previousWeekParts.year == 2026 && previousWeekParts.month == 11 && previousWeekParts.day == 4,
+    "week swipe back is seven days earlier, got \(previousWeekParts)"
+)
+let nextMonth = AnalysisPeriodAnchor.shift(anchor: now, window: .month, by: 1, calendar: periodCalendar)
+let nextMonthParts = periodCalendar.dateComponents([.year, .month, .day], from: nextMonth!)
+check(
+    nextMonthParts.year == 2026 && nextMonthParts.month == 12 && nextMonthParts.day == 11,
+    "month swipe forward keeps the day in the next month, got \(nextMonthParts)"
+)
+let january = shanghai(2026, 1, 11, 8, 0)
+let previousMonth = AnalysisPeriodAnchor.shift(anchor: january, window: .month, by: -1, calendar: periodCalendar)
+let previousMonthParts = periodCalendar.dateComponents([.year, .month, .day], from: previousMonth!)
+check(
+    previousMonthParts.year == 2025 && previousMonthParts.month == 12 && previousMonthParts.day == 11,
+    "month swipe back crosses the year, got \(previousMonthParts)"
+)
+let januaryEnd = shanghai(2026, 1, 31, 8, 0)
+let clampedMonth = AnalysisPeriodAnchor.shift(anchor: januaryEnd, window: .month, by: 1, calendar: periodCalendar)
+let clampedMonthParts = periodCalendar.dateComponents([.year, .month, .day], from: clampedMonth!)
+check(
+    clampedMonthParts.year == 2026 && clampedMonthParts.month == 2 && clampedMonthParts.day == 28,
+    "Jan 31 plus one month clamps to Feb 28, got \(clampedMonthParts)"
+)
+check(AnalysisPeriodAnchor.shift(anchor: now, window: .week, by: 0, calendar: periodCalendar) == nil, "a zero step does not move")
+check(AnalysisPeriodAnchor.shift(anchor: now, window: .year, by: 1, calendar: periodCalendar) == nil, "year calendar does not page by this swipe")
+check(AnalysisPeriodAnchor.shift(anchor: now, window: .all, by: -1, calendar: periodCalendar) == nil, "total calendar does not page by this swipe")
+check(
+    AnalysisPeriodAnchor.shift(anchor: now, window: .week, translationWidth: -80, calendar: periodCalendar) == nextWeek,
+    "finger left moves to the later week"
+)
+check(
+    AnalysisPeriodAnchor.shift(anchor: now, window: .month, translationWidth: 80, calendar: periodCalendar)
+        == AnalysisPeriodAnchor.shift(anchor: now, window: .month, by: -1, calendar: periodCalendar),
+    "finger right moves to the previous month"
+)
+check(
+    AnalysisPeriodAnchor.shift(anchor: now, window: .week, translationWidth: -20, calendar: periodCalendar) == nil,
+    "a short calendar drag does not change the week"
+)
+
+let picked = AnalysisPeriodAnchor.anchored(
+    year: 2024,
+    month: 6,
+    preservingDayFrom: now,
+    calendar: periodCalendar
+)
+let pickedParts = periodCalendar.dateComponents([.year, .month, .day], from: picked)
+check(
+    pickedParts.year == 2024 && pickedParts.month == 6 && pickedParts.day == 11,
+    "the year-month picker keeps the day, got \(pickedParts)"
+)
+let clampedPick = AnalysisPeriodAnchor.anchored(
+    year: 2025,
+    month: 2,
+    preservingDayFrom: januaryEnd,
+    calendar: periodCalendar
+)
+let clampedPickParts = periodCalendar.dateComponents([.year, .month, .day], from: clampedPick)
+check(
+    clampedPickParts.year == 2025 && clampedPickParts.month == 2 && clampedPickParts.day == 28,
+    "picking February clamps Jan 31 to Feb 28, got \(clampedPickParts)"
+)
+check(
+    AnalysisPeriodAnchor.selectableYears(
+        anchor: now,
+        earliestWorkout: earliest,
+        now: now,
+        calendar: periodCalendar
+    ) == 2024...2026,
+    "picker years run from the earliest workout through today"
+)
+check(
+    AnalysisPeriodAnchor.selectableYears(
+        anchor: shanghai(2027, 1, 4),
+        earliestWorkout: earliest,
+        now: now,
+        calendar: periodCalendar
+    ) == 2024...2027,
+    "a week already on screen stays inside the picker years"
+)
+check(
+    AnalysisPeriodAnchor.selectableYears(
+        anchor: now,
+        earliestWorkout: nil,
+        now: now,
+        calendar: periodCalendar
+    ) == 2026...2026,
+    "with no workouts the picker stays on the current year"
+)
+
+check(snapshots[0].stats.count == 1, "week training count")
+check(snapshots[0].stats.totalEnergyKilocalories == 120, "week energy is the one workout")
+check(snapshots[1].stats.count == 2, "November training count")
+check(snapshots[1].stats.totalEnergyKilocalories == 240, "November energy")
+check(snapshots[2].stats.count == 3, "2026 training count")
+check(snapshots[2].stats.totalEnergyKilocalories == 360, "2026 energy")
+check(snapshots[3].stats.count == 4, "all-time training count")
+check(snapshots[3].stats.totalEnergyKilocalories == 480, "all-time energy")
+check(empty.stats.count == 0, "an empty period counts zero workouts")
+check(empty.stats.totalEnergyKilocalories == 0, "an empty period has no energy")
+
+// MARK: - Score cards follow the selected period
+
+check(AnalysisPeriodScore.title(for: .week) == "本周", "week score section title")
+check(AnalysisPeriodScore.title(for: .month) == "本月", "month score section title")
+check(AnalysisPeriodScore.title(for: .year) == "本年", "year score section title")
+check(AnalysisPeriodScore.title(for: .all) == "全部", "all score section title")
+
+let weekScore = snapshots[0].score
+check(weekScore.chartSamples.count == 7, "a week draws seven score bars")
+let scoredDays = weekScore.chartSamples.filter { $0.score == 78 }
+check(scoredDays.count == 1, "only the workout day scores in that week, got \(scoredDays.count)")
+let scoredDay = periodCalendar.dateComponents([.year, .month, .day], from: scoredDays[0].date)
+check(
+    scoredDay.year == 2026 && scoredDay.month == 11 && scoredDay.day == 11,
+    "the week bar sits on Nov 11, got \(scoredDay)"
+)
+let weekEnd = periodCalendar.dateComponents([.year, .month, .day], from: weekScore.window.end)
+check(
+    weekEnd.year == 2026 && weekEnd.month == 11 && weekEnd.day == 15,
+    "week chart ends on Sunday, not the next Monday, got \(weekEnd)"
+)
+let monthEnd = periodCalendar.dateComponents([.month, .day], from: snapshots[1].score.window.end)
+check(monthEnd.month == 11 && monthEnd.day == 30, "month chart ends on the last day, got \(monthEnd)")
+let yearEnd = periodCalendar.dateComponents([.year, .month, .day], from: snapshots[2].score.window.end)
+check(
+    yearEnd.year == 2026 && yearEnd.month == 12 && yearEnd.day == 1,
+    "year chart ends in December, got \(yearEnd)"
+)
+let allEnd = periodCalendar.dateComponents([.year, .month, .day], from: snapshots[3].score.window.end)
+check(
+    allEnd.year == 2026 && allEnd.month == 1 && allEnd.day == 1,
+    "all chart ends on the latest year, got \(allEnd)"
+)
+let plottedWeek = AnalysisSparklineLayout.normalized(samples: weekScore.chartSamples, window: weekScore.window)
+near(plottedWeek.last?.x ?? -1, 1, 0.000_001, "the last bar of the week sits on the trailing edge")
+let instant = AnalysisScoreWindow(start: now, end: now)
+let oneBar = AnalysisSparklineLayout.normalized(
+    samples: [AnalysisScoreSample(date: now, score: 40)],
+    window: instant
+)
+check(oneBar.count == 1, "a single instant still draws")
+near(oneBar.first?.x ?? -1, 1, 0.000_001, "the only bar is the latest")
+check(weekScore.current[.stamina] == 83, "the radar scales the sample by 78/73, got \(weekScore.current[.stamina] ?? -1)")
+check(
+    weekScore.current.values.contains { $0 != (weekScore.current[.stamina] ?? 0) },
+    "scaled axes are not one repeated value"
+)
+
+let nextWeekAnchor = AnalysisPeriodAnchor.shift(anchor: now, window: .week, by: 1, calendar: periodCalendar)!
+let nextWeekScore = AnalysisPeriodScore.card(
+    workouts: workouts,
+    window: .week,
+    anchor: nextWeekAnchor,
+    calendar: periodCalendar
+)
+check(nextWeekScore.composite == 0, "the next week has no workouts, so the score is 0")
+check(nextWeekScore.chartSamples.allSatisfy { $0.score == 0 }, "the next week bars are empty")
+check(nextWeekScore.composite != weekScore.composite, "swiping to the next week changes the score")
+
+let monthScore = snapshots[1].score
+check(monthScore.chartSamples.filter { $0.score == 78 }.count == 2, "November scores the 1st and the 11th")
+let yearScore = snapshots[2].score
+check(yearScore.chartSamples.filter { $0.score == 78 }.count == 2, "2026 scores January and November")
+check(snapshots[3].score.chartSamples.count == 2, "总 draws one bar per year")
+
+let easyAnchor = shanghai(2026, 11, 18, 7, 0)
+let easyScore = AnalysisPeriodScore.card(
+    workouts: [workout(start: easyAnchor, meters: 1_000, heart: 90)],
+    window: .week,
+    anchor: easyAnchor,
+    calendar: periodCalendar
+)
+check(easyScore.composite == 50, "heart rate 90 is a training score of 50, got \(easyScore.composite)")
 
 if failures.isEmpty {
     print("analysis-score-check ok")
