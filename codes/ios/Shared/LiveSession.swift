@@ -602,6 +602,18 @@ final class LiveSession: ObservableObject {
         kilometerMarks = []
         splits = []
         splitStartDistance = 0
+        splitStartElapsed = 0
+        splitStartEnergy = 0
+        splitHearts = heartSeries.map(\.value).filter { $0 > 0 }
+        splitCadences = cadenceSeries.map(\.value).filter { $0 > 0 }
+        // Per-kilometer clocks belonged to the GPS path just dropped. A kept
+        // distance of a kilometer or more has no split times, so the table stays
+        // empty instead of one row timed from the previous kilometer.
+        if distanceMeters >= 1000 {
+            splitStartDistance = distanceMeters
+            splitStartElapsed = elapsed
+            splitStartEnergy = energyKilocalories
+        }
         if distanceMeters > 1, elapsed > 0 {
             paceSecPerKm = elapsed / (distanceMeters / 1000)
         } else {
@@ -914,7 +926,9 @@ final class LiveSession: ObservableObject {
         if !heartPushIsFresh, let heart = reading.heartRate, heart > 0 {
             noteHeart(heart)
         }
-        if let distance = reading.distance, distance > 0 {
+        // Cumulative distance only moves up. A lagged phone sample must not
+        // replace a larger distance the watch already pushed.
+        if let distance = reading.distance, distance > healthDistance {
             healthDistance = distance
         }
         let holdMetrics = metricsPushIsFresh
