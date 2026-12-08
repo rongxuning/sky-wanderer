@@ -1267,6 +1267,29 @@ enum TrainingSeriesMath {
         return samples.reduce(0) { $0 + $1.value } / Double(samples.count)
     }
 
+    /// Cumulative `trainingAverage` at each sample. The last value is that average,
+    /// so a live chart's average line ends on the same number as the headline.
+    /// A pause keeps the average reached so far and does not stretch across the gap.
+    static func runningAverage(_ points: [SeriesPoint]) -> [SeriesPoint] {
+        let samples = positiveUnique(points)
+        guard let first = samples.first else { return [] }
+        var area = 0.0
+        var span = 0.0
+        var sum = first.value
+        var result = [SeriesPoint(second: first.second, value: first.value)]
+        for index in 1..<samples.count {
+            let dt = samples[index].second - samples[index - 1].second
+            if dt > 0, dt <= pauseGapSeconds {
+                area += (samples[index].value + samples[index - 1].value) / 2 * dt
+                span += dt
+            }
+            sum += samples[index].value
+            let value = span > 0 ? area / span : sum / Double(index + 1)
+            result.append(SeriesPoint(second: samples[index].second, value: value))
+        }
+        return result
+    }
+
     /// Series training average when it exists. Otherwise a positive stored mean.
     /// Heart rate still uses this. Headline cadence does not: that number is total steps
     /// divided by training minutes.

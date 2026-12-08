@@ -59,6 +59,8 @@ final class LiveSession: ObservableObject {
     @Published private(set) var heartSeries: [SeriesPoint] = []
     /// Cadence samples taken while moving, in steps per minute.
     @Published private(set) var cadenceSeries: [SeriesPoint] = []
+    /// Pace samples taken while moving, in seconds per kilometer.
+    @Published private(set) var paceSeries: [SeriesPoint] = []
     /// Downsampled for the map. The saved record and the HealthKit route use `recordedRoute`.
     @Published var route: [GeoPoint] = []
     /// Latest accepted fix. The live map recenters on this, including before the track has two points.
@@ -102,7 +104,6 @@ final class LiveSession: ObservableObject {
     private var splitStartEnergy = 0.0
     private var splitHearts: [Double] = []
     private var splitCadences: [Double] = []
-    private var paceSeries: [SeriesPoint] = []
     private var strideSeries: [SeriesPoint] = []
     private var elevationSeries: [SeriesPoint] = []
     private var contactSeries: [SeriesPoint] = []
