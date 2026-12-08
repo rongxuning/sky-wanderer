@@ -1,10 +1,13 @@
 import Foundation
 
-// swiftc codes/ios/Shared/Models.swift codes/ios/Shared/TrainingEstimate.swift \
+// swiftc -swift-version 5 codes/ios/Shared/Models.swift codes/ios/Shared/TrainingEstimate.swift \
 //   codes/ios/Shared/ZoneDwell.swift \
 //   codes/ios/Shared/SampleLibrary.swift \
 //   codes/ios/Shared/AnalysisScorePlaceholder.swift \
 //   codes/ios/Shared/AnalysisPeriod.swift \
+//   codes/ios/Shared/WorkoutTrackStore.swift \
+//   codes/ios/Shared/Database.swift \
+//   codes/ios/Shared/AccountIdentity.swift \
 //   codes/ios/analysis-score-check/main.swift \
 //   -o /tmp/analysis-score-check && /tmp/analysis-score-check
 
@@ -332,6 +335,128 @@ check(
     AnalysisPeriodPaging.shift(from: .week, translationWidth: -20) == nil,
     "short horizontal drag does not page"
 )
+
+// MARK: - Calendar swipe pages the adjacent week or month
+
+let nextWeek = AnalysisPeriodAnchor.shift(anchor: now, window: .week, by: 1, calendar: periodCalendar)
+let nextWeekParts = periodCalendar.dateComponents([.year, .month, .day], from: nextWeek!)
+check(
+    nextWeekParts.year == 2026 && nextWeekParts.month == 11 && nextWeekParts.day == 18,
+    "week swipe forward is seven days later, got \(nextWeekParts)"
+)
+check(
+    AnalysisPeriodTitle.make(
+        window: .week,
+        anchor: nextWeek!,
+        earliestWorkout: nil,
+        now: now,
+        calendar: periodCalendar
+    ) == "2026年11月16日 ~ 22日",
+    "the next week title follows the shifted anchor"
+)
+let previousWeek = AnalysisPeriodAnchor.shift(anchor: now, window: .week, by: -1, calendar: periodCalendar)
+let previousWeekParts = periodCalendar.dateComponents([.year, .month, .day], from: previousWeek!)
+check(
+    previousWeekParts.year == 2026 && previousWeekParts.month == 11 && previousWeekParts.day == 4,
+    "week swipe back is seven days earlier, got \(previousWeekParts)"
+)
+let nextMonth = AnalysisPeriodAnchor.shift(anchor: now, window: .month, by: 1, calendar: periodCalendar)
+let nextMonthParts = periodCalendar.dateComponents([.year, .month, .day], from: nextMonth!)
+check(
+    nextMonthParts.year == 2026 && nextMonthParts.month == 12 && nextMonthParts.day == 11,
+    "month swipe forward keeps the day in the next month, got \(nextMonthParts)"
+)
+let january = shanghai(2026, 1, 11, 8, 0)
+let previousMonth = AnalysisPeriodAnchor.shift(anchor: january, window: .month, by: -1, calendar: periodCalendar)
+let previousMonthParts = periodCalendar.dateComponents([.year, .month, .day], from: previousMonth!)
+check(
+    previousMonthParts.year == 2025 && previousMonthParts.month == 12 && previousMonthParts.day == 11,
+    "month swipe back crosses the year, got \(previousMonthParts)"
+)
+let januaryEnd = shanghai(2026, 1, 31, 8, 0)
+let clampedMonth = AnalysisPeriodAnchor.shift(anchor: januaryEnd, window: .month, by: 1, calendar: periodCalendar)
+let clampedMonthParts = periodCalendar.dateComponents([.year, .month, .day], from: clampedMonth!)
+check(
+    clampedMonthParts.year == 2026 && clampedMonthParts.month == 2 && clampedMonthParts.day == 28,
+    "Jan 31 plus one month clamps to Feb 28, got \(clampedMonthParts)"
+)
+check(AnalysisPeriodAnchor.shift(anchor: now, window: .week, by: 0, calendar: periodCalendar) == nil, "a zero step does not move")
+check(AnalysisPeriodAnchor.shift(anchor: now, window: .year, by: 1, calendar: periodCalendar) == nil, "year calendar does not page by this swipe")
+check(AnalysisPeriodAnchor.shift(anchor: now, window: .all, by: -1, calendar: periodCalendar) == nil, "total calendar does not page by this swipe")
+check(
+    AnalysisPeriodAnchor.shift(anchor: now, window: .week, translationWidth: -80, calendar: periodCalendar) == nextWeek,
+    "finger left moves to the later week"
+)
+check(
+    AnalysisPeriodAnchor.shift(anchor: now, window: .month, translationWidth: 80, calendar: periodCalendar)
+        == AnalysisPeriodAnchor.shift(anchor: now, window: .month, by: -1, calendar: periodCalendar),
+    "finger right moves to the previous month"
+)
+check(
+    AnalysisPeriodAnchor.shift(anchor: now, window: .week, translationWidth: -20, calendar: periodCalendar) == nil,
+    "a short calendar drag does not change the week"
+)
+
+let picked = AnalysisPeriodAnchor.anchored(
+    year: 2024,
+    month: 6,
+    preservingDayFrom: now,
+    calendar: periodCalendar
+)
+let pickedParts = periodCalendar.dateComponents([.year, .month, .day], from: picked)
+check(
+    pickedParts.year == 2024 && pickedParts.month == 6 && pickedParts.day == 11,
+    "the year-month picker keeps the day, got \(pickedParts)"
+)
+let clampedPick = AnalysisPeriodAnchor.anchored(
+    year: 2025,
+    month: 2,
+    preservingDayFrom: januaryEnd,
+    calendar: periodCalendar
+)
+let clampedPickParts = periodCalendar.dateComponents([.year, .month, .day], from: clampedPick)
+check(
+    clampedPickParts.year == 2025 && clampedPickParts.month == 2 && clampedPickParts.day == 28,
+    "picking February clamps Jan 31 to Feb 28, got \(clampedPickParts)"
+)
+check(
+    AnalysisPeriodAnchor.selectableYears(
+        anchor: now,
+        earliestWorkout: earliest,
+        now: now,
+        calendar: periodCalendar
+    ) == 2024...2026,
+    "picker years run from the earliest workout through today"
+)
+check(
+    AnalysisPeriodAnchor.selectableYears(
+        anchor: shanghai(2027, 1, 4),
+        earliestWorkout: earliest,
+        now: now,
+        calendar: periodCalendar
+    ) == 2024...2027,
+    "a week already on screen stays inside the picker years"
+)
+check(
+    AnalysisPeriodAnchor.selectableYears(
+        anchor: now,
+        earliestWorkout: nil,
+        now: now,
+        calendar: periodCalendar
+    ) == 2026...2026,
+    "with no workouts the picker stays on the current year"
+)
+
+check(snapshots[0].stats.count == 1, "week training count")
+check(snapshots[0].stats.totalEnergyKilocalories == 120, "week energy is the one workout")
+check(snapshots[1].stats.count == 2, "November training count")
+check(snapshots[1].stats.totalEnergyKilocalories == 240, "November energy")
+check(snapshots[2].stats.count == 3, "2026 training count")
+check(snapshots[2].stats.totalEnergyKilocalories == 360, "2026 energy")
+check(snapshots[3].stats.count == 4, "all-time training count")
+check(snapshots[3].stats.totalEnergyKilocalories == 480, "all-time energy")
+check(empty.stats.count == 0, "an empty period counts zero workouts")
+check(empty.stats.totalEnergyKilocalories == 0, "an empty period has no energy")
 
 if failures.isEmpty {
     print("analysis-score-check ok")
