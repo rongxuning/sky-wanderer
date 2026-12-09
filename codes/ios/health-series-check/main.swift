@@ -731,6 +731,159 @@ near(officialSum, 800, tolerance: 0.5, "split times sum to the training total")
 check(official.splits.allSatisfy { $0.durationSeconds < 500 }, "a 20 minute pause is not dumped into one kilometer")
 check(official.splits.dropLast().allSatisfy { $0.listedDistanceText == "1.00" }, "full kilometers stay 1.00")
 
+let tenMeterTail = HealthSeries.track(
+    route: [],
+    distanceSamples: [
+        sample(0, 600, 1_000),
+        sample(600, 1_200, 1_000),
+        sample(1_200, 1_260, 10)
+    ],
+    workoutStart: start,
+    workoutEnd: start.addingTimeInterval(1_260),
+    referenceDistanceMeters: 2_010,
+    heartRate: [],
+    cadence: []
+)
+check(tenMeterTail.splits.count == 3, "a 0.01 km leftover is its own row, got \(tenMeterTail.splits.count)")
+check(tenMeterTail.splits.last?.partial == true, "0.01 km leftover is partial")
+near(tenMeterTail.splits.last?.distanceMeters ?? 0, 10, tolerance: 0.5, "0.01 km leftover stores 10 m")
+check(tenMeterTail.splits.last?.listedDistanceText == "0.01", "0.01 km leftover lists 0.01, got \(tenMeterTail.splits.last?.listedDistanceText ?? "")")
+
+let seventyMeterTail = HealthSeries.track(
+    route: [],
+    distanceSamples: [
+        sample(0, 600, 1_000),
+        sample(600, 1_200, 1_000),
+        sample(1_200, 1_320, 70)
+    ],
+    workoutStart: start,
+    workoutEnd: start.addingTimeInterval(1_320),
+    referenceDistanceMeters: 2_070,
+    heartRate: [],
+    cadence: []
+)
+check(seventyMeterTail.splits.count == 3, "a 0.07 km leftover stays a row, got \(seventyMeterTail.splits.count)")
+check(seventyMeterTail.splits.last?.listedDistanceText == "0.07", "0.07 km leftover lists 0.07, got \(seventyMeterTail.splits.last?.listedDistanceText ?? "")")
+
+let fourMeterTail = HealthSeries.track(
+    route: [],
+    distanceSamples: [
+        sample(0, 600, 1_000),
+        sample(600, 1_200, 1_000),
+        sample(1_200, 1_224, 4)
+    ],
+    workoutStart: start,
+    workoutEnd: start.addingTimeInterval(1_224),
+    referenceDistanceMeters: 2_004,
+    heartRate: [],
+    cadence: []
+)
+check(fourMeterTail.splits.count == 2, "a tail that prints as 0.00 km is not a row, got \(fourMeterTail.splits.count)")
+check(fourMeterTail.splits.allSatisfy { !$0.partial }, "a 4 m tail does not become a partial row")
+
+let lappedTenMeters = HealthSeries.track(
+    route: [],
+    distanceSamples: [
+        sample(0, 600, 1_000),
+        sample(600, 1_200, 1_000),
+        sample(1_200, 1_260, 10)
+    ],
+    workoutStart: start,
+    workoutEnd: start.addingTimeInterval(1_260),
+    referenceDistanceMeters: 2_010,
+    heartRate: [],
+    cadence: [],
+    laps: [
+        WorkoutLapMark(second: 600, distanceMeters: 1_000),
+        WorkoutLapMark(second: 1_200, distanceMeters: 1_000)
+    ]
+)
+check(lappedTenMeters.splits.count == 3, "lap rows keep a 0.01 km leftover, got \(lappedTenMeters.splits.count)")
+check(lappedTenMeters.splits.last?.partial == true && lappedTenMeters.splits.last?.listedDistanceText == "0.01", "lap leftover lists 0.01, got \(lappedTenMeters.splits.last?.listedDistanceText ?? "")")
+
+var storedTenMeters = makeWorkout()
+storedTenMeters.distanceMeters = 2_010
+storedTenMeters.end = start.addingTimeInterval(1_260)
+storedTenMeters.trainingDurationSeconds = 1_260
+storedTenMeters.splits = [
+    KilometerSplit(index: 1, paceSecPerKm: 600, cadence: 160, heartRate: 140, partial: false, distanceMeters: 1_000, durationSeconds: 600),
+    KilometerSplit(index: 2, paceSecPerKm: 600, cadence: 160, heartRate: 150, partial: false, distanceMeters: 1_000, durationSeconds: 600)
+]
+storedTenMeters.distanceProgress = [
+    SeriesPoint(second: 0, value: 0),
+    SeriesPoint(second: 600, value: 1_000),
+    SeriesPoint(second: 1_200, value: 2_000),
+    SeriesPoint(second: 1_260, value: 2_010)
+]
+let shownTenMeters = storedTenMeters.resolvedSplits
+check(shownTenMeters.count == 3, "detail rebuilds a stored 0.01 km tail that was omitted, got \(shownTenMeters.count)")
+check(shownTenMeters.last?.partial == true, "rebuilt 0.01 km tail is partial")
+check(shownTenMeters.last?.listedDistanceText == "0.01", "rebuilt tail lists 0.01, got \(shownTenMeters.last?.listedDistanceText ?? "")")
+check(storedTenMeters.splits.count == 2, "detail rebuild does not rewrite the stored rows")
+
+let onlyTenMeters = HealthSeries.track(
+    route: [],
+    distanceSamples: [sample(0, 60, 10)],
+    workoutStart: start,
+    workoutEnd: start.addingTimeInterval(60),
+    referenceDistanceMeters: 10,
+    heartRate: [],
+    cadence: []
+)
+check(onlyTenMeters.splits.count == 1 && onlyTenMeters.splits[0].partial, "a 0.01 km workout is one partial row, got \(onlyTenMeters.splits.count)")
+check(onlyTenMeters.splits.first?.listedDistanceText == "0.01", "a 10 m workout lists 0.01, got \(onlyTenMeters.splits.first?.listedDistanceText ?? "")")
+
+let onlyFourMeters = HealthSeries.track(
+    route: [],
+    distanceSamples: [sample(0, 30, 4)],
+    workoutStart: start,
+    workoutEnd: start.addingTimeInterval(30),
+    referenceDistanceMeters: 4,
+    heartRate: [],
+    cadence: []
+)
+check(onlyFourMeters.splits.isEmpty, "a workout that prints as 0.00 km has no split row, got \(onlyFourMeters.splits.count)")
+
+var importedTenMeters = makeWorkout()
+importedTenMeters.distanceMeters = 10
+importedTenMeters.end = start.addingTimeInterval(60)
+importedTenMeters.route = []
+importedTenMeters.splits = []
+importedTenMeters.distanceProgress = [
+    SeriesPoint(second: 0, value: 0),
+    SeriesPoint(second: 60, value: 10)
+]
+let shownOnlyTen = importedTenMeters.resolvedSplits
+check(shownOnlyTen.count == 1 && shownOnlyTen[0].partial, "detail rebuilds a 10 m import, got \(shownOnlyTen.count)")
+check(shownOnlyTen.first?.listedDistanceText == "0.01", "a rebuilt 10 m import lists 0.01, got \(shownOnlyTen.first?.listedDistanceText ?? "")")
+
+let shortRouteOnly = HealthSeries.track(
+    route: northRoute(count: 3, stepMeters: 5, stepSeconds: 10, firstOffset: 0, altitude: 20),
+    distanceSamples: [],
+    workoutStart: start,
+    workoutEnd: start.addingTimeInterval(30),
+    referenceDistanceMeters: 10,
+    heartRate: [],
+    cadence: []
+)
+check(shortRouteOnly.splits.count == 1 && shortRouteOnly.splits[0].partial, "a 10 m route is one partial row, got \(shortRouteOnly.splits.count)")
+check(shortRouteOnly.splits.first?.listedDistanceText == "0.01", "a 10 m route lists 0.01, got \(shortRouteOnly.splits.first?.listedDistanceText ?? "")")
+
+let shortBlip = HealthSeries.track(
+    route: northRoute(count: 3, stepMeters: 5, stepSeconds: 10, firstOffset: 0, altitude: 20),
+    distanceSamples: [
+        sample(0, 600, 1_000),
+        sample(600, 1_200, 1_000)
+    ],
+    workoutStart: start,
+    workoutEnd: start.addingTimeInterval(1_200),
+    referenceDistanceMeters: 2_000,
+    heartRate: [],
+    cadence: []
+)
+check(shortBlip.splits.count == 2, "a 10 m gps blip does not replace a 2 km curve, got \(shortBlip.splits.count)")
+check(shortBlip.splits.allSatisfy { !$0.partial && abs($0.distanceMeters - 1_000) < 1 }, "the 2 km curve stays two full kilometers")
+
 let unscaled = HealthSeries.track(
     route: lineRoute(points: 26, pauseAt: -1, pauseSeconds: 0),
     distanceSamples: [],

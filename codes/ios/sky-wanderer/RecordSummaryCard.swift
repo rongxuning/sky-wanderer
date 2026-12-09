@@ -151,6 +151,7 @@ struct RecordSummaryCard: View {
             .foregroundStyle(figureColor(text, color))
             .monospacedDigit()
             .lineLimit(1)
+            .minimumScaleFactor(0.7)
             .truncationMode(.tail)
             .frame(maxWidth: .infinity, alignment: alignment)
     }

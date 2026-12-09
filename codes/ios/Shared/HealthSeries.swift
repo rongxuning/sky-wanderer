@@ -286,7 +286,13 @@ enum HealthSeries {
             referenceDistanceMeters: referenceDistanceMeters
         )
         let progress = progressSeries(sampled)
-        let routeUsable = followed.count >= 2 && (followed.last?.meters ?? 0) >= 50
+        let routeMeters = followed.last?.meters ?? 0
+        // A long trace can replace the distance curve. A trace under 50 m only
+        // stands in when the workout itself is that short, so a 10 m blip cannot
+        // replace a real kilometer curve.
+        let routeUsable = followed.count >= 2
+            && Format.showsListedKilometer(routeMeters)
+            && (routeMeters >= 50 || (referenceDistanceMeters.isFinite && referenceDistanceMeters < 50))
         let official = trustedOfficialDistance(progress, officialMeters: referenceDistanceMeters)
         let paceTimeline: [TimedDistance]
         if routeUsable {
@@ -396,8 +402,10 @@ enum HealthSeries {
         _ timeline: [TimedDistance],
         officialMeters: Double
     ) -> [TimedDistance] {
-        guard let last = timeline.last, last.meters >= 50,
-              officialMeters.isFinite, officialMeters >= 50 else { return timeline }
+        guard let last = timeline.last,
+              Format.showsListedKilometer(last.meters),
+              officialMeters.isFinite,
+              Format.showsListedKilometer(officialMeters) else { return timeline }
         let ratio = officialMeters / last.meters
         guard ratio >= 0.5, ratio <= 2 else { return timeline }
         guard abs(last.meters - officialMeters) > 0.5 else { return timeline }
@@ -547,8 +555,10 @@ enum HealthSeries {
 
     /// Distance samples are the official curve when they land within 15% of the workout total.
     private static func trustedOfficialDistance(_ progress: [SeriesPoint], officialMeters: Double) -> Bool {
-        guard let last = progress.last, last.value >= 50,
-              officialMeters.isFinite, officialMeters >= 50 else { return false }
+        guard let last = progress.last,
+              Format.showsListedKilometer(last.value),
+              officialMeters.isFinite,
+              Format.showsListedKilometer(officialMeters) else { return false }
         let ratio = officialMeters / last.value
         return ratio >= 0.85 && ratio <= 1.15
     }
@@ -766,7 +776,7 @@ enum HealthSeries {
         let leftover = officialMeters - Double(boundaries.count) * 1000
         let endWall = elapsed > startWall ? elapsed : startWall
         let partialDt = movingSeconds(from: startWall, to: endWall, pauses: pauses)
-        if leftover > 30, partialDt > 0 {
+        if Format.showsListedKilometer(leftover), partialDt > 0 {
             rows.append(KilometerSplit(
                 index: rows.count + 1,
                 paceSecPerKm: partialDt / (leftover / 1000),
@@ -821,7 +831,7 @@ enum HealthSeries {
         pauses: [WorkoutPause],
         fitDuration: Bool
     ) -> [KilometerSplit] {
-        guard let first = timeline.first, let last = timeline.last, last.meters > 30 else { return [] }
+        guard let first = timeline.first, let last = timeline.last, Format.showsListedKilometer(last.meters) else { return [] }
         var splits: [KilometerSplit] = []
         var splitStartWall = first.second
         var splitStartMoving = first.movingSecond
@@ -855,7 +865,7 @@ enum HealthSeries {
         }
         let leftover = last.meters - Double(nextKilometer - 1) * 1000
         let dt = max(0, last.movingSecond - splitStartMoving)
-        if leftover > 30, dt > 0 {
+        if Format.showsListedKilometer(leftover), dt > 0 {
             splits.append(KilometerSplit(
                 index: splits.count + 1,
                 paceSecPerKm: dt / (leftover / 1000),
@@ -955,7 +965,7 @@ extension WorkoutRecord {
     /// sources exists, stored rows that already use the official distance are kept,
     /// and anything else is rebuilt from the route.
     var resolvedSplits: [KilometerSplit] {
-        guard distanceMeters > 30 else { return splits }
+        guard Format.showsListedKilometer(distanceMeters) else { return splits }
         let official = HealthSeries.splits(
             distanceProgress: distanceProgress,
             pauses: pauseIntervals,
@@ -994,14 +1004,14 @@ extension WorkoutRecord {
 
     /// True when the saved rows already use the official distance, including a measured leftover.
     private func splitsMatchOfficialDistance() -> Bool {
-        guard distanceMeters >= 50, !splits.isEmpty else { return false }
+        guard Format.showsListedKilometer(distanceMeters), !splits.isEmpty else { return false }
         guard splits.allSatisfy({ $0.durationSeconds > 0 }) else { return false }
         let full = Int(distanceMeters / 1000)
         let remainder = distanceMeters - Double(full) * 1000
         let completed = splits.filter { !$0.partial }
         guard completed.count == full else { return false }
         guard completed.allSatisfy({ abs($0.distanceMeters - 1000) < 5 }) else { return false }
-        if remainder > 30 {
+        if Format.showsListedKilometer(remainder) {
             guard let last = splits.last, last.partial, last.distanceMeters > 0 else { return false }
             guard abs(last.distanceMeters - remainder) < 15 else { return false }
         } else if splits.contains(where: \.partial) {
