@@ -1508,11 +1508,8 @@ final class AppleWorkoutRecorder: NSObject, HKWorkoutSessionDelegate, HKLiveWork
         sport: SportKind,
         route: [GeoPoint]
     ) async -> FinishOutcome {
-        let stamped = await stamp(builder, sport: sport, startPin: route.first)
+        await stamp(builder, sport: sport, startPin: route.first)
         session.end()
-        guard stamped else {
-            return abandonStuckFinish(session: session, builder: builder)
-        }
         let collected = await waitForCallback(nanoseconds: Self.healthCallbackTimeout, fallback: false) { resume in
             builder.endCollection(withEnd: Date()) { _, _ in
                 resume(true)
@@ -1521,27 +1518,49 @@ final class AppleWorkoutRecorder: NSObject, HKWorkoutSessionDelegate, HKLiveWork
         guard collected else {
             return abandonStuckFinish(session: session, builder: builder)
         }
-        let workout: HKWorkout? = await waitForCallback(nanoseconds: Self.healthCallbackTimeout, fallback: nil) { resume in
-            builder.finishWorkout { workout, _ in
-                resume(workout)
+        // `.saved(nil)` is a finished write: a locked phone calls back with a nil workout
+        // and a nil error because the object is unreadable, not because the save failed.
+        // That must not share the timeout's nil, or the saved sample gets discarded.
+        enum WorkoutFinish {
+            case saved(HKWorkout?)
+            case failed(String)
+            case timedOut
+        }
+        let finished = await waitForCallback(
+            nanoseconds: Self.healthCallbackTimeout,
+            fallback: WorkoutFinish.timedOut
+        ) { resume in
+            builder.finishWorkout { workout, error in
+                if let error {
+                    resume(.failed(error.localizedDescription))
+                } else {
+                    resume(.saved(workout))
+                }
             }
         }
-        guard let workout else {
+        switch finished {
+        case .timedOut:
             return abandonStuckFinish(session: session, builder: builder)
-        }
-        self.session = nil
-        self.builder = nil
-        recordedSport = .other
-        tagsTrailRun = false
-        var routeError: String?
-        if !route.isEmpty {
-            do {
-                try await save(route: route, workout: workout)
-            } catch {
-                routeError = error.localizedDescription
+        case .failed(let message):
+            return abandonStuckFinish(session: session, builder: builder, reason: message)
+        case .saved(let workout):
+            self.session = nil
+            self.builder = nil
+            recordedSport = .other
+            tagsTrailRun = false
+            guard let workout else {
+                return FinishOutcome(healthID: nil, routeError: nil)
             }
+            var routeError: String?
+            if !route.isEmpty {
+                do {
+                    try await save(route: route, workout: workout)
+                } catch {
+                    routeError = error.localizedDescription
+                }
+            }
+            return FinishOutcome(healthID: workout.uuid.uuidString, routeError: routeError)
         }
-        return FinishOutcome(healthID: workout.uuid.uuidString, routeError: routeError)
     }
 
     /// HealthKit finish step. 8 seconds is long enough for a live callback and short
@@ -1581,10 +1600,13 @@ final class AppleWorkoutRecorder: NSObject, HKWorkoutSessionDelegate, HKLiveWork
         }
     }
 
-    /// Drops a builder whose finish callback never arrived, so HealthKit can open another session.
+    /// Drops a builder whose finish callback never arrived, or that reported a real error.
+    /// A locked-phone success (`nil` workout, `nil` error) must not come through here:
+    /// `discardWorkout` would delete the sample HealthKit already saved.
     private func abandonStuckFinish(
         session: HKWorkoutSession,
-        builder: HKLiveWorkoutBuilder
+        builder: HKLiveWorkoutBuilder,
+        reason: String = "健康写入超时"
     ) -> FinishOutcome {
         self.session = nil
         self.builder = nil
@@ -1592,7 +1614,7 @@ final class AppleWorkoutRecorder: NSObject, HKWorkoutSessionDelegate, HKLiveWork
         tagsTrailRun = false
         builder.discardWorkout()
         session.end()
-        return FinishOutcome(healthID: nil, routeError: "健康写入超时")
+        return FinishOutcome(healthID: nil, routeError: reason)
     }
 
     /// Ask the watch to finish the primary, then discard this mirror so it cannot save a twin.
@@ -1732,22 +1754,22 @@ final class AppleWorkoutRecorder: NSObject, HKWorkoutSessionDelegate, HKLiveWork
     }
 
     /// Indoor / outdoor / brand / trail. Retried once — a missed stamp leaves a blank Fitness icon.
-    /// Returns false when HealthKit never calls back, so finish can drop the builder.
-    private func stamp(_ builder: HKLiveWorkoutBuilder, sport: SportKind, startPin: GeoPoint?) async -> Bool {
+    /// A rejected or missing callback does not drop the workout. The save continues either way.
+    private func stamp(_ builder: HKLiveWorkoutBuilder, sport: SportKind, startPin: GeoPoint?) async {
         let metadata = sport.healthKitFinishMetadata(startPin: startPin)
         let first: Bool? = await waitForCallback(nanoseconds: Self.healthCallbackTimeout, fallback: nil) { resume in
             builder.addMetadata(metadata) { success, _ in
                 resume(success)
             }
         }
-        if first == nil { return false }
-        if first == true { return true }
-        let second: Bool? = await waitForCallback(nanoseconds: Self.healthCallbackTimeout, fallback: nil) { resume in
+        // `nil` is the timeout. Stop waiting and finish the workout. Only an explicit
+        // rejection is worth a second stamp.
+        guard first == false else { return }
+        _ = await waitForCallback(nanoseconds: Self.healthCallbackTimeout, fallback: false) { resume in
             builder.addMetadata(metadata) { success, _ in
                 resume(success)
             }
         }
-        return second == true
     }
 
     func workoutSession(_ workoutSession: HKWorkoutSession, didChangeTo toState: HKWorkoutSessionState, from fromState: HKWorkoutSessionState, date: Date) {}

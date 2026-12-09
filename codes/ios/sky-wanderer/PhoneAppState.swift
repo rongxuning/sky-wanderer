@@ -1129,6 +1129,18 @@ final class PhoneAppState: ObservableObject {
             }
             _ = await AppleHealth.deleteOwnedWorkouts(uuids: extras)
             attachHealthKitWrite(workoutID: workoutID, healthKitUUID: keep)
+            // A locked phone saves the sample and returns no object, so the route was not
+            // attached during finish. The local track is already on disk. Put it on this
+            // Sky sample once the id is known. A foreign twin is not this workout.
+            if twins.contains(where: { row in
+                row.ownedBySky
+                    && WorkoutDenylist.healthIdentity(row.healthKitUUID) == WorkoutDenylist.healthIdentity(keep)
+            }) {
+                let track = WorkoutTrackStore.points(for: local)
+                if track.count >= 2 {
+                    AppleHealth.enqueueRouteAttach(uuid: keep, route: track)
+                }
+            }
         }
         var deniedForeign: [String] = []
         mutate { database in
