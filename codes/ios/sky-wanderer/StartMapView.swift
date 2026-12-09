@@ -523,6 +523,10 @@ struct StartMapView: View {
 
     private func start() {
         guard !launching else { return }
+        if app.isClosingHealthSession {
+            app.banner = "上一趟还在写入健康，请稍等再开始"
+            return
+        }
         closeSportRoulette(animated: false)
         if app.activeSession?.phase == .running {
             launching = true

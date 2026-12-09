@@ -498,6 +498,9 @@ final class LiveSession: ObservableObject {
         // Drop the altitude baseline so resume does not credit pause-time GPS
         // wander as climb/descent. Cumulative gain/loss stay as-is.
         elevationTotals.baselineMeters = nil
+        // The altimeter keeps running. noteBarometer still refreshes the median
+        // while paused, and this nil baseline makes the first sample after resume
+        // a new zero instead of booking the pause as climb or descent.
         if usedApple { recorder.pause() }
         pedometer.stopUpdates()
         publishLive()
@@ -829,9 +832,12 @@ final class LiveSession: ObservableObject {
     }
 
     private func noteBarometer(_ relative: Double) {
-        guard acceptBarometer, phase == .running, !paused, !simulating, !leavingApple else { return }
+        guard acceptBarometer, phase == .running, !simulating, !leavingApple else { return }
         let smoothed = smoothedBarometer(relative)
         barometerRelative = smoothed
+        // Pause keeps the median current and does not move climb. Resume then
+        // seeds the cleared baseline with the altitude at resume, not the one from before the pause.
+        guard !paused else { return }
         let anchorSource = barometerAnchor ?? recordedRoute.last?.altitude
         guard let anchorSource else { return }
         if barometerAnchor == nil { barometerAnchor = anchorSource }

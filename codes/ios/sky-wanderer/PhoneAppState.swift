@@ -20,6 +20,10 @@ final class PhoneAppState: ObservableObject {
     @Published var banner = ""
     @Published var activeSession: LiveSession?
     @Published var finishedToken = 0
+    /// The workout whose HealthKit session is still inside `finishWorkout`.
+    /// A new live session must wait; a mirrored watch can hold this for tens of seconds.
+    @Published private(set) var isClosingHealthSession = false
+    private var healthFinishSession: LiveSession?
 
     private let filename = "phone.json"
     private var pendingResetEmail: String?
@@ -881,6 +885,10 @@ final class PhoneAppState: ObservableObject {
         if let activeSession, activeSession.phase != .finished {
             return activeSession
         }
+        if let healthFinishSession {
+            banner = "上一趟还在写入健康，请稍等再开始"
+            return healthFinishSession
+        }
         let created = LiveSession(sport: sport, plannedRoute: route, teammates: teammates)
         activeSession = created
         return created
@@ -908,8 +916,11 @@ final class PhoneAppState: ObservableObject {
     /// `finishWorkout` on a mirrored watch can sit for tens of seconds, and the
     /// import walks the whole Health history. The local row is already saved.
     func reconcileHealthWrite(session: LiveSession, workoutID: UUID) {
+        healthFinishSession = session
+        isClosingHealthSession = true
         Task { @MainActor in
             if let healthID = await session.commitHealthWrite() {
+                self.releaseHealthFinish(session)
                 attachHealthKitWrite(workoutID: workoutID, healthKitUUID: healthID)
                 guard var anchored = database.workouts.first(where: { $0.id == workoutID }) else { return }
                 anchored.healthKitUUID = healthID
@@ -921,11 +932,20 @@ final class PhoneAppState: ObservableObject {
                 noteHealthFold(session: session, fold: fold)
             } else {
                 session.abandonHealthWrite()
+                self.releaseHealthFinish(session)
                 await importFromApple()
                 let fold = await absorbPendingHealthTwins(workoutID: workoutID, retries: 8)
                 noteHealthFold(session: session, fold: fold)
             }
         }
+    }
+
+    /// Drops the hold once this session's HealthKit builder has closed.
+    /// A later finish must not clear a newer hold.
+    private func releaseHealthFinish(_ session: LiveSession) {
+        guard healthFinishSession === session else { return }
+        healthFinishSession = nil
+        isClosingHealthSession = false
     }
 
     private func noteHealthFold(session: LiveSession, fold: AppleHealth.FoldParallelOutcome) {

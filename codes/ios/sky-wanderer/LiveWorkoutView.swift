@@ -30,6 +30,10 @@ struct LiveWorkoutView: View {
         .background(LivePopLock())
         .task {
             guard !started else { return }
+            guard !app.isClosingHealthSession else {
+                app.banner = "上一趟还在写入健康，请稍等再开始"
+                return
+            }
             started = true
             let live = app.session(for: draft.sport, route: draft.plannedRoute(saved: app.savedRoutes, workouts: app.workouts).points, teammates: draft.members)
             live.liveActivity = WorkoutLiveActivityCenter.shared
@@ -109,8 +113,10 @@ struct LiveWorkoutView: View {
         let workoutID = saved.id
         showEndReview = false
         completing = false
-        app.noteFinished()
+        // Hold the HealthKit session before the live view goes away, so GO cannot
+        // open a second workout while a mirrored finish is still waiting on the watch.
         app.reconcileHealthWrite(session: finishing, workoutID: workoutID)
+        app.noteFinished()
     }
 
     private func averagePaceSecPerKm(_ session: LiveSession) -> Double {
