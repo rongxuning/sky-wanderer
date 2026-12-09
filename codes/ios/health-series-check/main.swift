@@ -884,6 +884,22 @@ let shortBlip = HealthSeries.track(
 check(shortBlip.splits.count == 2, "a 10 m gps blip does not replace a 2 km curve, got \(shortBlip.splits.count)")
 check(shortBlip.splits.allSatisfy { !$0.partial && abs($0.distanceMeters - 1_000) < 1 }, "the 2 km curve stays two full kilometers")
 
+let missingTotal = HealthSeries.track(
+    route: northRoute(count: 3, stepMeters: 5, stepSeconds: 10, firstOffset: 0, altitude: 20),
+    distanceSamples: [
+        sample(0, 600, 1_000),
+        sample(600, 1_200, 1_000)
+    ],
+    workoutStart: start,
+    workoutEnd: start.addingTimeInterval(1_200),
+    referenceDistanceMeters: 0,
+    heartRate: [],
+    cadence: []
+)
+check(missingTotal.splits.count == 2, "a missing total does not let a 10 m blip replace the distance curve, got \(missingTotal.splits.count)")
+check(missingTotal.splits.allSatisfy { !$0.partial && abs($0.distanceMeters - 1_000) < 1 }, "the curve stays two full kilometers when the total is missing")
+near(missingTotal.pace.first?.value ?? 0, 600, tolerance: 2, "pace stays on the distance curve when the total is missing")
+
 let unscaled = HealthSeries.track(
     route: lineRoute(points: 26, pauseAt: -1, pauseSeconds: 0),
     distanceSamples: [],

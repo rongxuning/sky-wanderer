@@ -288,11 +288,13 @@ enum HealthSeries {
         let progress = progressSeries(sampled)
         let routeMeters = followed.last?.meters ?? 0
         // A long trace can replace the distance curve. A trace under 50 m only
-        // stands in when the workout itself is that short, so a 10 m blip cannot
-        // replace a real kilometer curve.
+        // stands in when the workout total is itself that short. A missing total
+        // is 0, which is not a short workout, so a 10 m blip cannot replace a
+        // multi-kilometer distance curve.
+        let shortWorkout = Format.showsListedKilometer(referenceDistanceMeters) && referenceDistanceMeters < 50
         let routeUsable = followed.count >= 2
             && Format.showsListedKilometer(routeMeters)
-            && (routeMeters >= 50 || (referenceDistanceMeters.isFinite && referenceDistanceMeters < 50))
+            && (routeMeters >= 50 || shortWorkout)
         let official = trustedOfficialDistance(progress, officialMeters: referenceDistanceMeters)
         let paceTimeline: [TimedDistance]
         if routeUsable {
