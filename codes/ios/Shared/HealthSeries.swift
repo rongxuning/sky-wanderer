@@ -766,7 +766,7 @@ enum HealthSeries {
         let leftover = officialMeters - Double(boundaries.count) * 1000
         let endWall = elapsed > startWall ? elapsed : startWall
         let partialDt = movingSeconds(from: startWall, to: endWall, pauses: pauses)
-        if leftover > 30, partialDt > 0 {
+        if Format.showsListedKilometer(leftover), partialDt > 0 {
             rows.append(KilometerSplit(
                 index: rows.count + 1,
                 paceSecPerKm: partialDt / (leftover / 1000),
@@ -855,7 +855,7 @@ enum HealthSeries {
         }
         let leftover = last.meters - Double(nextKilometer - 1) * 1000
         let dt = max(0, last.movingSecond - splitStartMoving)
-        if leftover > 30, dt > 0 {
+        if Format.showsListedKilometer(leftover), dt > 0 {
             splits.append(KilometerSplit(
                 index: splits.count + 1,
                 paceSecPerKm: dt / (leftover / 1000),
@@ -1001,7 +1001,7 @@ extension WorkoutRecord {
         let completed = splits.filter { !$0.partial }
         guard completed.count == full else { return false }
         guard completed.allSatisfy({ abs($0.distanceMeters - 1000) < 5 }) else { return false }
-        if remainder > 30 {
+        if Format.showsListedKilometer(remainder) {
             guard let last = splits.last, last.partial, last.distanceMeters > 0 else { return false }
             guard abs(last.distanceMeters - remainder) < 15 else { return false }
         } else if splits.contains(where: \.partial) {

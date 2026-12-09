@@ -537,7 +537,7 @@ final class LiveSession: ObservableObject {
         #endif
         scrubStationaryTrack()
         let leftover = distanceMeters - splitStartDistance
-        if leftover > 30 {
+        if Format.showsListedKilometer(leftover) {
             closeSplit(distance: leftover, partial: true)
         }
         leavingApple = true

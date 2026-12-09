@@ -359,10 +359,10 @@ enum RecordListCardText {
         return String(format: "%02d:%02d:%02d", seconds / 3600, (seconds % 3600) / 60, seconds % 60)
     }
 
-    /// One decimal and 公里, or 「—」 at or below 1 meter.
+    /// Two decimals and 公里, or 「—」 at or below 1 meter.
     static func distance(_ meters: Double) -> String {
         guard meters.isFinite, meters > 1 else { return "—" }
-        return String(format: "%.1f", meters / 1000) + "公里"
+        return String(format: "%.2f", meters / 1000) + "公里"
     }
 
     /// Whole kilocalories and 千卡, or 「—」 when none were recorded.
