@@ -1500,37 +1500,99 @@ final class AppleWorkoutRecorder: NSObject, HKWorkoutSessionDelegate, HKLiveWork
     }
 
     /// Phone-started session (no watch). This device is the primary and the only saver.
+    /// HealthKit's finish callbacks have no deadline. A missing one used to leave the
+    /// phone unable to start another workout, so each step gives up after 8 seconds.
     private func finishOnThisDevice(
         session: HKWorkoutSession,
         builder: HKLiveWorkoutBuilder,
         sport: SportKind,
         route: [GeoPoint]
     ) async -> FinishOutcome {
-        await stamp(builder, sport: sport, startPin: route.first)
+        let stamped = await stamp(builder, sport: sport, startPin: route.first)
         session.end()
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+        guard stamped else {
+            return abandonStuckFinish(session: session, builder: builder)
+        }
+        let collected = await waitForCallback(nanoseconds: Self.healthCallbackTimeout, fallback: false) { resume in
             builder.endCollection(withEnd: Date()) { _, _ in
-                continuation.resume()
+                resume(true)
             }
         }
-        let workout: HKWorkout? = await withCheckedContinuation { continuation in
+        guard collected else {
+            return abandonStuckFinish(session: session, builder: builder)
+        }
+        let workout: HKWorkout? = await waitForCallback(nanoseconds: Self.healthCallbackTimeout, fallback: nil) { resume in
             builder.finishWorkout { workout, _ in
-                continuation.resume(returning: workout)
+                resume(workout)
             }
+        }
+        guard let workout else {
+            return abandonStuckFinish(session: session, builder: builder)
         }
         self.session = nil
         self.builder = nil
         recordedSport = .other
         tagsTrailRun = false
         var routeError: String?
-        if let workout, !route.isEmpty {
+        if !route.isEmpty {
             do {
                 try await save(route: route, workout: workout)
             } catch {
                 routeError = error.localizedDescription
             }
         }
-        return FinishOutcome(healthID: workout?.uuid.uuidString, routeError: routeError)
+        return FinishOutcome(healthID: workout.uuid.uuidString, routeError: routeError)
+    }
+
+    /// HealthKit finish step. 8 seconds is long enough for a live callback and short
+    /// enough that a missing one cannot hold the next workout shut.
+    private static let healthCallbackTimeout: UInt64 = 8_000_000_000
+
+    /// Resumes the continuation on the first result. The sleep and the HealthKit
+    /// callback can both arrive; the second one is ignored.
+    private func waitForCallback<T>(
+        nanoseconds: UInt64,
+        fallback: T,
+        _ start: @escaping (@escaping (T) -> Void) -> Void
+    ) async -> T {
+        let gate = ResumeGate()
+        return await withCheckedContinuation { continuation in
+            start { value in
+                if gate.claim() { continuation.resume(returning: value) }
+            }
+            Task {
+                try? await Task.sleep(nanoseconds: nanoseconds)
+                if gate.claim() { continuation.resume(returning: fallback) }
+            }
+        }
+    }
+
+    /// First caller wins. HealthKit's queue and the timeout task are not the same thread.
+    private final class ResumeGate: @unchecked Sendable {
+        private let lock = NSLock()
+        private var fired = false
+
+        func claim() -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            if fired { return false }
+            fired = true
+            return true
+        }
+    }
+
+    /// Drops a builder whose finish callback never arrived, so HealthKit can open another session.
+    private func abandonStuckFinish(
+        session: HKWorkoutSession,
+        builder: HKLiveWorkoutBuilder
+    ) -> FinishOutcome {
+        self.session = nil
+        self.builder = nil
+        recordedSport = .other
+        tagsTrailRun = false
+        builder.discardWorkout()
+        session.end()
+        return FinishOutcome(healthID: nil, routeError: "健康写入超时")
     }
 
     /// Ask the watch to finish the primary, then discard this mirror so it cannot save a twin.
@@ -1670,20 +1732,22 @@ final class AppleWorkoutRecorder: NSObject, HKWorkoutSessionDelegate, HKLiveWork
     }
 
     /// Indoor / outdoor / brand / trail. Retried once — a missed stamp leaves a blank Fitness icon.
-    private func stamp(_ builder: HKLiveWorkoutBuilder, sport: SportKind, startPin: GeoPoint?) async {
+    /// Returns false when HealthKit never calls back, so finish can drop the builder.
+    private func stamp(_ builder: HKLiveWorkoutBuilder, sport: SportKind, startPin: GeoPoint?) async -> Bool {
         let metadata = sport.healthKitFinishMetadata(startPin: startPin)
-        var stamped = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+        let first: Bool? = await waitForCallback(nanoseconds: Self.healthCallbackTimeout, fallback: nil) { resume in
             builder.addMetadata(metadata) { success, _ in
-                continuation.resume(returning: success)
+                resume(success)
             }
         }
-        if !stamped {
-            _ = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
-                builder.addMetadata(metadata) { success, _ in
-                    continuation.resume(returning: success)
-                }
+        if first == nil { return false }
+        if first == true { return true }
+        let second: Bool? = await waitForCallback(nanoseconds: Self.healthCallbackTimeout, fallback: nil) { resume in
+            builder.addMetadata(metadata) { success, _ in
+                resume(success)
             }
         }
+        return second == true
     }
 
     func workoutSession(_ workoutSession: HKWorkoutSession, didChangeTo toState: HKWorkoutSessionState, from fromState: HKWorkoutSessionState, date: Date) {}

@@ -1209,7 +1209,8 @@ struct WorkoutDetailView: View {
             accent: SkyTheme.Color.Metric.pace,
             bands: WorkoutDetailMath.paceBands,
             invert: true,
-            paintCrossings: true
+            paintCrossings: true,
+            coverSeconds: workout.trainingDuration
         )
     }
 
@@ -1868,6 +1869,8 @@ private struct ZoneSeriesCard: View {
     /// A straight segment between two samples can cross several bands.
     /// Split the stroke on the cutoffs for both heart rate and pace.
     var paintCrossings: Bool = false
+    /// Moving time the pace bars must add up to. Heart rate leaves this nil.
+    var coverSeconds: Double? = nil
 
     private var samples: [ChartSample] {
         WorkoutDetailMath.plotSamples(points)
@@ -1917,7 +1920,7 @@ private struct ZoneSeriesCard: View {
     }
 
     private var zoneRows: some View {
-        let shares = WorkoutDetailMath.shares(points: points, bands: bands)
+        let shares = WorkoutDetailMath.shares(points: points, bands: bands, covering: coverSeconds)
         return VStack(spacing: SkyTheme.Spacing.related) {
             ForEach(Array(shares.enumerated()), id: \.element.id) { index, share in
                 ZoneShareRow(
@@ -2590,8 +2593,12 @@ private enum WorkoutDetailMath {
     }
 
     /// Time in each band. The body lives on `ZoneDwell` so session load cannot drift from this card.
-    static func shares(points: [SeriesPoint], bands: [ZoneBand]) -> [ZoneShare] {
-        ZoneDwell.shares(points: points, bands: bands)
+    static func shares(
+        points: [SeriesPoint],
+        bands: [ZoneBand],
+        covering duration: TimeInterval? = nil
+    ) -> [ZoneShare] {
+        ZoneDwell.shares(points: points, bands: bands, covering: duration)
     }
 
     static func elevationProfile(_ workout: WorkoutRecord) -> ElevationProfile {

@@ -20,6 +20,10 @@ final class PhoneAppState: ObservableObject {
     @Published var banner = ""
     @Published var activeSession: LiveSession?
     @Published var finishedToken = 0
+    /// The workout whose HealthKit session is still inside `finishWorkout`.
+    /// A new live session must wait; a mirrored watch can hold this for tens of seconds.
+    @Published private(set) var isClosingHealthSession = false
+    private var healthFinishSession: LiveSession?
 
     private let filename = "phone.json"
     private var pendingResetEmail: String?
@@ -881,6 +885,10 @@ final class PhoneAppState: ObservableObject {
         if let activeSession, activeSession.phase != .finished {
             return activeSession
         }
+        if let healthFinishSession {
+            banner = "上一趟还在写入健康，请稍等再开始"
+            return healthFinishSession
+        }
         let created = LiveSession(sport: sport, plannedRoute: route, teammates: teammates)
         activeSession = created
         return created
@@ -901,6 +909,62 @@ final class PhoneAppState: ObservableObject {
                     height: RecordListCardLayout.mapHeight
                 )
             )
+        }
+    }
+
+    /// Health finish, twin fold, and import. The end sheet does not wait on this:
+    /// `finishWorkout` on a mirrored watch can sit for tens of seconds, and the
+    /// import walks the whole Health history. The local row is already saved.
+    func reconcileHealthWrite(session: LiveSession, workoutID: UUID) {
+        healthFinishSession = session
+        isClosingHealthSession = true
+        Task { @MainActor in
+            let commit = Task { @MainActor in
+                await session.commitHealthWrite()
+            }
+            // Watch finish is already capped (12s + 8s + 20s) and each phone callback
+            // gives up after 8s. This is the backstop if one of those waits still never returns.
+            let watchdog = Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 70_000_000_000)
+                self.releaseHealthFinish(session)
+            }
+            let healthID = await commit.value
+            watchdog.cancel()
+            self.releaseHealthFinish(session)
+            if let healthID {
+                attachHealthKitWrite(workoutID: workoutID, healthKitUUID: healthID)
+                guard var anchored = database.workouts.first(where: { $0.id == workoutID }) else { return }
+                anchored.healthKitUUID = healthID
+                var fold = await foldParallelHealthWorkouts(around: anchored)
+                await importFromApple()
+                if let latest = database.workouts.first(where: { $0.id == workoutID }) {
+                    fold = await foldParallelHealthWorkouts(around: latest)
+                }
+                noteHealthFold(session: session, fold: fold)
+            } else {
+                session.abandonHealthWrite()
+                await importFromApple()
+                let fold = await absorbPendingHealthTwins(workoutID: workoutID, retries: 8)
+                noteHealthFold(session: session, fold: fold)
+            }
+        }
+    }
+
+    /// Drops the hold once this session's HealthKit builder has closed.
+    /// A later finish must not clear a newer hold.
+    private func releaseHealthFinish(_ session: LiveSession) {
+        guard healthFinishSession === session else { return }
+        healthFinishSession = nil
+        isClosingHealthSession = false
+    }
+
+    private func noteHealthFold(session: LiveSession, fold: AppleHealth.FoldParallelOutcome) {
+        if let warning = session.routeSaveWarning, !warning.isEmpty {
+            banner = warning
+        } else if !fold.foreignHealthUUIDs.isEmpty {
+            banner = "健身里若还有系统自动记录，请在健康 App 里删掉那一条，只留 Sky。"
+        } else if !fold.undeletedOwnedUUIDs.isEmpty {
+            banner = "健身里若还有多余的 Sky 记录，请在健康 App 里删掉重复的那一条。"
         }
     }
 

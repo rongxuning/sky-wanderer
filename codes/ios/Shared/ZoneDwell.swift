@@ -53,26 +53,47 @@ enum ZoneDwell {
     /// Time in each band.
     ///
     /// A gap longer than `TrainingSeriesMath.pauseGapSeconds` is a pause and is
-    /// left out, matching the training average. That rule is right for pace,
-    /// which is sampled about every 10–20 seconds of movement.
-    ///
-    /// Heart rate is not. HealthKit samples are thinned to `HealthSeries.maxPoints`
-    /// (720). On a long workout the stored points sit more than 30 seconds apart,
-    /// so every interval was classified as a pause and every zone reported 0%
+    /// left out, matching the training average. Heart rate needs the fallback
+    /// below: HealthKit samples are thinned to `HealthSeries.maxPoints` (720).
+    /// On a long workout the stored points sit more than 30 seconds apart, so
+    /// every interval was classified as a pause and every zone reported 0%
     /// while the chart still drew the series. When the pause rule counts nothing,
     /// treat the series' own spacing as the sample interval: keep gaps up to
     /// 1.5× the median, drop a hole that is much longer, and split each kept
     /// interval across the bands the value crosses.
-    static func shares(points: [SeriesPoint], bands: [ZoneBand]) -> [ZoneShare] {
-        let ordered = uniqued(points)
-        let held = dwell(ordered, bands: bands, limit: TrainingSeriesMath.pauseGapSeconds, interpolate: false)
-        if held.reduce(0, +) > 0 || ordered.count < 2 {
+    ///
+    /// `covering` is the moving duration the bars must add up to. Pace samples
+    /// start late (no GPS speed yet) and are stamped on moving time, so the gap
+    /// before the first sample is not a pause. The first pace is held back to
+    /// zero and the last pace is held out to `covering`. Heart rate omits this
+    /// and keeps the pause cutoff.
+    static func shares(
+        points: [SeriesPoint],
+        bands: [ZoneBand],
+        covering duration: TimeInterval? = nil
+    ) -> [ZoneShare] {
+        var ordered = uniqued(points)
+        let cover = duration.flatMap { value -> Double? in
+            guard value.isFinite, value > 0 else { return nil }
+            return value
+        }
+        if let cover, let first = ordered.first {
+            if first.second > 0.05 {
+                ordered.insert(SeriesPoint(second: 0, value: first.value), at: 0)
+            }
+            if let last = ordered.last, cover - last.second > 0.05 {
+                ordered.append(SeriesPoint(second: cover, value: last.value))
+            }
+        }
+        let limit = cover ?? TrainingSeriesMath.pauseGapSeconds
+        let held = dwell(ordered, bands: bands, limit: limit, interpolate: false)
+        if held.reduce(0, +) > 0 || ordered.count < 2 || cover != nil {
             return packaged(bands, held)
         }
         let gaps = (1..<ordered.count).map { ordered[$0].second - ordered[$0 - 1].second }.filter { $0 > 0 }
         guard let typical = median(gaps) else { return packaged(bands, held) }
-        let limit = max(TrainingSeriesMath.pauseGapSeconds, typical * 1.5)
-        let crossed = dwell(ordered, bands: bands, limit: limit, interpolate: true)
+        let widened = max(TrainingSeriesMath.pauseGapSeconds, typical * 1.5)
+        let crossed = dwell(ordered, bands: bands, limit: widened, interpolate: true)
         return packaged(bands, crossed)
     }
 

@@ -59,8 +59,10 @@ final class LiveSession: ObservableObject {
     @Published private(set) var heartSeries: [SeriesPoint] = []
     /// Cadence samples taken while moving, in steps per minute.
     @Published private(set) var cadenceSeries: [SeriesPoint] = []
-    /// Pace samples taken while moving, in seconds per kilometer.
+    /// Instantaneous GPS pace, seconds per kilometer. Empty until speed is known.
     @Published private(set) var paceSeries: [SeriesPoint] = []
+    /// Cumulative pace, elapsed moving time ÷ distance. The live chart's 平均 line.
+    @Published private(set) var averagePaceSeries: [SeriesPoint] = []
     /// Downsampled for the map. The saved record and the HealthKit route use `recordedRoute`.
     @Published var route: [GeoPoint] = []
     /// Latest accepted fix. The live map recenters on this, including before the track has two points.
@@ -81,6 +83,7 @@ final class LiveSession: ObservableObject {
     private let recorder = AppleWorkoutRecorder()
     private let sync: TeammateSync = LocalTeammateSimulator()
     private let pedometer = CMPedometer()
+    private let altimeter = CMAltimeter()
     private let location = CLLocationManager()
     private let locationProxy = LocationProxy()
     /// HealthKit samples from the watch or a Bluetooth strap while this session runs.
@@ -95,6 +98,20 @@ final class LiveSession: ObservableObject {
     private var lastAltitude: Double?
     /// Thresholded climb/drop. Raw GPS altitude still updates `altitudeMeters` for display.
     private var elevationTotals = ElevationNoise.Totals()
+    /// Relative altitude from the barometer, once a sample has arrived.
+    private var barometerRelative: Double?
+    /// GPS altitude at the first barometer sample. Chart altitudes are anchor + relative.
+    private var barometerAnchor: Double?
+    /// Short window so a one-second pressure pulse (traffic under a bridge) does not count.
+    private var barometerWindow: [Double] = []
+    /// True after climb totals have been reset onto the barometer.
+    private var usesBarometerClimb = false
+    /// False after `stopAltimeter`, so a late callback cannot feed the simulation.
+    private var acceptBarometer = false
+    /// `paceSecPerKm` came from GPS speed, not from elapsed ÷ distance.
+    private var paceFromSpeed = false
+    /// Moving time of the last GPS speed sample. Stale speed is not a realtime pace point.
+    private var paceSpeedElapsed: TimeInterval = -1
     /// First fix after resume is the cached pre-pause coordinate. Do not anchor on it.
     private var ignoreNextLocation = false
     /// Samples stamped before this were taken during the pause.
@@ -201,6 +218,7 @@ final class LiveSession: ObservableObject {
                 // first seconds of the track and any early HealthKit samples are kept.
                 startPedometer()
                 startLocation()
+                startAltimeter()
                 startHeartProbe()
                 if await watchMirror {
                     scheduleTeammates()
@@ -480,6 +498,9 @@ final class LiveSession: ObservableObject {
         // Drop the altitude baseline so resume does not credit pause-time GPS
         // wander as climb/descent. Cumulative gain/loss stay as-is.
         elevationTotals.baselineMeters = nil
+        // The altimeter keeps running. noteBarometer still refreshes the median
+        // while paused, and this nil baseline makes the first sample after resume
+        // a new zero instead of booking the pause as climb or descent.
         if usedApple { recorder.pause() }
         pedometer.stopUpdates()
         publishLive()
@@ -530,6 +551,7 @@ final class LiveSession: ObservableObject {
         pedometer.stopUpdates()
         seedIndoorStartPinIfNeeded()
         stopLocationUpdates()
+        stopAltimeter()
         heartProbe.stop()
         heartProbe.onHeart = nil
         #if os(iOS)
@@ -628,6 +650,7 @@ final class LiveSession: ObservableObject {
         clearLateMirrorHandler()
         usedApple = false
         stopLocationUpdates()
+        stopAltimeter()
         pedometer.stopUpdates()
         heartProbe.stop()
         heartProbe.onHeart = nil
@@ -777,6 +800,50 @@ final class LiveSession: ObservableObject {
         manager.startUpdatingLocation()
     }
 
+    /// Barometer relative altitude. GPS height under a bridge is often tens of meters
+    /// off and then "corrects" on open road; the pressure sensor does not follow that jump.
+    private func startAltimeter() {
+        guard sport.usesOutdoorLocation else { return }
+        guard CMAltimeter.isRelativeAltitudeAvailable() else { return }
+        acceptBarometer = true
+        altimeter.startRelativeAltitudeUpdates(to: .main) { [weak self] data, _ in
+            guard let relative = data?.relativeAltitude.doubleValue, relative.isFinite else { return }
+            Task { @MainActor in
+                self?.noteBarometer(relative)
+            }
+        }
+    }
+
+    private func stopAltimeter() {
+        acceptBarometer = false
+        altimeter.stopRelativeAltitudeUpdates()
+        barometerRelative = nil
+        barometerWindow.removeAll()
+    }
+
+    /// Median of the latest samples. A truck under the bridge can pulse pressure for a second.
+    private func smoothedBarometer(_ relative: Double) -> Double {
+        barometerWindow.append(relative)
+        if barometerWindow.count > 5 {
+            barometerWindow.removeFirst(barometerWindow.count - 5)
+        }
+        let sorted = barometerWindow.sorted()
+        return sorted[sorted.count / 2]
+    }
+
+    private func noteBarometer(_ relative: Double) {
+        guard acceptBarometer, phase == .running, !simulating, !leavingApple else { return }
+        let smoothed = smoothedBarometer(relative)
+        barometerRelative = smoothed
+        // Pause keeps the median current and does not move climb. Resume then
+        // seeds the cleared baseline with the altitude at resume, not the one from before the pause.
+        guard !paused else { return }
+        let anchorSource = barometerAnchor ?? recordedRoute.last?.altitude
+        guard let anchorSource else { return }
+        if barometerAnchor == nil { barometerAnchor = anchorSource }
+        adoptBarometer(anchor: barometerAnchor ?? anchorSource, relative: smoothed)
+    }
+
     /// Indoor / strength sessions only need the gym location once.
     /// Continuous updates until the first fix; then `apply` stops them.
     private func beginIndoorStartPin(_ manager: CLLocationManager) {
@@ -910,6 +977,8 @@ final class LiveSession: ObservableObject {
         if degrees < 0 { degrees += 360 }
         courseDegrees = degrees
         paceSecPerKm = 1000 / speed
+        paceFromSpeed = true
+        paceSpeedElapsed = elapsed
         heartRate = (sport.isRunFamily ? 156 : 118) + sin(elapsed / 12) * 6
         cadence = sport.isRunFamily ? 174 + sin(elapsed / 9) * 4 : 110 + sin(elapsed / 10) * 3
         // HealthKit is not feeding energy here. Rough display estimate only: 65 kcal/km running, 50 otherwise.
@@ -1040,6 +1109,8 @@ final class LiveSession: ObservableObject {
         startTeammates(at: fix)
         if location.speed > TrackNoise.minSpeedMetersPerSecond {
             paceSecPerKm = 1000 / location.speed
+            paceFromSpeed = true
+            paceSpeedElapsed = elapsed
         }
         appendPoint(fix)
         noteAltitude(location.altitude, verticalAccuracy: location.verticalAccuracy)
@@ -1112,7 +1183,12 @@ final class LiveSession: ObservableObject {
         heartSeries = []
         cadenceSeries = []
         paceSeries = []
+        averagePaceSeries = []
         strideSeries = []
+        paceFromSpeed = false
+        paceSpeedElapsed = -1
+        barometerAnchor = nil
+        usesBarometerClimb = false
         elevationSeries = []
         contactSeries = []
         powerSeries = []
@@ -1145,14 +1221,60 @@ final class LiveSession: ObservableObject {
     private func noteAltitude(_ altitude: Double, verticalAccuracy: Double = 5) {
         guard altitude.isFinite else { return }
         altitudeMeters = altitude
+        if let relative = barometerRelative {
+            if barometerAnchor == nil { barometerAnchor = altitude }
+            adoptBarometer(anchor: barometerAnchor ?? altitude, relative: relative)
+            return
+        }
+        let beforeGain = elevationTotals.gainMeters
+        let beforeLoss = elevationTotals.lossMeters
         ElevationNoise.note(
             altitude: altitude,
             verticalAccuracy: verticalAccuracy,
-            into: &elevationTotals
+            into: &elevationTotals,
+            opening: elapsed < 180
         )
+        publishElevationTotals()
+        guard elevationTotals.rebased, let baseline = elevationTotals.baselineMeters else { return }
+        // Opening correction (bridge → open sky) before any real hill: flatten the track.
+        // A later spike only corrects the point just stored, so earlier climb stays on the chart.
+        if beforeGain == 0, beforeLoss == 0 {
+            rewriteTrackAltitude(baseline)
+        } else if !recordedRoute.isEmpty {
+            recordedRoute[recordedRoute.count - 1].altitude = baseline
+            route = Self.displayRoute(recordedRoute)
+        }
+    }
+
+    /// Climb follows the barometer. GPS altitude stays on `altitudeMeters` for the watch.
+    private func adoptBarometer(anchor: Double, relative: Double) {
+        let smoothed = anchor + relative
+        if !usesBarometerClimb {
+            elevationTotals = ElevationNoise.Totals()
+            usesBarometerClimb = true
+            rewriteTrackAltitude(smoothed)
+        }
+        ElevationNoise.note(altitude: smoothed, verticalAccuracy: 0, into: &elevationTotals)
+        publishElevationTotals()
+        guard !recordedRoute.isEmpty else { return }
+        recordedRoute[recordedRoute.count - 1].altitude = smoothed
+        route = Self.displayRoute(recordedRoute)
+    }
+
+    private func publishElevationTotals() {
         lastAltitude = elevationTotals.baselineMeters
         elevationGainMeters = elevationTotals.gainMeters
         elevationLossMeters = elevationTotals.lossMeters
+    }
+
+    private func rewriteTrackAltitude(_ altitude: Double) {
+        for index in recordedRoute.indices {
+            recordedRoute[index].altitude = altitude
+        }
+        route = Self.displayRoute(recordedRoute)
+        for index in elevationSeries.indices {
+            elevationSeries[index].value = altitude
+        }
     }
 
     private func noteSplitProgress() {
@@ -1206,7 +1328,18 @@ final class LiveSession: ObservableObject {
     private func captureSample() {
         let second = elapsed
         // Heart rate and cadence are appended every tick above so live charts stay dense.
-        if paceSecPerKm > 0 { paceSeries.append(SeriesPoint(second: second, value: paceSecPerKm)) }
+        // Realtime pace is GPS speed only. The cumulative average is a separate curve,
+        // so a fallback elapsed÷distance value is not drawn as if it were instantaneous.
+        let speedFresh = paceFromSpeed && second - paceSpeedElapsed <= 8
+        if speedFresh, paceSecPerKm > 0, paceSecPerKm < 3_600 {
+            paceSeries.append(SeriesPoint(second: second, value: paceSecPerKm))
+        }
+        if distanceMeters > 30, second > 0 {
+            let average = second / (distanceMeters / 1000)
+            if average > 0, average < 3_600 {
+                averagePaceSeries.append(SeriesPoint(second: second, value: average))
+            }
+        }
         elevationSeries.append(SeriesPoint(second: second, value: lastAltitude ?? route.last?.altitude ?? 0))
         if simulating {
             let stride = sport.isRunFamily ? 1.12 + sin(elapsed / 15) * 0.06 : 0.76 + sin(elapsed / 18) * 0.04

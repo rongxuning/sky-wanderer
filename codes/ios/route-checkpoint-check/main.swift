@@ -223,6 +223,38 @@ check(
     "invalid verticalAccuracy is ignored"
 )
 
+// Started under a bridge: the first altitudes are a bad lock. Leaving the bridge
+// corrects them. That correction is not climb or descent while the opening is unconfirmed.
+var bridge = ElevationNoise.Totals()
+check(ElevationNoise.note(altitude: 30, verticalAccuracy: 18, into: &bridge, opening: true), "bridge baseline")
+check(ElevationNoise.note(altitude: 26, verticalAccuracy: 16, into: &bridge, opening: true), "bridge step rebases")
+check(bridge.rebased && bridge.gainMeters == 0 && bridge.lossMeters == 0, "unconfirmed drop is not descent")
+check(ElevationNoise.note(altitude: 18, verticalAccuracy: 12, into: &bridge, opening: true), "still rebasing")
+check(ElevationNoise.note(altitude: 10, verticalAccuracy: 6, into: &bridge, opening: true), "open-sky altitude replaces the bridge")
+near(bridge.gainMeters, 0, 0.001, "bridge correction adds no climb")
+near(bridge.lossMeters, 0, 0.001, "bridge correction adds no descent")
+near(bridge.baselineMeters ?? -1, 10, 0.001, "baseline is the open-sky altitude")
+for sample in [10.4, 9.7, 10.2, 9.9] {
+    check(!ElevationNoise.note(altitude: sample, verticalAccuracy: 5, into: &bridge, opening: true), "flat road holds the baseline")
+}
+check(bridge.stableFixes >= ElevationNoise.confirmFixes, "flat samples confirm the baseline")
+check(ElevationNoise.note(altitude: 14, verticalAccuracy: 5, into: &bridge, opening: true), "a real rise after settling counts")
+check(!bridge.rebased, "settled rise is terrain")
+near(bridge.gainMeters, 4, 0.001, "4m of real climb after the bridge")
+near(bridge.lossMeters, 0, 0.001, "settled climb did not add descent")
+
+// A single GPS spike larger than a hill step still rebases during the opening.
+var spike = ElevationNoise.Totals()
+ElevationNoise.note(altitude: 12, verticalAccuracy: 5, into: &spike, opening: true)
+for _ in 0..<6 {
+    ElevationNoise.note(altitude: 12.4, verticalAccuracy: 5, into: &spike, opening: true)
+}
+let climbBeforeSpike = spike.gainMeters
+check(ElevationNoise.note(altitude: 28, verticalAccuracy: 5, into: &spike, opening: true), "8m-class jump rebases")
+check(spike.rebased, "spike is marked as a rebase")
+near(spike.gainMeters, climbBeforeSpike, 0.001, "spike adds no climb")
+near(spike.lossMeters, 0, 0.001, "spike adds no descent")
+
 check(
     TrackNoise.acceptsTrackFix(horizontalAccuracy: 8, speedMetersPerSecond: -1, movedMeters: 0, isFirst: true),
     "first fix with good accuracy is kept"

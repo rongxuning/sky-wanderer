@@ -30,6 +30,10 @@ struct LiveWorkoutView: View {
         .background(LivePopLock())
         .task {
             guard !started else { return }
+            guard !app.isClosingHealthSession else {
+                app.banner = "上一趟还在写入健康，请稍等再开始"
+                return
+            }
             started = true
             let live = app.session(for: draft.sport, route: draft.plannedRoute(saved: app.savedRoutes, workouts: app.workouts).points, teammates: draft.members)
             live.liveActivity = WorkoutLiveActivityCenter.shared
@@ -63,7 +67,7 @@ struct LiveWorkoutView: View {
                 onComplete: { keepRoute in
                     guard !completing else { return }
                     completing = true
-                    Task { await completeWorkout(keepRoute: keepRoute) }
+                    completeWorkout(keepRoute: keepRoute)
                 }
             )
             .interactiveDismissDisabled(true)
@@ -87,9 +91,13 @@ struct LiveWorkoutView: View {
         showEndReview = false
     }
 
-    private func completeWorkout(keepRoute: Bool) async {
-        guard let session else { return }
-        // Sky first, then Health write-back, then register UUID and fold twins.
+    private func completeWorkout(keepRoute: Bool) {
+        guard let session else {
+            completing = false
+            return
+        }
+        // Local row first. Health finish, twin fold, and the full import used to
+        // keep this sheet on「保存中」— a mirrored watch alone can wait 12s + 8s.
         let record = session.stopLocal()
         var saved = record
         saved.plannedRouteID = TrainingRouteDraft.libraryRouteID(
@@ -101,38 +109,13 @@ struct LiveWorkoutView: View {
             app.saveWorkoutTrackAsRoute(saved)
         }
         app.markPendingHealthWrite(workoutID: saved.id)
-        if let healthID = await session.commitHealthWrite() {
-            app.attachHealthKitWrite(workoutID: saved.id, healthKitUUID: healthID)
-            var anchored = saved
-            anchored.healthKitUUID = healthID
-            var fold = await app.foldParallelHealthWorkouts(around: anchored)
-            // Catch a Watch / Fitness twin that landed in Health just after finish.
-            // Second fold is authoritative for what is still left in Fitness.
-            await app.importFromApple()
-            if let latest = app.workouts.first(where: { $0.id == saved.id }) {
-                fold = await app.foldParallelHealthWorkouts(around: latest)
-            }
-            if let warning = session.routeSaveWarning, !warning.isEmpty {
-                app.banner = warning
-            } else if !fold.foreignHealthUUIDs.isEmpty {
-                app.banner = "健身里若还有系统自动记录，请在健康 App 里删掉那一条，只留 Sky。"
-            } else if !fold.undeletedOwnedUUIDs.isEmpty {
-                app.banner = "健身里若还有多余的 Sky 记录，请在健康 App 里删掉重复的那一条。"
-            }
-        } else {
-            session.abandonHealthWrite()
-            await app.importFromApple()
-            let fold = await app.absorbPendingHealthTwins(workoutID: saved.id, retries: 8)
-            if let warning = session.routeSaveWarning, !warning.isEmpty {
-                app.banner = warning
-            } else if !fold.foreignHealthUUIDs.isEmpty {
-                app.banner = "健身里若还有系统自动记录，请在健康 App 里删掉那一条，只留 Sky。"
-            } else if !fold.undeletedOwnedUUIDs.isEmpty {
-                app.banner = "健身里若还有多余的 Sky 记录，请在健康 App 里删掉重复的那一条。"
-            }
-        }
+        let finishing = session
+        let workoutID = saved.id
         showEndReview = false
         completing = false
+        // Hold the HealthKit session before the live view goes away, so GO cannot
+        // open a second workout while a mirrored finish is still waiting on the watch.
+        app.reconcileHealthWrite(session: finishing, workoutID: workoutID)
         app.noteFinished()
     }
 
@@ -738,14 +721,22 @@ private struct LiveDetailModules: View {
     }
 
     private var paceCard: some View {
-        let usable = session.paceSeries.filter { $0.value.isFinite && $0.value > 0 && $0.value < 3_600 }
-        let samples = LiveSeriesPlot.paced(usable)
+        let realtime = session.paceSeries.filter { $0.value.isFinite && $0.value > 0 && $0.value < 3_600 }
+        let averaged = session.averagePaceSeries.filter { $0.value.isFinite && $0.value > 0 && $0.value < 3_600 }
         let current = session.paceSecPerKm
         let average = averagePaceSecPerKm
+        let elapsed = max(session.elapsed, 0)
+        let realtimeLine = LivePaceZones.holdTail(realtime, to: elapsed)
+        let averageLine = LivePaceZones.span(averaged, from: 0, to: elapsed, tail: average)
+        let realtimePlot = LiveSeriesPlot.paced(realtimeLine)
+        let averagePlot = LiveSeriesPlot.paced(averageLine)
+        let zonePoints = LivePaceZones.merged(realtime: realtimeLine, average: averageLine)
+        let showRealtime = realtimePlot.count >= 2
+        let showAverage = averagePlot.count >= 2
         return VStack(alignment: .leading, spacing: 12) {
             LiveSectionTitle(title: "配速区间（分钟/公里）")
             Group {
-                if samples.count >= 2 {
+                if showRealtime || showAverage {
                     VStack(alignment: .leading, spacing: 12) {
                         HStack(alignment: .top, spacing: 8) {
                             LiveMetricHeadline(
@@ -760,15 +751,18 @@ private struct LiveDetailModules: View {
                             )
                         }
                         LiveTimeChart(
-                            samples: samples,
+                            samples: showRealtime ? realtimePlot : [],
                             accent: SkyTheme.Color.Metric.pace,
+                            average: showAverage ? averagePlot : [],
+                            averageColor: SkyTheme.Color.chartTrack,
                             bands: LivePaceZones.bands,
                             invert: true,
-                            yDomainOverride: WorkoutChartMath.paceScale(usable).domain
+                            yDomainOverride: WorkoutChartMath.paceScale(realtimeLine + averageLine).domain,
+                            xDomainOverride: 0...max(elapsed, 1)
                         )
                         .frame(height: 168)
                         .accessibilityHidden(true)
-                        LivePaceZoneList(points: usable)
+                        LivePaceZoneList(points: zonePoints, coverSeconds: elapsed)
                     }
                 } else {
                     Text("配速还在采集")
@@ -966,8 +960,11 @@ private struct LiveDetailModules: View {
     private var climbSummary: (climb: Int, drop: Int)? {
         let climb = Int(session.elevationGainMeters.rounded())
         let drop = Int(session.elevationLossMeters.rounded())
-        guard climb >= 1 || drop >= 1 else { return nil }
-        return (climb, drop)
+        if climb >= 1 || drop >= 1 { return (climb, drop) }
+        // A flat road is a result. Don't keep saying the altitude is still loading.
+        let settled = session.distanceMeters >= 50 || session.route.count >= 4
+        guard settled else { return nil }
+        return (0, 0)
     }
 
     private func showsElevation(_ samples: [ElevationSample]) -> Bool {
@@ -1146,11 +1143,13 @@ private struct LiveTimeChart: View {
     var invert: Bool = false
     /// Inverted pace domain from `WorkoutChartMath.paceScale`. Nil keeps a padded min–max.
     var yDomainOverride: ClosedRange<Double>? = nil
+    /// Training clock. Nil keeps the domain on the first and last sample.
+    var xDomainOverride: ClosedRange<Double>? = nil
 
     private var showsAverage: Bool { average.count >= 2 }
 
     var body: some View {
-        if showsAverage {
+        if showsAverage && samples.count >= 2 {
             chart
                 .chartLegend(position: .top, alignment: .leading, spacing: 4) {
                     HStack(spacing: 12) {
@@ -1176,15 +1175,30 @@ private struct LiveTimeChart: View {
                     .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
                     .foregroundStyle(averageColor)
                 }
-                ForEach(samples) { sample in
-                    LineMark(
-                        x: .value("秒", sample.x),
-                        y: .value("值", plotted(sample.y)),
-                        series: .value("曲线", "实时")
-                    )
-                    .interpolationMethod(.linear)
-                    .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
-                    .foregroundStyle(accent)
+                if let bands, !bands.isEmpty, samples.count >= 2 {
+                    ForEach(Self.segments(samples, bands: bands)) { segment in
+                        ForEach(segment.points) { point in
+                            LineMark(
+                                x: .value("秒", point.x),
+                                y: .value("值", plotted(point.y)),
+                                series: .value("段", segment.id)
+                            )
+                            .interpolationMethod(.linear)
+                            .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+                            .foregroundStyle(Self.zoneColor(segment.zone, fallback: accent))
+                        }
+                    }
+                } else {
+                    ForEach(samples) { sample in
+                        LineMark(
+                            x: .value("秒", sample.x),
+                            y: .value("值", plotted(sample.y)),
+                            series: .value("曲线", "实时")
+                        )
+                        .interpolationMethod(.linear)
+                        .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+                        .foregroundStyle(accent)
+                    }
                 }
             } else if let bands, !bands.isEmpty {
                 ForEach(Self.segments(samples, bands: bands)) { segment in
@@ -1286,6 +1300,9 @@ private struct LiveTimeChart: View {
     }
 
     private var xDomain: ClosedRange<Double> {
+        if let xDomainOverride, xDomainOverride.upperBound > xDomainOverride.lowerBound {
+            return xDomainOverride
+        }
         let xs = plottedPoints.map(\.x)
         let first = xs.min() ?? 0
         let last = xs.max() ?? 0
@@ -1565,13 +1582,47 @@ private enum LivePaceZones {
     static func index(of pace: Double) -> Int {
         bands.firstIndex { $0.contains(pace) } ?? 0
     }
+
+    /// Holds the last sample out to `end` so the line reaches the training clock.
+    static func holdTail(_ points: [SeriesPoint], to end: Double) -> [SeriesPoint] {
+        guard let last = points.last, end - last.second > 0.05, last.value > 0 else { return points }
+        return points + [SeriesPoint(second: end, value: last.value)]
+    }
+
+    /// Average line runs the whole workout. The tail is the headline pace.
+    static func span(_ points: [SeriesPoint], from start: Double, to end: Double, tail: Double) -> [SeriesPoint] {
+        guard end > start else { return points }
+        var copy = points
+        guard !copy.isEmpty else { return [] }
+        if let first = copy.first, first.second > start + 0.05 {
+            copy.insert(SeriesPoint(second: start, value: first.value), at: 0)
+        }
+        let value = tail > 0 && tail < 3_600 ? tail : copy.last?.value ?? 0
+        if let last = copy.last, end - last.second > 0.05, value > 0 {
+            copy.append(SeriesPoint(second: end, value: value))
+        }
+        return copy
+    }
+
+    /// Realtime pace wins at a shared second. Average fills the minutes before GPS speed.
+    static func merged(realtime: [SeriesPoint], average: [SeriesPoint]) -> [SeriesPoint] {
+        var values: [Double: Double] = [:]
+        for point in average where point.second.isFinite && point.value.isFinite && point.value > 0 {
+            values[point.second] = point.value
+        }
+        for point in realtime where point.second.isFinite && point.value.isFinite && point.value > 0 {
+            values[point.second] = point.value
+        }
+        return values.keys.sorted().map { SeriesPoint(second: $0, value: values[$0] ?? 0) }
+    }
 }
 
 private struct LivePaceZoneList: View {
     var points: [SeriesPoint]
+    var coverSeconds: Double
 
     var body: some View {
-        let shares = ZoneDwell.shares(points: points, bands: LivePaceZones.bands)
+        let shares = ZoneDwell.shares(points: points, bands: LivePaceZones.bands, covering: coverSeconds)
         return VStack(spacing: SkyTheme.Spacing.related) {
             ForEach(Array(shares.enumerated()), id: \.element.id) { index, share in
                 LiveZoneShareRow(
