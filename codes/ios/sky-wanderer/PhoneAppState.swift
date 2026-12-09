@@ -919,8 +919,19 @@ final class PhoneAppState: ObservableObject {
         healthFinishSession = session
         isClosingHealthSession = true
         Task { @MainActor in
-            if let healthID = await session.commitHealthWrite() {
+            let commit = Task { @MainActor in
+                await session.commitHealthWrite()
+            }
+            // Watch finish is already capped (12s + 8s + 20s) and each phone callback
+            // gives up after 8s. This is the backstop if one of those waits still never returns.
+            let watchdog = Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 70_000_000_000)
                 self.releaseHealthFinish(session)
+            }
+            let healthID = await commit.value
+            watchdog.cancel()
+            self.releaseHealthFinish(session)
+            if let healthID {
                 attachHealthKitWrite(workoutID: workoutID, healthKitUUID: healthID)
                 guard var anchored = database.workouts.first(where: { $0.id == workoutID }) else { return }
                 anchored.healthKitUUID = healthID
@@ -932,7 +943,6 @@ final class PhoneAppState: ObservableObject {
                 noteHealthFold(session: session, fold: fold)
             } else {
                 session.abandonHealthWrite()
-                self.releaseHealthFinish(session)
                 await importFromApple()
                 let fold = await absorbPendingHealthTwins(workoutID: workoutID, retries: 8)
                 noteHealthFold(session: session, fold: fold)
