@@ -18,39 +18,93 @@ enum ElevationNoise {
     /// Reject vertical fixes worse than this. Negative means the fix is invalid.
     static let maxVerticalAccuracyMeters = 25.0
 
+    /// Meters. One GPS jump this large during the opening is a sky-view correction, not a hill.
+    static let openingSpikeMeters = 8.0
+    /// Fixes that must agree before an opening altitude is trusted as terrain.
+    static let confirmFixes = 5
+    /// Vertical accuracy (meters) good enough to trust over a worse opening fix.
+    static let settleAccuracyMeters = 10.0
+
     struct Totals: Equatable {
         var gainMeters = 0.0
         var lossMeters = 0.0
         var baselineMeters: Double?
+        var baselineAccuracyMeters: Double?
+        var stableFixes = 0
+        /// Latest `note` moved the baseline and did not add climb or descent.
+        var rebased = false
     }
 
     /// Updates `totals` when `altitude` clears the step from the baseline.
-    /// Returns whether the baseline moved (a counted step or the first fix).
+    /// Returns whether the baseline moved (a counted step, a rebase, or the first fix).
+    ///
+    /// `opening` is the first minutes of a live GPS session. A fix under a bridge
+    /// often locks a wrong altitude, then corrects once the sky opens. While the
+    /// baseline is still unconfirmed, or the new fix is a spike / a clearly better
+    /// accuracy, that correction replaces the baseline and is not climb or descent.
     @discardableResult
     static func note(
         altitude: Double,
         verticalAccuracy: Double,
         into totals: inout Totals,
-        stepMeters: Double = gpsStepMeters
+        stepMeters: Double = gpsStepMeters,
+        opening: Bool = false
     ) -> Bool {
+        totals.rebased = false
         guard altitude.isFinite, stepMeters > 0 else { return false }
         guard verticalAccuracy >= 0, verticalAccuracy <= maxVerticalAccuracyMeters else { return false }
         guard let baseline = totals.baselineMeters else {
             totals.baselineMeters = altitude
+            totals.baselineAccuracyMeters = verticalAccuracy
+            totals.stableFixes = 1
             return true
         }
         let delta = altitude - baseline
+        if opening, shouldRebase(
+            delta: delta,
+            verticalAccuracy: verticalAccuracy,
+            totals: totals,
+            stepMeters: stepMeters
+        ) {
+            totals.baselineMeters = altitude
+            totals.baselineAccuracyMeters = verticalAccuracy
+            totals.stableFixes = 1
+            totals.rebased = true
+            return true
+        }
+        if abs(delta) < stepMeters {
+            totals.stableFixes += 1
+            if let known = totals.baselineAccuracyMeters {
+                totals.baselineAccuracyMeters = min(known, verticalAccuracy)
+            } else {
+                totals.baselineAccuracyMeters = verticalAccuracy
+            }
+            return false
+        }
         if delta >= stepMeters {
             totals.gainMeters += delta
             totals.baselineMeters = altitude
-            return true
-        }
-        if delta <= -stepMeters {
+        } else {
             totals.lossMeters -= delta
             totals.baselineMeters = altitude
-            return true
         }
-        return false
+        totals.baselineAccuracyMeters = verticalAccuracy
+        totals.stableFixes = 1
+        return true
+    }
+
+    /// Opening GPS: don't book a correction that arrives before the altitude has settled.
+    private static func shouldRebase(
+        delta: Double,
+        verticalAccuracy: Double,
+        totals: Totals,
+        stepMeters: Double
+    ) -> Bool {
+        guard abs(delta) >= stepMeters else { return false }
+        if abs(delta) >= openingSpikeMeters { return true }
+        if totals.stableFixes < confirmFixes { return true }
+        let accuracy = totals.baselineAccuracyMeters ?? verticalAccuracy
+        return verticalAccuracy + 4 <= accuracy
     }
 
     /// Same step rule as live GPS, for a stored point list (GPX / sidecar track).

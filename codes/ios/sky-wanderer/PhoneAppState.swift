@@ -904,6 +904,40 @@ final class PhoneAppState: ObservableObject {
         }
     }
 
+    /// Health finish, twin fold, and import. The end sheet does not wait on this:
+    /// `finishWorkout` on a mirrored watch can sit for tens of seconds, and the
+    /// import walks the whole Health history. The local row is already saved.
+    func reconcileHealthWrite(session: LiveSession, workoutID: UUID) {
+        Task { @MainActor in
+            if let healthID = await session.commitHealthWrite() {
+                attachHealthKitWrite(workoutID: workoutID, healthKitUUID: healthID)
+                guard var anchored = database.workouts.first(where: { $0.id == workoutID }) else { return }
+                anchored.healthKitUUID = healthID
+                var fold = await foldParallelHealthWorkouts(around: anchored)
+                await importFromApple()
+                if let latest = database.workouts.first(where: { $0.id == workoutID }) {
+                    fold = await foldParallelHealthWorkouts(around: latest)
+                }
+                noteHealthFold(session: session, fold: fold)
+            } else {
+                session.abandonHealthWrite()
+                await importFromApple()
+                let fold = await absorbPendingHealthTwins(workoutID: workoutID, retries: 8)
+                noteHealthFold(session: session, fold: fold)
+            }
+        }
+    }
+
+    private func noteHealthFold(session: LiveSession, fold: AppleHealth.FoldParallelOutcome) {
+        if let warning = session.routeSaveWarning, !warning.isEmpty {
+            banner = warning
+        } else if !fold.foreignHealthUUIDs.isEmpty {
+            banner = "健身里若还有系统自动记录，请在健康 App 里删掉那一条，只留 Sky。"
+        } else if !fold.undeletedOwnedUUIDs.isEmpty {
+            banner = "健身里若还有多余的 Sky 记录，请在健康 App 里删掉重复的那一条。"
+        }
+    }
+
     /// Marks a just-saved local row so an in-flight import can reclaim onto it only.
     func markPendingHealthWrite(workoutID: UUID) {
         mutate { database in

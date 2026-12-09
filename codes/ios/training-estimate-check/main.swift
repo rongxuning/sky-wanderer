@@ -287,6 +287,29 @@ near(scored.trainingScore, (137 / 180) * 100, 0.001, "training score still uses 
 check(scored.totalSessionLoad == 124, "stats total follows the Edwards session load")
 check(scored.averageSessionLoad == 124, "stats average follows the Edwards session load")
 
+// Pace zone bars cover the whole moving time. The first minute under a bridge
+// has no GPS speed, so samples used to start at 60s and the bars summed to 3:40
+// of a 4:40 workout.
+let paceBands = [
+    ZoneBand(name: "有氧基础", range: "≥7'00\"", lower: 420, upper: .infinity),
+    ZoneBand(name: "有氧耐力", range: "6'00\"–6'59\"", lower: 360, upper: 420),
+    ZoneBand(name: "乳酸阈值", range: "5'30\"–5'59\"", lower: 330, upper: 360),
+    ZoneBand(name: "速度耐力", range: "5'00\"–5'29\"", lower: 300, upper: 330),
+    ZoneBand(name: "冲刺能力", range: "<5'00\"", lower: 0.001, upper: 300)
+]
+var latePace: [SeriesPoint] = []
+var second = 60.0
+while second <= 280 {
+    latePace.append(SeriesPoint(second: second, value: second < 150 ? 1_500 : 804))
+    second += 5
+}
+let uncovered = ZoneDwell.shares(points: latePace, bands: paceBands)
+near(uncovered[0].seconds, 220, 0.001, "without cover, zone time stops at the first sample")
+let covered = ZoneDwell.shares(points: latePace, bands: paceBands, covering: 280)
+near(covered[0].seconds, 280, 0.001, "pace zone time matches the 4:40 workout")
+near(covered[0].fraction, 1, 0.001, "both the slow fallback and the live pace are aerobic base")
+check(covered.dropFirst().allSatisfy { $0.seconds == 0 }, "no other pace band is filled")
+
 if failures.isEmpty {
     print("training-estimate-check ok")
 } else {
