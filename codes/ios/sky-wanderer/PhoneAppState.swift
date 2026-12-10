@@ -881,7 +881,12 @@ final class PhoneAppState: ObservableObject {
         mutate { $0.metricOrder = order }
     }
 
-    func session(for sport: SportKind, route: [GeoPoint], teammates: [TeammateProfile]) -> LiveSession {
+    func session(
+        for sport: SportKind,
+        route: [GeoPoint],
+        teammates: [TeammateProfile],
+        sensorSource: LiveSensorSource = .phone
+    ) -> LiveSession {
         if let activeSession, activeSession.phase != .finished {
             return activeSession
         }
@@ -889,7 +894,12 @@ final class PhoneAppState: ObservableObject {
             banner = "上一趟还在写入健康，请稍等再开始"
             return healthFinishSession
         }
-        let created = LiveSession(sport: sport, plannedRoute: route, teammates: teammates)
+        let created = LiveSession(
+            sport: sport,
+            plannedRoute: route,
+            teammates: teammates,
+            sensorSource: sensorSource
+        )
         activeSession = created
         return created
     }

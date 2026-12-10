@@ -4,10 +4,11 @@ import Foundation
 ///
 /// Progress maps horizontal accuracy onto 0…1. Worse than `weakMeters` stays near
 /// zero; at or better than `readyMeters` the ring is full and the label can flip to GO.
-/// When a paired watch is present, GPS arming also prewarms `startWatchApp` so the
-/// phone can **recognize** optical HR before GO. Workout **recording** of HR starts
-/// only after GO → LiveSession. Both phone and watch GPS must be ready (or the
-/// watch wait times out) before GO.
+/// Arming uses **one** live sensor source at a time (`LiveSensorSource`): either the
+/// watch or the phone. Readiness and ring fill come only from that source’s accuracy,
+/// not from combining both devices. When the watch is the armed source, GPS arming may
+/// also prewarm `startWatchApp` so the phone can **recognize** optical HR before GO.
+/// Workout **recording** starts only after GO → LiveSession.
 enum StartGPSGate {
     /// Outdoor sports. Matches the start-map green signal band.
     static let outdoorReadyMeters = 25.0
@@ -15,8 +16,6 @@ enum StartGPSGate {
     static let indoorReadyMeters = 150.0
     /// Accuracies at or worse than this sit at progress 0.
     static let weakMeters = 100.0
-    /// Give up waiting on a silent watch after this many seconds once the phone is ready.
-    static let watchGiveUpSeconds: TimeInterval = 12
 
     static func readyMeters(outdoor: Bool) -> Double {
         outdoor ? outdoorReadyMeters : indoorReadyMeters
@@ -35,39 +34,6 @@ enum StartGPSGate {
     static func isReady(accuracyMeters: Double?, readyMeters: Double) -> Bool {
         guard let accuracyMeters, accuracyMeters >= 0, accuracyMeters.isFinite else { return false }
         return accuracyMeters <= readyMeters
-    }
-
-    /// Combined ring when a watch is also acquiring. Phone-only when `watchRequired` is false.
-    /// When a watch is required but has not reported yet, keep the phone ring so GPS
-    /// calibrate stays visible; readiness still waits on the watch (or the give-up timer).
-    static func combinedProgress(
-        phoneAccuracyMeters: Double?,
-        watchAccuracyMeters: Double?,
-        watchRequired: Bool,
-        readyMeters: Double
-    ) -> Double {
-        let phone = progress(accuracyMeters: phoneAccuracyMeters, readyMeters: readyMeters)
-        guard watchRequired else { return phone }
-        guard watchAccuracyMeters != nil else { return phone }
-        let watch = progress(accuracyMeters: watchAccuracyMeters, readyMeters: readyMeters)
-        return min(phone, watch)
-    }
-
-    static func isCombinedReady(
-        phoneAccuracyMeters: Double?,
-        watchAccuracyMeters: Double?,
-        watchRequired: Bool,
-        readyMeters: Double,
-        acquiringForSeconds: TimeInterval,
-        watchGiveUpSeconds: TimeInterval = watchGiveUpSeconds
-    ) -> Bool {
-        let phoneReady = isReady(accuracyMeters: phoneAccuracyMeters, readyMeters: readyMeters)
-        guard phoneReady else { return false }
-        guard watchRequired else { return true }
-        if isReady(accuracyMeters: watchAccuracyMeters, readyMeters: readyMeters) {
-            return true
-        }
-        return acquiringForSeconds >= watchGiveUpSeconds
     }
 
     /// Button copy for each phase.
@@ -131,5 +97,17 @@ enum PhoneWatchGPSWarmup {
         guard let body = message[key] as? [String: Any],
               let raw = body[phaseKey] as? String else { return nil }
         return Phase(rawValue: raw)
+    }
+}
+
+enum LiveSensorSource: String, Equatable {
+    case watch
+    case phone
+
+    var displayLabel: String {
+        switch self {
+        case .watch: return "手表"
+        case .phone: return "手机"
+        }
     }
 }

@@ -3,9 +3,11 @@ import Foundation
 
 /// Owns the GPS → GO arming flow on the training start button.
 ///
-/// With a paired watch, GPS arming also prewarms `startWatchApp` and lets the
-/// phone **recognize** incoming HR samples. Workout **recording** of those
-/// samples starts only after GO → LiveSession.
+/// Arms **one** live sensor source at a time (`armedSource`): watch when
+/// `canLaunchWatchApp` is true, otherwise phone. Watch path warms GPS + HR and
+/// prewarms the workout; phone path only tracks phone accuracy. GO readiness
+/// comes solely from that source. Phone only **recognizes** watch HR during
+/// arming; workout **recording** starts after GO → LiveSession.
 @MainActor
 final class StartGPSController: ObservableObject {
     @Published private(set) var phase: StartGPSGate.Phase = .idle
@@ -13,14 +15,14 @@ final class StartGPSController: ObservableObject {
     @Published private(set) var progress: Double = 0
     /// True once the phone has seen a positive watch HR sample during GPS.
     @Published private(set) var heartRecognized = false
+    /// Exclusive sensor source for this arming. Nil while resolving watch reachability
+    /// or when idle; non-nil in acquiring/ready once the path is chosen.
+    @Published private(set) var armedSource: LiveSensorSource?
 
     var label: String { StartGPSGate.label(phase: phase) }
 
     private var outdoor = true
     private var sport: SportKind = .outdoorRunning
-    /// False until the paired-watch check has finished. GO cannot arm before this.
-    private var watchResolved = false
-    private var watchRequired = false
     private var phoneAccuracy: Double?
     private var watchAccuracy: Double?
     private var startedAt: Date?
@@ -40,16 +42,14 @@ final class StartGPSController: ObservableObject {
         heartRecognized = false
         phoneAccuracy = phoneAccuracyMeters
         watchAccuracy = nil
-        watchResolved = false
-        watchRequired = false
+        armedSource = nil
         startedAt = Date()
         startTicking()
         armingTask = Task { @MainActor in
             let hasWatch = await WatchLink.shared.canLaunchWatchApp()
             guard !Task.isCancelled, self.phase == .acquiring || self.phase == .ready else { return }
-            self.watchRequired = hasWatch
-            self.watchResolved = true
             if hasWatch {
+                self.armedSource = .watch
                 // Warm satellites and start the watch workout so optical HR flows.
                 // Phone only recognizes samples here; LiveSession records after GO.
                 WatchLink.shared.beginGPSWarmup { [weak self] accuracy, _ in
@@ -62,6 +62,8 @@ final class StartGPSController: ObservableObject {
                     self?.heartRecognized = true
                 }
                 WatchWorkoutBridge.prewarmTraining(for: self.sport)
+            } else {
+                self.armedSource = .phone
             }
             self.recompute()
         }
@@ -69,7 +71,7 @@ final class StartGPSController: ObservableObject {
 
     func notePhoneAccuracy(_ meters: Double?) {
         phoneAccuracy = meters
-        guard phase == .acquiring else { return }
+        guard phase == .acquiring, armedSource == .phone else { return }
         recompute()
     }
 
@@ -82,8 +84,7 @@ final class StartGPSController: ObservableObject {
         armingTask?.cancel()
         armingTask = nil
         startedAt = nil
-        watchResolved = false
-        watchRequired = false
+        armedSource = nil
         watchAccuracy = nil
         heartRecognized = false
         // Always stop listening; clear BPM only when abandoning the arming.
@@ -111,40 +112,21 @@ final class StartGPSController: ObservableObject {
         guard phase == .acquiring else { return }
         let readyMeters = StartGPSGate.readyMeters(outdoor: outdoor)
         let elapsed = startedAt.map { Date().timeIntervalSince($0) } ?? 0
-        // Paired-watch check still running — keep the phone GPS ring moving; never arm GO yet.
-        guard watchResolved else {
-            progress = livingProgress(
-                measured: StartGPSGate.progress(
-                    accuracyMeters: phoneAccuracy,
-                    readyMeters: readyMeters
-                ),
-                elapsed: elapsed
-            )
+        // Watch reachability still resolving — soft crawl only; never arm GO yet.
+        guard let source = armedSource else {
+            progress = livingProgress(measured: 0, elapsed: elapsed)
             return
         }
-        let ready = StartGPSGate.isCombinedReady(
-            phoneAccuracyMeters: phoneAccuracy,
-            watchAccuracyMeters: watchAccuracy,
-            watchRequired: watchRequired,
-            readyMeters: readyMeters,
-            acquiringForSeconds: elapsed
-        )
-        if ready {
+        let accuracy = (source == .watch) ? watchAccuracy : phoneAccuracy
+        let measured = StartGPSGate.progress(accuracyMeters: accuracy, readyMeters: readyMeters)
+        if StartGPSGate.isReady(accuracyMeters: accuracy, readyMeters: readyMeters) {
             phase = .ready
             progress = 1
             tickTask?.cancel()
             tickTask = nil
             return
         }
-        progress = livingProgress(
-            measured: StartGPSGate.combinedProgress(
-                phoneAccuracyMeters: phoneAccuracy,
-                watchAccuracyMeters: watchAccuracy,
-                watchRequired: watchRequired,
-                readyMeters: readyMeters
-            ),
-            elapsed: elapsed
-        )
+        progress = livingProgress(measured: measured, elapsed: elapsed)
     }
 
     /// Soft crawl while the first usable fix is still missing, so the ring never sits blank.
