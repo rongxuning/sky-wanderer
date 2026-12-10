@@ -12,6 +12,9 @@ final class WatchCompanionMirror: NSObject, ObservableObject {
     @Published private(set) var userAvatar: UIImage?
     @Published private(set) var userName = ""
     @Published var showingPhoneWorkout = false
+    /// Heart-rate zone profile from the phone (zone-only userInfo / message).
+    /// WatchAppState applies this to the store the settings screen reads.
+    @MainActor var onHeartRateZoneProfile: ((HeartRateZoneProfile) -> Void)?
 
     private var activated = false
     private let location = CLLocationManager()
@@ -182,6 +185,37 @@ final class WatchCompanionMirror: NSObject, ObservableObject {
         sendToPhone([PhoneWatchHealthFinish.wcKey: data], alsoUpdateContext: true, sensorGeneration: nil, onSuccess: nil)
     }
 
+    /// Pushes only the heart-rate zone payload. Uses `transferUserInfo` (queued) and
+    /// `sendMessage` when reachable. Never writes `applicationContext`, so a zone edit
+    /// cannot replay finish / abort / GPS warmup / live snapshot keys.
+    func pushHeartRateZoneProfile(_ profile: HeartRateZoneProfile) {
+        let zone = PhoneWatchHeartRateZone.payload(profile)
+        guard !zone.isEmpty else { return }
+        activate()
+        guard WCSession.isSupported() else { return }
+        let session = WCSession.default
+        if session.activationState == .activated {
+            sendZoneOnly(zone, session: session)
+            return
+        }
+        Task { @MainActor in
+            for _ in 0..<6 {
+                if session.activationState == .activated {
+                    self.sendZoneOnly(zone, session: session)
+                    return
+                }
+                try? await Task.sleep(nanoseconds: 500_000_000)
+            }
+        }
+    }
+
+    private func sendZoneOnly(_ zone: [String: Any], session: WCSession) {
+        _ = session.transferUserInfo(zone)
+        if session.isReachable {
+            session.sendMessage(zone, replyHandler: nil) { _ in }
+        }
+    }
+
     private func sendToPhone(
         _ payload: [String: Any],
         alsoUpdateContext: Bool,
@@ -255,7 +289,11 @@ final class WatchCompanionMirror: NSObject, ObservableObject {
         // Zone-only payloads (transferUserInfo / sendMessage) carry just the profile key.
         // Apply that first; training-event handlers below no-op when their keys are absent.
         if let profile = PhoneWatchHeartRateZone.parse(dictionary) {
-            _ = HeartRateZoneStore().applyRemote(profile)
+            if let onHeartRateZoneProfile {
+                onHeartRateZoneProfile(profile)
+            } else {
+                _ = HeartRateZoneStore().applyRemote(profile)
+            }
         }
         if let command = PhoneWatchGPSWarmup.parseCommand(dictionary) {
             switch command {
