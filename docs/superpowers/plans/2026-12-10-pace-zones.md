@@ -102,9 +102,9 @@ Map to left-closed bands (upper exclusive = next slower zone's lower, or design 
 
 Also: `bands(method:, ftpa: nil) == draftBands`.
 
-- [ ] Write failing `pace-zone-check` with fixture asserts
-- [ ] Implement `PaceZoneMath`
-- [ ] Run:
+- [x] Write failing `pace-zone-check` with fixture asserts
+- [x] Implement `PaceZoneMath`
+- [x] Run:
 
 ```bash
 swiftc -swift-version 5 \
