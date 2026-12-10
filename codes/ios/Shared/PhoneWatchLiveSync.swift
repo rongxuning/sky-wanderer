@@ -174,6 +174,11 @@ enum PhoneWatchSensorPush {
     static let strideKey = "stride"
     static let contactKey = "contactMs"
     static let oscillationKey = "oscMm"
+    static let latitudeKey = "lat"
+    static let longitudeKey = "lon"
+    static let altitudeKey = "altM"
+    static let accuracyKey = "accM"
+    static let courseKey = "course"
 
     struct Reading: Equatable {
         var heartRate: Double? = nil
@@ -185,6 +190,17 @@ enum PhoneWatchSensorPush {
         var stride: Double? = nil
         var groundContactMilliseconds: Double? = nil
         var verticalOscillationMillimeters: Double? = nil
+        var latitude: Double? = nil
+        var longitude: Double? = nil
+        var altitude: Double? = nil
+        var horizontalAccuracy: Double? = nil
+        var courseDegrees: Double? = nil
+
+        var hasLocation: Bool {
+            guard let latitude, let longitude,
+                  latitude.isFinite, longitude.isFinite else { return false }
+            return true
+        }
     }
 
     static func message(_ reading: Reading) -> [String: Any] {
@@ -213,6 +229,21 @@ enum PhoneWatchSensorPush {
         if let oscillation = reading.verticalOscillationMillimeters, oscillation.isFinite, oscillation > 0 {
             body[oscillationKey] = oscillation
         }
+        if let latitude = reading.latitude, latitude.isFinite {
+            body[latitudeKey] = latitude
+        }
+        if let longitude = reading.longitude, longitude.isFinite {
+            body[longitudeKey] = longitude
+        }
+        if let altitude = reading.altitude, altitude.isFinite {
+            body[altitudeKey] = altitude
+        }
+        if let accuracy = reading.horizontalAccuracy, accuracy.isFinite {
+            body[accuracyKey] = accuracy
+        }
+        if let course = reading.courseDegrees, course.isFinite {
+            body[courseKey] = course
+        }
         guard !body.isEmpty else { return [:] }
         return [key: body]
     }
@@ -227,7 +258,12 @@ enum PhoneWatchSensorPush {
             power: positive(body[powerKey]),
             stride: positive(body[strideKey]),
             groundContactMilliseconds: positive(body[contactKey]),
-            verticalOscillationMillimeters: positive(body[oscillationKey])
+            verticalOscillationMillimeters: positive(body[oscillationKey]),
+            latitude: finite(body[latitudeKey]),
+            longitude: finite(body[longitudeKey]),
+            altitude: finite(body[altitudeKey]),
+            horizontalAccuracy: finite(body[accuracyKey]),
+            courseDegrees: finite(body[courseKey])
         )
         if reading.heartRate == nil,
            reading.distance == nil,
@@ -236,7 +272,12 @@ enum PhoneWatchSensorPush {
            reading.power == nil,
            reading.stride == nil,
            reading.groundContactMilliseconds == nil,
-           reading.verticalOscillationMillimeters == nil {
+           reading.verticalOscillationMillimeters == nil,
+           reading.latitude == nil,
+           reading.longitude == nil,
+           reading.altitude == nil,
+           reading.horizontalAccuracy == nil,
+           reading.courseDegrees == nil {
             return nil
         }
         return reading
@@ -249,6 +290,11 @@ enum PhoneWatchSensorPush {
 
     private static func nonNegative(_ value: Any?) -> Double? {
         guard let number = double(value), number.isFinite, number >= 0 else { return nil }
+        return number
+    }
+
+    private static func finite(_ value: Any?) -> Double? {
+        guard let number = double(value), number.isFinite else { return nil }
         return number
     }
 

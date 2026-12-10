@@ -1,5 +1,29 @@
 import Foundation
 
+// `SampleLibrary` references `MapOrigin` from `LiveSession.swift`; this check does not compile that file.
+enum MapOrigin {
+    static let fallback = GeoPoint(latitude: 31.240, longitude: 121.490, altitude: 12, timestamp: nil)
+}
+
+#if os(Linux)
+extension Array {
+    mutating func move(fromOffsets offsets: IndexSet, toOffset destination: Int) {
+        guard !offsets.isEmpty else { return }
+        let items = offsets.sorted().map { self[$0] }
+        for index in offsets.sorted().reversed() {
+            remove(at: index)
+        }
+        var insertIndex = destination
+        for offset in offsets.sorted() where offset < destination {
+            insertIndex -= 1
+        }
+        for (offset, item) in items.enumerated() {
+            insert(contentsOf: [item], at: insertIndex + offset)
+        }
+    }
+}
+#endif
+
 // swiftc -swift-version 5 \
 //   codes/ios/Shared/Models.swift \
 //   codes/ios/Shared/RouteStats.swift \
@@ -108,6 +132,21 @@ check(
     PhoneWatchSensorPush.parse(PhoneWatchGPSWarmup.statusMessage(accuracyMeters: 12, ready: true)) == nil,
     "GPS warm-up payload is not a sensor reading"
 )
+
+let withFix = PhoneWatchSensorPush.Reading(
+    heartRate: 150,
+    latitude: 31.24,
+    longitude: 121.49,
+    altitude: 12,
+    horizontalAccuracy: 8,
+    courseDegrees: 90
+)
+let fixEncoded = PhoneWatchSensorPush.message(withFix)
+let fixDecoded = PhoneWatchSensorPush.parse(fixEncoded)
+check(fixDecoded?.hasLocation == true, "location round-trip present")
+near(fixDecoded?.latitude ?? -1, 31.24, 0.0001, "lat")
+near(fixDecoded?.longitude ?? -1, 121.49, 0.0001, "lon")
+near(fixDecoded?.horizontalAccuracy ?? -1, 8, 0.001, "acc")
 
 let finishRequest = PhoneWatchHealthFinish.requestData(
     sport: .trailRunning,
