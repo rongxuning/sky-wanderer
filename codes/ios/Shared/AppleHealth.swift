@@ -1150,6 +1150,26 @@ enum AppleHealth {
         }
     }
 
+    /// One resting heart rate per calendar day over the last `days` days, beats per minute.
+    /// A day with several samples keeps the latest. Empty when HealthKit has none.
+    /// `HeartRateAnchorMath.computeResting` takes the median and the 35–100 bpm gate.
+    static func recentRestingHeartRates(days: Int) async -> [Double] {
+        guard days > 0, available else { return [] }
+        let end = Date()
+        guard let start = Calendar.current.date(byAdding: .day, value: -days, to: end) else { return [] }
+        let predicate = HKQuery.predicateForSamples(withStart: start, end: end, options: .strictStartDate)
+        let samples = await quantitySamples(.restingHeartRate, unit: beatsPerMinute, predicate: predicate)
+        var latest: [Date: (end: Date, value: Double)] = [:]
+        let calendar = Calendar.current
+        for sample in samples {
+            guard sample.value.isFinite, sample.value > 0 else { continue }
+            let day = calendar.startOfDay(for: sample.start)
+            if let existing = latest[day], existing.end > sample.end { continue }
+            latest[day] = (sample.end, sample.value)
+        }
+        return latest.keys.sorted().compactMap { latest[$0]?.value }
+    }
+
     private static var shareTypes: Set<HKSampleType> {
         // save(route:) writes an HKWorkoutRoute, so share permission has to include the series type.
         var types: Set<HKSampleType> = [HKObjectType.workoutType(), HKSeriesType.workoutRoute()]
@@ -1164,7 +1184,7 @@ enum AppleHealth {
     private static var readTypes: Set<HKObjectType> {
         var types: Set<HKObjectType> = [HKObjectType.workoutType(), HKSeriesType.workoutRoute()]
         let quantities: [HKQuantityTypeIdentifier] = [
-            .heartRate, .activeEnergyBurned, .distanceWalkingRunning, .stepCount,
+            .heartRate, .restingHeartRate, .activeEnergyBurned, .distanceWalkingRunning, .stepCount,
             .runningPower, .runningStrideLength, .runningGroundContactTime,
             .runningVerticalOscillation, .flightsClimbed,
             .vo2Max, .heartRateRecoveryOneMinute

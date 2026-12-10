@@ -1,22 +1,34 @@
 import Foundation
 
-/// Minimal symbols `ZoneDwell.swift` needs when this check is built without the app module.
-struct SeriesPoint: Codable, Hashable, Identifiable {
-    var second: Double
-    var value: Double
-    var id: Double { second }
-}
-
-enum TrainingSeriesMath {
-    static let pauseGapSeconds = 30.0
-}
-
 // swiftc -swift-version 5 \
+//   codes/ios/Shared/Models.swift \
+//   codes/ios/Shared/TrainingEstimate.swift \
 //   codes/ios/Shared/ZoneDwell.swift \
+//   codes/ios/Shared/SampleLibrary.swift \
+//   codes/ios/Shared/WorkoutTrackStore.swift \
 //   codes/ios/Shared/HeartRateZoneProfile.swift \
 //   codes/ios/Shared/HeartRateZoneMath.swift \
+//   codes/ios/Shared/HeartRateAnchorMath.swift \
 //   codes/ios/heart-rate-zone-check/main.swift \
 //   -o /tmp/heart-rate-zone-check && /tmp/heart-rate-zone-check
+
+/// SampleLibrary's preset route names this. The check does not compile LiveSession.
+enum MapOrigin {
+    static let fallback = GeoPoint(latitude: 31.24, longitude: 121.49, altitude: 12, timestamp: nil)
+}
+
+/// `SavedRoute.climbMethod` lives in `RouteStats.swift`. This check does not compile that file.
+enum RouteClimbMethod: String, Codable, Hashable {
+    case step
+    case smoothed
+}
+
+/// `WorkoutTrackStore` asks for the app folder. The check never reads a track.
+enum AppFiles {
+    static func directory() throws -> URL {
+        FileManager.default.temporaryDirectory
+    }
+}
 
 var failures: [String] = []
 
@@ -64,6 +76,340 @@ check(HeartRateZoneMath.edwardsWeight(bandIndex: 4, method: .maxHR) == 5, "Z5 we
 check(friel[1].contains(148.75), "148.75 is Z2 exact lower")
 check(!friel[1].contains(148.74), "just under Z2 stays out")
 check(friel[1].range == "149–157" || friel[1].range.hasPrefix("149"), "Z2 label starts at 149 not 148")
+
+// MARK: - Anchor auto-calc
+
+let anchorNow = Date(timeIntervalSince1970: 1_800_000_000)
+
+func workout(
+    id: UUID = UUID(),
+    sport: SportKind = .outdoorRunning,
+    minutes: Double,
+    averageHeartRate: Double,
+    heartRate: [SeriesPoint] = [],
+    start: Date
+) -> WorkoutRecord {
+    let moving = minutes * 60
+    return WorkoutRecord(
+        id: id,
+        sport: sport,
+        start: start,
+        end: start.addingTimeInterval(moving),
+        distanceMeters: 1000,
+        energyKilocalories: 1,
+        averageHeartRate: averageHeartRate,
+        averageCadence: 0,
+        elevationGainMeters: 0,
+        route: [],
+        splits: [],
+        heartRate: heartRate,
+        cadenceSeries: [],
+        paceSeries: [],
+        stride: [],
+        elevation: [],
+        groundContact: [],
+        power: [],
+        origin: .apple,
+        healthKitUUID: nil,
+        trainingDurationSeconds: moving
+    )
+}
+
+/// Samples every 30s from 0 through `end` at `bpm` (included in the training average).
+func flatSeries(until end: Double, bpm: Double) -> [SeriesPoint] {
+    var points: [SeriesPoint] = []
+    var second = 0.0
+    while second <= end + 0.001 {
+        points.append(SeriesPoint(second: second, value: bpm))
+        second += 30
+    }
+    return points
+}
+
+/// Easy effort, then a harder block that fills the last 20 minutes.
+func splitSeries(until end: Double, early: Double, late: Double) -> [SeriesPoint] {
+    let lateStart = end - 20 * 60
+    var points: [SeriesPoint] = []
+    var second = 0.0
+    while second < lateStart - 0.001 {
+        points.append(SeriesPoint(second: second, value: early))
+        second += 30
+    }
+    second = lateStart
+    while second <= end + 0.001 {
+        points.append(SeriesPoint(second: second, value: late))
+        second += 30
+    }
+    return points
+}
+
+let halfStart = anchorNow.addingTimeInterval(-86400)
+let half = workout(
+    sport: .outdoorRunning,
+    minutes: 120,
+    averageHeartRate: 175,
+    heartRate: [
+        SeriesPoint(second: 0, value: 175),
+        SeriesPoint(second: 7200, value: 175)
+    ],
+    start: halfStart
+)
+let halfResult = HeartRateAnchorMath.computeLTHR(workouts: [half], now: half.start.addingTimeInterval(86400))
+near(halfResult.value ?? 0, 175 * 0.95, 0.6, "half marathon 0.95")
+check(halfResult.candidates.count == 1, "half marathon is one candidate")
+near(halfResult.candidates.first?.contribution ?? 0, 175 * 0.95, 0.6, "half marathon contribution is ×0.95")
+
+let exactly50 = workout(
+    minutes: 50,
+    averageHeartRate: 140,
+    heartRate: splitSeries(until: 50 * 60, early: 140, late: 190),
+    start: anchorNow.addingTimeInterval(-3600)
+)
+let exactly50Result = HeartRateAnchorMath.computeLTHR(workouts: [exactly50], now: anchorNow)
+check(exactly50Result.candidates.count == 1, "exactly 50 minutes yields one candidate")
+near(exactly50Result.value ?? 0, exactly50.resolvedAverageHeartRate * 0.95, 0.6, "exactly 50 minutes uses ×0.95")
+check(
+    abs((exactly50Result.candidates.first?.contribution ?? 0) - 190) > 5,
+    "exactly 50 minutes does not also emit the last-20 average"
+)
+
+let thresholdTest = workout(
+    minutes: 40,
+    averageHeartRate: 140,
+    heartRate: splitSeries(until: 40 * 60, early: 140, late: 180),
+    start: anchorNow.addingTimeInterval(-7200)
+)
+let thresholdResult = HeartRateAnchorMath.computeLTHR(workouts: [thresholdTest], now: anchorNow)
+check(thresholdResult.candidates.count == 1, "40 minutes is the last-20 path")
+near(thresholdResult.value ?? 0, 180, 0.6, "40 minutes uses the last 20 minutes")
+let averageOnly = workout(
+    minutes: 30,
+    averageHeartRate: 168,
+    start: anchorNow.addingTimeInterval(-3600)
+)
+near(
+    HeartRateAnchorMath.computeLTHR(workouts: [averageOnly], now: anchorNow).value ?? 0,
+    168,
+    0.6,
+    "30 minutes without a series uses the whole-session average"
+)
+check(
+    abs((thresholdResult.value ?? 0) - thresholdTest.resolvedAverageHeartRate * 0.95) > 5,
+    "40 minutes is not the half-marathon formula"
+)
+
+let tooShortForLTHR = workout(
+    minutes: 24,
+    averageHeartRate: 180,
+    heartRate: flatSeries(until: 24 * 60, bpm: 180),
+    start: anchorNow.addingTimeInterval(-3600)
+)
+let tooLongForLTHR = workout(
+    minutes: 151,
+    averageHeartRate: 170,
+    heartRate: [SeriesPoint(second: 0, value: 170), SeriesPoint(second: 151 * 60, value: 170)],
+    start: anchorNow.addingTimeInterval(-86400)
+)
+let hike = workout(
+    sport: .hiking,
+    minutes: 90,
+    averageHeartRate: 175,
+    heartRate: [SeriesPoint(second: 0, value: 175), SeriesPoint(second: 90 * 60, value: 175)],
+    start: anchorNow.addingTimeInterval(-86400)
+)
+let excluded = HeartRateAnchorMath.computeLTHR(
+    workouts: [tooShortForLTHR, tooLongForLTHR, hike],
+    now: anchorNow
+)
+check(excluded.value == nil, "short, over-long, and non-running workouts are not LTHR candidates")
+check(excluded.candidates.isEmpty, "excluded workouts add no LTHR candidates")
+
+let longA = workout(
+    id: UUID(uuidString: "AAAAAAAA-0000-0000-0000-000000000001")!,
+    minutes: 60,
+    averageHeartRate: 160,
+    heartRate: [SeriesPoint(second: 0, value: 160), SeriesPoint(second: 3600, value: 160)],
+    start: anchorNow.addingTimeInterval(-3 * 86400)
+)
+let longB = workout(
+    id: UUID(uuidString: "AAAAAAAA-0000-0000-0000-000000000002")!,
+    minutes: 80,
+    averageHeartRate: 180,
+    heartRate: [SeriesPoint(second: 0, value: 180), SeriesPoint(second: 4800, value: 180)],
+    start: anchorNow.addingTimeInterval(-2 * 86400)
+)
+let medianLTHR = HeartRateAnchorMath.computeLTHR(workouts: [longA, longB], now: anchorNow)
+near(medianLTHR.value ?? 0, (160 * 0.95 + 180 * 0.95) / 2, 0.6, "two long runs use the median")
+check(medianLTHR.candidates.count == 2, "two long runs stay two candidates")
+
+let staleLTHR = workout(
+    minutes: 60,
+    averageHeartRate: 175,
+    heartRate: [SeriesPoint(second: 0, value: 175)],
+    start: anchorNow.addingTimeInterval(-181 * 86400)
+)
+check(
+    HeartRateAnchorMath.computeLTHR(workouts: [staleLTHR], now: anchorNow).value == nil,
+    "LTHR window is 180 days"
+)
+
+let shortID = UUID(uuidString: "BBBBBBBB-0000-0000-0000-000000000001")!
+let tallID = UUID(uuidString: "BBBBBBBB-0000-0000-0000-000000000002")!
+let short = workout(
+    id: shortID,
+    minutes: 8,
+    averageHeartRate: 160,
+    heartRate: flatSeries(until: 8 * 60, bpm: 200),
+    start: anchorNow.addingTimeInterval(-86400)
+)
+let tall = workout(
+    id: tallID,
+    minutes: 40,
+    averageHeartRate: 150,
+    heartRate: flatSeries(until: 40 * 60 - 30, bpm: 150) + [SeriesPoint(second: 40 * 60, value: 198)],
+    start: anchorNow.addingTimeInterval(-3600)
+)
+let maxResult = HeartRateAnchorMath.computeMax(workouts: [short, tall], now: anchorNow)
+near(maxResult.value ?? 0, 198, 0.6, "max from tall only")
+check(maxResult.workoutID == tallID, "max peak workout is the 40 minute session")
+
+let noSeries = workout(
+    minutes: 40,
+    averageHeartRate: 210,
+    start: anchorNow.addingTimeInterval(-7200)
+)
+let weakPeak = workout(
+    minutes: 40,
+    averageHeartRate: 150,
+    heartRate: flatSeries(until: 40 * 60, bpm: 154),
+    start: anchorNow.addingTimeInterval(-10_000)
+)
+check(
+    HeartRateAnchorMath.computeMax(workouts: [noSeries, weakPeak], now: anchorNow).value == nil,
+    "max needs a series and a peak at least 5 bpm above the average"
+)
+let tooHigh = workout(
+    minutes: 20,
+    averageHeartRate: 140,
+    heartRate: flatSeries(until: 20 * 60 - 30, bpm: 140) + [SeriesPoint(second: 20 * 60, value: 230)],
+    start: anchorNow.addingTimeInterval(-3600)
+)
+check(
+    HeartRateAnchorMath.computeMax(workouts: [tooHigh], now: anchorNow).value == nil,
+    "max outside 120–220 is dropped"
+)
+let oldPeak = workout(
+    minutes: 30,
+    averageHeartRate: 140,
+    heartRate: flatSeries(until: 30 * 60 - 30, bpm: 140) + [SeriesPoint(second: 30 * 60, value: 205)],
+    start: anchorNow.addingTimeInterval(-366 * 86400)
+)
+check(
+    HeartRateAnchorMath.computeMax(workouts: [oldPeak], now: anchorNow).value == nil,
+    "max window is 365 days"
+)
+
+let resting = HeartRateAnchorMath.computeResting(dailyResting: [48, 54, 60, 20, 130])
+near(resting.value ?? 0, 54, 0.6, "resting median drops samples outside 35–100")
+check(HeartRateAnchorMath.computeResting(dailyResting: []).value == nil, "no resting samples")
+check(
+    HeartRateAnchorMath.computeResting(dailyResting: [34, 101]).value == nil,
+    "resting samples outside 35–100 do not count"
+)
+let evenRest = HeartRateAnchorMath.computeResting(dailyResting: [40, 50, 60, 80])
+near(evenRest.value ?? 0, 55, 0.6, "even resting sample count averages the middle pair")
+
+let night = HeartRateAnchorMath.computeRestingFromNight(
+    [40, 50, 60, 70, 80, 90, 100, 110, 120, 130]
+)
+near(night.value ?? 0, 49, 0.6, "night P10 is the 10th percentile")
+check(
+    HeartRateAnchorMath.computeRestingFromNight([10, 20, 30, 40, 50, 60, 70, 80, 90, 100]).value == nil,
+    "night P10 outside 35–100 is dropped"
+)
+
+let at25 = workout(
+    minutes: 25,
+    averageHeartRate: 170,
+    heartRate: flatSeries(until: 25 * 60, bpm: 170),
+    start: anchorNow.addingTimeInterval(-3600)
+)
+near(
+    HeartRateAnchorMath.computeLTHR(workouts: [at25], now: anchorNow).value ?? 0,
+    170,
+    0.6,
+    "25 minutes uses the last 20 minutes, not ×0.95"
+)
+let at150 = workout(
+    minutes: 150,
+    averageHeartRate: 160,
+    heartRate: [SeriesPoint(second: 0, value: 160), SeriesPoint(second: 150 * 60, value: 160)],
+    start: anchorNow.addingTimeInterval(-86400)
+)
+near(
+    HeartRateAnchorMath.computeLTHR(workouts: [at150], now: anchorNow).value ?? 0,
+    160 * 0.95,
+    0.6,
+    "150 minutes still uses ×0.95"
+)
+let indoor = workout(
+    sport: .indoorRunning,
+    minutes: 60,
+    averageHeartRate: 170,
+    heartRate: [SeriesPoint(second: 0, value: 170), SeriesPoint(second: 3600, value: 170)],
+    start: anchorNow.addingTimeInterval(-86400)
+)
+near(
+    HeartRateAnchorMath.computeLTHR(workouts: [indoor], now: anchorNow).value ?? 0,
+    170 * 0.95,
+    0.6,
+    "indoor running is running family"
+)
+
+let tenMinute = workout(
+    minutes: 10,
+    averageHeartRate: 150,
+    heartRate: flatSeries(until: 10 * 60 - 30, bpm: 150) + [SeriesPoint(second: 10 * 60, value: 180)],
+    start: anchorNow.addingTimeInterval(-3600)
+)
+near(
+    HeartRateAnchorMath.computeMax(workouts: [tenMinute], now: anchorNow).value ?? 0,
+    180,
+    0.6,
+    "10 minutes is long enough for max"
+)
+
+let bounded = HeartRateAnchorMath.constrain(resting: 100, max: 120, lthr: 170)
+check(bounded.max == nil, "max must be more than resting + 20")
+near(bounded.lthr ?? 0, 170, 0.6, "LTHR stays when the only max anchor is illegal")
+let legal = HeartRateAnchorMath.constrain(resting: 54, max: 198, lthr: 166)
+near(legal.lthr ?? 0, 166, 0.6, "LTHR inside rest+30 and max−5 stays")
+check(
+    HeartRateAnchorMath.constrain(resting: 54, max: 198, lthr: 80).lthr == nil,
+    "LTHR below resting + 30 is dropped"
+)
+check(
+    HeartRateAnchorMath.constrain(resting: 54, max: 198, lthr: 194).lthr == nil,
+    "LTHR above max − 5 is dropped"
+)
+
+let sources = HeartRateAnchorMath.sources(
+    dailyResting: [48, 54, 60],
+    workouts: [half, tall, short],
+    now: anchorNow
+)
+check(sources.restingSampleCount == 3, "resting summary counts valid daily samples")
+check(sources.maxPeakWorkoutID == tallID, "sources name the max-peak workout")
+check(sources.lthrCandidates.count == 2, "sources keep the half marathon and the 40 minute run")
+check(sources.lthrCandidates.contains { $0.id == half.id }, "sources keep the half-marathon id")
+let nightOnly = HeartRateAnchorMath.sources(
+    dailyResting: [],
+    workouts: [],
+    now: anchorNow,
+    nightHeartRates: [40, 50, 60, 70, 80, 90, 100, 110, 120, 130]
+)
+check(nightOnly.restingSampleCount == 10, "night fallback counts the heart-rate samples")
+check(nightOnly.restingNote.contains("百分位"), "night fallback note names the percentile")
 
 if failures.isEmpty {
     print("heart-rate-zone-check ok")
