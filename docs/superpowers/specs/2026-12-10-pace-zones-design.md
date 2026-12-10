@@ -2,8 +2,8 @@
 
 日期：2026-12-10  
 范围：iOS 配速区间卡、运动中配速区占比、「我的」中与心率方式联动的配速边界；手机与手表与心率 profile 同步  
-状态：产品算法已确认；**等待心率区间开发合入后再实现**  
-依赖：`docs/superpowers/specs/2026-12-10-heart-rate-zones-design.md` 与 PR 实现（`HeartRateZoneMethod` / `HeartRateZoneProfile`）
+状态：产品算法已确认；心率区间已合入 `main`（PR #279）；实现分支 `cursor/pace-zones-impl-db9a`  
+依赖：`docs/superpowers/specs/2026-12-10-heart-rate-zones-design.md`（`HeartRateZoneMethod` / `HeartRateZoneProfile`）
 
 ## 背景
 
@@ -30,9 +30,9 @@
 
 ## 依赖与开工条件
 
-1. 心率区间 Shared：`HeartRateZoneMethod`、`HeartRateZoneProfile`、`HeartRateZoneStore` 已合入或可同分支引用。
-2. 「我的 → 心率区间」方式切换已存在；配速只读同一 `method`，不另做配速方式选择器（避免两套开关不一致）。
-3. 开工形态：心率 PR 合入 `main` 后新开 `cursor/pace-zones-*-db9a`；或心率实现会话收尾后在同一产品线上续做（由协调决定）。
+1. ~~等待心率合入~~ → **已满足**：`HeartRateZoneMethod`、`HeartRateZoneProfile`、`HeartRateZoneStore` 在 `main`。
+2. 「我的 → 心率区间」方式切换已存在；配速只读同一 `method`，不另做配速方式选择器。
+3. 实现分支：`cursor/pace-zones-impl-db9a`（计划见 `docs/superpowers/plans/2026-12-10-pace-zones.md`）。
 
 ## 算法钉死
 
