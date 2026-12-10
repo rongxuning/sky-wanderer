@@ -843,6 +843,8 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
         clearSessionRefs()
     }
 
+    /// WatchConnectivity delivery goes through the main-actor mirror.
+    @MainActor
     private func sendFinished(uuid: String, session: HKWorkoutSession) {
         let data = PhoneWatchHealthFinish.resultData(uuid: uuid)
         session.sendToRemoteWorkoutSession(data: data) { _, _ in }
