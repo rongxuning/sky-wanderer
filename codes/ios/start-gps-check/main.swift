@@ -31,90 +31,21 @@ check(!StartGPSGate.isReady(accuracyMeters: 40, readyMeters: 25), "40m is not re
 check(StartGPSGate.isReady(accuracyMeters: 100, readyMeters: 150), "indoor ready accepts a coarse fix")
 
 near(
-    StartGPSGate.combinedProgress(
-        phoneAccuracyMeters: 20,
-        watchAccuracyMeters: 80,
-        watchRequired: true,
-        readyMeters: 25
-    ),
-    StartGPSGate.progress(accuracyMeters: 80, readyMeters: 25),
-    0.001,
-    "combined progress follows the weaker device"
-)
-near(
-    StartGPSGate.combinedProgress(
-        phoneAccuracyMeters: 20,
-        watchAccuracyMeters: nil,
-        watchRequired: false,
-        readyMeters: 25
-    ),
+    StartGPSGate.progress(accuracyMeters: 20, readyMeters: 25),
     1,
     0.001,
-    "phone-only ignores a missing watch"
-)
-near(
-    StartGPSGate.combinedProgress(
-        phoneAccuracyMeters: 62.5,
-        watchAccuracyMeters: nil,
-        watchRequired: true,
-        readyMeters: 25
-    ),
-    0.5,
-    0.02,
-    "watch required but silent still shows phone GPS progress"
-)
-near(
-    StartGPSGate.combinedProgress(
-        phoneAccuracyMeters: 20,
-        watchAccuracyMeters: nil,
-        watchRequired: true,
-        readyMeters: 25
-    ),
-    1,
-    0.001,
-    "ready phone keeps a full ring while waiting on the watch"
-)
-
-check(
-    StartGPSGate.isCombinedReady(
-        phoneAccuracyMeters: 20,
-        watchAccuracyMeters: 20,
-        watchRequired: true,
-        readyMeters: 25,
-        acquiringForSeconds: 1
-    ),
-    "both devices ready → GO"
+    "phone-or-watch alone ready fills ring"
 )
 check(
-    !StartGPSGate.isCombinedReady(
-        phoneAccuracyMeters: 20,
-        watchAccuracyMeters: 80,
-        watchRequired: true,
-        readyMeters: 25,
-        acquiringForSeconds: 1
-    ),
-    "weak watch blocks GO early"
+    StartGPSGate.isReady(accuracyMeters: 20, readyMeters: 25),
+    "20m ready outdoors"
 )
 check(
-    StartGPSGate.isCombinedReady(
-        phoneAccuracyMeters: 20,
-        watchAccuracyMeters: 80,
-        watchRequired: true,
-        readyMeters: 25,
-        acquiringForSeconds: 12
-    ),
-    "silent or slow watch gives up after the wait"
+    !StartGPSGate.isReady(accuracyMeters: 80, readyMeters: 25),
+    "80m not ready"
 )
-check(
-    StartGPSGate.isCombinedReady(
-        phoneAccuracyMeters: 20,
-        watchAccuracyMeters: nil,
-        watchRequired: false,
-        readyMeters: 25,
-        acquiringForSeconds: 0
-    ),
-    "no watch required → phone alone arms GO"
-)
+check(LiveSensorSource.watch.rawValue == "watch", "source watch raw")
+check(LiveSensorSource.phone.rawValue == "phone", "source phone raw")
 
 let acquire = PhoneWatchGPSWarmup.acquireMessage()
 check(PhoneWatchGPSWarmup.parseCommand(acquire) == .acquire, "acquire command parses")

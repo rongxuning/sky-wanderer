@@ -375,6 +375,18 @@ private struct LiveSummarySheet: View {
         VStack(spacing: LiveSheetMetrics.blockGap) {
             primaryMetrics
                 .padding(.top, 12)
+            HStack(spacing: 8) {
+                Text(session.sensorSource.displayLabel)
+                    .font(SkyTheme.Font.caption)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(SkyTheme.Color.primary)
+                    .accessibilityLabel("数据源 \(session.sensorSource.displayLabel)")
+                if session.sensorSource == .watch, session.watchSyncStale {
+                    Text("暂时无法同步")
+                        .font(SkyTheme.Font.footnote)
+                        .foregroundStyle(SkyTheme.Color.onRecordTrackMuted)
+                }
+            }
             if !session.statusText.isEmpty {
                 Text(session.statusText)
                     .font(SkyTheme.Font.footnote)

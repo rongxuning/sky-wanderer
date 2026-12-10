@@ -1,8 +1,42 @@
 import Foundation
 
+// `SampleLibrary` references `MapOrigin` from `LiveSession.swift`; this check does not compile that file.
+enum MapOrigin {
+    static let fallback = GeoPoint(latitude: 31.240, longitude: 121.490, altitude: 12, timestamp: nil)
+}
+
+#if os(Linux)
+extension Array {
+    mutating func move(fromOffsets offsets: IndexSet, toOffset destination: Int) {
+        guard !offsets.isEmpty else { return }
+        let items = offsets.sorted().map { self[$0] }
+        for index in offsets.sorted().reversed() {
+            remove(at: index)
+        }
+        var insertIndex = destination
+        for offset in offsets.sorted() where offset < destination {
+            insertIndex -= 1
+        }
+        for (offset, item) in items.enumerated() {
+            insert(contentsOf: [item], at: insertIndex + offset)
+        }
+    }
+}
+#endif
+
 // swiftc -swift-version 5 \
 //   codes/ios/Shared/Models.swift \
+//   codes/ios/Shared/SampleLibrary.swift \
+//   codes/ios/Shared/AccountIdentity.swift \
+//   codes/ios/Shared/Database.swift \
+//   codes/ios/Shared/TrainingEstimate.swift \
+//   codes/ios/Shared/ZoneDwell.swift \
+//   codes/ios/Shared/GPXFile.swift \
+//   codes/ios/Shared/Formatting.swift \
 //   codes/ios/Shared/RouteStats.swift \
+//   codes/ios/Shared/RouteGPXStore.swift \
+//   codes/ios/Shared/WorkoutTrackStore.swift \
+//   codes/ios/Shared/RouteTrackStore.swift \
 //   codes/ios/Shared/StartGPSGate.swift \
 //   codes/ios/Shared/PhoneWatchLiveSync.swift \
 //   codes/ios/phone-watch-live-check/main.swift \
@@ -108,6 +142,26 @@ check(
     PhoneWatchSensorPush.parse(PhoneWatchGPSWarmup.statusMessage(accuracyMeters: 12, ready: true)) == nil,
     "GPS warm-up payload is not a sensor reading"
 )
+
+let withFix = PhoneWatchSensorPush.Reading(
+    heartRate: 150,
+    latitude: 31.24,
+    longitude: 121.49,
+    altitude: 12,
+    horizontalAccuracy: 8,
+    courseDegrees: 90,
+    locationTimestamp: 1_700_000_000,
+    locationTrail: [[31.239, 121.488, 11, 9, 85, 1_699_999_990]]
+)
+let fixEncoded = PhoneWatchSensorPush.message(withFix)
+let fixDecoded = PhoneWatchSensorPush.parse(fixEncoded)
+check(fixDecoded?.hasLocation == true, "location round-trip present")
+near(fixDecoded?.latitude ?? -1, 31.24, 0.0001, "lat")
+near(fixDecoded?.longitude ?? -1, 121.49, 0.0001, "lon")
+near(fixDecoded?.horizontalAccuracy ?? -1, 8, 0.001, "acc")
+near(fixDecoded?.locationTimestamp ?? -1, 1_700_000_000, 0.001, "location timestamp")
+check(fixDecoded?.locationTrail?.count == 1, "location trail round-trip")
+near(fixDecoded?.locationTrail?.first?[0] ?? -1, 31.239, 0.0001, "trail lat")
 
 let finishRequest = PhoneWatchHealthFinish.requestData(
     sport: .trailRunning,
