@@ -1021,8 +1021,8 @@ private struct MeThresholdPaceEditor: View {
     private var stepperBinding: Binding<Int> {
         Binding(
             get: {
-                // Prefer in-progress field text so +/- doesn't discard uncommitted typing.
-                let current = Format.parsePaceInput(manualText)
+                // Prefer complete uncommitted field text; incomplete clocks fall back to saved.
+                let current = Format.parsePaceInput(manualText, requireCompleteClock: true)
                     ?? anchor.manual
                     ?? anchor.computed
                     ?? Double(Format.paceManualSecRange.lowerBound)
