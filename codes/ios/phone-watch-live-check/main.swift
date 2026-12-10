@@ -26,7 +26,17 @@ extension Array {
 
 // swiftc -swift-version 5 \
 //   codes/ios/Shared/Models.swift \
+//   codes/ios/Shared/SampleLibrary.swift \
+//   codes/ios/Shared/AccountIdentity.swift \
+//   codes/ios/Shared/Database.swift \
+//   codes/ios/Shared/TrainingEstimate.swift \
+//   codes/ios/Shared/ZoneDwell.swift \
+//   codes/ios/Shared/GPXFile.swift \
+//   codes/ios/Shared/Formatting.swift \
 //   codes/ios/Shared/RouteStats.swift \
+//   codes/ios/Shared/RouteGPXStore.swift \
+//   codes/ios/Shared/WorkoutTrackStore.swift \
+//   codes/ios/Shared/RouteTrackStore.swift \
 //   codes/ios/Shared/StartGPSGate.swift \
 //   codes/ios/Shared/PhoneWatchLiveSync.swift \
 //   codes/ios/phone-watch-live-check/main.swift \
