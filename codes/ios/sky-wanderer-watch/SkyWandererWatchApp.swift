@@ -660,15 +660,7 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
             // with collecting still false, but early samples should already push.
             // discard / release nil `builder`, so ended-session callbacks drop.
             guard self.builder === workoutBuilder else { return }
-            if let fix = WatchCompanionMirror.shared.lastLocation, fix.horizontalAccuracy >= 0 {
-                push.latitude = fix.coordinate.latitude
-                push.longitude = fix.coordinate.longitude
-                push.altitude = fix.altitude
-                push.horizontalAccuracy = fix.horizontalAccuracy
-                if fix.course >= 0 {
-                    push.courseDegrees = fix.course
-                }
-            }
+            WatchCompanionMirror.shared.attachLocation(to: &push)
             guard push != self.lastPushed else { return }
             self.lastPushed = push
             WatchCompanionMirror.shared.pushSensors(push)

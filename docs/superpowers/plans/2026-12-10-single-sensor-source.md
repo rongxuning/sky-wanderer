@@ -171,6 +171,8 @@ static let longitudeKey = "lon"
 static let altitudeKey = "altM"
 static let accuracyKey = "accM"
 static let courseKey = "course"
+static let locationTimestampKey = "locTs"
+static let locationTrailKey = "locTrail"
 
 struct Reading: Equatable {
     var heartRate: Double? = nil
@@ -181,6 +183,8 @@ struct Reading: Equatable {
     var altitude: Double? = nil
     var horizontalAccuracy: Double? = nil
     var courseDegrees: Double? = nil
+    var locationTimestamp: TimeInterval? = nil
+    var locationTrail: [[Double]]? = nil // [lat,lon,alt,acc,course,ts]
 
     var hasLocation: Bool {
         guard let latitude, let longitude,
@@ -190,7 +194,7 @@ struct Reading: Equatable {
 }
 ```
 
-In `message(_:)` write finite lat/lon/alt/acc/course when present.  
+In `message(_:)` write finite lat/lon/alt/acc/course/`locTs`/`locTrail` when present.  
 In `parse` read them; treat reading as non-nil if **any** field including location is set (update the empty-guard).
 
 - [ ] **Step 2: Add check**
@@ -394,11 +398,11 @@ git commit -m "iOS: 准备期按手表优先单源臂装，并把源传入 LiveS
   - `init(..., sensorSource: LiveSensorSource)`
   - `@Published private(set) var sensorSource: LiveSensorSource`
   - `@Published private(set) var watchSyncStale: Bool`（可选；WC 不可达且源为 watch 时 true）
-  - `start()`：`sensorSource == .watch` → 不 `startLocation()` / 不 `startPedometer()`；仍 `startHeartProbe` + adopt mirror；`sensorSource == .phone` → 现有手机路径
-  - `applySensorPush`：若 `reading.hasLocation` 且 `sensorSource == .watch`，构造 `CLLocation`/`GeoPoint` 走与 `apply(_:CLLocation)` 相同的轨迹过滤（抽私有 `applyTrainingFix`）
+  - `start()`：`sensorSource == .watch` → 不 `startLocation()` / 不 `startPedometer()`；`startHeartProbe` + `adoptWatchAtStartIfNeeded`（仅 watch 源才 `adoptMirroredWatch`）；`sensorSource == .phone` → 手机路径，**不**在 GO 时 launch 手表（升级监视器稍后处理）
+  - `applySensorPush`：若 `sensorSource == .watch`，先消费 `locationTrail`（按时间序），再对最新点用 `locationTimestamp` 构造 `CLLocation`，走 `applyTrainingFix`
   - `refreshDistance()`：
     - `.watch` → `distanceMeters = healthDistance`（手表 distance 推送 / HK reading）
-    - `.phone` → `distanceMeters = gpsDistance`（或保持手机原逻辑，但**禁止** `max(gps, health)` 在双源并存时抬距离）
+    - `.phone` → `distanceMeters = max(gpsDistance, healthDistance)`（同端手机 GPS 与手机 HK；双源并存时手表源禁止混入手机 GPS）
 
 - [ ] **Step 1: Add stored source + init param**
 
@@ -422,6 +426,9 @@ WatchOS `LiveSession` 创建处保持默认 `.phone` 或显式传入（手表目
 In `start()` after auth:
 
 ```swift
+installLateMirrorHandler()
+async let watchMirror = adoptWatchAtStartIfNeeded() // false immediately when phone-sourced
+try await AppleHealth.authorize()
 startHeartProbe()
 if sensorSource == .phone {
     startPedometer()
@@ -437,24 +444,13 @@ In `pause()` / `stop()`：现有 stop 保持；`stop()` 开头设 `leavingApple`
 - [ ] **Step 3: Apply watch location from sensor push**
 
 ```swift
-private func applySensorPush(_ reading: PhoneWatchSensorPush.Reading) {
-    guard phase == .running, !paused, !simulating, !leavingApple else { return }
-    // existing HR / metrics ...
-    if sensorSource == .watch, reading.hasLocation {
-        let fix = CLLocation(
-            coordinate: CLLocationCoordinate2D(latitude: reading.latitude!, longitude: reading.longitude!),
-            altitude: reading.altitude ?? 0,
-            horizontalAccuracy: reading.horizontalAccuracy ?? -1,
-            verticalAccuracy: -1,
-            course: reading.courseDegrees ?? -1,
-            speed: -1,
-            timestamp: Date()
-        )
-        apply(fix)
-        watchSyncStale = false
-    }
-}
+// applySensorPush → applyWatchLocationPush(reading)
+// 1) apply locationTrail rows oldest→newest (watch GPS timestamp)
+// 2) apply latest lat/lon with locationTimestamp (not Date())
+applyWatchLocationPush(reading)
 ```
+
+Payload adds `locTs` + optional `locTrail` (`[[lat,lon,alt,acc,course,ts],...]`). Watch buffers live fixes and drains a short trail on each push so leave-phone-behind reconnect can fill gaps.
 
 When `preferWatchMetrics` / watch source，距离：
 
@@ -464,7 +460,7 @@ private func refreshDistance() {
     case .watch:
         distanceMeters = healthDistance
     case .phone:
-        distanceMeters = gpsDistance
+        distanceMeters = max(gpsDistance, healthDistance)
     }
     // pace fallback unchanged
 }
@@ -566,27 +562,32 @@ private var watchPromoteTask: Task<Void, Never>?
 private static let watchPromoteConfirmSeconds: TimeInterval = 8
 
 private func promoteToWatch(session: HKWorkoutSession) async {
+    promotionConfirmed = false
+    awaitingPromoteConfirm = true
+    defer { awaitingPromoteConfirm = false }
     let ok = await takeOverMirrored(session)
     guard ok else { return }
-    // wait for first confirming sample
     let deadline = Date().addingTimeInterval(Self.watchPromoteConfirmSeconds)
     while Date() < deadline {
-        if /* saw confirming push or location since promote started */ true {
+        if promotionConfirmed {
             sensorSource = .watch
             stopLocationUpdates()
             pedometer.stopUpdates()
+            preferWatchMetrics = true
             statusText = ""
+            cancelWatchPromoteMonitor()
             return
         }
         try? await Task.sleep(nanoseconds: 200_000_000)
     }
-    // timeout: discard watch, stay on phone
+    // timeout: discard watch; restart phone HK builder that takeOverMirrored discarded
     recorder.discard()
     preferWatchMetrics = false
     statusText = "手表未就绪，继续用手机"
     if sensorSource == .phone {
         startPedometer()
         startLocation()
+        await restartPhoneHealthRecorder()
     }
 }
 ```
@@ -607,7 +608,7 @@ private func startWatchUpgradeMonitor() {
                 WatchWorkoutBridge.kickoffTraining(for: sport)
                 if let mirrored = await WatchWorkoutBridge.mirroredSession(for: sport) {
                     await promoteToWatch(session: mirrored)
-                    return
+                    if sensorSource == .watch { return } // only exit on success; retry after failure
                 }
             }
             try? await Task.sleep(nanoseconds: 15_000_000_000)

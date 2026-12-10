@@ -227,10 +227,10 @@ final class LiveSession: ObservableObject {
         // to the fallback origin and appended a fake track onto them.
         if AppleHealth.available {
             do {
-                // Join the GPS-phase / GO prewarm (or start a new launch) while Health
-                // auth runs, so the watch is already collecting HR when sensors come up.
+                // Watch-sourced: join GPS-phase / GO prewarm while Health auth runs.
+                // Phone-sourced: do not launch the watch here — upgrade monitor promotes later.
                 installLateMirrorHandler()
-                async let watchMirror = adoptMirroredWatch()
+                async let watchMirror = adoptWatchAtStartIfNeeded()
                 try await AppleHealth.authorize()
                 guard phase == .running else { return }
                 // Heart probe always runs; phone GPS/pedometer/altimeter only when
@@ -379,25 +379,55 @@ final class LiveSession: ObservableObject {
             healthDistance = distance
             refreshDistance()
         }
-        if sensorSource == .watch, reading.hasLocation {
-            let fix = CLLocation(
-                coordinate: CLLocationCoordinate2D(
-                    latitude: reading.latitude!,
-                    longitude: reading.longitude!
-                ),
-                altitude: reading.altitude ?? 0,
-                horizontalAccuracy: reading.horizontalAccuracy ?? -1,
-                verticalAccuracy: -1,
-                course: reading.courseDegrees ?? -1,
-                speed: -1,
-                timestamp: Date()
-            )
-            applyTrainingFix(fix)
-            watchSyncStale = false
+        if sensorSource == .watch {
+            applyWatchLocationPush(reading)
         }
         if metricsTouched {
             metricsPushFreshUntil = hold
         }
+    }
+
+    /// Apply backlog trail first (oldest → newest), then the latest fix with its watch timestamp.
+    private func applyWatchLocationPush(_ reading: PhoneWatchSensorPush.Reading) {
+        if let trail = reading.locationTrail {
+            for row in trail {
+                if let fix = Self.location(fromTrailRow: row) {
+                    applyTrainingFix(fix)
+                }
+            }
+        }
+        guard reading.hasLocation else { return }
+        let timestamp = reading.locationTimestamp.map { Date(timeIntervalSince1970: $0) } ?? Date()
+        let fix = CLLocation(
+            coordinate: CLLocationCoordinate2D(
+                latitude: reading.latitude!,
+                longitude: reading.longitude!
+            ),
+            altitude: reading.altitude ?? 0,
+            horizontalAccuracy: reading.horizontalAccuracy ?? -1,
+            verticalAccuracy: -1,
+            course: reading.courseDegrees ?? -1,
+            speed: -1,
+            timestamp: timestamp
+        )
+        applyTrainingFix(fix)
+        watchSyncStale = false
+    }
+
+    /// Trail row: `[lat, lon, alt, acc, course, ts]`.
+    private static func location(fromTrailRow row: [Double]) -> CLLocation? {
+        guard row.count >= 6 else { return nil }
+        let lat = row[0], lon = row[1], alt = row[2], acc = row[3], course = row[4], ts = row[5]
+        guard lat.isFinite, lon.isFinite, acc.isFinite, acc >= 0, ts.isFinite else { return nil }
+        return CLLocation(
+            coordinate: CLLocationCoordinate2D(latitude: lat, longitude: lon),
+            altitude: alt.isFinite ? alt : 0,
+            horizontalAccuracy: acc,
+            verticalAccuracy: -1,
+            course: course.isFinite ? course : -1,
+            speed: -1,
+            timestamp: Date(timeIntervalSince1970: ts)
+        )
     }
 
     private var heartPushIsFresh: Bool {
@@ -413,6 +443,12 @@ final class LiveSession: ObservableObject {
         if heartSource == .unknown || heartSource == .none {
             heartSource = .watch
         }
+    }
+
+    /// Only watch-sourced GO launches the companion immediately.
+    private func adoptWatchAtStartIfNeeded() async -> Bool {
+        guard sensorSource == .watch else { return false }
+        return await adoptMirroredWatch()
     }
 
     /// Phone asks the paired watch to record this workout. False on watchOS, with no watch, or if mirroring does not start.
@@ -505,7 +541,16 @@ final class LiveSession: ObservableObject {
         defer { awaitingPromoteConfirm = false }
 
         let ok = await takeOverMirrored(session)
-        guard ok else { return }
+        guard ok else {
+            // takeOverMirrored may have discarded the phone builder before failing.
+            if phase == .running, sensorSource == .phone, !leavingApple, !paused {
+                startPedometer()
+                startLocation()
+                startAltimeter()
+                await restartPhoneHealthRecorder()
+            }
+            return
+        }
         guard phase == .running, !leavingApple, sensorSource == .phone else { return }
 
         let deadline = Date().addingTimeInterval(Self.watchPromoteConfirmSeconds)
@@ -525,6 +570,7 @@ final class LiveSession: ObservableObject {
         }
 
         // Timeout: discard watch mirror, keep phone as the source.
+        // `takeOverMirrored` already discarded the phone builder — restart it.
         guard phase == .running, !leavingApple, !promotionAborted else { return }
         preferWatchMetrics = false
         usedApple = false
@@ -535,9 +581,32 @@ final class LiveSession: ObservableObject {
         if sensorSource == .phone, !paused {
             startPedometer()
             startLocation()
+            startAltimeter()
+            await restartPhoneHealthRecorder()
         }
         #else
         session.end()
+        #endif
+    }
+
+    /// After a failed promote, open a fresh phone HealthKit workout builder again.
+    private func restartPhoneHealthRecorder() async {
+        #if os(iOS)
+        guard phase == .running, sensorSource == .phone, !leavingApple, !simulating else { return }
+        guard AppleHealth.available, !recorder.isSessionOpen, !recorderBusy else { return }
+        recorderBusy = true
+        defer { recorderBusy = false }
+        do {
+            try await recorder.start(sport: sport)
+            guard phase == .running, sensorSource == .phone, !leavingApple else {
+                recorder.discard()
+                return
+            }
+            usedApple = true
+            heartSource = .unknown
+        } catch {
+            // Phone GPS / pedometer still run; metrics stay local until Health recovers.
+        }
         #endif
     }
 
@@ -1430,9 +1499,11 @@ final class LiveSession: ObservableObject {
     private func refreshDistance() {
         switch sensorSource {
         case .watch:
+            // Watch source: HealthKit / WC distance is authoritative (leave-phone-behind).
             distanceMeters = healthDistance
         case .phone:
-            distanceMeters = gpsDistance
+            // Same phone: GPS track vs phone HealthKit — take the larger live reading.
+            distanceMeters = max(gpsDistance, healthDistance)
         }
         if paceSecPerKm == 0, elapsed > 20, distanceMeters > 30 {
             paceSecPerKm = elapsed / (distanceMeters / 1000)

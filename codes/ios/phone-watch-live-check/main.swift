@@ -149,7 +149,9 @@ let withFix = PhoneWatchSensorPush.Reading(
     longitude: 121.49,
     altitude: 12,
     horizontalAccuracy: 8,
-    courseDegrees: 90
+    courseDegrees: 90,
+    locationTimestamp: 1_700_000_000,
+    locationTrail: [[31.239, 121.488, 11, 9, 85, 1_699_999_990]]
 )
 let fixEncoded = PhoneWatchSensorPush.message(withFix)
 let fixDecoded = PhoneWatchSensorPush.parse(fixEncoded)
@@ -157,6 +159,9 @@ check(fixDecoded?.hasLocation == true, "location round-trip present")
 near(fixDecoded?.latitude ?? -1, 31.24, 0.0001, "lat")
 near(fixDecoded?.longitude ?? -1, 121.49, 0.0001, "lon")
 near(fixDecoded?.horizontalAccuracy ?? -1, 8, 0.001, "acc")
+near(fixDecoded?.locationTimestamp ?? -1, 1_700_000_000, 0.001, "location timestamp")
+check(fixDecoded?.locationTrail?.count == 1, "location trail round-trip")
+near(fixDecoded?.locationTrail?.first?[0] ?? -1, 31.239, 0.0001, "trail lat")
 
 let finishRequest = PhoneWatchHealthFinish.requestData(
     sport: .trailRunning,

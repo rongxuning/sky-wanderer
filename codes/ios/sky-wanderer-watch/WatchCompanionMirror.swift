@@ -20,6 +20,10 @@ final class WatchCompanionMirror: NSObject, ObservableObject {
     private var liveCollecting = false
     /// Latest fix from warmup or live training GPS. Consumed by sensor pushes.
     private(set) var lastLocation: CLLocation?
+    /// Live fixes buffered while collecting — drained into `locationTrail` on push.
+    private var pendingLocationTrail: [CLLocation] = []
+    private let locationTrailCap = 400
+    private let locationTrailBatchLimit = 40
     /// Bumps on every sensor push so a late sendMessage error cannot write a stale HR sample.
     private var sensorPushGeneration = 0
 
@@ -65,7 +69,56 @@ final class WatchCompanionMirror: NSObject, ObservableObject {
 
     func endLiveLocation() {
         liveCollecting = false
+        pendingLocationTrail.removeAll(keepingCapacity: false)
         stopLocationIfIdle()
+    }
+
+    /// Attach the latest GPS fix plus a short backlog trail for leave-phone-behind reconnect.
+    func attachLocation(to reading: inout PhoneWatchSensorPush.Reading) {
+        guard let fix = lastLocation, fix.horizontalAccuracy >= 0 else { return }
+        reading.latitude = fix.coordinate.latitude
+        reading.longitude = fix.coordinate.longitude
+        reading.altitude = fix.altitude
+        reading.horizontalAccuracy = fix.horizontalAccuracy
+        if fix.course >= 0 {
+            reading.courseDegrees = fix.course
+        }
+        reading.locationTimestamp = fix.timestamp.timeIntervalSince1970
+        let trail = drainLocationTrail(keepingLatest: fix)
+        if !trail.isEmpty {
+            reading.locationTrail = trail
+        }
+    }
+
+    private func noteLiveFix(_ fix: CLLocation) {
+        lastLocation = fix
+        guard liveCollecting, fix.horizontalAccuracy >= 0 else { return }
+        pendingLocationTrail.append(fix)
+        if pendingLocationTrail.count > locationTrailCap {
+            pendingLocationTrail.removeFirst(pendingLocationTrail.count - locationTrailCap)
+        }
+    }
+
+    /// Oldest-first backlog rows `[lat, lon, alt, acc, course, ts]`, excluding the latest fix.
+    private func drainLocationTrail(keepingLatest latest: CLLocation) -> [[Double]] {
+        guard pendingLocationTrail.count > 1 else {
+            pendingLocationTrail = [latest]
+            return []
+        }
+        let older = Array(pendingLocationTrail.dropLast())
+        let batch = Array(older.prefix(locationTrailBatchLimit))
+        let remainingOlder = Array(older.dropFirst(batch.count))
+        pendingLocationTrail = remainingOlder + [latest]
+        return batch.map { fix in
+            [
+                fix.coordinate.latitude,
+                fix.coordinate.longitude,
+                fix.altitude,
+                fix.horizontalAccuracy,
+                fix.course >= 0 ? fix.course : -1,
+                fix.timestamp.timeIntervalSince1970
+            ]
+        }
     }
 
     private func stopLocationIfIdle() {
@@ -221,7 +274,13 @@ extension WatchCompanionMirror: CLLocationManagerDelegate {
     nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         guard let fix = locations.last else { return }
         Task { @MainActor in
-            self.lastLocation = fix
+            if self.liveCollecting {
+                for sample in locations where sample.horizontalAccuracy >= 0 {
+                    self.noteLiveFix(sample)
+                }
+            } else {
+                self.lastLocation = fix
+            }
             self.reportGPSWarmup(fix)
         }
     }

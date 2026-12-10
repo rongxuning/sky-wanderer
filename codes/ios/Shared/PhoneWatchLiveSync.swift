@@ -179,6 +179,10 @@ enum PhoneWatchSensorPush {
     static let altitudeKey = "altM"
     static let accuracyKey = "accM"
     static let courseKey = "course"
+    /// Unix seconds for the location fix (watch GPS timestamp).
+    static let locationTimestampKey = "locTs"
+    /// Compact backlog of older fixes: [[lat, lon, alt, acc, course, ts], ...]
+    static let locationTrailKey = "locTrail"
 
     struct Reading: Equatable {
         var heartRate: Double? = nil
@@ -195,6 +199,10 @@ enum PhoneWatchSensorPush {
         var altitude: Double? = nil
         var horizontalAccuracy: Double? = nil
         var courseDegrees: Double? = nil
+        /// Watch fix time as seconds since 1970. Phone stamps CLLocation with this.
+        var locationTimestamp: TimeInterval? = nil
+        /// Older watch fixes queued while the phone was unreachable (oldest first).
+        var locationTrail: [[Double]]? = nil
 
         var hasLocation: Bool {
             guard let latitude, let longitude,
@@ -244,12 +252,19 @@ enum PhoneWatchSensorPush {
         if let course = reading.courseDegrees, course.isFinite {
             body[courseKey] = course
         }
+        if let locationTimestamp = reading.locationTimestamp, locationTimestamp.isFinite {
+            body[locationTimestampKey] = locationTimestamp
+        }
+        if let trail = reading.locationTrail, !trail.isEmpty {
+            body[locationTrailKey] = trail
+        }
         guard !body.isEmpty else { return [:] }
         return [key: body]
     }
 
     static func parse(_ dictionary: [String: Any]) -> Reading? {
         guard let body = dictionary[key] as? [String: Any] else { return nil }
+        let trail = body[locationTrailKey] as? [[Double]]
         let reading = Reading(
             heartRate: positive(body[heartKey]),
             distance: positive(body[distanceKey]),
@@ -263,7 +278,9 @@ enum PhoneWatchSensorPush {
             longitude: finite(body[longitudeKey]),
             altitude: finite(body[altitudeKey]),
             horizontalAccuracy: finite(body[accuracyKey]),
-            courseDegrees: finite(body[courseKey])
+            courseDegrees: finite(body[courseKey]),
+            locationTimestamp: finite(body[locationTimestampKey]),
+            locationTrail: trail
         )
         if reading.heartRate == nil,
            reading.distance == nil,
@@ -277,7 +294,9 @@ enum PhoneWatchSensorPush {
            reading.longitude == nil,
            reading.altitude == nil,
            reading.horizontalAccuracy == nil,
-           reading.courseDegrees == nil {
+           reading.courseDegrees == nil,
+           reading.locationTimestamp == nil,
+           reading.locationTrail == nil {
             return nil
         }
         return reading
