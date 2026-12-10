@@ -246,6 +246,10 @@ final class LiveSession: ObservableObject {
                     return
                 }
                 guard phase == .running else { return }
+                // Watch was armed at GO but mirror never arrived — fall back to phone sensors.
+                if sensorSource == .watch {
+                    demoteWatchToPhone(status: "手表未就绪，已改用手机")
+                }
                 recorderBusy = true
                 do {
                     try await recorder.start(sport: sport)
@@ -388,7 +392,7 @@ final class LiveSession: ObservableObject {
                 speed: -1,
                 timestamp: Date()
             )
-            apply(fix)
+            applyTrainingFix(fix)
             watchSyncStale = false
         }
         if metricsTouched {
@@ -1248,9 +1252,15 @@ final class LiveSession: ObservableObject {
         if steps > stepCount { stepCount = steps }
     }
 
+    /// Phone `CLLocationManager` path. Rejected while watch is the active source —
+    /// watch track points enter via `applyTrainingFix` from sensor push only.
     private func apply(_ location: CLLocation) {
-        // Watch-sourced track is written only from sensor push, never phone CLLocation.
         guard sensorSource == .phone else { return }
+        applyTrainingFix(location)
+    }
+
+    /// Shared outdoor/indoor track filter for phone GPS and watch-pushed fixes.
+    private func applyTrainingFix(_ location: CLLocation) {
         guard phase == .running, !paused, !simulating, !leavingApple else { return }
         guard location.horizontalAccuracy >= 0 else { return }
         let fix = GeoPoint(
