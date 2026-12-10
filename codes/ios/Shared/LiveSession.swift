@@ -903,12 +903,18 @@ final class LiveSession: ObservableObject {
         }
         locationProxy.onLocation = { [weak self] location in
             Task { @MainActor in
-                self?.apply(location)
+                guard let self else { return }
+                // Watch-sourced track comes only from sensor push; stop any leftover phone GPS.
+                if self.sensorSource != .phone {
+                    self.stopLocationUpdates()
+                    return
+                }
+                self.apply(location)
             }
         }
         locationProxy.onAuthorization = { [weak self] manager in
             Task { @MainActor in
-                guard let self else { return }
+                guard let self, self.sensorSource == .phone else { return }
                 if self.sport.usesOutdoorLocation {
                     self.enableBackgroundLocation(manager)
                 } else {
@@ -919,6 +925,7 @@ final class LiveSession: ObservableObject {
         locationProxy.onFailure = { [weak self] manager, error in
             Task { @MainActor in
                 guard let self, !self.sport.usesOutdoorLocation else { return }
+                guard self.sensorSource == .phone else { return }
                 if let clError = error as? CLError, clError.code == .denied { return }
                 guard self.recordedRoute.isEmpty else { return }
                 guard self.startPinRetries < 3 else { return }
@@ -984,6 +991,7 @@ final class LiveSession: ObservableObject {
     /// Background updates stay off until When In Use is granted. The delegate calls this again after the prompt.
     private func enableBackgroundLocation(_ manager: CLLocationManager) {
         guard sport.usesOutdoorLocation else { return }
+        guard sensorSource == .phone else { return }
         guard phase == .running, !paused, !simulating else { return }
         let status = manager.authorizationStatus
         guard status == .authorizedAlways || status == .authorizedWhenInUse else { return }
@@ -1042,6 +1050,7 @@ final class LiveSession: ObservableObject {
     /// Continuous updates until the first fix; then `apply` stops them.
     private func beginIndoorStartPin(_ manager: CLLocationManager) {
         guard !sport.usesOutdoorLocation else { return }
+        guard sensorSource == .phone else { return }
         guard phase == .running, !paused, !simulating, !leavingApple else { return }
         guard recordedRoute.isEmpty else { return }
         let status = manager.authorizationStatus
@@ -1240,6 +1249,8 @@ final class LiveSession: ObservableObject {
     }
 
     private func apply(_ location: CLLocation) {
+        // Watch-sourced track is written only from sensor push, never phone CLLocation.
+        guard sensorSource == .phone else { return }
         guard phase == .running, !paused, !simulating, !leavingApple else { return }
         guard location.horizontalAccuracy >= 0 else { return }
         let fix = GeoPoint(
