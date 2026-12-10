@@ -536,22 +536,31 @@ struct StartMapView: View {
         }
         switch gps.phase {
         case .idle:
-            // Phone GPS + watch check/prewarm. Phone recognizes HR; recording waits for GO.
-            location.request()
             gps.begin(
                 outdoor: draft.sport.usesOutdoorLocation,
                 sport: draft.sport,
                 phoneAccuracyMeters: location.horizontalAccuracyMeters
             )
+            // Map puck only — notePhoneAccuracy ignores non-phone armedSource.
+            location.request()
         case .acquiring:
             break
         case .ready:
             launching = true
-            // Reuse GPS-phase prewarm when present; otherwise launch now.
-            WatchWorkoutBridge.kickoffTraining(for: draft.sport)
+            let source = gps.armedSource ?? .phone
+            if source == .watch {
+                // Reuse GPS-phase prewarm when present; otherwise launch now.
+                WatchWorkoutBridge.kickoffTraining(for: draft.sport)
+            }
             // Keep parked mirror + recognized BPM for LiveSession recording after GO.
             gps.cancel(notifyWatch: false)
             WatchLink.shared.endGPSWarmup()
+            _ = app.session(
+                for: draft.sport,
+                route: draft.plannedRoute(saved: app.savedRoutes, workouts: app.workouts).points,
+                teammates: draft.members,
+                sensorSource: source
+            )
             path.append(TrainRoute.live)
         }
     }

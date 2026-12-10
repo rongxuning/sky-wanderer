@@ -75,6 +75,8 @@ final class LiveSession: ObservableObject {
     /// Where each full kilometer ended. The live map draws one numbered disc per entry.
     @Published private(set) var kilometerMarks: [KilometerMarker] = []
     @Published var teammates: [TeammateLive] = []
+    /// Which device owns training sensors for this session (watch preferred when armed).
+    @Published private(set) var sensorSource: LiveSensorSource
     private(set) var routeSaveWarning: String?
     weak var liveActivity: LiveActivitySink?
     /// Phone → Watch live mirror. The watch target leaves this nil.
@@ -164,11 +166,17 @@ final class LiveSession: ObservableObject {
     /// hours-old last-known fix first, which would otherwise end the search.
     private static let indoorLiveFixMaxAge: TimeInterval = 5 * 60
 
-    init(sport: SportKind, plannedRoute: [GeoPoint], teammates: [TeammateProfile]) {
+    init(
+        sport: SportKind,
+        plannedRoute: [GeoPoint],
+        teammates: [TeammateProfile],
+        sensorSource: LiveSensorSource = .phone
+    ) {
         self.sport = sport
         recorder.tagsTrailRun = sport == .trailRunning
         self.plannedRoute = plannedRoute
         self.memberProfiles = teammates
+        self.sensorSource = sensorSource
         simPoint = MapOrigin.fallback
     }
 
