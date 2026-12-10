@@ -16,7 +16,7 @@
 | 本地社交帖 | `SocialFeedView` + `SocialPost` | 设置里入口；本机种子数据，不是好友关系 |
 | 组队动态通知开关 | `MeNotificationPreference.team` | UI 已有，无真实推送源 |
 | 训练评分 / 跑量 / 训练时间 | 分析页、`TrainingEstimate`、`RecordStats` | 好友/榜单应复用同一套指标定义 |
-| 账号 | `codes/user` | 好友与团队必须以登录用户为边界；运动云同步尚未落地 |
+| 账号 | `codes/service/user` | 好友与团队必须以登录用户为边界；运动云同步尚未落地 |
 
 本规划先定信息架构、实体、页面职责与分期，不写具体 UI 像素与接口字段。
 
@@ -211,13 +211,15 @@
 
 ## 7. 数据与后端分期
 
-运动与轨迹云端尚未在 `codes/core/sport` 落地；社区模块不能假设已有全量云端 workout。
+运动与轨迹云端尚未在 `codes/service/core/sport` 落地；社区模块不能假设已有全量云端 workout。
+
+**服务端代码目录：** `codes/service/community/`（见 [2026-12-10-community-server.md](2026-12-10-community-server.md)）。表结构、`/v1/community/*` API、鉴权与挂载方式以该文档为准。
 
 | 阶段 | 客户端 | 服务端 |
 | --- | --- | --- |
-| **P0 规划与壳** | 第五 Tab、根页双分段、空态与本地种子列表/榜单 | 无 |
-| **P1 关系** | 好友申请与团队 CRUD 走 API；详情仍可部分种子 | `codes` 新域（建议独立于 `user`，如 `social` / `community`，或挂在 core 下的 friend/team 路由）；表：好友、团队、成员、申请 |
-| **P2 摘要与榜单** | 好友主页与榜单读汇总 API | 依赖训练同步或客户端上报脱敏汇总；**禁止**为榜单下发完整 GPS |
+| **P0 规划与壳** | 第五 Tab、根页双分段、空态与本地种子列表/榜单 | 目录与规划占位（本包 README / doc.go） |
+| **P1 关系** | 好友申请与团队 CRUD 走 API；详情仍可部分种子 | `codes/service/community`：好友、团队、成员、申请表与 API |
+| **P2 摘要与榜单** | 好友主页与榜单读汇总 API | 脱敏 `activity_summaries`；**禁止**为榜单下发完整 GPS |
 | **P3 赛事** | 好友主页日程 | 赛事表 + 可见性；或先做客户端自建同步 |
 | **P4 真组队** | 替换 `LocalTeammateSimulator` | 实时通道与推送 |
 
