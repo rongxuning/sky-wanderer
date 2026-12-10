@@ -302,13 +302,15 @@ final class WatchAppState: ObservableObject {
     }
 
     private static func ftpaAnchorNote(
-        computed: (value: Double?, note: String, workoutID: UUID?),
+        computed: (value: Double?, note: String, workoutID: UUID?, sourcePaceSecPerKm: Double?),
         workouts: [WorkoutRecord]
     ) -> String {
-        if let value = computed.value {
+        if computed.value != nil {
             var note = computed.note
-            if let id = computed.workoutID, let workout = workouts.first(where: { $0.id == id }) {
-                note += "。\(anchorWorkoutPaceLine(workout, paceSecPerKm: value))"
+            if let id = computed.workoutID,
+               let workout = workouts.first(where: { $0.id == id }),
+               let sourcePace = computed.sourcePaceSecPerKm {
+                note += "。\(anchorWorkoutPaceLine(workout, paceSecPerKm: sourcePace))"
             }
             return note
         }

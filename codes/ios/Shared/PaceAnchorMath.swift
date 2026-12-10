@@ -10,13 +10,15 @@ enum PaceAnchorMath {
         secPerKm * halfMarathonPaceFactor
     }
 
+    /// - `value`: FTPa (sec/km) for zone math — marked test avg, or HM avg × 0.97.
+    /// - `sourcePaceSecPerKm`: the cited workout's average pace (never the scaled FTPa).
     static func computeFTPa(
         workouts: [WorkoutRecord],
         now: Date
-    ) -> (value: Double?, note: String, workoutID: UUID?) {
+    ) -> (value: Double?, note: String, workoutID: UUID?, sourcePaceSecPerKm: Double?) {
         let cutoff = now.addingTimeInterval(-Double(ftpaWindowDays) * day)
         var markedBest: (pace: Double, id: UUID, start: Date)?
-        var halfBest: (pace: Double, id: UUID, start: Date)?
+        var halfBest: (ftpa: Double, source: Double, id: UUID, start: Date)?
 
         for workout in workouts {
             guard workout.sport.isRunFamily else { continue }
@@ -40,10 +42,10 @@ enum PaceAnchorMath {
                 let scaled = ftpaFromHalfMarathonPace(avg)
                 if let current = halfBest {
                     if workout.start > current.start {
-                        halfBest = (scaled, workout.id, workout.start)
+                        halfBest = (scaled, avg, workout.id, workout.start)
                     }
                 } else {
-                    halfBest = (scaled, workout.id, workout.start)
+                    halfBest = (scaled, avg, workout.id, workout.start)
                 }
             }
         }
@@ -52,17 +54,19 @@ enum PaceAnchorMath {
             return (
                 markedBest.pace,
                 "标记的 25–50 分钟阈配速测试平均配速",
-                markedBest.id
+                markedBest.id,
+                markedBest.pace
             )
         }
         if let halfBest {
             return (
-                halfBest.pace,
+                halfBest.ftpa,
                 "180 天内最近的 50–150 分钟跑步均配 × 0.97",
-                halfBest.id
+                halfBest.id,
+                halfBest.source
             )
         }
-        return (nil, "180 天内没有可用的阈配速跑步记录", nil)
+        return (nil, "180 天内没有可用的阈配速跑步记录", nil, nil)
     }
 
     /// P1 UI will persist a mark on workouts; until then this stays false.

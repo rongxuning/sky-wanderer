@@ -28,7 +28,9 @@ enum Format {
     }
 
     /// Parses `5'55"`, `5:55`, or total seconds (e.g. `355`).
-    static func parsePaceInput(_ text: String) -> Double? {
+    /// When `requireCompleteClock` is true (commit/blur), clock forms need exactly two second digits
+    /// so mid-edit `5'5` is not treated as `5'05"`.
+    static func parsePaceInput(_ text: String, requireCompleteClock: Bool = false) -> Double? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
 
@@ -38,9 +40,11 @@ enum Format {
                 work = work.replacingOccurrences(of: quote, with: "")
             }
             let parts = work.split(separator: Character(apostrophe), maxSplits: 1).map(String.init)
-            guard parts.count == 2,
-                  let minutes = Int(parts[0].filter(\.isNumber)),
-                  let seconds = Int(parts[1].filter(\.isNumber)),
+            guard parts.count == 2 else { return nil }
+            let secondDigits = parts[1].filter(\.isNumber)
+            if requireCompleteClock, secondDigits.count != 2 { return nil }
+            guard let minutes = Int(parts[0].filter(\.isNumber)),
+                  let seconds = Int(secondDigits),
                   seconds >= 0, seconds < 60
             else { return nil }
             return validatedManualPace(minutes * 60 + seconds)
@@ -48,15 +52,18 @@ enum Format {
 
         if trimmed.contains(":") {
             let parts = trimmed.split(separator: ":", maxSplits: 1).map(String.init)
-            guard parts.count == 2,
-                  let minutes = Int(parts[0].filter(\.isNumber)),
-                  let seconds = Int(parts[1].filter(\.isNumber)),
+            guard parts.count == 2 else { return nil }
+            let secondDigits = parts[1].filter(\.isNumber)
+            if requireCompleteClock, secondDigits.count != 2 { return nil }
+            guard let minutes = Int(parts[0].filter(\.isNumber)),
+                  let seconds = Int(secondDigits),
                   seconds >= 0, seconds < 60
             else { return nil }
             return validatedManualPace(minutes * 60 + seconds)
         }
 
         let digits = trimmed.filter(\.isNumber)
+        guard !digits.isEmpty, digits.count == trimmed.count else { return nil }
         guard let total = Int(digits) else { return nil }
         return validatedManualPace(total)
     }

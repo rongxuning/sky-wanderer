@@ -895,6 +895,7 @@ private struct MeThresholdPaceEditor: View {
 
     @State private var manualText: String
     @State private var showsNote = false
+    @FocusState private var paceFieldFocused: Bool
 
     init(anchor: HeartRateAnchor, commit: @escaping (HeartRateAnchor) -> Void) {
         self.anchor = anchor
@@ -942,11 +943,13 @@ private struct MeThresholdPaceEditor: View {
                 }
             } else {
                 HStack(spacing: SkyTheme.Spacing.related) {
-                    TextField("分'秒\" / 秒", text: manualBinding)
+                    TextField("分'秒\" / 秒", text: $manualText)
                         .keyboardType(.numbersAndPunctuation)
                         .font(SkyTheme.Font.headline)
                         .foregroundStyle(SkyTheme.Color.ink)
                         .meInputChrome()
+                        .focused($paceFieldFocused)
+                        .onSubmit { commitManualText() }
                     Stepper("配速", value: stepperBinding, in: Format.paceManualSecRange)
                         .labelsHidden()
                 }
@@ -954,7 +957,13 @@ private struct MeThresholdPaceEditor: View {
             }
         }
         .padding(.vertical, 4)
+        .onChange(of: paceFieldFocused) { _, focused in
+            if !focused {
+                commitManualText()
+            }
+        }
         .onChange(of: anchor.manual) { _, value in
+            guard !paceFieldFocused else { return }
             let text = Format.paceInputText(value)
             if manualText != text {
                 manualText = text
@@ -982,17 +991,31 @@ private struct MeThresholdPaceEditor: View {
         )
     }
 
-    private var manualBinding: Binding<String> {
-        Binding(
-            get: { manualText },
-            set: { newValue in
-                manualText = newValue
-                guard let sec = Format.parsePaceInput(newValue) else { return }
-                var next = anchor
-                next.manual = sec
-                commit(next)
+    private func commitManualText() {
+        let trimmed = manualText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            guard anchor.manual != nil else {
+                manualText = ""
+                return
             }
-        )
+            var next = anchor
+            next.manual = nil
+            commit(next)
+            manualText = ""
+            return
+        }
+        guard let sec = Format.parsePaceInput(trimmed, requireCompleteClock: true) else {
+            manualText = Format.paceInputText(anchor.manual)
+            return
+        }
+        if anchor.manual == sec {
+            manualText = Format.paceInputText(sec)
+            return
+        }
+        var next = anchor
+        next.manual = sec
+        commit(next)
+        manualText = Format.paceInputText(sec)
     }
 
     private var stepperBinding: Binding<Int> {

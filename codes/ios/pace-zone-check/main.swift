@@ -211,8 +211,10 @@ let marked = WorkoutRecord(
 )
 let hmOnly = PaceAnchorMath.computeFTPa(workouts: [hm], now: now)
 near(hmOnly.value ?? -1, PaceAnchorMath.ftpaFromHalfMarathonPace(366), 1, "HM path ×0.97")
+near(hmOnly.sourcePaceSecPerKm ?? -1, 366, 1, "HM note source pace is race avg not FTPa")
 let preferMarked = PaceAnchorMath.computeFTPa(workouts: [hm, marked], now: now)
 near(preferMarked.value ?? -1, 340, 1, "marked 25–50 min preferred over HM")
+near(preferMarked.sourcePaceSecPerKm ?? -1, 340, 1, "marked source pace equals avg")
 check(preferMarked.workoutID == marked.id, "marked workout id returned")
 
 if failures.isEmpty {
