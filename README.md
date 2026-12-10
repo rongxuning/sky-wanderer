@@ -5,10 +5,12 @@ iPhone 和 Apple Watch 上的徒步、跑步应用。用 Xcode 16 或更新版�
 ## 目录
 
 - `codes/ios`：iPhone、Apple Watch 和共用代码
+- `codes/android`：Android
 - `codes/web`：Web 端
-- `codes/core`：Go HTTP 网关（健康检查、登录路由；运动和轨迹的扩展点）
-- `codes/user`：登录与账号（手机号、微信、Google、邮箱密码）
-- `codes/analytics`：数据分析与 AI（本阶段只有说明）
+- `codes/service/core`：Go HTTP 网关（健康检查、登录路由；运动和轨迹的扩展点）
+- `codes/service/user`：登录与账号（手机号、微信、Google、邮箱密码）
+- `codes/service/community`：社区（好友、团队、摘要榜单；规划占位）
+- `codes/service/analytics`：数据分析与 AI（本阶段只有说明）
 - `deploy`：发布流程和脚本
 - `docs/planning`、`docs/proposals`、`docs/design`：规划、方案、设计
 
