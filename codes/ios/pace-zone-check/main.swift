@@ -189,6 +189,32 @@ let profileBands = PaceZoneMath.bands(withFtpa)
 check(profileBands.count == 5, "profile with FTPa yields five bands")
 near(profileBands[0].lower, 458, 2, "profile FTPa Z1 lower")
 
+let encoded = try JSONEncoder().encode(withFtpa)
+let roundTrip = try JSONDecoder().decode(HeartRateZoneProfile.self, from: encoded)
+near(roundTrip.thresholdPace.computed ?? -1, 355, 0.001, "encode round-trip keeps thresholdPace")
+
+let now = Date(timeIntervalSince1970: 1_700_000_000)
+let hm = WorkoutRecord(
+    id: UUID(),
+    sport: .outdoorRunning,
+    start: now.addingTimeInterval(-86_400),
+    trainingDuration: 90 * 60,
+    distanceMeters: 90 * 60 / 366 * 1000
+)
+let marked = WorkoutRecord(
+    id: UUID(),
+    sport: .outdoorRunning,
+    start: now.addingTimeInterval(-3_600),
+    trainingDuration: 30 * 60,
+    distanceMeters: 30 * 60 / 340 * 1000,
+    thresholdPaceMarked: true
+)
+let hmOnly = PaceAnchorMath.computeFTPa(workouts: [hm], now: now)
+near(hmOnly.value ?? -1, PaceAnchorMath.ftpaFromHalfMarathonPace(366), 1, "HM path ×0.97")
+let preferMarked = PaceAnchorMath.computeFTPa(workouts: [hm, marked], now: now)
+near(preferMarked.value ?? -1, 340, 1, "marked 25–50 min preferred over HM")
+check(preferMarked.workoutID == marked.id, "marked workout id returned")
+
 if failures.isEmpty {
     print("pace-zone-check ok")
 } else {

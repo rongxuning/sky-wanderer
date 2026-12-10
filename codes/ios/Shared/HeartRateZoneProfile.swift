@@ -56,6 +56,16 @@ struct HeartRateZoneProfile: Codable, Equatable {
         updatedAt = try container.decode(Date.self, forKey: .updatedAt)
     }
 
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(method, forKey: .method)
+        try container.encode(resting, forKey: .resting)
+        try container.encode(max, forKey: .max)
+        try container.encode(lactateThreshold, forKey: .lactateThreshold)
+        try container.encode(thresholdPace, forKey: .thresholdPace)
+        try container.encode(updatedAt, forKey: .updatedAt)
+    }
+
     static var draft: HeartRateZoneProfile {
         let emptyAnchor = HeartRateAnchor(auto: true, manual: nil, computed: nil, note: "")
         return HeartRateZoneProfile(
