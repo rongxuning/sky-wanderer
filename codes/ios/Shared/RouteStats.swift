@@ -140,6 +140,12 @@ enum TrackNoise {
     static let maxImpliedGapMeters = 400.0
     /// Faster than a 100 m sprint. A larger step is a delayed distance catch-up.
     static let maxSpeedMetersPerSecond = 12.0
+    /// Core Location's first callback is often a cached fix with a good accuracy
+    /// and an old timestamp. Accuracy alone must not arm GO or start the track.
+    static let maxCachedFixAge: TimeInterval = 10
+    /// Active energy above this rate is the calorie side of a distance snap,
+    /// not metabolism. 0.5 kcal/s is already 30 kcal/min.
+    static let maxEnergyKilocaloriesPerSecond = 0.5
     /// Rolling pace needs this much movement. A shorter span is one lagged tick.
     static let minRollingPaceSeconds: TimeInterval = 8
 
@@ -224,6 +230,58 @@ enum TrackNoise {
     /// Saved scribbles: path shorter than this and footprint smaller than `maxStationaryDiameterMeters`.
     static let maxStationaryPathMeters = 80.0
     static let maxStationaryDiameterMeters = 30.0
+
+    /// True when this fix was taken just now. A cached location keeps its original timestamp.
+    static func isFreshFix(timestamp: Date, now: Date = Date(), maxAge: TimeInterval = maxCachedFixAge) -> Bool {
+        let age = now.timeIntervalSince(timestamp)
+        return age.isFinite && age >= -2 && age <= maxAge
+    }
+
+    /// HealthKit's cumulative distance is one number, not a GPS step.
+    /// A cached fix snapping to the live one arrives as several kilometers in a few seconds.
+    /// Up to one track step can land in the same tick as GO; anything larger needs a human speed.
+    static func acceptsCumulativeDistanceDelta(deltaMeters: Double, seconds: TimeInterval) -> Bool {
+        guard deltaMeters.isFinite, deltaMeters >= 0, seconds.isFinite, seconds >= 0 else { return false }
+        if deltaMeters <= maxStepMeters { return true }
+        guard seconds >= 0.5 else { return false }
+        return deltaMeters / seconds <= maxSpeedMetersPerSecond
+    }
+
+    /// Same snap, on active energy. A resumed workout's total still passes because
+    /// it is spread across the time since that workout actually started.
+    static func acceptsCumulativeEnergyDelta(deltaKilocalories: Double, seconds: TimeInterval) -> Bool {
+        guard deltaKilocalories.isFinite, deltaKilocalories >= 0, seconds.isFinite, seconds >= 0 else { return false }
+        if deltaKilocalories <= 2 { return true }
+        guard seconds >= 0.5 else { return false }
+        return deltaKilocalories / seconds <= maxEnergyKilocaloriesPerSecond
+    }
+
+    /// Cumulative HealthKit counter. An impossible jump raises `baseline` instead of the displayed total,
+    /// so the next real increment still counts.
+    struct CumulativeCounter {
+        var raw = 0.0
+        var baseline = 0.0
+        var markedAt: Date?
+        var displayed: Double { max(0, raw - baseline) }
+
+        mutating func adopt(
+            _ next: Double,
+            now: Date,
+            startedAt: Date,
+            accepts: (Double, TimeInterval) -> Bool
+        ) {
+            guard next.isFinite, next >= 0 else { return }
+            guard next + 0.000_001 >= raw else { return }
+            let delta = next - raw
+            let since = markedAt ?? startedAt
+            let dt = max(0, now.timeIntervalSince(since))
+            if delta > 0, !accepts(delta, dt) {
+                baseline += delta
+            }
+            raw = next
+            markedAt = now
+        }
+    }
 
     /// Step gate. Phone fixes stay at `maxStepMeters`. Watch backlog gaps may be longer.
     static func stepLimit(movedMeters: Double, elapsed: TimeInterval, fromWatch: Bool) -> Double {

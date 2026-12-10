@@ -280,6 +280,58 @@ check(
     "a gap past maxStep is not a distance step (LiveSession re-anchors lastLocation)"
 )
 
+let gpsNow = Date(timeIntervalSince1970: 1_700_000_000)
+check(
+    TrackNoise.isFreshFix(timestamp: gpsNow.addingTimeInterval(-3), now: gpsNow),
+    "a fix from a few seconds ago is the current position"
+)
+check(
+    !TrackNoise.isFreshFix(timestamp: gpsNow.addingTimeInterval(-120), now: gpsNow),
+    "a cached fix from minutes ago is not the current position"
+)
+check(
+    !TrackNoise.acceptsCumulativeDistanceDelta(deltaMeters: 6_640, seconds: 3),
+    "6.6km in the first 3s is a cached-location snap"
+)
+check(
+    TrackNoise.acceptsCumulativeDistanceDelta(deltaMeters: 30, seconds: 0),
+    "one track step can arrive in the same tick as GO"
+)
+check(
+    TrackNoise.acceptsCumulativeDistanceDelta(deltaMeters: 5_000, seconds: 1_800),
+    "rejoining a long run keeps the distance already covered"
+)
+var snapped = TrackNoise.CumulativeCounter()
+snapped.adopt(
+    6_640,
+    now: gpsNow.addingTimeInterval(3),
+    startedAt: gpsNow,
+    accepts: TrackNoise.acceptsCumulativeDistanceDelta
+)
+near(snapped.displayed, 0, 0.001, "the opening snap is not added to distance")
+snapped.adopt(
+    6_700,
+    now: gpsNow.addingTimeInterval(20),
+    startedAt: gpsNow,
+    accepts: TrackNoise.acceptsCumulativeDistanceDelta
+)
+near(snapped.displayed, 60, 0.001, "meters after the snap still count")
+var snappedEnergy = TrackNoise.CumulativeCounter()
+snappedEnergy.adopt(
+    672,
+    now: gpsNow.addingTimeInterval(3),
+    startedAt: gpsNow,
+    accepts: TrackNoise.acceptsCumulativeEnergyDelta
+)
+near(snappedEnergy.displayed, 0, 0.001, "calories that arrive with the snap are not burned")
+snappedEnergy.adopt(
+    675,
+    now: gpsNow.addingTimeInterval(90),
+    startedAt: gpsNow,
+    accepts: TrackNoise.acceptsCumulativeEnergyDelta
+)
+near(snappedEnergy.displayed, 3, 0.001, "calories after the snap still count")
+
 // In-place nest: ~40m of path inside a ~15m footprint, like the 0.04km scribble.
 var nest = [point(31.22357, 121.41233, 5)]
 for (index, offset) in [0.00004, -0.00005, 0.00006, -0.00003, 0.00005, -0.00004, 0.00002].enumerated() {

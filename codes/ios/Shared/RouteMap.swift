@@ -367,6 +367,8 @@ final class LocationPermission: NSObject, ObservableObject, CLLocationManagerDel
     @Published var headingDegrees: Double?
     /// Horizontal accuracy in meters. Lower is stronger GPS signal for the start puck.
     @Published var horizontalAccuracyMeters: Double?
+    /// Latest fix that was taken just now. A cached location must not arm GO or anchor the workout.
+    private(set) var latestFix: CLLocation?
 
     override init() {
         super.init()
@@ -393,11 +395,12 @@ final class LocationPermission: NSObject, ObservableObject, CLLocationManagerDel
     }
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        guard let location = locations.last else { return }
+        guard let location = locations.last(where: {
+            $0.horizontalAccuracy >= 0 && TrackNoise.isFreshFix(timestamp: $0.timestamp)
+        }) else { return }
+        latestFix = location
         coordinate = location.coordinate
-        if location.horizontalAccuracy >= 0 {
-            horizontalAccuracyMeters = location.horizontalAccuracy
-        }
+        horizontalAccuracyMeters = location.horizontalAccuracy
     }
 
     func locationManager(_ manager: CLLocationManager, didUpdateHeading newHeading: CLHeading) {
