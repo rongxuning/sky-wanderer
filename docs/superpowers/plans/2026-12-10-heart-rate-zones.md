@@ -93,6 +93,9 @@ near(friel[1].lower, 175*0.85, 0.6, "Z2 85%")
 near(friel[4].lower, 175*1.00, 0.6, "Z5a 100%")
 check(HeartRateZoneMath.edwardsWeight(bandIndex: 6, method: .lactateThreshold) == 5, "Z5c weight 5")
 check(HeartRateZoneMath.edwardsWeight(bandIndex: 4, method: .maxHR) == 5, "Z5 weight 5")
+check(friel[1].contains(148.75), "148.75 is Z2 exact lower")
+check(!friel[1].contains(148.74), "just under Z2 stays out")
+check(friel[1].range == "149–157" || friel[1].range.hasPrefix("149"), "Z2 label starts at 149 not 148")
 ```
 
 - [ ] **Step 2: Run — expect compile fail**
@@ -115,7 +118,7 @@ swiftc -swift-version 5 \
 - HRR：cutoffs = HRrest + HRR × 同上；缺锚点时回退 maxHR bands
 - Friel：LTHR × [0.85, 0.90, 0.95, 1.00, 1.03, 1.06]；Z1 lower=0.001；Z5c upper=∞；缺 LTHR 回退 maxHR
 
-名称：五区用「有氧基础…冲刺能力」；七区用上表。`range` 字符串用整数 bpm（向下取整下界、上界按现心格式「a–b」或「≥n」/「&lt;n」）。
+名称：五区用「有氧基础…冲刺能力」；七区用上表。`ZoneBand.lower/upper` 用精确 Double；`range` 整数文案按 spec「区间展示与判定一致」：下界 `ceil`、开区间上界末整数 `floor(upper - eps)`，禁止对下界 `floor`（148.75 → 展示 149，不是 148）。
 
 - [ ] **Step 4: Run check — pass**
 
@@ -144,7 +147,8 @@ git commit -m "iOS: add heart-rate zone profile and Friel/HRR/maxHR band math"
   - `HeartRateAnchorMath.computeMax(workouts: [WorkoutRecord], now: Date) -> (value: Double?, workoutID: UUID?, note: String)`
   - `HeartRateAnchorMath.computeLTHR(workouts: [WorkoutRecord], now: Date) -> (value: Double?, candidates: [(id, contribution)], note: String)`
   - 半马：`50...150` 分钟跑步族，`resolvedAverageHeartRate * 0.95`
-  - 25–50 分钟：后 20 分钟序列平均（或整次平均）
+  - 测 thr 型：`25..<50` 分钟（不含 50），后 20 分钟序列平均（或整次平均）
+  - 正好 50 分钟只走半马路径，禁止两条候选同时产生
 
 - [ ] **Step 1: Failing checks for LTHR ×0.95 and max peak filter**
 
