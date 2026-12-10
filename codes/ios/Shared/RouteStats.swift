@@ -133,17 +133,45 @@ enum TrackNoise {
     /// Valid Core Location speeds below this mean the person is standing.
     static let minSpeedMetersPerSecond = 0.45
 
+    struct PaceSample {
+        var elapsed: TimeInterval
+        var distanceMeters: Double
+    }
+
     /// Instant pace from a step whose Core Location speed is unknown.
     /// Watch fixes arrive with speed `-1`. A short step is a current pace;
     /// a long gap is not, or it collapses into the workout average.
-    static func paceSecPerKilometer(movedMeters: Double, seconds: TimeInterval) -> Double? {
+    static func paceSecPerKilometer(
+        movedMeters: Double,
+        seconds: TimeInterval,
+        maxSeconds: TimeInterval = 30
+    ) -> Double? {
         guard movedMeters.isFinite, seconds.isFinite, movedMeters > 0 else { return nil }
-        guard seconds >= 0.5, seconds <= 30 else { return nil }
+        guard seconds >= 0.5, seconds <= maxSeconds else { return nil }
         let speed = movedMeters / seconds
         guard speed > minSpeedMetersPerSecond else { return nil }
         let pace = 1000 / speed
         guard pace.isFinite, pace > 0, pace < 3_600 else { return nil }
         return pace
+    }
+
+    /// Pace over the recent distance window. Needs a few seconds of movement
+    /// so one stale GPS speed cannot sit on 实时 for the rest of the workout.
+    static func rollingPaceSecPerKilometer(
+        _ samples: [PaceSample],
+        now: TimeInterval,
+        window: TimeInterval = 20
+    ) -> Double? {
+        let recent = samples.filter {
+            $0.elapsed.isFinite && $0.distanceMeters.isFinite && now - $0.elapsed <= window && now >= $0.elapsed
+        }
+        guard let oldest = recent.min(by: { $0.elapsed < $1.elapsed }),
+              let newest = recent.max(by: { $0.elapsed < $1.elapsed }) else { return nil }
+        return paceSecPerKilometer(
+            movedMeters: newest.distanceMeters - oldest.distanceMeters,
+            seconds: newest.elapsed - oldest.elapsed,
+            maxSeconds: window
+        )
     }
     /// Saved scribbles: path shorter than this and footprint smaller than `maxStationaryDiameterMeters`.
     static let maxStationaryPathMeters = 80.0

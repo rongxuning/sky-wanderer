@@ -204,6 +204,20 @@ check(TrackNoise.paceSecPerKilometer(movedMeters: 3, seconds: 10) == nil, "stand
 check(TrackNoise.paceSecPerKilometer(movedMeters: 40, seconds: 90) == nil, "a long gap is not an instant pace")
 check(TrackNoise.paceSecPerKilometer(movedMeters: 0, seconds: 5) == nil, "no movement is not a pace")
 check(TrackNoise.paceSecPerKilometer(movedMeters: 10, seconds: 0) == nil, "zero interval is not a pace")
+let rolling = TrackNoise.rollingPaceSecPerKilometer([
+    TrackNoise.PaceSample(elapsed: 600, distanceMeters: 800),
+    TrackNoise.PaceSample(elapsed: 620, distanceMeters: 826)
+], now: 620)
+check(rolling != nil, "20 s of distance is a live pace")
+if let rolling {
+    check(abs(rolling - (1000 / 1.3)) < 0.01, "26 m in 20 s is 1.3 m/s")
+}
+check(
+    TrackNoise.rollingPaceSecPerKilometer([
+        TrackNoise.PaceSample(elapsed: 10, distanceMeters: 20)
+    ], now: 10) == nil,
+    "one distance sample is not a pace"
+)
 
 if failures.isEmpty {
     print("phone-watch-live-check: ok")

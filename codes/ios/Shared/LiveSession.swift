@@ -112,8 +112,12 @@ final class LiveSession: ObservableObject {
     private var usesBarometerClimb = false
     /// False after `stopAltimeter`, so a late callback cannot feed the simulation.
     private var acceptBarometer = false
-    /// `paceSecPerKm` came from GPS speed, not from elapsed ÷ distance.
+    /// `paceSecPerKm` came from a speed sample, not from elapsed ÷ distance.
     private var paceFromSpeed = false
+    /// Core Location reported the current pace. A rolling distance window must not cover it.
+    private var paceFromDeviceSpeed = false
+    /// Recent (moving time, distance) pairs for the live pace when the watch sends no speed.
+    private var paceSamples: [(elapsed: TimeInterval, distance: Double)] = []
     /// Moving time of the last GPS speed sample. Stale speed is not a realtime pace point.
     private var paceSpeedElapsed: TimeInterval = -1
     /// First fix after resume is the cached pre-pause coordinate. Do not anchor on it.
@@ -1255,6 +1259,7 @@ final class LiveSession: ObservableObject {
         courseDegrees = degrees
         paceSecPerKm = 1000 / speed
         paceFromSpeed = true
+        paceFromDeviceSpeed = true
         paceSpeedElapsed = elapsed
         heartRate = (sport.isRunFamily ? 156 : 118) + sin(elapsed / 12) * 6
         cadence = sport.isRunFamily ? 174 + sin(elapsed / 9) * 4 : 110 + sin(elapsed / 10) * 3
@@ -1394,7 +1399,7 @@ final class LiveSession: ObservableObject {
         lastLocation = location
         startTeammates(at: fix)
         if location.speed > TrackNoise.minSpeedMetersPerSecond {
-            noteInstantPace(1000 / location.speed)
+            noteInstantPace(1000 / location.speed, deviceSpeed: true)
         } else if location.speed < 0, let previousStamp, !firstFix,
                   let pace = TrackNoise.paceSecPerKilometer(
                     movedMeters: moved,
@@ -1402,17 +1407,18 @@ final class LiveSession: ObservableObject {
                   ) {
             // Watch pushes carry no CL speed. Without this, 实时配速 stays on the
             // first phone fix while the average line keeps moving.
-            noteInstantPace(pace)
+            noteInstantPace(pace, deviceSpeed: false)
         }
         appendPoint(fix)
         noteAltitude(location.altitude, verticalAccuracy: location.verticalAccuracy)
         refreshDistance()
     }
 
-    private func noteInstantPace(_ pace: Double) {
+    private func noteInstantPace(_ pace: Double, deviceSpeed: Bool) {
         guard pace.isFinite, pace > 0, pace < 3_600 else { return }
         paceSecPerKm = pace
         paceFromSpeed = true
+        paceFromDeviceSpeed = deviceSpeed
         paceSpeedElapsed = elapsed
     }
 
@@ -1485,6 +1491,8 @@ final class LiveSession: ObservableObject {
         averagePaceSeries = []
         strideSeries = []
         paceFromSpeed = false
+        paceFromDeviceSpeed = false
+        paceSamples = []
         paceSpeedElapsed = -1
         barometerAnchor = nil
         usesBarometerClimb = false
@@ -1519,9 +1527,29 @@ final class LiveSession: ObservableObject {
             // Same phone: GPS track vs phone HealthKit — take the larger live reading.
             distanceMeters = max(gpsDistance, healthDistance)
         }
+        noteRollingPace()
         if paceSecPerKm == 0, elapsed > 20, distanceMeters > 30 {
             paceSecPerKm = elapsed / (distanceMeters / 1000)
         }
+    }
+
+    /// Watch distance keeps climbing after the phone's first GPS speed is gone.
+    /// A fresh Core Location speed wins; otherwise 实时 is the last 20 seconds of distance.
+    private func noteRollingPace() {
+        guard distanceMeters.isFinite, elapsed.isFinite, distanceMeters >= 0, elapsed >= 0 else { return }
+        if paceSamples.last?.elapsed != elapsed {
+            paceSamples.append((elapsed, distanceMeters))
+        } else {
+            paceSamples[paceSamples.count - 1] = (elapsed, distanceMeters)
+        }
+        paceSamples.removeAll { elapsed - $0.elapsed > 20 }
+        let deviceSpeedFresh = paceFromDeviceSpeed && elapsed - paceSpeedElapsed <= 8
+        guard !deviceSpeedFresh else { return }
+        let samples = paceSamples.map {
+            TrackNoise.PaceSample(elapsed: $0.elapsed, distanceMeters: $0.distance)
+        }
+        guard let pace = TrackNoise.rollingPaceSecPerKilometer(samples, now: elapsed) else { return }
+        noteInstantPace(pace, deviceSpeed: false)
     }
 
     private func noteAltitude(_ altitude: Double, verticalAccuracy: Double = 5) {
