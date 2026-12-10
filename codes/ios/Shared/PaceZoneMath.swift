@@ -67,13 +67,12 @@ enum PaceZoneMath {
           upper: upper
         ))
     }
-    let z4Lower = slow[3]
     bands.append(
       ZoneBand(
         name: frielNames[4],
-        range: rangeLabel(lower: fast[1], upper: z4Lower, fastestBand: false),
+        range: rangeLabel(lower: fast[1], upper: fast[0], fastestBand: false),
         lower: fast[1],
-        upper: z4Lower
+        upper: fast[0]
       ))
     bands.append(
       ZoneBand(

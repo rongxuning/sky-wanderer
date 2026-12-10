@@ -83,12 +83,15 @@ check(
 near(seven[4].lower, ftpa * 0.97, 1, "Z5a lower")
 near(seven[6].upper, ftpa * 0.90, 2, "Z5c upper")
 
-// Friel overlap: Z4 is checked before Z5a (slow→fast). Z5a band stays [0.97, 1.00)×FTPa.
+// Friel overlap: Z5a keeps design [0.97, 1.00)×FTPa; slow→fast first match gives Z4 [0.99, 1.06).
 let z4 = seven[3]
 let z5a = seven[4]
-check(z4.contains(ftpa * 0.99), "0.99×FTPa is Z4")
-check(!z5a.contains(ftpa * 0.99), "0.99×FTPa is not Z5a")
+near(z5a.upper, ftpa * 1.00, 0.001, "Z5a design upper 1.00×FTPa")
+check(z4.contains(ftpa * 0.99), "0.99×FTPa is in Z4 band")
+check(z5a.contains(ftpa * 0.99), "0.99×FTPa also in Z5a band bounds")
 check(z5a.contains(ftpa * 0.98), "0.98×FTPa is Z5a")
+let overlapIndex = seven.firstIndex(where: { $0.contains(ftpa * 0.99) })
+check(overlapIndex == 3, "slow→fast first match assigns 0.99×FTPa to Z4")
 
 if failures.isEmpty {
     print("pace-zone-check ok")
