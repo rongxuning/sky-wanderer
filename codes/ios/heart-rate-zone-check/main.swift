@@ -9,6 +9,7 @@ import Foundation
 //   codes/ios/Shared/HeartRateZoneProfile.swift \
 //   codes/ios/Shared/HeartRateZoneMath.swift \
 //   codes/ios/Shared/HeartRateAnchorMath.swift \
+//   codes/ios/Shared/HeartRateZoneStore.swift \
 //   codes/ios/heart-rate-zone-check/main.swift \
 //   -o /tmp/heart-rate-zone-check && /tmp/heart-rate-zone-check
 
@@ -430,6 +431,50 @@ let nightOnly = HeartRateAnchorMath.sources(
 )
 check(nightOnly.restingSampleCount == 10, "night fallback counts the heart-rate samples")
 check(nightOnly.restingNote.contains("百分位"), "night fallback note names the percentile")
+
+if let codableData = try? JSONEncoder().encode(p),
+   let codableRoundTrip = try? JSONDecoder().decode(HeartRateZoneProfile.self, from: codableData) {
+    check(codableRoundTrip == p, "profile codable round-trip")
+} else {
+    check(false, "profile codable encode/decode")
+}
+
+let storeSuiteName = "heart-rate-zone-store-check"
+if let storeSuite = UserDefaults(suiteName: storeSuiteName) {
+    storeSuite.removePersistentDomain(forName: storeSuiteName)
+    var stored = HeartRateZoneProfile.draft
+    stored.method = .heartRateReserve
+    stored.max.manual = 198
+    stored.resting.manual = 54
+    stored.updatedAt = Date(timeIntervalSince1970: 1_000)
+
+    let store = HeartRateZoneStore(defaults: storeSuite)
+    store.save(stored)
+    store.load()
+    check(store.profile == stored, "store load after save")
+
+    var newerRemote = stored
+    newerRemote.method = .lactateThreshold
+    newerRemote.lactateThreshold.manual = 175
+    newerRemote.updatedAt = Date(timeIntervalSince1970: 2_000)
+    check(store.applyRemote(newerRemote), "apply remote when newer")
+    check(store.profile.method == .lactateThreshold, "remote overwrites method")
+    check(store.profile.lactateThreshold.manual == 175, "remote overwrites anchor")
+
+    var olderRemote = stored
+    olderRemote.max.manual = 120
+    olderRemote.updatedAt = Date(timeIntervalSince1970: 500)
+    check(!store.applyRemote(olderRemote), "reject remote when older")
+    check(store.profile.method == .lactateThreshold, "keep profile after stale remote")
+    check(store.profile.max.manual == 198, "keep anchor after stale remote")
+
+    let wcPayload = HeartRateZoneStore.payload(store.profile)
+    let wcParsed = HeartRateZoneStore.parse(wcPayload)
+    check(wcParsed == store.profile, "WC payload parse round-trip")
+    check(wcPayload["sky.hrZone.profile"] is Data, "payload uses sky.hrZone.profile key")
+} else {
+    check(false, "UserDefaults suite for store check")
+}
 
 if failures.isEmpty {
     print("heart-rate-zone-check ok")
