@@ -23,6 +23,8 @@ final class WatchCompanionMirror: NSObject, ObservableObject {
     /// Every live fix for this workout. Unsent points stay until the phone acks them.
     private var routeLog: [CLLocation] = []
     private var ackedRouteCount = 0
+    /// Last replay token applied. The phone repeats it on every live context.
+    private var lastReplayToken: String?
     /// Bumped when the log is cleared so a late sendMessage reply cannot ack the next workout.
     private var routeEpoch = 0
     /// Bumps on every sensor push so a late sendMessage error cannot write a stale HR sample.
@@ -258,7 +260,9 @@ final class WatchCompanionMirror: NSObject, ObservableObject {
         if let name = dictionary[PhoneWatchLiveSnapshot.nameContextKey] as? String {
             userName = name
         }
-        if dictionary[PhoneWatchHealthFinish.replayKey] != nil {
+        let replayToken = WatchTrailReplay.token(from: dictionary[PhoneWatchHealthFinish.replayKey])
+        if WatchTrailReplay.shouldReplay(lastToken: lastReplayToken, token: replayToken) {
+            lastReplayToken = replayToken
             replayRoute()
         }
         if let data = dictionary[PhoneWatchHealthFinish.wcKey] as? Data {

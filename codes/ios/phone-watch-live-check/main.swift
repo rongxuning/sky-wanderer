@@ -284,6 +284,50 @@ check(legacyParsed?.saveRoute == false, "an older finish request does not ask th
 check(PhoneWatchHealthFinish.parseResult(finishRequest) == nil, "a finish request is not a result")
 let finishResult = PhoneWatchHealthFinish.resultData(uuid: "ABC-1")
 check(PhoneWatchHealthFinish.parseResult(finishResult) == "ABC-1", "finish result carries the Health UUID")
+check(PhoneWatchHealthFinish.resultStartedAt(finishResult) == nil, "an older finish result has no watch start")
+let stampedResult = PhoneWatchHealthFinish.resultData(uuid: "ABC-2", startedAt: Date(timeIntervalSince1970: 1_700_000_000))
+check(PhoneWatchHealthFinish.parseResult(stampedResult) == "ABC-2", "a stamped finish result still carries the UUID")
+near(PhoneWatchHealthFinish.resultStartedAt(stampedResult) ?? 0, 1_700_000_000, 0.001, "finish result carries the watch start")
+
+let liveContext = WatchTrailReplay.merging(["live": "1"], token: "replay-a")
+check(liveContext["live"] as? String == "1", "a live payload keeps its own keys")
+check(liveContext[PhoneWatchHealthFinish.replayKey] as? String == "replay-a", "a live payload carries the replay token")
+check(WatchTrailReplay.shouldReplay(lastToken: nil, token: "replay-a"), "the first replay token resets the ack")
+check(!WatchTrailReplay.shouldReplay(lastToken: "replay-a", token: "replay-a"), "repeating the replay token does not reset the ack")
+check(WatchTrailReplay.shouldReplay(lastToken: "replay-a", token: "replay-b"), "a new replay token resets the ack again")
+check(WatchTrailReplay.token(from: " replay-a ") == "replay-a", "a replay token string is trimmed")
+check(WatchTrailReplay.merging(["live": "1"], token: nil)["live"] as? String == "1", "a missing replay token leaves the payload alone")
+
+let phoneStart: TimeInterval = 1_700_000_100
+var latch = WatchFinishLatch()
+check(latch.receive(uuid: "early", startedAt: phoneStart) == .hold, "a UUID before the waiter is held")
+check(
+    latch.takePending(phoneStartedAt: phoneStart, watchStartedAt: nil, now: phoneStart + 10) == "early",
+    "the finish request uses the UUID that arrived first"
+)
+check(latch.receive(uuid: "late-old", startedAt: phoneStart - 600) == .hold, "another workout's UUID waits to be checked")
+check(
+    latch.takePending(phoneStartedAt: phoneStart, watchStartedAt: nil, now: phoneStart + 10) == nil,
+    "a UUID from another workout is not reused"
+)
+latch.open(phoneStartedAt: phoneStart, watchStartedAt: phoneStart, now: phoneStart + 10)
+check(latch.receive(uuid: "queued", startedAt: nil) == .hold, "a queued result without a start waits until we ask")
+latch.noteSent()
+check(latch.receive(uuid: "live", startedAt: nil) == .resume("live"), "a reply after the ask can omit the start")
+check(latch.waiterOpen == false, "a delivered UUID closes the waiter")
+check(latch.receive(uuid: "after", startedAt: phoneStart) == .hold, "a UUID after the waiter closed is not kept")
+check(
+    latch.takePending(phoneStartedAt: phoneStart, watchStartedAt: phoneStart, now: phoneStart + 30) == nil,
+    "a late UUID is not handed to the next finish"
+)
+latch.open(phoneStartedAt: phoneStart, watchStartedAt: phoneStart, now: phoneStart + 40)
+check(latch.receive(uuid: nil, startedAt: nil) == .resume(nil), "a timeout resumes with no UUID")
+check(latch.receive(uuid: "after-timeout", startedAt: phoneStart) == .hold, "a UUID after timeout is not kept")
+latch.open(phoneStartedAt: phoneStart, watchStartedAt: phoneStart, now: phoneStart + 50)
+check(
+    latch.receive(uuid: "after-timeout", startedAt: phoneStart) == .resume("after-timeout"),
+    "the same UUID can answer the retry"
+)
 check(PhoneWatchHealthFinish.parseRequest(finishResult) == nil, "a finish result is not a request")
 let abort = PhoneWatchHealthFinish.abortData()
 check(PhoneWatchHealthFinish.isAbort(abort), "abort payload is recognized")

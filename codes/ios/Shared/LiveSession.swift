@@ -235,6 +235,9 @@ final class LiveSession: ObservableObject {
 
     func start() async {
         guard phase == .idle else { return }
+        #if os(iOS)
+        WatchLink.shared.discardUnsolicitedFinish()
+        #endif
         phase = .running
         startedAt = Date()
         runningSince = Date()
@@ -868,7 +871,9 @@ final class LiveSession: ObservableObject {
             sport: sport,
             startPin: route.first,
             hasRoute: route.count >= 2,
-            saveRoute: true
+            saveRoute: true,
+            phoneStartedAt: startedAt.timeIntervalSince1970,
+            watchStartedAt: watchSessionStartedAt
         )
         return id
     }

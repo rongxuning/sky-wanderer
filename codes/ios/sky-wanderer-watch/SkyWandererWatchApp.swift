@@ -844,7 +844,7 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
     }
 
     private func sendFinished(uuid: String, session: HKWorkoutSession) {
-        let data = PhoneWatchHealthFinish.resultData(uuid: uuid)
+        let data = PhoneWatchHealthFinish.resultData(uuid: uuid, startedAt: startedAt)
         session.sendToRemoteWorkoutSession(data: data) { _, _ in }
         WatchCompanionMirror.shared.sendHealthPayload(data)
     }

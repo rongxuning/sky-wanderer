@@ -58,12 +58,14 @@ final class WatchLink: NSObject, WCSessionDelegate, PhoneWatchLiveSink {
     @MainActor var onWatchWorkoutEnded: ((TimeInterval?) -> Void)?
     /// UUID the watch saved, delivered over WatchConnectivity when the mirror is already dead.
     private var finishWaiter: CheckedContinuation<String?, Never>?
-    private var finishWaitOpen = false
-    private var pendingFinishUUID: String?
+    private var finishLatch = WatchFinishLatch()
     /// Bumped for each finish request. A UUID that arrives after that request
     /// has already resumed must not be handed to the next workout.
     private var finishWaitGeneration = 0
     private var finishTimeout: Task<Void, Never>?
+    /// Outstanding "resend the GPS log" token. Kept on every live context until the workout ends,
+    /// because `updateApplicationContext` replaces the whole dictionary.
+    private var trailReplayToken: String?
 
     /// Lightweight WC reachability for LiveSession stale banner. Unreachable ≠ workout failure.
     @MainActor
@@ -144,21 +146,32 @@ final class WatchLink: NSObject, WCSessionDelegate, PhoneWatchLiveSink {
     }
 
     /// The watch resends GPS it already marked delivered. Used when this process is new.
+    /// The token is merged into later live payloads. A replay-only application context
+    /// would be replaced by the next live publish before an unreachable watch reads it.
     @MainActor
     func requestTrailReplay() {
+        trailReplayToken = UUID().uuidString
+        let token = trailReplayToken ?? ""
         Task { @MainActor in
             guard await self.activateIfNeeded() else { return }
             let session = WCSession.default
-            guard session.activationState == .activated else { return }
-            let payload: [String: Any] = [PhoneWatchHealthFinish.replayKey: 1]
-            if session.isReachable {
-                session.sendMessage(payload, replyHandler: nil) { _ in
-                    try? session.updateApplicationContext(payload)
-                }
-            } else {
-                try? session.updateApplicationContext(payload)
+            guard session.activationState == .activated, session.isReachable else { return }
+            session.sendMessage([PhoneWatchHealthFinish.replayKey: token], replyHandler: nil) { _ in }
+        }
+    }
+
+    /// Drop a Health UUID that was queued before this process started a new workout.
+    @MainActor
+    func discardUnsolicitedFinish() {
+        var contextUUID: String?
+        if WCSession.isSupported() {
+            let session = WCSession.default
+            if session.activationState == .activated,
+               let data = session.receivedApplicationContext[PhoneWatchHealthFinish.wcKey] as? Data {
+                contextUUID = PhoneWatchHealthFinish.parseResult(data)
             }
         }
+        finishLatch.discardUnsolicited(contextUUID: contextUUID)
     }
 
     /// Ask the watch to finish the workout it still owns. Used when the phone mirror has died.
@@ -167,68 +180,98 @@ final class WatchLink: NSObject, WCSessionDelegate, PhoneWatchLiveSink {
         sport: SportKind,
         startPin: GeoPoint?,
         hasRoute: Bool,
-        saveRoute: Bool
+        saveRoute: Bool,
+        phoneStartedAt: TimeInterval,
+        watchStartedAt: TimeInterval?
     ) async -> String? {
-        if let pendingFinishUUID {
-            self.pendingFinishUUID = nil
-            return pendingFinishUUID
+        let now = Date().timeIntervalSince1970
+        if let pending = finishLatch.takePending(
+            phoneStartedAt: phoneStartedAt,
+            watchStartedAt: watchStartedAt,
+            now: now
+        ) {
+            return pending
         }
-        guard await activateIfNeeded() else { return nil }
-        let session = WCSession.default
-        guard session.activationState == .activated else { return nil }
-        let payload: [String: Any] = [
-            PhoneWatchHealthFinish.wcKey: PhoneWatchHealthFinish.requestData(
-                sport: sport,
-                startPin: startPin,
-                hasRoute: hasRoute,
-                saveRoute: saveRoute
-            )
-        ]
         finishWaitGeneration += 1
         let generation = finishWaitGeneration
         finishTimeout?.cancel()
         return await withCheckedContinuation { continuation in
             self.finishWaiter = continuation
-            self.finishWaitOpen = true
-            if session.isReachable {
-                session.sendMessage(payload, replyHandler: nil) { _ in
+            self.finishLatch.open(
+                phoneStartedAt: phoneStartedAt,
+                watchStartedAt: watchStartedAt,
+                now: now
+            )
+            Task { @MainActor in
+                guard self.finishWaitGeneration == generation else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+                guard await self.activateIfNeeded() else {
+                    if self.finishWaitGeneration == generation {
+                        self.deliverFinishUUID(nil, startedAt: nil)
+                    } else {
+                        continuation.resume(returning: nil)
+                    }
+                    return
+                }
+                let session = WCSession.default
+                guard session.activationState == .activated else {
+                    self.deliverFinishUUID(nil, startedAt: nil)
+                    return
+                }
+                guard self.finishLatch.waiterOpen, self.finishWaitGeneration == generation else { return }
+                if let data = session.receivedApplicationContext[PhoneWatchHealthFinish.wcKey] as? Data,
+                   let uuid = PhoneWatchHealthFinish.parseResult(data) {
+                    self.deliverFinishUUID(uuid, startedAt: PhoneWatchHealthFinish.resultStartedAt(data))
+                    guard self.finishLatch.waiterOpen else { return }
+                }
+                var payload: [String: Any] = [
+                    PhoneWatchHealthFinish.wcKey: PhoneWatchHealthFinish.requestData(
+                        sport: sport,
+                        startPin: startPin,
+                        hasRoute: hasRoute,
+                        saveRoute: saveRoute
+                    )
+                ]
+                payload = WatchTrailReplay.merging(payload, token: self.trailReplayToken)
+                self.finishLatch.noteSent()
+                if session.isReachable {
+                    session.sendMessage(payload, replyHandler: nil) { _ in
+                        try? session.updateApplicationContext(payload)
+                    }
+                } else {
                     try? session.updateApplicationContext(payload)
                 }
-            } else {
-                try? session.updateApplicationContext(payload)
-            }
-            self.finishTimeout = Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 20_000_000_000)
-                guard self.finishWaitGeneration == generation else { return }
-                self.deliverFinishUUID(nil)
+                self.finishTimeout = Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 20_000_000_000)
+                    guard self.finishWaitGeneration == generation else { return }
+                    self.deliverFinishUUID(nil, startedAt: nil)
+                }
             }
         }
     }
 
     @MainActor
-    func deliverFinishUUID(_ uuid: String?) {
-        guard finishWaitOpen else {
-            // Reply won the race with the waiter being installed. Keep it for
-            // this request. A reply after the waiter closed is a late UUID from
-            // a workout we already gave up on, and must not label the next one.
-            if let uuid, pendingFinishUUID == nil, finishWaiter != nil {
-                pendingFinishUUID = uuid
-            }
+    func deliverFinishUUID(_ uuid: String?, startedAt: TimeInterval?) {
+        switch finishLatch.receive(uuid: uuid, startedAt: startedAt) {
+        case .hold:
             return
+        case .resume(let value):
+            finishTimeout?.cancel()
+            finishTimeout = nil
+            let waiter = finishWaiter
+            finishWaiter = nil
+            waiter?.resume(returning: value)
         }
-        finishWaitOpen = false
-        finishTimeout?.cancel()
-        finishTimeout = nil
-        let waiter = finishWaiter
-        finishWaiter = nil
-        waiter?.resume(returning: uuid)
     }
 
     private func ingestWatchPayload(_ message: [String: Any]) {
         if let data = message[PhoneWatchHealthFinish.wcKey] as? Data,
            let uuid = PhoneWatchHealthFinish.parseResult(data) {
+            let startedAt = PhoneWatchHealthFinish.resultStartedAt(data)
             Task { @MainActor in
-                WatchLink.shared.deliverFinishUUID(uuid)
+                WatchLink.shared.deliverFinishUUID(uuid, startedAt: startedAt)
             }
         }
         ingestGPSWarmup(message)
@@ -271,6 +314,7 @@ final class WatchLink: NSObject, WCSessionDelegate, PhoneWatchLiveSink {
     @MainActor
     func pushLive(_ snapshot: PhoneWatchLiveSnapshot) {
         guard WCSession.isSupported() else { return }
+        let replayToken = trailReplayToken
         Task { @MainActor in
             guard await self.activateIfNeeded() else { return }
             let session = WCSession.default
@@ -284,6 +328,7 @@ final class WatchLink: NSObject, WCSessionDelegate, PhoneWatchLiveSink {
                     payload[PhoneWatchLiveSnapshot.nameContextKey] = self.pendingAvatarName
                 }
             }
+            payload = WatchTrailReplay.merging(payload, token: replayToken)
             try? session.updateApplicationContext(payload)
             if session.isReachable {
                 session.sendMessage(payload, replyHandler: nil) { _ in }
@@ -294,6 +339,7 @@ final class WatchLink: NSObject, WCSessionDelegate, PhoneWatchLiveSink {
     @MainActor
     func endLive() {
         pushLive(.idle())
+        trailReplayToken = nil
     }
 
     @discardableResult

@@ -416,6 +416,7 @@ enum PhoneWatchHealthFinish {
     static let busyToken = "sky.health.busy"
     private static let sportKey = "sport"
     private static let pinKey = "pin"
+    private static let startedKey = "t0"
     /// Phone already has a track. `"0"` means it does not, so the watch stamps the
     /// Fitness glyph. Missing means an older phone, which still counts as a route.
     private static let routeKey = "route"
@@ -493,8 +494,15 @@ enum PhoneWatchHealthFinish {
     }
 #endif
 
-    static func resultData(uuid: String) -> Data {
-        let body = [resultMark: "1", uuidKey: uuid]
+    static func resultData(uuid: String, startedAt: Date? = nil) -> Data {
+        var body = [resultMark: "1", uuidKey: uuid]
+        if let startedAt {
+            body[startedKey] = String(
+                format: "%.3f",
+                locale: Locale(identifier: "en_US_POSIX"),
+                startedAt.timeIntervalSince1970
+            )
+        }
         return (try? JSONSerialization.data(withJSONObject: body)) ?? Data()
     }
 
@@ -502,6 +510,12 @@ enum PhoneWatchHealthFinish {
         guard let body = json(data), body[resultMark] == "1" else { return nil }
         let uuid = body[uuidKey]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return uuid.isEmpty ? nil : uuid
+    }
+
+    /// Watch start stamped on the result. Missing on a payload from an older watch.
+    static func resultStartedAt(_ data: Data) -> TimeInterval? {
+        guard let body = json(data), body[resultMark] == "1", let raw = body[startedKey] else { return nil }
+        return Double(raw)
     }
 
     /// Phone gave up waiting. The watch must discard the unsaved primary so it does not
@@ -550,5 +564,154 @@ enum PhoneWatchHealthFinish {
               let longitude = Double(parts[1]),
               let altitude = Double(parts[2]) else { return nil }
         return GeoPoint.valid(latitude: latitude, longitude: longitude, altitude: altitude, timestamp: nil)
+    }
+}
+
+/// Replay request rides along with later live payloads. Application context replaces
+/// the whole dictionary, so a replay-only write disappears when the phone publishes.
+enum WatchTrailReplay {
+    static func token(from value: Any?) -> String? {
+        switch value {
+        case let text as String:
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+        case let number as NSNumber:
+            return number.stringValue
+        case let int as Int:
+            return String(int)
+        default:
+            return nil
+        }
+    }
+
+    /// A new token resets the watch ack once. Repeating the same token does not.
+    static func shouldReplay(lastToken: String?, token: String?) -> Bool {
+        guard let token, !token.isEmpty else { return false }
+        return token != lastToken
+    }
+
+    static func merging(_ payload: [String: Any], token: String?) -> [String: Any] {
+        guard let token, !token.isEmpty else { return payload }
+        var merged = payload
+        merged[PhoneWatchHealthFinish.replayKey] = token
+        return merged
+    }
+}
+
+/// A Health UUID belongs to this workout when its watch start matches the session.
+enum WatchFinishMatch {
+    static func matches(
+        resultStartedAt: TimeInterval?,
+        phoneStartedAt: TimeInterval,
+        watchStartedAt: TimeInterval?,
+        now: TimeInterval,
+        allowUntimed: Bool
+    ) -> Bool {
+        guard let resultStartedAt else { return allowUntimed }
+        if let watchStartedAt {
+            return abs(watchStartedAt - resultStartedAt) < 2
+        }
+        return resultStartedAt >= phoneStartedAt - 30 && resultStartedAt <= now + 5
+    }
+}
+
+enum WatchFinishSignal: Equatable {
+    /// Keep waiting. This UUID is not for the open request.
+    case hold
+    /// Resume the waiter. `nil` is a timeout or a failed activation.
+    case resume(String?)
+}
+
+/// Holds a Health UUID that arrives before the finish waiter, and drops one that arrives after.
+struct WatchFinishLatch {
+    private(set) var waiterOpen = false
+    private var closed = false
+    private var sent = false
+    private var pendingUUID: String?
+    private var pendingStartedAt: TimeInterval?
+    private var seen: Set<String> = []
+    private var phoneStartedAt: TimeInterval = 0
+    private var watchStartedAt: TimeInterval?
+    private var now: TimeInterval = 0
+
+    mutating func takePending(
+        phoneStartedAt: TimeInterval,
+        watchStartedAt: TimeInterval?,
+        now: TimeInterval
+    ) -> String? {
+        guard let uuid = pendingUUID else { return nil }
+        let started = pendingStartedAt
+        pendingUUID = nil
+        pendingStartedAt = nil
+        let matches = WatchFinishMatch.matches(
+            resultStartedAt: started,
+            phoneStartedAt: phoneStartedAt,
+            watchStartedAt: watchStartedAt,
+            now: now,
+            allowUntimed: false
+        )
+        guard matches else {
+            if started != nil { seen.insert(uuid) }
+            return nil
+        }
+        seen.insert(uuid)
+        return uuid
+    }
+
+    mutating func open(phoneStartedAt: TimeInterval, watchStartedAt: TimeInterval?, now: TimeInterval) {
+        self.phoneStartedAt = phoneStartedAt
+        self.watchStartedAt = watchStartedAt
+        self.now = now
+        waiterOpen = true
+        closed = false
+        sent = false
+    }
+
+    mutating func noteSent() {
+        sent = true
+    }
+
+    mutating func receive(uuid: String?, startedAt: TimeInterval?) -> WatchFinishSignal {
+        if waiterOpen {
+            guard let uuid else {
+                waiterOpen = false
+                closed = true
+                pendingUUID = nil
+                pendingStartedAt = nil
+                return .resume(nil)
+            }
+            if seen.contains(uuid) { return .hold }
+            guard allows(startedAt) else { return .hold }
+            seen.insert(uuid)
+            waiterOpen = false
+            closed = true
+            pendingUUID = nil
+            pendingStartedAt = nil
+            return .resume(uuid)
+        }
+        if let uuid, !seen.contains(uuid), !closed, pendingUUID == nil {
+            pendingUUID = uuid
+            pendingStartedAt = startedAt
+        }
+        return .hold
+    }
+
+    /// A new workout on this process. The UUID already queued belongs to the previous one.
+    mutating func discardUnsolicited(contextUUID: String?) {
+        if let pendingUUID { seen.insert(pendingUUID) }
+        if let contextUUID, !contextUUID.isEmpty { seen.insert(contextUUID) }
+        pendingUUID = nil
+        pendingStartedAt = nil
+        if !waiterOpen { closed = false }
+    }
+
+    private func allows(_ startedAt: TimeInterval?) -> Bool {
+        WatchFinishMatch.matches(
+            resultStartedAt: startedAt,
+            phoneStartedAt: phoneStartedAt,
+            watchStartedAt: watchStartedAt,
+            now: now,
+            allowUntimed: sent
+        )
     }
 }
