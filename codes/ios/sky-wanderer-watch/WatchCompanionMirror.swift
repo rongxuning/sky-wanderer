@@ -16,6 +16,9 @@ final class WatchCompanionMirror: NSObject, ObservableObject {
     /// WatchAppState applies this to the store the settings screen reads.
     @MainActor var onHeartRateZoneProfile: ((HeartRateZoneProfile) -> Void)?
 
+    /// Newest zone profile received before `onHeartRateZoneProfile` is installed.
+    private var pendingHeartRateZoneProfile: HeartRateZoneProfile?
+
     private var activated = false
     private let location = CLLocationManager()
     private var warmingGPS = false
@@ -285,15 +288,29 @@ final class WatchCompanionMirror: NSObject, ObservableObject {
         }
     }
 
+    /// Hands the profile to WatchAppState’s store. Until that handler exists, keeps the newest payload.
+    private func deliverHeartRateZoneProfile(_ profile: HeartRateZoneProfile) {
+        if let onHeartRateZoneProfile {
+            onHeartRateZoneProfile(profile)
+            return
+        }
+        if let pending = pendingHeartRateZoneProfile, pending.updatedAt >= profile.updatedAt {
+            return
+        }
+        pendingHeartRateZoneProfile = profile
+    }
+
+    /// Profile held until WatchAppState installs `onHeartRateZoneProfile`.
+    func consumePendingHeartRateZoneProfile() -> HeartRateZoneProfile? {
+        defer { pendingHeartRateZoneProfile = nil }
+        return pendingHeartRateZoneProfile
+    }
+
     private func ingest(_ dictionary: [String: Any]) {
         // Zone-only payloads (transferUserInfo / sendMessage) carry just the profile key.
         // Apply that first; training-event handlers below no-op when their keys are absent.
         if let profile = PhoneWatchHeartRateZone.parse(dictionary) {
-            if let onHeartRateZoneProfile {
-                onHeartRateZoneProfile(profile)
-            } else {
-                _ = HeartRateZoneStore().applyRemote(profile)
-            }
+            deliverHeartRateZoneProfile(profile)
         }
         if let command = PhoneWatchGPSWarmup.parseCommand(dictionary) {
             switch command {

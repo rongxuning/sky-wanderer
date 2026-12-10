@@ -325,7 +325,6 @@ struct WatchMeHeartRateZonesView: View {
                 .frame(width: 8, height: 8)
             Text(band.name)
                 .font(.system(size: 13, weight: .semibold, design: .rounded))
-                .foregroundStyle(color)
             Spacer(minLength: 4)
             Text(band.range)
                 .font(.system(size: 12, weight: .semibold, design: .rounded))
@@ -453,7 +452,6 @@ private struct WatchHeartRateAnchorRow: View {
     var commit: (HeartRateAnchor) -> Void
 
     @State private var showsNote = false
-    @FocusState private var crownFocused: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -491,24 +489,12 @@ private struct WatchHeartRateAnchorRow: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(Rectangle())
                         .onTapGesture {
-                            crownFocused = true
                             if anchor.manual == nil {
                                 writeManual(displayedBPM)
                             }
                         }
                 }
-                .focusable()
-                .focused($crownFocused)
-                .digitalCrownRotation(
-                    crownBinding,
-                    from: Double(kind.range.lowerBound),
-                    through: Double(kind.range.upperBound),
-                    by: 1.0,
-                    sensitivity: .low,
-                    isContinuous: false,
-                    isHapticFeedbackEnabled: true
-                )
-                .accessibilityHint("用数字表冠或加减调整。点按数字写入当前值。")
+                .accessibilityHint("用加减调整。点按数字写入当前值。")
             }
         }
     }
@@ -543,21 +529,6 @@ private struct WatchHeartRateAnchorRow: View {
             set: { newValue in
                 guard kind.range.contains(newValue) else { return }
                 writeManual(newValue)
-            }
-        )
-    }
-
-    private var crownBinding: Binding<Double> {
-        Binding(
-            get: { Double(displayedBPM) },
-            set: { newValue in
-                let rounded = Int(newValue.rounded())
-                guard kind.range.contains(rounded) else { return }
-                if let manual = anchor.manual, Int(manual.rounded()) == rounded { return }
-                // The crown reports the current detent when the row focuses. Do not
-                // turn the placeholder (range minimum or computed bpm) into a saved manual.
-                if anchor.manual == nil, rounded == displayedBPM { return }
-                writeManual(rounded)
             }
         )
     }
