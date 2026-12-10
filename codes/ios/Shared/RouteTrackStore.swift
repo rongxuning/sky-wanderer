@@ -119,6 +119,10 @@ enum RouteTrackStore {
                 applyMetrics(&route, full: loaded)
                 changed = true
             }
+            if route.climbMethod == nil, let loaded = load(filename: filename), loaded.count >= 2 {
+                applyMetrics(&route, full: loaded)
+                changed = true
+            }
             return changed
         }
 
@@ -129,9 +133,10 @@ enum RouteTrackStore {
                 route.pointCount = 0
                 changed = true
             }
-            if route.trackDistanceMeters != 0 || route.trackAscentMeters != 0 {
+            if route.trackDistanceMeters != 0 || route.trackAscentMeters != 0 || route.climbMethod != nil {
                 route.trackDistanceMeters = 0
                 route.trackAscentMeters = 0
+                route.climbMethod = nil
                 changed = true
             }
             return changed
@@ -144,14 +149,13 @@ enum RouteTrackStore {
                 route.pointCount = full.count
                 changed = true
             }
-            let distance = RouteStats.distance(full)
-            let ascent = RouteStats.ascent(full)
-            if route.trackDistanceMeters != distance {
-                route.trackDistanceMeters = distance
-                changed = true
-            }
-            if route.trackAscentMeters != ascent {
-                route.trackAscentMeters = ascent
+            let beforeDistance = route.trackDistanceMeters
+            let beforeAscent = route.trackAscentMeters
+            let beforeMethod = route.climbMethod
+            applyMetrics(&route, full: full)
+            if route.trackDistanceMeters != beforeDistance
+                || route.trackAscentMeters != beforeAscent
+                || route.climbMethod != beforeMethod {
                 changed = true
             }
             return changed
@@ -166,8 +170,11 @@ enum RouteTrackStore {
             }
             let beforeDistance = route.trackDistanceMeters
             let beforeAscent = route.trackAscentMeters
+            let beforeMethod = route.climbMethod
             applyMetrics(&route, full: full)
-            if route.trackDistanceMeters != beforeDistance || route.trackAscentMeters != beforeAscent {
+            if route.trackDistanceMeters != beforeDistance
+                || route.trackAscentMeters != beforeAscent
+                || route.climbMethod != beforeMethod {
                 changed = true
             }
             return changed
@@ -204,8 +211,17 @@ enum RouteTrackStore {
     }
 
     private static func applyMetrics(_ route: inout SavedRoute, full: [GeoPoint]) {
-        route.trackDistanceMeters = RouteStats.distance(full)
-        route.trackAscentMeters = RouteStats.ascent(full)
+        if route.climbMethod == nil {
+            route.climbMethod = RouteClimb.choose(along: full)
+        }
+        if route.factOverrides?.totals?.distanceMeters == nil {
+            route.trackDistanceMeters = RouteStats.distance(full)
+        }
+        let method = route.climbMethod ?? .step
+        // A published or hand-edited total stays on the list card. Segments still use `method`.
+        if route.factOverrides?.totals?.ascentMeters == nil {
+            route.trackAscentMeters = RouteStats.ascent(full, method: method)
+        }
     }
 
     private static func url(forRelative name: String?) throws -> URL {

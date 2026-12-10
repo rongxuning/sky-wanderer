@@ -280,7 +280,8 @@ struct RouteFactEditSheet: View {
         case .finish:
             guard let finish = RouteCheckpoints.finish(
                 waypoints: route.waypoints,
-                points: RouteTrackStore.points(for: route)
+                points: RouteTrackStore.points(for: route),
+                method: route.climbMethod ?? .step
             ) else { return }
             let shown = RouteFacts.displayFinish(finish, route: route)
             cutoff = shown.cutoff ?? ""
@@ -353,7 +354,8 @@ struct RouteFactEditSheet: View {
         case .finish:
             guard RouteCheckpoints.finish(
                 waypoints: route.waypoints,
-                points: RouteTrackStore.points(for: route)
+                points: RouteTrackStore.points(for: route),
+                method: route.climbMethod ?? .step
             ) != nil else {
                 dismiss()
                 return

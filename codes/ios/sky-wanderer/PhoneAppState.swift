@@ -188,6 +188,7 @@ final class PhoneAppState: ObservableObject {
             database.routes[index].pointCount = 0
             database.routes[index].trackDistanceMeters = 0
             database.routes[index].trackAscentMeters = 0
+            database.routes[index].climbMethod = nil
             _ = RouteTrackStore.detach(&database.routes[index])
             nextFilename = database.routes[index].trackFilename
         }

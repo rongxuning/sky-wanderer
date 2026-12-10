@@ -3,6 +3,7 @@ import Foundation
 // swiftc -swift-version 5 codes/ios/Shared/Models.swift codes/ios/Shared/SampleLibrary.swift \
 //   codes/ios/Shared/AccountIdentity.swift codes/ios/Shared/Database.swift \
 //   codes/ios/Shared/TrainingEstimate.swift codes/ios/Shared/ZoneDwell.swift \
+//   codes/ios/Shared/GPXFile.swift \
 //   codes/ios/Shared/Formatting.swift codes/ios/Shared/RouteStats.swift \
 //   codes/ios/Shared/RouteGPXStore.swift \
 //   codes/ios/Shared/WorkoutTrackStore.swift \
@@ -178,6 +179,42 @@ check(oldRoute.trackFilename == nil, "old saves have no track file")
 check(oldRoute.pointCount == 2, "old saves default pointCount to embedded length")
 check(oldRoute.trackDistanceMeters == 0, "old saves have no cached distance yet")
 check(oldRoute.trackAscentMeters == 0, "old saves have no cached ascent yet")
+check(oldRoute.climbMethod == nil, "old saves have no climb method yet")
+check(route.climbMethod == .step, "a smooth track keeps the 3m step")
+
+var noisy: [GeoPoint] = []
+for index in 0..<180 {
+    let rise = index <= 90 ? Double(index) : Double(180 - index)
+    let spike = index % 2 == 0 ? 16.0 : -16.0
+    noisy.append(
+        GeoPoint(
+            latitude: 30.2,
+            longitude: 120.0 + Double(index) * 0.00005,
+            altitude: rise + spike,
+            timestamp: nil
+        )
+    )
+}
+let noisyID = "route-track-noisy"
+RouteTrackStore.delete(routeID: noisyID)
+var noisyRoute = SavedRoute(id: noisyID, name: "毛刺", points: noisy, kind: .gpx)
+check(RouteTrackStore.detach(&noisyRoute), "noisy detach caches a climb method")
+check(noisyRoute.climbMethod == .smoothed, "noisy detach chooses the smoothed profile")
+near(
+    noisyRoute.trackAscentMeters,
+    RouteStats.ascent(noisy, method: .smoothed),
+    0.01,
+    "list climb uses the smoothed total"
+)
+noisyRoute.factOverrides = RouteFactOverrides(
+    totals: RouteTotalOverrides(ascentMeters: 1600)
+)
+noisyRoute.climbMethod = nil
+noisyRoute.trackAscentMeters = 1600
+check(RouteTrackStore.detach(&noisyRoute), "a published total still resolves the method")
+check(noisyRoute.climbMethod == .smoothed, "published total still classifies the track")
+near(noisyRoute.trackAscentMeters, 1600, 0.01, "published total stays on the list card")
+RouteTrackStore.delete(routeID: noisyID)
 
 RouteTrackStore.delete(routeID: routeID)
 
