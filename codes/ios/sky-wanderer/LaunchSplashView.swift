@@ -12,41 +12,82 @@ enum LaunchSplash {
     /// Must match the image view in `LaunchScreen.storyboard`.
     static let imageName = "LaunchSplashCypress"
 
-    static let image: UIImage = {
-        guard let image = UIImage(named: imageName) else { return UIImage() }
-        return image.preparingForDisplay() ?? image
-    }()
+    /// The asset as authored. Do not swap in `preparingForDisplay()` — that can
+    /// change the point size, and the cover must use the same pixels as the storyboard.
+    static let image: UIImage = UIImage(named: imageName) ?? UIImage()
 
     /// Decode while the system launch screen is still up, so the first frame is this still.
     static func prepare() {
-        _ = image
+        _ = image.cgImage
+    }
+
+    /// Portrait screen. The storyboard image view is pinned to these edges.
+    static var screenBounds: CGSize {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let bounds = scenes.first?.screen.bounds.size ?? CGSize(width: 390, height: 844)
+        return CGSize(width: min(bounds.width, bounds.height), height: max(bounds.width, bounds.height))
     }
 }
 
 struct LaunchSplashView: View {
     var body: some View {
-        GeometryReader { proxy in
-            LaunchSplashImage()
-                .frame(width: proxy.size.width, height: proxy.size.height)
-        }
-        .background(Color.black)
-        .ignoresSafeArea()
-        .accessibilityHidden(true)
+        LaunchSplashImage()
+            .frame(width: LaunchSplash.screenBounds.width, height: LaunchSplash.screenBounds.height)
+            .clipped()
+            .ignoresSafeArea()
+            .accessibilityHidden(true)
     }
 }
 
-/// Same crop as the launch storyboard: a full-bleed `UIImageView` in `.scaleAspectFill`.
+/// Aspect-fills the still into the screen. The photo is 1800×2400pt; using that
+/// as the view size clips the center and reads as a zoomed-in second frame.
 private struct LaunchSplashImage: UIViewRepresentable {
-    func makeUIView(context: Context) -> UIImageView {
-        let view = UIImageView(image: LaunchSplash.image)
-        view.contentMode = .scaleAspectFill
-        view.clipsToBounds = true
-        view.backgroundColor = .black
-        view.isUserInteractionEnabled = false
-        return view
+    func makeUIView(context: Context) -> LaunchCoverView {
+        LaunchCoverView(image: LaunchSplash.image)
     }
 
-    func updateUIView(_ uiView: UIImageView, context: Context) {}
+    func updateUIView(_ uiView: LaunchCoverView, context: Context) {
+        uiView.image = LaunchSplash.image
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: LaunchCoverView, context: Context) -> CGSize? {
+        proposal.replacingUnspecifiedDimensions(by: LaunchSplash.screenBounds)
+    }
+}
+
+final class LaunchCoverView: UIView {
+    private let imageView = UIImageView()
+
+    init(image: UIImage) {
+        super.init(frame: .zero)
+        clipsToBounds = true
+        backgroundColor = .black
+        isUserInteractionEnabled = false
+        imageView.image = image
+        imageView.contentMode = .scaleAspectFill
+        imageView.clipsToBounds = true
+        imageView.isUserInteractionEnabled = false
+        imageView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        addSubview(imageView)
+    }
+
+    required init?(coder: NSCoder) {
+        nil
+    }
+
+    var image: UIImage? {
+        get { imageView.image }
+        set { imageView.image = newValue }
+    }
+
+    override var intrinsicContentSize: CGSize {
+        CGSize(width: UIView.noIntrinsicMetric, height: UIView.noIntrinsicMetric)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        imageView.frame = bounds
+    }
 }
 
 /// Holds the splash over the home root until the short load window ends.
