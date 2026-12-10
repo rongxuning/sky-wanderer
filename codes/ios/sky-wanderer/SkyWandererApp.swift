@@ -44,6 +44,7 @@ enum MeRoute: Hashable {
     case username
     case password
     case health
+    case heartRateZones
     case trainingAuthorization
     case notifications
     case sdkList

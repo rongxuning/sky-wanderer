@@ -70,6 +70,7 @@ struct MeView: View {
         VStack(alignment: .leading, spacing: 0) {
             MeSectionTitle(title: "健康与训练")
             meLink("健康", value: nil, route: .health)
+            meLink("心率区间", value: nil, route: .heartRateZones)
             meLink("训练授权", value: nil, route: .trainingAuthorization)
         }
         .meModule()

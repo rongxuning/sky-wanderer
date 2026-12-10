@@ -1150,6 +1150,135 @@ enum AppleHealth {
         }
     }
 
+    /// One resting heart rate per calendar day over the last `days` days, beats per minute.
+    /// A day with several samples keeps the latest. Empty when HealthKit has none.
+    /// `HeartRateAnchorMath.computeResting` takes the median and the 35–100 bpm gate.
+    static func recentRestingHeartRates(days: Int) async -> [Double] {
+        guard days > 0, available else { return [] }
+        let end = Date()
+        guard let start = Calendar.current.date(byAdding: .day, value: -days, to: end) else { return [] }
+        let predicate = HKQuery.predicateForSamples(withStart: start, end: end, options: .strictStartDate)
+        let samples = await quantitySamples(.restingHeartRate, unit: beatsPerMinute, predicate: predicate)
+        var latest: [Date: (end: Date, value: Double)] = [:]
+        let calendar = Calendar.current
+        for sample in samples {
+            guard sample.value.isFinite, sample.value > 0 else { continue }
+            let day = calendar.startOfDay(for: sample.start)
+            if let existing = latest[day], existing.end > sample.end { continue }
+            latest[day] = (sample.end, sample.value)
+        }
+        return latest.keys.sorted().compactMap { latest[$0]?.value }
+    }
+
+    /// Heart-rate samples for the overnight resting fallback (last `days` days).
+    /// Prefers samples that fall inside HealthKit asleep sleep-analysis windows;
+    /// if those are empty, uses local calendar 00:00–05:00. Callers pass the
+    /// result to `HeartRateAnchorMath.computeRestingFromNight`.
+    static func recentNightHeartRates(days: Int) async -> [Double] {
+        guard days > 0, available else { return [] }
+        let sleep = await heartRatesDuringSleep(days: days)
+        if !sleep.isEmpty { return sleep }
+        return await heartRatesDuringLocalNight(days: days)
+    }
+
+    private static func heartRatesDuringSleep(days: Int) async -> [Double] {
+        guard let type = HKObjectType.categoryType(forIdentifier: .sleepAnalysis) else { return [] }
+        let end = Date()
+        guard let start = Calendar.current.date(byAdding: .day, value: -days, to: end) else { return [] }
+        let asleep: Set<Int> = [
+            HKCategoryValueSleepAnalysis.asleepUnspecified.rawValue,
+            HKCategoryValueSleepAnalysis.asleepCore.rawValue,
+            HKCategoryValueSleepAnalysis.asleepDeep.rawValue,
+            HKCategoryValueSleepAnalysis.asleepREM.rawValue,
+            1
+        ]
+        let intervals: [(start: Date, end: Date)] = await withCheckedContinuation { continuation in
+            let predicate = HKQuery.predicateForSamples(withStart: start, end: end, options: .strictStartDate)
+            let query = HKSampleQuery(
+                sampleType: type,
+                predicate: predicate,
+                limit: HKObjectQueryNoLimit,
+                sortDescriptors: nil
+            ) { _, samples, _ in
+                let mapped = (samples as? [HKCategorySample] ?? []).compactMap { sample -> (Date, Date)? in
+                    guard asleep.contains(sample.value) else { return nil }
+                    return (sample.startDate, sample.endDate)
+                }
+                continuation.resume(returning: mapped)
+            }
+            store.execute(query)
+        }
+        let merged = HeartRateAnchorMath.mergeTimeIntervals(intervals)
+        guard !merged.isEmpty else { return [] }
+        // One wide query, then keep samples that fall in the union. UUID dedupe
+        // so overlapping sources cannot count the same beat twice.
+        let rangeStart = merged.map(\.start).min() ?? start
+        let rangeEnd = merged.map(\.end).max() ?? end
+        return await heartRates(
+            start: rangeStart,
+            end: rangeEnd,
+            matching: merged
+        )
+    }
+
+    /// Heart-rate bpm values in `[start, end)` that also fall inside `matching`.
+    /// Dedupes by HealthKit sample UUID (falls back to start+value if UUID missing).
+    private static func heartRates(
+        start: Date,
+        end: Date,
+        matching intervals: [(start: Date, end: Date)]
+    ) async -> [Double] {
+        guard let type = HKQuantityType.quantityType(forIdentifier: .heartRate) else { return [] }
+        let unit = beatsPerMinute
+        let predicate = HKQuery.predicateForSamples(withStart: start, end: end, options: .strictStartDate)
+        return await withCheckedContinuation { continuation in
+            let sort = NSSortDescriptor(key: HKSampleSortIdentifierStartDate, ascending: true)
+            let query = HKSampleQuery(
+                sampleType: type,
+                predicate: predicate,
+                limit: HKObjectQueryNoLimit,
+                sortDescriptors: [sort]
+            ) { _, samples, _ in
+                callbackHop.async {
+                    var seen = Set<String>()
+                    var values: [Double] = []
+                    for sample in samples as? [HKQuantitySample] ?? [] {
+                        let bpm = sample.quantity.doubleValue(for: unit)
+                        guard bpm.isFinite, bpm > 0 else { continue }
+                        guard HeartRateAnchorMath.instant(sample.startDate, isInside: intervals) else {
+                            continue
+                        }
+                        let key = sample.uuid.uuidString
+                        guard seen.insert(key).inserted else { continue }
+                        values.append(bpm)
+                    }
+                    continuation.resume(returning: values)
+                }
+            }
+            execute(query)
+        }
+    }
+
+    private static func heartRatesDuringLocalNight(days: Int) async -> [Double] {
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: Date())
+        var values: [Double] = []
+        for offset in 0..<days {
+            guard let day = calendar.date(byAdding: .day, value: -offset, to: today),
+                  let windowStart = calendar.date(bySettingHour: 0, minute: 0, second: 0, of: day),
+                  let windowEnd = calendar.date(bySettingHour: 5, minute: 0, second: 0, of: day)
+            else { continue }
+            let samples = await quantitySamples(
+                .heartRate,
+                unit: beatsPerMinute,
+                start: windowStart,
+                end: windowEnd
+            )
+            values.append(contentsOf: samples.map(\.value).filter { $0.isFinite && $0 > 0 })
+        }
+        return values
+    }
+
     private static var shareTypes: Set<HKSampleType> {
         // save(route:) writes an HKWorkoutRoute, so share permission has to include the series type.
         var types: Set<HKSampleType> = [HKObjectType.workoutType(), HKSeriesType.workoutRoute()]
@@ -1164,7 +1293,7 @@ enum AppleHealth {
     private static var readTypes: Set<HKObjectType> {
         var types: Set<HKObjectType> = [HKObjectType.workoutType(), HKSeriesType.workoutRoute()]
         let quantities: [HKQuantityTypeIdentifier] = [
-            .heartRate, .activeEnergyBurned, .distanceWalkingRunning, .stepCount,
+            .heartRate, .restingHeartRate, .activeEnergyBurned, .distanceWalkingRunning, .stepCount,
             .runningPower, .runningStrideLength, .runningGroundContactTime,
             .runningVerticalOscillation, .flightsClimbed,
             .vo2Max, .heartRateRecoveryOneMinute

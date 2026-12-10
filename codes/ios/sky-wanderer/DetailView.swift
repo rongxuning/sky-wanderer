@@ -1948,13 +1948,13 @@ private struct ZoneSeriesCard: View {
     }
 
     private func zoneMark(_ index: Int) -> Color {
-        let colors = SkyTheme.Color.Zone.ordered
+        let colors = SkyTheme.Color.Zone.marks(forZoneCount: bands.count)
         guard colors.indices.contains(index) else { return SkyTheme.Color.Zone.base }
         return colors[index]
     }
 
     private func zoneLabel(_ index: Int) -> Color {
-        let colors = SkyTheme.Color.Zone.Label.ordered
+        let colors = SkyTheme.Color.Zone.Label.marks(forZoneCount: bands.count)
         guard colors.indices.contains(index) else { return SkyTheme.Color.Zone.Label.base }
         return colors[index]
     }

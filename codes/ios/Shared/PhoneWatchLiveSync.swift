@@ -158,6 +158,19 @@ struct PhoneWatchKilometer: Codable, Equatable {
     var alt: Double
 }
 
+/// Phone ↔ watch heart-rate zone profile. Receiver merges by `updatedAt`.
+enum PhoneWatchHeartRateZone {
+    static let contextKey = HeartRateZoneStore.storageKey
+
+    static func payload(_ profile: HeartRateZoneProfile) -> [String: Any] {
+        HeartRateZoneStore.payload(profile)
+    }
+
+    static func parse(_ dictionary: [String: Any]) -> HeartRateZoneProfile? {
+        HeartRateZoneStore.parse(dictionary)
+    }
+}
+
 /// Phone LiveSession pushes here. The watch target leaves the sink nil.
 @MainActor
 protocol PhoneWatchLiveSink: AnyObject {

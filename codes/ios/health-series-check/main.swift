@@ -2,6 +2,9 @@ import Foundation
 
 // swiftc codes/ios/Shared/Models.swift codes/ios/Shared/TrainingEstimate.swift \
 //   codes/ios/Shared/ZoneDwell.swift \
+//   codes/ios/Shared/HeartRateZoneProfile.swift \
+//   codes/ios/Shared/HeartRateZoneMath.swift \
+//   codes/ios/Shared/HeartRateZoneStore.swift \
 //   codes/ios/Shared/SampleLibrary.swift codes/ios/Shared/HealthSeries.swift \
 //   codes/ios/Shared/Formatting.swift codes/ios/Shared/Database.swift \
 //   codes/ios/Shared/AccountIdentity.swift codes/ios/Shared/WorkoutTrackStore.swift \
@@ -10,6 +13,12 @@ import Foundation
 /// SampleLibrary's preset route names this. The check does not compile LiveSession.
 enum MapOrigin {
     static let fallback = GeoPoint(latitude: 31.24, longitude: 121.49, altitude: 12, timestamp: nil)
+}
+
+/// `SavedRoute.climbMethod` lives in `RouteStats.swift`. This check does not compile that file.
+enum RouteClimbMethod: String, Codable, Hashable {
+    case step
+    case smoothed
 }
 
 var failures: [String] = []
@@ -25,6 +34,8 @@ func near(_ actual: Double, _ expected: Double, tolerance: Double, _ message: St
 }
 
 let start = Date(timeIntervalSince1970: 1_700_000_000)
+// No-argument session load reads UserDefaults.standard. These checks expect the draft profile.
+UserDefaults.standard.removeObject(forKey: HeartRateZoneStore.storageKey)
 let end = start.addingTimeInterval(900)
 
 func sample(_ startOffset: TimeInterval, _ endOffset: TimeInterval, _ value: Double) -> HealthQuantitySample {

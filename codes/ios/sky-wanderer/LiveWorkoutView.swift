@@ -802,7 +802,7 @@ private struct LiveDetailModules: View {
     }
 
     private func paceHeadlineColor(_ pace: Double) -> Color {
-        let colors = SkyTheme.Color.Zone.Label.ordered
+        let colors = SkyTheme.Color.Zone.Label.orderedFive
         let index = LivePaceZones.index(of: pace)
         guard pace > 0, pace < 3_600, colors.indices.contains(index) else { return SkyTheme.Color.Metric.pace }
         return colors[index]
@@ -1200,7 +1200,7 @@ private struct LiveTimeChart: View {
                         )
                         .interpolationMethod(.linear)
                         .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
-                        .foregroundStyle(Self.zoneColor(segment.zone, fallback: accent))
+                        .foregroundStyle(Self.zoneColor(segment.zone, bandCount: bands?.count ?? 0, fallback: accent))
                     }
                 }
             } else if samples.count >= 2 {
@@ -1296,8 +1296,8 @@ private struct LiveTimeChart: View {
         return segments
     }
 
-    private static func zoneColor(_ index: Int, fallback: Color) -> Color {
-        let colors = SkyTheme.Color.Zone.ordered
+    private static func zoneColor(_ index: Int, bandCount: Int, fallback: Color) -> Color {
+        let colors = SkyTheme.Color.Zone.marks(forZoneCount: bandCount)
         guard colors.indices.contains(index) else { return fallback }
         return colors[index]
     }
@@ -1546,6 +1546,8 @@ private enum LiveHeartZones {
         ("区间 5", "≥171", 171, .infinity)
     ]
 
+    static var zoneCount: Int { bands.count }
+
     static func shares(_ points: [SeriesPoint]) -> [Share] {
         let ordered = points
             .filter { $0.second.isFinite && $0.value.isFinite && $0.value > 0 }
@@ -1644,13 +1646,13 @@ private struct LivePaceZoneList: View {
     }
 
     private func zoneMark(_ index: Int) -> Color {
-        let colors = SkyTheme.Color.Zone.ordered
+        let colors = SkyTheme.Color.Zone.orderedFive
         guard colors.indices.contains(index) else { return SkyTheme.Color.Zone.base }
         return colors[index]
     }
 
     private func zoneLabel(_ index: Int) -> Color {
-        let colors = SkyTheme.Color.Zone.Label.ordered
+        let colors = SkyTheme.Color.Zone.Label.orderedFive
         guard colors.indices.contains(index) else { return SkyTheme.Color.Zone.Label.base }
         return colors[index]
     }
@@ -1685,13 +1687,13 @@ private struct LiveHeartZoneList: View {
     }
 
     private func zoneMark(_ index: Int) -> Color {
-        let colors = SkyTheme.Color.Zone.ordered
+        let colors = SkyTheme.Color.Zone.marks(forZoneCount: LiveHeartZones.zoneCount)
         guard colors.indices.contains(index) else { return SkyTheme.Color.Zone.base }
         return colors[index]
     }
 
     private func zoneLabel(_ index: Int) -> Color {
-        let colors = SkyTheme.Color.Zone.Label.ordered
+        let colors = SkyTheme.Color.Zone.Label.marks(forZoneCount: LiveHeartZones.zoneCount)
         guard colors.indices.contains(index) else { return SkyTheme.Color.Zone.Label.base }
         return colors[index]
     }

@@ -2,6 +2,7 @@ import SwiftUI
 
 enum WatchMePush: Hashable {
     case health
+    case heartRateZones
     case trainingAuthorization
     case notifications
     case sdkList
@@ -19,6 +20,9 @@ struct WatchMeHomeView: View {
             Section("健康与训练") {
                 NavigationLink(value: WatchMePush.health) {
                     Label("健康", systemImage: "heart")
+                }
+                NavigationLink(value: WatchMePush.heartRateZones) {
+                    Label("心率区间", systemImage: "waveform.path.ecg")
                 }
                 NavigationLink(value: WatchMePush.trainingAuthorization) {
                     Label("训练授权", systemImage: "figure.run")
@@ -46,6 +50,8 @@ struct WatchMeHomeView: View {
             switch push {
             case .health:
                 WatchMeHealthView()
+            case .heartRateZones:
+                WatchMeHeartRateZonesView()
             case .trainingAuthorization:
                 WatchMeTrainingAuthView()
             case .notifications:
@@ -211,4 +217,382 @@ struct WatchMeSDKListView: View {
         }
         .navigationTitle("第三方 SDK")
     }
+}
+
+/// Watch list for the same profile the phone edits. Rows are `HeartRateZoneMath.bands(profile)`.
+/// Max HR and heart-rate reserve are 5 rows. Lactate threshold is 7 when an LTHR anchor is set,
+/// and falls back to the max-HR table (5) when it is missing.
+struct WatchMeHeartRateZonesView: View {
+    @EnvironmentObject private var app: WatchAppState
+    @State private var recalculating = false
+    @State private var notice: String?
+
+    private var profile: HeartRateZoneProfile {
+        _ = app.heartRateZoneRevision
+        return app.heartRateZones.profile
+    }
+
+    var body: some View {
+        let bands = HeartRateZoneMath.bands(profile)
+        List {
+            methodSection
+            bandSection(bands)
+            anchorSection
+            Section {
+                Text("训练估计，不是医疗建议。")
+                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .foregroundStyle(Color.omniMuted)
+                Text("更换计算方式或锚点后，训练负荷和心率区间按当前配置重算。")
+                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .foregroundStyle(Color.omniMuted)
+            }
+        }
+        .navigationTitle("心率区间")
+        .disabled(recalculating)
+        .task { try? await AppleHealth.authorize() }
+    }
+
+    private var methodSection: some View {
+        Section("计算方式") {
+            ForEach(HeartRateZoneMethod.allCases, id: \.self) { method in
+                methodRow(method)
+            }
+            let copy = HeartRateZoneMath.methodCopy(profile.method)
+            Text(copy.body)
+                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                .foregroundStyle(Color.omniMuted)
+            Text("用途：\(copy.use)")
+                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                .foregroundStyle(Color.omniMuted)
+        }
+    }
+
+    private func methodRow(_ method: HeartRateZoneMethod) -> some View {
+        let copy = HeartRateZoneMath.methodCopy(method)
+        let selected = profile.method == method
+        return Button {
+            guard profile.method != method else { return }
+            var next = profile
+            next.method = method
+            commit(next)
+        } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(copy.title)
+                        .font(.system(size: 14, weight: .bold, design: .rounded))
+                    Spacer(minLength: 4)
+                    if selected {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(Color.omniCobalt)
+                    }
+                }
+                if let requirement = requirement(method) {
+                    Text(requirement)
+                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .foregroundStyle(Color.omniMuted)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : AccessibilityTraits())
+    }
+
+    private func bandSection(_ bands: [ZoneBand]) -> some View {
+        Section {
+            if let fallback = fallbackNote {
+                Text(fallback)
+                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .foregroundStyle(Color.omniMuted)
+            }
+            ForEach(Array(bands.enumerated()), id: \.offset) { index, band in
+                bandRow(band, index: index, count: bands.count)
+            }
+        } header: {
+            HStack {
+                Text("当前边界")
+                Spacer(minLength: 4)
+                Text("\(bands.count) 区")
+            }
+        }
+    }
+
+    private func bandRow(_ band: ZoneBand, index: Int, count: Int) -> some View {
+        let color = WatchHeartZoneMark.color(index: index, count: count)
+        return HStack(spacing: 6) {
+            Circle()
+                .fill(color)
+                .frame(width: 8, height: 8)
+            Text(band.name)
+                .font(.system(size: 13, weight: .semibold, design: .rounded))
+                .foregroundStyle(color)
+            Spacer(minLength: 4)
+            Text(band.range)
+                .font(.system(size: 12, weight: .semibold, design: .rounded))
+                .monospacedDigit()
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var anchorSection: some View {
+        Section("锚点") {
+            ForEach(WatchHeartRateAnchorKind.allCases) { kind in
+                WatchHeartRateAnchorRow(kind: kind, anchor: kind.anchor(in: profile)) { updated in
+                    var next = profile
+                    kind.write(updated, to: &next)
+                    commit(next)
+                }
+            }
+            Button(recalculating ? "计算中" : "重新计算") {
+                recalculate()
+            }
+            .disabled(recalculating)
+            if let notice {
+                Text(notice)
+                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .foregroundStyle(Color.omniMuted)
+            }
+        }
+    }
+
+    private var fallbackNote: String? {
+        switch profile.method {
+        case .maxHR:
+            return profile.max.effective == nil ? "没有最大心率，边界按 190 显示。" : nil
+        case .heartRateReserve:
+            guard profile.resting.effective != nil, profile.max.effective != nil else {
+                return profile.max.effective == nil
+                    ? "需静息与最大心率。暂时按 190 的最大心率百分比显示。"
+                    : "需静息与最大心率。暂时按最大心率百分比显示。"
+            }
+            return nil
+        case .lactateThreshold:
+            return profile.lactateThreshold.effective == nil
+                ? "需乳酸阈心率。暂时按最大心率百分比显示。"
+                : nil
+        }
+    }
+
+    private func requirement(_ method: HeartRateZoneMethod) -> String? {
+        switch method {
+        case .maxHR:
+            return profile.max.effective == nil ? "补全最大心率" : nil
+        case .heartRateReserve:
+            if profile.resting.effective == nil || profile.max.effective == nil {
+                return "需静息与最大心率"
+            }
+            return nil
+        case .lactateThreshold:
+            return profile.lactateThreshold.effective == nil ? "需乳酸阈心率" : nil
+        }
+    }
+
+    private func commit(_ next: HeartRateZoneProfile) {
+        app.saveHeartRateZoneProfile(next)
+    }
+
+    private func recalculate() {
+        guard !recalculating else { return }
+        recalculating = true
+        notice = nil
+        let baseline = profile
+        Task {
+            let saved = await app.recalculateHeartRateZones(keeping: baseline)
+            recalculating = false
+            let any = saved.resting.computed != nil
+                || saved.max.computed != nil
+                || saved.lactateThreshold.computed != nil
+            notice = any ? "已写入自动计算结果。" : "没有算出可用的锚点。说明里写了原因。"
+        }
+    }
+}
+
+private enum WatchHeartRateAnchorKind: String, CaseIterable, Identifiable {
+    case resting
+    case max
+    case lactateThreshold
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .resting: return "静息心率"
+        case .max: return "最大心率"
+        case .lactateThreshold: return "乳酸阈心率"
+        }
+    }
+
+    var range: ClosedRange<Int> {
+        switch self {
+        case .resting: return 35...100
+        case .max: return 120...220
+        case .lactateThreshold: return 80...210
+        }
+    }
+
+    func anchor(in profile: HeartRateZoneProfile) -> HeartRateAnchor {
+        switch self {
+        case .resting: return profile.resting
+        case .max: return profile.max
+        case .lactateThreshold: return profile.lactateThreshold
+        }
+    }
+
+    func write(_ anchor: HeartRateAnchor, to profile: inout HeartRateZoneProfile) {
+        switch self {
+        case .resting: profile.resting = anchor
+        case .max: profile.max = anchor
+        case .lactateThreshold: profile.lactateThreshold = anchor
+        }
+    }
+}
+
+private struct WatchHeartRateAnchorRow: View {
+    var kind: WatchHeartRateAnchorKind
+    var anchor: HeartRateAnchor
+    var commit: (HeartRateAnchor) -> Void
+
+    @State private var showsNote = false
+    @FocusState private var crownFocused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Text(kind.title)
+                    .font(.system(size: 14, weight: .bold, design: .rounded))
+                Spacer(minLength: 4)
+                if anchor.auto {
+                    Text(readOnlyValue)
+                        .font(.system(size: 13, weight: .semibold, design: .rounded))
+                        .foregroundStyle(Color.omniCobalt)
+                        .monospacedDigit()
+                }
+            }
+            Toggle(isOn: autoBinding) {
+                Text("自动")
+                    .font(.system(size: 13, weight: .semibold, design: .rounded))
+            }
+            .tint(Color.omniCobalt)
+            if anchor.auto {
+                Button(showsNote ? "收起说明" : "计算说明") {
+                    showsNote.toggle()
+                }
+                .font(.system(size: 12, weight: .semibold, design: .rounded))
+                if showsNote {
+                    Text(anchor.note.isEmpty ? "还没有计算说明。点「重新计算」。" : anchor.note)
+                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .foregroundStyle(Color.omniMuted)
+                }
+            } else {
+                Stepper(value: stepperBinding, in: kind.range) {
+                    Text(manualLabel)
+                        .font(.system(size: 16, weight: .heavy, design: .rounded))
+                        .monospacedDigit()
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            crownFocused = true
+                            if anchor.manual == nil {
+                                writeManual(displayedBPM)
+                            }
+                        }
+                }
+                .focusable()
+                .focused($crownFocused)
+                .digitalCrownRotation(
+                    crownBinding,
+                    from: Double(kind.range.lowerBound),
+                    through: Double(kind.range.upperBound),
+                    by: 1.0,
+                    sensitivity: .low,
+                    isContinuous: false,
+                    isHapticFeedbackEnabled: true
+                )
+                .accessibilityHint("用数字表冠或加减调整。点按数字写入当前值。")
+            }
+        }
+    }
+
+    private var readOnlyValue: String {
+        guard let bpm = anchor.effective else { return "尚未计算" }
+        return "\(Int(bpm.rounded())) 次/分"
+    }
+
+    private var manualLabel: String {
+        guard let manual = anchor.manual else { return "未设置" }
+        return "\(Int(manual.rounded())) 次/分"
+    }
+
+    private var autoBinding: Binding<Bool> {
+        Binding(
+            get: { anchor.auto },
+            set: { on in
+                var next = anchor
+                next.auto = on
+                if !on, next.manual == nil {
+                    next.manual = next.computed
+                }
+                commit(next)
+            }
+        )
+    }
+
+    private var stepperBinding: Binding<Int> {
+        Binding(
+            get: { displayedBPM },
+            set: { newValue in
+                guard kind.range.contains(newValue) else { return }
+                writeManual(newValue)
+            }
+        )
+    }
+
+    private var crownBinding: Binding<Double> {
+        Binding(
+            get: { Double(displayedBPM) },
+            set: { newValue in
+                let rounded = Int(newValue.rounded())
+                guard kind.range.contains(rounded) else { return }
+                if let manual = anchor.manual, Int(manual.rounded()) == rounded { return }
+                // The crown reports the current detent when the row focuses. Do not
+                // turn the placeholder (range minimum or computed bpm) into a saved manual.
+                if anchor.manual == nil, rounded == displayedBPM { return }
+                writeManual(rounded)
+            }
+        )
+    }
+
+    private var displayedBPM: Int {
+        let current = anchor.manual ?? anchor.computed ?? Double(kind.range.lowerBound)
+        let rounded = Int(current.rounded())
+        return min(kind.range.upperBound, max(kind.range.lowerBound, rounded))
+    }
+
+    private func writeManual(_ bpm: Int) {
+        var next = anchor
+        next.manual = Double(bpm)
+        next.auto = false
+        commit(next)
+    }
+}
+
+/// Same hexes as `SkyTheme.Color.Zone`. The watch target does not compile DesignSystem.
+private enum WatchHeartZoneMark {
+    static func color(index: Int, count: Int) -> Color {
+        let palette = count > 5 ? seven : five
+        guard index >= 0, !palette.isEmpty else { return .omniCobalt }
+        if index < palette.count { return palette[index] }
+        return palette[palette.count - 1]
+    }
+
+    private static let five: [Color] = [base, endurance, threshold, speed, sprintB]
+    private static let seven: [Color] = [base, endurance, threshold, speed, sprintA, sprintB, sprintC]
+
+    private static let base = Color(red: 30.0 / 255, green: 136.0 / 255, blue: 254.0 / 255)
+    private static let endurance = Color(red: 27.0 / 255, green: 158.0 / 255, blue: 75.0 / 255)
+    private static let threshold = Color(red: 1, green: 204.0 / 255, blue: 0)
+    private static let speed = Color(red: 1, green: 140.0 / 255, blue: 0)
+    private static let sprintA = Color(red: 229.0 / 255, green: 57.0 / 255, blue: 53.0 / 255)
+    private static let sprintB = Color(red: 198.0 / 255, green: 40.0 / 255, blue: 40.0 / 255)
+    private static let sprintC = Color(red: 142.0 / 255, green: 0, blue: 0)
 }

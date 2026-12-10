@@ -570,12 +570,20 @@ struct WorkoutRecord: Codable, Hashable, Identifiable {
         return moving / (distanceMeters / 1000)
     }
 
-    var sessionLoad: Int {
+    /// Edwards load for an explicit profile. Checks pass `.draft` or a fixture here.
+    func sessionLoad(profile: HeartRateZoneProfile) -> Int {
         TrainingEstimate.sessionLoad(
             trainingDuration: trainingDuration,
             heartRate: heartRate,
-            averageHeartRate: resolvedAverageHeartRate
+            averageHeartRate: resolvedAverageHeartRate,
+            profile: profile
         )
+    }
+
+    /// Edwards load for the profile saved in `HeartRateZoneStore` (`UserDefaults.standard`).
+    /// Changing method or anchors in 我的 → 心率区间 recalculates list and analysis load.
+    var sessionLoad: Int {
+        sessionLoad(profile: HeartRateZoneStore.persisted())
     }
 
     /// Point count for list chrome (track / start pin / swatch). Prefers the full-track count.

@@ -83,7 +83,8 @@ enum SkyTheme {
         }
 
         /// Heart-rate and pace zone marks, easy to hard.
-        /// Cutoffs stay in `ZoneScale`. These colors are the chart stroke and the share-bar fill.
+        /// Heart cutoffs come from the user's zone profile; pace draft cutoffs stay in `ZoneScale`.
+        /// These colors are the chart stroke and the share-bar fill.
         enum Zone {
             /// 有氧基础
             static let base = SkyHex.color(0x1E88FE)
@@ -93,10 +94,22 @@ enum SkyTheme {
             static let threshold = SkyHex.color(0xFFCC00)
             /// 速度耐力
             static let speed = SkyHex.color(0xFF8C00)
-            /// 冲刺能力
-            static let sprint = SkyHex.color(0xC62828)
+            /// Friel Z5a 超阈
+            static let sprintA = SkyHex.color(0xE53935)
+            /// Friel Z5b 最大摄氧 / five-zone 冲刺能力
+            static let sprintB = SkyHex.color(0xC62828)
+            /// Friel Z5c 无氧
+            static let sprintC = SkyHex.color(0x8E0000)
+            /// Five-zone sprint mark; same as `sprintB`.
+            static let sprint = sprintB
 
-            static let ordered: [SwiftUI.Color] = [base, endurance, threshold, speed, sprint]
+            static let ordered: [SwiftUI.Color] = [base, endurance, threshold, speed, sprintA, sprintB, sprintC]
+            static let orderedFive: [SwiftUI.Color] = [base, endurance, threshold, speed, sprint]
+
+            /// Marks for `bands.count` zones. Pace stays five; Friel heart uses seven.
+            static func marks(forZoneCount count: Int) -> [SwiftUI.Color] {
+                count > orderedFive.count ? ordered : orderedFive
+            }
 
             /// Zone names on white. Gold and tangerine marks are too light to read as captions.
             enum Label {
@@ -104,9 +117,17 @@ enum SkyTheme {
                 static let endurance = SkyHex.color(0x15803D)
                 static let threshold = SkyHex.color(0x8A6A00)
                 static let speed = SkyHex.color(0xB35A00)
-                static let sprint = SkyHex.color(0xC62828)
+                static let sprintA = SkyHex.color(0xC62828)
+                static let sprintB = SkyHex.color(0xB71C1C)
+                static let sprintC = SkyHex.color(0x6A0000)
+                static let sprint = sprintB
 
-                static let ordered: [SwiftUI.Color] = [base, endurance, threshold, speed, sprint]
+                static let ordered: [SwiftUI.Color] = [base, endurance, threshold, speed, sprintA, sprintB, sprintC]
+                static let orderedFive: [SwiftUI.Color] = [base, endurance, threshold, speed, sprint]
+
+                static func marks(forZoneCount count: Int) -> [SwiftUI.Color] {
+                    count > orderedFive.count ? ordered : orderedFive
+                }
             }
         }
     }

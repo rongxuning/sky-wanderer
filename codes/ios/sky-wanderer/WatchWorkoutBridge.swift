@@ -56,6 +56,8 @@ final class WatchLink: NSObject, WCSessionDelegate, PhoneWatchLiveSink {
     @MainActor var onUnownedWatchWorkout: ((PhoneWatchSensorPush.Reading) -> Void)?
     /// Watch ended the workout this phone was showing.
     @MainActor var onWatchWorkoutEnded: ((TimeInterval?) -> Void)?
+    /// Heart-rate zone profile from the watch (zone-only userInfo / message).
+    @MainActor var onHeartRateZoneProfile: ((HeartRateZoneProfile) -> Void)?
     /// UUID the watch saved, delivered over WatchConnectivity when the mirror is already dead.
     private var finishWaiter: CheckedContinuation<String?, Never>?
     private var finishWaitOpen = false
@@ -225,6 +227,11 @@ final class WatchLink: NSObject, WCSessionDelegate, PhoneWatchLiveSink {
     }
 
     private func ingestWatchPayload(_ message: [String: Any]) {
+        if let profile = PhoneWatchHeartRateZone.parse(message) {
+            Task { @MainActor in
+                WatchLink.shared.onHeartRateZoneProfile?(profile)
+            }
+        }
         if let data = message[PhoneWatchHealthFinish.wcKey] as? Data,
            let uuid = PhoneWatchHealthFinish.parseResult(data) {
             Task { @MainActor in
@@ -296,6 +303,25 @@ final class WatchLink: NSObject, WCSessionDelegate, PhoneWatchLiveSink {
         pushLive(.idle())
     }
 
+    /// Pushes only the heart-rate zone payload. Uses `transferUserInfo` (queued) and
+    /// `sendMessage` when reachable. Never writes `applicationContext`, so a zone edit
+    /// cannot replay finish / abort / GPS warmup / live snapshot keys.
+    @MainActor
+    func pushHeartRateZoneProfile(_ profile: HeartRateZoneProfile) {
+        guard WCSession.isSupported() else { return }
+        Task { @MainActor in
+            guard await self.activateIfNeeded() else { return }
+            let session = WCSession.default
+            guard session.activationState == .activated else { return }
+            let zone = PhoneWatchHeartRateZone.payload(profile)
+            guard !zone.isEmpty else { return }
+            _ = session.transferUserInfo(zone)
+            if session.isReachable {
+                session.sendMessage(zone, replyHandler: nil) { _ in }
+            }
+        }
+    }
+
     @discardableResult
     private func activateIfNeeded() async -> Bool {
         guard WCSession.isSupported() else { return false }
@@ -344,6 +370,10 @@ final class WatchLink: NSObject, WCSessionDelegate, PhoneWatchLiveSink {
 
     func session(_ session: WCSession, didReceiveApplicationContext applicationContext: [String: Any]) {
         ingestWatchPayload(applicationContext)
+    }
+
+    func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any] = [:]) {
+        ingestWatchPayload(userInfo)
     }
 
     private func finishActivation() {

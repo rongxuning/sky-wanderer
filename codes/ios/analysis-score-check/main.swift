@@ -2,6 +2,9 @@ import Foundation
 
 // swiftc -swift-version 5 codes/ios/Shared/Models.swift codes/ios/Shared/TrainingEstimate.swift \
 //   codes/ios/Shared/ZoneDwell.swift \
+//   codes/ios/Shared/HeartRateZoneProfile.swift \
+//   codes/ios/Shared/HeartRateZoneMath.swift \
+//   codes/ios/Shared/HeartRateZoneStore.swift \
 //   codes/ios/Shared/WorkoutTrackStore.swift \
 //   codes/ios/Shared/SampleLibrary.swift \
 //   codes/ios/Shared/AnalysisScorePlaceholder.swift \
@@ -13,6 +16,12 @@ import Foundation
 /// SampleLibrary's preset route names this. The check does not compile LiveSession.
 enum MapOrigin {
     static let fallback = GeoPoint(latitude: 31.24, longitude: 121.49, altitude: 12, timestamp: nil)
+}
+
+/// `SavedRoute.climbMethod` lives in `RouteStats.swift`. This check does not compile that file.
+enum RouteClimbMethod: String, Codable, Hashable {
+    case step
+    case smoothed
 }
 
 /// `WorkoutTrackStore` asks for the app folder. The check never reads a track.
@@ -35,6 +44,8 @@ func near(_ actual: Double, _ expected: Double, _ tolerance: Double, _ message: 
 }
 
 let calendar = AnalysisScoreCalendar.shanghai
+// No-argument impulse and session load read UserDefaults.standard. Start from the draft profile.
+UserDefaults.standard.removeObject(forKey: HeartRateZoneStore.storageKey)
 
 func shanghai(_ year: Int, _ month: Int, _ day: Int, _ hour: Int = 0, _ minute: Int = 0) -> Date {
     calendar.date(from: DateComponents(year: year, month: month, day: day, hour: hour, minute: minute))!
@@ -275,11 +286,14 @@ func session(
     cadence: Double = 0,
     climb: Double = 0,
     seriesHeart: Double? = nil,
+    heartSeries: [SeriesPoint]? = nil,
     recoveryHeart: Double = 0
 ) -> WorkoutRecord {
     let duration = minutes * 60
     let heartRate: [SeriesPoint]
-    if let seriesHeart {
+    if let heartSeries {
+        heartRate = heartSeries
+    } else if let seriesHeart {
         heartRate = [SeriesPoint(second: 0, value: seriesHeart), SeriesPoint(second: duration, value: seriesHeart)]
     } else {
         heartRate = []
@@ -322,6 +336,69 @@ check(
     "a heart-rate series uses the same Edwards total as session load"
 )
 check(zonedImpulse.anaerobic > zonedImpulse.aerobic, "a flat 160 bpm series sits in Z4")
+
+// MARK: - Impulse follows the caller's heart-rate zone profile
+
+func zoneProfile(method: HeartRateZoneMethod) -> HeartRateZoneProfile {
+    var profile = HeartRateZoneProfile.draft
+    profile.method = method
+    profile.updatedAt = Date(timeIntervalSince1970: 0)
+    profile.resting.auto = false
+    profile.resting.manual = 54
+    profile.max.auto = false
+    profile.max.manual = 198
+    profile.lactateThreshold.auto = false
+    profile.lactateThreshold.manual = 175
+    return profile
+}
+
+let maxHRProfile = zoneProfile(method: .maxHR)
+let lthrProfile = zoneProfile(method: .lactateThreshold)
+
+let maxHard = session(start: now, minutes: 10, heart: 175)
+let maxHardImpulse = AnalysisScore.impulse(of: maxHard, profile: maxHRProfile)
+near(maxHardImpulse.aerobic, 0, 0.001, "175 bpm at max 198 is above Z3")
+near(maxHardImpulse.anaerobic, 40, 0.001, "five-zone anaerobic is Z4–Z5, here weight 4")
+check(
+    maxHard.sessionLoad(profile: maxHRProfile) == Int((maxHardImpulse.aerobic + maxHardImpulse.anaerobic).rounded()),
+    "five-zone impulse rounds to that profile's session load"
+)
+
+let frielTempo = session(start: now, minutes: 10, heart: 160)
+let frielTempoImpulse = AnalysisScore.impulse(of: frielTempo, profile: lthrProfile)
+near(frielTempoImpulse.aerobic, 30, 0.001, "160 bpm is Friel Z3, 10 × 3 aerobic")
+near(frielTempoImpulse.anaerobic, 0, 0.001, "Friel Z3 stays aerobic")
+check(
+    TrainingEstimate.sessionLoad(
+        trainingDuration: frielTempo.trainingDuration,
+        heartRate: frielTempo.heartRate,
+        averageHeartRate: frielTempo.resolvedAverageHeartRate,
+        profile: lthrProfile
+    ) == Int((frielTempoImpulse.aerobic + frielTempoImpulse.anaerobic).rounded()),
+    "Friel impulse rounds to that profile's session load"
+)
+
+let frielSeries: [SeriesPoint] = [
+    SeriesPoint(second: 0, value: 140),
+    SeriesPoint(second: 30, value: 140),
+    SeriesPoint(second: 60, value: 150),
+    SeriesPoint(second: 90, value: 150),
+    SeriesPoint(second: 120, value: 160),
+    SeriesPoint(second: 150, value: 160),
+    SeriesPoint(second: 180, value: 170),
+    SeriesPoint(second: 210, value: 170),
+    SeriesPoint(second: 240, value: 178),
+    SeriesPoint(second: 270, value: 178),
+    SeriesPoint(second: 300, value: 183),
+    SeriesPoint(second: 330, value: 183),
+    SeriesPoint(second: 360, value: 190),
+    SeriesPoint(second: 390, value: 190),
+    SeriesPoint(second: 420, value: 190)
+]
+let frielZones = session(start: now, minutes: 7, heart: 140, heartSeries: frielSeries)
+let frielImpulse = AnalysisScore.impulse(of: frielZones, profile: lthrProfile)
+near(frielImpulse.aerobic, 6, 0.001, "Friel aerobic is Z1–Z3 only")
+near(frielImpulse.anaerobic, 19, 0.001, "Friel anaerobic is Z4 through Z5c at weights 4, 5, 5, 5")
 
 func scoreCard(_ rows: [WorkoutRecord], at instant: Date = now) -> AnalysisScoreCardModel {
     AnalysisScore.card(workouts: rows, now: instant, calendar: calendar)
@@ -887,6 +964,19 @@ check(
     periodBefore.composite != easySession.composite,
     "the period card and this outing do not share one number"
 )
+
+UserDefaults.standard.removeObject(forKey: HeartRateZoneStore.storageKey)
+let storedLTHR = zoneProfile(method: .lactateThreshold)
+HeartRateZoneStore(defaults: .standard).save(storedLTHR)
+let storedImpulse = AnalysisScore.impulse(of: frielTempo)
+let explicitImpulse = AnalysisScore.impulse(of: frielTempo, profile: storedLTHR)
+near(storedImpulse.aerobic, explicitImpulse.aerobic, 0.001, "impulse with no profile follows the stored profile")
+near(storedImpulse.anaerobic, explicitImpulse.anaerobic, 0.001, "stored impulse anaerobic matches the explicit profile")
+check(
+    frielTempo.sessionLoad == Int((storedImpulse.aerobic + storedImpulse.anaerobic).rounded()),
+    "stored session load matches stored impulse"
+)
+UserDefaults.standard.removeObject(forKey: HeartRateZoneStore.storageKey)
 
 if failures.isEmpty {
     print("analysis-score-check ok")
