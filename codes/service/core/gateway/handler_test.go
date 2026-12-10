@@ -307,9 +307,18 @@ func TestCommunityTeamsHTTP(t *testing.T) {
 		t.Fatalf("list %d %#v", listed.Code, listed.JSON)
 	}
 
+	listedSlash := doJSON(t, handler, http.MethodGet, "/v1/community/teams/", nil, token)
+	if listedSlash.Code != http.StatusOK {
+		t.Fatalf("list trailing slash %d %#v", listedSlash.Code, listedSlash.JSON)
+	}
+
 	detail := doJSON(t, handler, http.MethodGet, "/v1/community/teams/"+teamID, nil, token)
 	if detail.Code != http.StatusOK || detail.JSON["team"].(map[string]any)["id"] != teamID {
 		t.Fatalf("detail %d %#v", detail.Code, detail.JSON)
+	}
+	detailSlash := doJSON(t, handler, http.MethodGet, "/v1/community/teams/"+teamID+"/", nil, token)
+	if detailSlash.Code != http.StatusOK || detailSlash.JSON["team"].(map[string]any)["id"] != teamID {
+		t.Fatalf("detail trailing slash %d %#v", detailSlash.Code, detailSlash.JSON)
 	}
 
 	join := postJSON(t, handler, "/v1/community/teams/join", map[string]any{"code": "nope"}, token)

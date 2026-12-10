@@ -79,7 +79,16 @@ func dispatch(auth *user.Service, ready Ready, communityRoutes []community.Route
 		}
 	}
 	if route, ok := matchCommunity(r.Method, path, communityRoutes); ok {
-		route.Handler.ServeHTTP(w, r)
+		// Handlers read r.URL.Path; keep it aligned with the stripped match path.
+		req := r
+		if r.URL.Path != path {
+			cloned := *r
+			urlCopy := *r.URL
+			urlCopy.Path = path
+			cloned.URL = &urlCopy
+			req = &cloned
+		}
+		route.Handler.ServeHTTP(w, req)
 		return nil
 	}
 	if r.Method == http.MethodGet && path == "/health" {
