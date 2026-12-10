@@ -802,7 +802,7 @@ private struct LiveDetailModules: View {
     }
 
     private func paceHeadlineColor(_ pace: Double) -> Color {
-        let colors = SkyTheme.Color.Zone.Label.orderedFive
+        let colors = SkyTheme.Color.Zone.Label.marks(forZoneCount: LivePaceZones.bands.count)
         let index = LivePaceZones.index(of: pace)
         guard pace > 0, pace < 3_600, colors.indices.contains(index) else { return SkyTheme.Color.Metric.pace }
         return colors[index]
@@ -1642,13 +1642,13 @@ private struct LivePaceZoneList: View {
     }
 
     private func zoneMark(_ index: Int) -> Color {
-        let colors = SkyTheme.Color.Zone.orderedFive
+        let colors = SkyTheme.Color.Zone.marks(forZoneCount: LivePaceZones.bands.count)
         guard colors.indices.contains(index) else { return SkyTheme.Color.Zone.base }
         return colors[index]
     }
 
     private func zoneLabel(_ index: Int) -> Color {
-        let colors = SkyTheme.Color.Zone.Label.orderedFive
+        let colors = SkyTheme.Color.Zone.Label.marks(forZoneCount: LivePaceZones.bands.count)
         guard colors.indices.contains(index) else { return SkyTheme.Color.Zone.Label.base }
         return colors[index]
     }
