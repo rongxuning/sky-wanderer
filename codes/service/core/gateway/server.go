@@ -7,7 +7,7 @@ import (
 	"os"
 	"strconv"
 
-	"skywanderer/codes/user"
+	"skywanderer/codes/service/user"
 )
 
 func ListenAndServe() error {
