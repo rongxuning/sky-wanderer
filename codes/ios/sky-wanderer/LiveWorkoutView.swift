@@ -805,6 +805,13 @@ private struct LiveDetailModules: View {
     private var heartCard: some View {
         let samples = LiveSeriesPlot.samples(session.heartSeries)
         let average = TrainingSeriesMath.displayAverage(stored: 0, points: session.heartSeries)
+        let elapsed = max(session.elapsed, 0)
+        let averageSeries = LivePaceZones.span(
+            TrainingSeriesMath.runningAverage(session.heartSeries),
+            from: 0,
+            to: elapsed,
+            tail: average
+        )
         return VStack(alignment: .leading, spacing: 12) {
             LiveSectionTitle(title: "心率（次/分）")
             Group {
@@ -825,8 +832,9 @@ private struct LiveDetailModules: View {
                         LiveTimeChart(
                             samples: samples,
                             accent: SkyTheme.Color.Metric.heartRate,
-                            average: LiveSeriesPlot.samples(TrainingSeriesMath.runningAverage(session.heartSeries)),
-                            averageColor: SkyTheme.Color.nickname
+                            average: LiveSeriesPlot.samples(averageSeries),
+                            averageColor: SkyTheme.Color.nickname,
+                            xDomainOverride: 0...max(elapsed, 1)
                         )
                         .frame(height: 188)
                         .accessibilityHidden(true)
@@ -1176,43 +1184,7 @@ private struct LiveTimeChart: View {
 
     private var chart: some View {
         Chart {
-            if showsAverage {
-                ForEach(averageMarks) { point in
-                    LineMark(
-                        x: .value("秒", point.x),
-                        y: .value("值", plotted(point.y)),
-                        series: .value("曲线", "平均")
-                    )
-                    .interpolationMethod(.linear)
-                    .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
-                    .foregroundStyle(averageColor)
-                }
-                if let bands, !bands.isEmpty, samples.count >= 2 {
-                    ForEach(Self.segments(samples, bands: bands)) { segment in
-                        ForEach(segment.points) { point in
-                            LineMark(
-                                x: .value("秒", point.x),
-                                y: .value("值", plotted(point.y)),
-                                series: .value("段", segment.id)
-                            )
-                            .interpolationMethod(.linear)
-                            .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
-                            .foregroundStyle(Self.zoneColor(segment.zone, fallback: accent))
-                        }
-                    }
-                } else {
-                    ForEach(samples) { sample in
-                        LineMark(
-                            x: .value("秒", sample.x),
-                            y: .value("值", plotted(sample.y)),
-                            series: .value("曲线", "实时")
-                        )
-                        .interpolationMethod(.linear)
-                        .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
-                        .foregroundStyle(accent)
-                    }
-                }
-            } else if let bands, !bands.isEmpty {
+            if let bands, !bands.isEmpty, samples.count >= 2 {
                 ForEach(Self.segments(samples, bands: bands)) { segment in
                     ForEach(segment.points) { point in
                         LineMark(
@@ -1225,15 +1197,28 @@ private struct LiveTimeChart: View {
                         .foregroundStyle(Self.zoneColor(segment.zone, fallback: accent))
                     }
                 }
-            } else {
+            } else if samples.count >= 2 {
                 ForEach(samples) { sample in
                     LineMark(
                         x: .value("秒", sample.x),
-                        y: .value("值", plotted(sample.y))
+                        y: .value("值", plotted(sample.y)),
+                        series: .value("曲线", "实时")
                     )
                     .interpolationMethod(.linear)
                     .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
                     .foregroundStyle(accent)
+                }
+            }
+            if showsAverage {
+                ForEach(averageMarks) { point in
+                    LineMark(
+                        x: .value("秒", point.x),
+                        y: .value("值", plotted(point.y)),
+                        series: .value("曲线", "平均")
+                    )
+                    .interpolationMethod(.linear)
+                    .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+                    .foregroundStyle(averageColor)
                 }
             }
         }
