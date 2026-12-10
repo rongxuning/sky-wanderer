@@ -606,7 +606,7 @@ git commit -m "feat(gateway): mount community friends and teams routes"
 
 **SQL：** 使用规划文中 P1 表：`friendships`、`friend_requests`（**部分唯一索引** pending）、`teams`、`team_members`、`team_invites`（**不要**建 `activity_summaries` / `events`）。
 
-另实现 `community.ReassignUserData(from, to)`（规则见服务端规划 §5.5），并在 Task 8/9 接线：`user.mergeUsers` 经可注入 hook 调用（P1 至少 memory+pg 单测覆盖 friendships 重算与 team_members 冲突删除）。未接线前文档标明生产勿开。
+另实现 `community.ReassignUserData(from, to)`（规则见服务端规划 §5.5），并在 Task 8/9 接线：`user.mergeUsers` 经可注入 hook 调用（P1 至少 memory+pg 单测覆盖 friendships 重算、自环申请删除、team_members 冲突时保留更强角色）。未接线前文档标明生产勿开。
 
 迁移：embed `migrations/*.sql`，**采用共用 `schema_migrations`**，文件名 `001_community.sql` 与 user 的 `001_auth.sql` 不冲突。
 
