@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"os"
 
-	"skywanderer/codes/core/gateway"
+	"skywanderer/codes/service/core/gateway"
 )
 
 func main() {

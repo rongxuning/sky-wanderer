@@ -80,17 +80,28 @@ CREATE TABLE friendships (
   CHECK (user_a < user_b)
 );
 
--- friend_requests：单向申请
+-- friend_requests：单向申请（可有多条历史；同一对用户最多一条 pending）
 CREATE TABLE friend_requests (
   id text PRIMARY KEY,
   from_user_id text NOT NULL REFERENCES users (id),
   to_user_id text NOT NULL REFERENCES users (id),
   status text NOT NULL CHECK (status IN ('pending', 'accepted', 'rejected', 'cancelled')),
   created_at timestamptz NOT NULL,
-  resolved_at timestamptz,
-  UNIQUE (from_user_id, to_user_id)
+  resolved_at timestamptz
 );
+
+-- 仅约束「进行中」的申请，拒绝/取消/接受后可以再次发起
+CREATE UNIQUE INDEX friend_requests_pending_pair_idx
+  ON friend_requests (from_user_id, to_user_id)
+  WHERE status = 'pending';
 ```
+
+申请规则：
+
+- 已是好友 → `already_friends`。
+- 任一方已有对该方向或反向的 `pending` → `request_pending`（不插第二行）。
+- 解除好友后、或对方曾拒绝/取消：允许新插一条 `pending`（旧行保留作历史）。
+- 实现可用「复用最近一条非 pending 行并改回 pending」或「始终新插一行」；推荐**始终新插**，靠部分唯一索引防双 pending。
 
 可选：`friend_notes (owner_user_id, friend_user_id, note)` 仅本端备注。
 
@@ -159,12 +170,24 @@ CREATE TABLE events (
   place text,
   created_by text NOT NULL REFERENCES users (id),
   visibility text NOT NULL CHECK (visibility IN ('friends', 'team')),
-  team_id text REFERENCES teams (id),
+  team_id text REFERENCES teams (id) ON DELETE CASCADE,
   created_at timestamptz NOT NULL
 );
 ```
 
-### 5.5 隐私
+解散团队 = `DELETE FROM teams`。`team_members` / `team_invites` / 该团队 `events` 均 `ON DELETE CASCADE`，避免赛事行挡住解散。
+
+### 5.5 账号合并与社区行
+
+`user.ReassignUserData` 今天只搬 identities / sessions / owned_records。社区上线后，账号合并必须在同一事务内调用 **`community.ReassignUserData(fromUserID, toUserID)`**（由 `mergeUsers` 注入或 gateway 组装的 hook），规则：
+
+1. `friend_requests` / `team_members` / `team_invites` / `activity_summaries` / `events`：把 `from` 上的 `user_id`（及 from/to 列）改写成 `to`；冲突行（如已是同一团队成员）删 loser 侧。
+2. `friendships`：不能直接改一边 id。对每条含 `from` 的边：删旧行；若 `to` 与另一端不是同一人，按 `Pair(to, other)` 再 upsert；若合并后自环则丢弃。
+3. 合并完成前社区查询只认未 `retired` 的 `users.id`（与 `CurrentUser` / `activeUser` 一致）。
+
+P1 实现计划须包含该 hook；未挂 hook 前不要在生产打开可合并身份 + 社区写库。
+
+### 5.6 隐私
 
 可放 `user` 的 `owned_records`，或 community 小表：
 
@@ -176,7 +199,7 @@ CREATE TABLE community_privacy (
 );
 ```
 
-关闭后：好友主页与榜单对该用户返回空摘要 / 不入榜，并带 `privacy_blocked` 或等价空态字段。
+关闭后：好友主页与榜单对该用户返回空摘要 / 不入榜，并带 `privacy_blocked` 或等价空态字段。合并账号时本表同样走 `ReassignUserData`（冲突则保留 master 行）。
 
 ## 6. HTTP API（草案）
 

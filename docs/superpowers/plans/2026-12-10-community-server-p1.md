@@ -342,10 +342,11 @@ func (s *Service) RemoveFriend(ctx context.Context, userID, otherID string) erro
 ```
 
 Rules:
-- `fromID == toID` → `invalid_subject` 风格码 `invalid_user`（message: cannot friend yourself）
+- `fromID == toID` → `invalid_user`（cannot friend yourself）
 - 已是好友 → `already_friends`
-- 已有 pending（任一方向）→ `request_pending`
-- Accept：仅 `to_user_id == actorID` 且 status pending；写 friendship；status `accepted`
+- 已有 **pending**（同向或反向）→ `request_pending`；**不要**用全表 UNIQUE 挡住历史行
+- 拒绝/取消/解除好友后再次申请：插入**新的** pending 行（部分唯一索引 `WHERE status = 'pending'`）
+- Accept：仅 `to_user_id == actorID` 且 status pending；写 friendship；该行 status `accepted`
 - Reject：仅收件人；status `rejected`
 
 - [ ] **Step 1: Failing test**
@@ -603,9 +604,11 @@ git commit -m "feat(gateway): mount community friends and teams routes"
 - Create: `codes/service/community/pg.go`
 - Modify: `codes/service/core/gateway/server.go`（有 `DATABASE_URL` 时 `community.OpenPostgres`）
 
-**SQL：** 使用规划文中 P1 表：`friendships`、`friend_requests`、`teams`、`team_members`、`team_invites`（**不要**建 `activity_summaries` / `events`）。
+**SQL：** 使用规划文中 P1 表：`friendships`、`friend_requests`（**部分唯一索引** pending）、`teams`、`team_members`、`team_invites`（**不要**建 `activity_summaries` / `events`）。
 
-迁移：embed `migrations/*.sql`，表名可用独立 `community_schema_migrations` **或** 共用 `schema_migrations`（与 user 相同表）。**采用共用 `schema_migrations`**，文件名 `001_community.sql` 与 user 的 `001_auth.sql` 不冲突。
+另实现 `community.ReassignUserData(from, to)`（规则见服务端规划 §5.5），并在 Task 8/9 接线：`user.mergeUsers` 经可注入 hook 调用（P1 至少 memory+pg 单测覆盖 friendships 重算与 team_members 冲突删除）。未接线前文档标明生产勿开。
+
+迁移：embed `migrations/*.sql`，**采用共用 `schema_migrations`**，文件名 `001_community.sql` 与 user 的 `001_auth.sql` 不冲突。
 
 - [ ] **Step 1: Add SQL file + migrate helper mirroring `user/migrate.go`**
 

@@ -31,7 +31,10 @@
 
 **邀请：** P1 仅 `join_mode=invite` + 团队级邀请码（`team_invites.code`）；不做公开搜索团队。
 
-**好友键：** `friendships` 存规范化对 `(user_a < user_b)`。
+**好友键：** `friendships` 存规范化对 `(user_a < user_b)`。  
+**好友申请：** 仅对 `status = 'pending'` 做 `(from, to)` 部分唯一索引；拒绝/取消/删好友后可再申请。  
+**账号合并：** P1 必须提供 `community.ReassignUserData` 并挂到 `user.mergeUsers`（friendships 需按 Pair 重建，禁止直接改一边 id）。  
+**解散团队：** P3 `events.team_id` 用 `ON DELETE CASCADE`（P1 无 events 表亦可先在规划钉死）。
 
 ## 成功标准
 

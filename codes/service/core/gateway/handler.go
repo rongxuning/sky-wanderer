@@ -10,8 +10,8 @@ import (
 	"net/url"
 	"strings"
 
-	"skywanderer/codes/core/sport"
-	"skywanderer/codes/user"
+	"skywanderer/codes/service/core/sport"
+	"skywanderer/codes/service/user"
 )
 
 type Ready func(context.Context) error
