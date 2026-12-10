@@ -6,6 +6,10 @@ struct SkyWandererApp: App {
     @StateObject private var app = PhoneAppState()
     @StateObject private var draft = WorkoutDraft()
 
+    init() {
+        LaunchSplash.prepare()
+    }
+
     var body: some Scene {
         WindowGroup {
             RootView()
