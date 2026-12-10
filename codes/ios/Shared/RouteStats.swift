@@ -162,8 +162,10 @@ enum TrackNoise {
 
     /// Pace over the recent distance window. Needs a few seconds of movement
     /// so one stale GPS speed cannot sit on 实时 for the rest of the workout.
-    /// A step faster than a sprint is a delayed distance dump: pace restarts
-    /// after that sample instead of treating the dump as movement inside the window.
+    /// Distance often arrives in a batch after several unchanged samples.
+    /// Time that batch from the previous increase, so it is not a one-second sprint.
+    /// An increase that is still faster than a sprint across that gap is a dump:
+    /// pace restarts after it.
     static func rollingPaceSecPerKilometer(
         _ samples: [PaceSample],
         now: TimeInterval,
@@ -174,12 +176,15 @@ enum TrackNoise {
         }.sorted { $0.elapsed < $1.elapsed }
         guard let newest = recent.last, recent.count >= 2 else { return nil }
         var start = recent[0]
-        for pair in zip(recent, recent.dropFirst()) {
-            let dt = pair.1.elapsed - pair.0.elapsed
-            let moved = pair.1.distanceMeters - pair.0.distanceMeters
-            if dt > 0, moved > 0, moved / dt > maxSpeedMetersPerSecond {
-                start = pair.1
+        var lastMove = recent[0]
+        for sample in recent.dropFirst() {
+            let moved = sample.distanceMeters - lastMove.distanceMeters
+            if moved <= 0 { continue }
+            let dt = sample.elapsed - lastMove.elapsed
+            if dt > 0, moved / dt > maxSpeedMetersPerSecond {
+                start = sample
             }
+            lastMove = sample
         }
         return paceSecPerKilometer(
             movedMeters: newest.distanceMeters - start.distanceMeters,

@@ -226,20 +226,28 @@ check(
     ], now: 10.5) == nil,
     "a half-second window is not a live pace"
 )
+let batched = (0...20).map { second -> TrackNoise.PaceSample in
+    let chunk = (second / 5) * 5
+    return TrackNoise.PaceSample(elapsed: TimeInterval(second), distanceMeters: 800 + Double(chunk) * (1000 / 240))
+}
+let batchedPace = TrackNoise.rollingPaceSecPerKilometer(batched, now: 20)
+check(batchedPace != nil, "distance reported every 5 s is a live pace")
+if let batchedPace {
+    check(abs(batchedPace - 240) < 0.01, "4:00/km batches stay 4:00/km")
+}
 check(
     TrackNoise.rollingPaceSecPerKilometer([
         TrackNoise.PaceSample(elapsed: 0, distanceMeters: 800),
-        TrackNoise.PaceSample(elapsed: 19, distanceMeters: 800),
-        TrackNoise.PaceSample(elapsed: 20, distanceMeters: 1000)
+        TrackNoise.PaceSample(elapsed: 10, distanceMeters: 1050),
+        TrackNoise.PaceSample(elapsed: 20, distanceMeters: 1050)
     ], now: 20) == nil,
     "a delayed distance dump is not a live pace"
 )
 let afterDump = TrackNoise.rollingPaceSecPerKilometer([
     TrackNoise.PaceSample(elapsed: 0, distanceMeters: 800),
-    TrackNoise.PaceSample(elapsed: 19, distanceMeters: 800),
-    TrackNoise.PaceSample(elapsed: 20, distanceMeters: 1000),
-    TrackNoise.PaceSample(elapsed: 28, distanceMeters: 1010.4)
-], now: 28)
+    TrackNoise.PaceSample(elapsed: 10, distanceMeters: 1050),
+    TrackNoise.PaceSample(elapsed: 18, distanceMeters: 1060.4)
+], now: 18)
 check(afterDump != nil, "movement after a distance dump is a live pace")
 if let afterDump {
     check(abs(afterDump - (1000 / 1.3)) < 0.01, "the dump is left out of the pace")
