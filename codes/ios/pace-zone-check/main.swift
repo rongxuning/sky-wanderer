@@ -117,6 +117,62 @@ check(z5a.contains(ftpa * 0.98), "0.98×FTPa is Z5a")
 let overlapIndex = seven.firstIndex(where: { $0.contains(ftpa * 0.99) })
 check(overlapIndex == 3, "slow→fast first match assigns 0.99×FTPa to Z4")
 
+// Design fixture captions (FTPa = 5'55"). Allow ±1 s on each clock end.
+func parsePaceClock(_ text: String) -> Int? {
+    let cleaned = text
+        .replacingOccurrences(of: "≥", with: "")
+        .replacingOccurrences(of: "<", with: "")
+        .replacingOccurrences(of: "\"", with: "")
+    let parts = cleaned.split(separator: "'")
+    guard parts.count == 2, let minutes = Int(parts[0]), let seconds = Int(parts[1]) else {
+        return nil
+    }
+    return minutes * 60 + seconds
+}
+
+func rangeClocksNear(_ actual: String, _ expected: String, _ message: String) {
+    let actualParts = actual
+        .replacingOccurrences(of: "≥", with: "")
+        .replacingOccurrences(of: "<", with: "")
+        .split(separator: "–")
+        .map(String.init)
+    let expectedParts = expected
+        .replacingOccurrences(of: "≥", with: "")
+        .replacingOccurrences(of: "<", with: "")
+        .split(separator: "–")
+        .map(String.init)
+    check(actualParts.count == expectedParts.count, "\(message) part count (\(actual) vs \(expected))")
+    guard actualParts.count == expectedParts.count else { return }
+    for index in actualParts.indices {
+        guard let a = parsePaceClock(actualParts[index]), let e = parsePaceClock(expectedParts[index]) else {
+            check(false, "\(message) parse \(actualParts[index]) / \(expectedParts[index])")
+            continue
+        }
+        check(abs(a - e) <= 1, "\(message)[\(index)]: \(actual) !~ \(expected)")
+    }
+    if actual.hasPrefix("≥") { check(expected.hasPrefix("≥"), "\(message) ≥ prefix") }
+    if actual.hasPrefix("<") { check(expected.hasPrefix("<"), "\(message) < prefix") }
+}
+
+rangeClocksNear(maxFive[0].range, "≥7'38\"", "five Z1 range")
+rangeClocksNear(maxFive[1].range, "6'45\"–7'38\"", "five Z2 range")
+rangeClocksNear(maxFive[2].range, "6'16\"–6'41\"", "five Z3 range")
+rangeClocksNear(maxFive[3].range, "5'51\"–6'13\"", "five Z4 range")
+rangeClocksNear(maxFive[4].range, "<5'51\"", "five Z5 range")
+// 351 s still in Z5 membership; open label must not read as excluding it.
+check(maxFive[4].contains(351), "351 s inside Z5 membership")
+if let openSeconds = parsePaceClock(maxFive[4].range.replacingOccurrences(of: "<", with: "")) {
+    check(351 < openSeconds, "Z5 open label includes 351 s")
+}
+
+rangeClocksNear(seven[0].range, "≥7'38\"", "seven Z1 range")
+rangeClocksNear(seven[1].range, "6'45\"–7'38\"", "seven Z2 range")
+rangeClocksNear(seven[2].range, "6'16\"–6'41\"", "seven Z3 range")
+rangeClocksNear(seven[3].range, "5'51\"–6'13\"", "seven Z4 range")
+rangeClocksNear(seven[4].range, "5'44\"–5'55\"", "seven Z5a range")
+rangeClocksNear(seven[5].range, "5'20\"–5'41\"", "seven Z5b range")
+rangeClocksNear(seven[6].range, "<5'20\"", "seven Z5c range")
+
 near(PaceAnchorMath.ftpaFromHalfMarathonPace(366), 355, 1, "HM 6'06\" → FTPa 5'55\"")
 
 let legacyJSON = """
