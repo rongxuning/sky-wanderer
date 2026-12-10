@@ -154,6 +154,15 @@ final class LiveSession: ObservableObject {
     private var recorderBusy = false
     private var pendingMirror: HKWorkoutSession?
     private var leavingApple = false
+    /// Phone-source background task that tries to promote to a mirrored watch workout.
+    private var watchPromoteTask: Task<Void, Never>?
+    /// True while `promoteToWatch` is waiting for a confirming sensor push.
+    private var awaitingPromoteConfirm = false
+    /// Set by `applySensorPush` when a confirming sample arrives during the promote window.
+    private var promotionConfirmed = false
+    /// Set when the mirrored session fails while a promote confirm window is open.
+    private var promotionAborted = false
+    private static let watchPromoteConfirmSeconds: TimeInterval = 8
     private var teammatesStarted = false
     /// Every accepted point. Display uses a downsample of this.
     private var recordedRoute: [GeoPoint] = []
@@ -233,7 +242,7 @@ final class LiveSession: ObservableObject {
                     startAltimeter()
                 }
                 if await watchMirror {
-                    scheduleTeammates()
+                    finishStartArming()
                     return
                 }
                 guard phase == .running else { return }
@@ -244,7 +253,7 @@ final class LiveSession: ObservableObject {
                     recorderBusy = false
                     guard phase == .running else { return }
                     if await adoptPendingMirror() {
-                        scheduleTeammates()
+                        finishStartArming()
                         return
                     }
                     beginSimulation("健康数据没有启动，已改用本地模拟")
@@ -264,7 +273,7 @@ final class LiveSession: ObservableObject {
                 simulating = false
                 statusText = ""
                 if await adoptPendingMirror() {
-                    scheduleTeammates()
+                    finishStartArming()
                     return
                 }
                 if !recorder.isSessionOpen, !preferWatchMetrics {
@@ -279,6 +288,14 @@ final class LiveSession: ObservableObject {
             beginSimulation("这台设备没有健康数据，已改用本地模拟")
         }
         guard phase == .running else { return }
+        finishStartArming()
+    }
+
+    /// After GO arming settles: start phone→watch upgrade polling when still phone-sourced.
+    private func finishStartArming() {
+        if sensorSource == .phone {
+            startWatchUpgradeMonitor()
+        }
         scheduleTeammates()
     }
 
@@ -317,6 +334,13 @@ final class LiveSession: ObservableObject {
     /// HealthKit sync when both arrive for the same beat.
     private func applySensorPush(_ reading: PhoneWatchSensorPush.Reading) {
         guard phase == .running, !paused, !simulating, !leavingApple else { return }
+        if awaitingPromoteConfirm {
+            let heartOK = (reading.heartRate ?? 0) > 0
+            let distanceOK = (reading.distance ?? 0) > 0
+            if reading.hasLocation || heartOK || distanceOK {
+                promotionConfirmed = true
+            }
+        }
         let hold = Date().addingTimeInterval(Self.sensorPushHoldSeconds)
         if let heart = reading.heartRate, heart > 0 {
             noteHeart(heart)
@@ -388,9 +412,14 @@ final class LiveSession: ObservableObject {
     }
 
     /// Phone asks the paired watch to record this workout. False on watchOS, with no watch, or if mirroring does not start.
+    /// Phone-sourced sessions go through the promote confirm window so GPS stops only after success.
     private func adoptMirroredWatch() async -> Bool {
         #if os(iOS)
         guard let mirrored = await WatchWorkoutBridge.mirroredSession(for: sport) else { return false }
+        if sensorSource == .phone {
+            await promoteToWatch(session: mirrored)
+            return sensorSource == .watch
+        }
         return await takeOverMirrored(mirrored)
         #else
         return false
@@ -419,7 +448,7 @@ final class LiveSession: ObservableObject {
                     }
                     return
                 }
-                _ = await self.takeOverMirrored(session)
+                await self.adoptOrPromoteMirrored(session)
             }
         }
         #endif
@@ -441,7 +470,99 @@ final class LiveSession: ObservableObject {
     private func adoptPendingMirror() async -> Bool {
         guard let late = pendingMirror else { return false }
         pendingMirror = nil
-        return await takeOverMirrored(late)
+        return await adoptOrPromoteMirrored(late)
+    }
+
+    /// Watch-sourced: adopt immediately. Phone-sourced: promote with confirm window (stops phone GPS).
+    @discardableResult
+    private func adoptOrPromoteMirrored(_ mirrored: HKWorkoutSession) async -> Bool {
+        #if os(iOS)
+        if sensorSource == .phone {
+            await promoteToWatch(session: mirrored)
+            return sensorSource == .watch
+        }
+        return await takeOverMirrored(mirrored)
+        #else
+        mirrored.end()
+        return false
+        #endif
+    }
+
+    /// Mid-workout phone→watch upgrade: adopt mirror, wait for a confirming sample, then stop phone sensors.
+    private func promoteToWatch(session: HKWorkoutSession) async {
+        #if os(iOS)
+        guard phase == .running, !leavingApple, sensorSource == .phone else {
+            session.end()
+            return
+        }
+        promotionConfirmed = false
+        promotionAborted = false
+        awaitingPromoteConfirm = true
+        defer { awaitingPromoteConfirm = false }
+
+        let ok = await takeOverMirrored(session)
+        guard ok else { return }
+        guard phase == .running, !leavingApple, sensorSource == .phone else { return }
+
+        let deadline = Date().addingTimeInterval(Self.watchPromoteConfirmSeconds)
+        while Date() < deadline {
+            if leavingApple || phase != .running || promotionAborted { return }
+            if promotionConfirmed {
+                sensorSource = .watch
+                stopLocationUpdates()
+                pedometer.stopUpdates()
+                preferWatchMetrics = true
+                watchSyncStale = false
+                statusText = ""
+                cancelWatchPromoteMonitor()
+                return
+            }
+            try? await Task.sleep(nanoseconds: 200_000_000)
+        }
+
+        // Timeout: discard watch mirror, keep phone as the source.
+        guard phase == .running, !leavingApple, !promotionAborted else { return }
+        preferWatchMetrics = false
+        usedApple = false
+        promotionConfirmed = false
+        recorder.discard()
+        statusText = "手表未就绪，继续用手机"
+        installLateMirrorHandler()
+        if sensorSource == .phone, !paused {
+            startPedometer()
+            startLocation()
+        }
+        #else
+        session.end()
+        #endif
+    }
+
+    /// Background poll: while phone-sourced, try to launch/adopt a watch workout and promote.
+    private func startWatchUpgradeMonitor() {
+        #if os(iOS)
+        cancelWatchPromoteMonitor()
+        guard sensorSource == .phone else { return }
+        watchPromoteTask = Task { @MainActor [weak self] in
+            while let self, !Task.isCancelled,
+                  self.phase == .running,
+                  self.sensorSource == .phone,
+                  !self.leavingApple {
+                if await WatchLink.shared.canLaunchWatchApp() {
+                    WatchWorkoutBridge.kickoffTraining(for: self.sport)
+                    if let mirrored = await WatchWorkoutBridge.mirroredSession(for: self.sport) {
+                        await self.promoteToWatch(session: mirrored)
+                        if self.sensorSource == .watch { return }
+                    }
+                }
+                try? await Task.sleep(nanoseconds: 15_000_000_000)
+            }
+        }
+        #endif
+    }
+
+    private func cancelWatchPromoteMonitor() {
+        watchPromoteTask?.cancel()
+        watchPromoteTask = nil
     }
 
     /// Adopts a mirrored watch session, discarding any phone-only builder first.
@@ -566,6 +687,11 @@ final class LiveSession: ObservableObject {
     /// Stops sensors and builds the local record. Keeps the HealthKit builder open so the
     /// caller can save to Sky first, then `commitHealthWrite()` or `abandonHealthWrite()`.
     func stopLocal() -> WorkoutRecord {
+        // Mark leaving / finished before tearing down the recorder so an onFailure
+        // during discard / finish cannot demote watch→phone.
+        leavingApple = true
+        cancelWatchPromoteMonitor()
+        awaitingPromoteConfirm = false
         let stoppedAt: Date
         if phase == .running {
             let now = Date()
@@ -592,7 +718,6 @@ final class LiveSession: ObservableObject {
         if Format.showsListedKilometer(leftover) {
             closeSplit(distance: leftover, partial: true)
         }
-        leavingApple = true
         clearLateMirrorHandler()
         healthCommitPending = usedApple
         sync.stop()
@@ -677,6 +802,8 @@ final class LiveSession: ObservableObject {
     private func beginSimulation(_ reason: String) {
         guard phase == .running, !simulating, !leavingApple else { return }
         leavingApple = true
+        cancelWatchPromoteMonitor()
+        awaitingPromoteConfirm = false
         clearLateMirrorHandler()
         usedApple = false
         stopLocationUpdates()
@@ -697,6 +824,27 @@ final class LiveSession: ObservableObject {
         leavingApple = false
         simPoint = MapOrigin.fallback
         startTeammates(at: MapOrigin.fallback)
+    }
+
+    /// Watch → phone demotion after abnormal mirrored workout failure while still running.
+    private func demoteWatchToPhone(status: String) {
+        guard phase == .running, !leavingApple, sensorSource == .watch else { return }
+        sensorSource = .phone
+        preferWatchMetrics = false
+        watchSyncStale = false
+        // Probe can still pick up strap / residual HealthKit samples.
+        heartSource = heartRate > 0 ? .watch : .unknown
+        watchCadenceFreshUntil = .distantPast
+        watchStepsAnchor = nil
+        heartPushFreshUntil = .distantPast
+        metricsPushFreshUntil = .distantPast
+        statusText = status
+        installLateMirrorHandler()
+        if !paused {
+            startPedometer()
+            startLocation()
+        }
+        startWatchUpgradeMonitor()
     }
 
     private func startTeammates(at origin: GeoPoint) {
@@ -722,18 +870,34 @@ final class LiveSession: ObservableObject {
         recorder.onFailure = { [weak self] message in
             Task { @MainActor in
                 guard let self, self.phase == .running, !self.simulating, !self.leavingApple else { return }
-                // A dropped watch session must not invent a track or a heart rate. Phone GPS and pedometer stay.
+                // Abnormal watch workout failure only — never demote on user stop / teardown.
+                if self.sensorSource == .watch {
+                    self.demoteWatchToPhone(status: "手表锻炼中断，已改用手机")
+                    return
+                }
+                // Promote confirm window (still phone-sourced, watch metrics preferred).
                 if self.preferWatchMetrics {
                     self.preferWatchMetrics = false
-                    // Probe can still pick up strap / residual HealthKit samples.
+                    self.promotionAborted = true
+                    self.awaitingPromoteConfirm = false
+                    self.promotionConfirmed = false
+                    self.usedApple = self.recorder.isSessionOpen
                     self.heartSource = self.heartRate > 0 ? .watch : .unknown
                     self.watchCadenceFreshUntil = .distantPast
                     self.watchStepsAnchor = nil
                     self.heartPushFreshUntil = .distantPast
                     self.metricsPushFreshUntil = .distantPast
-                    self.statusText = "手表锻炼中断，已改用手机传感器"
+                    self.statusText = "手表未就绪，继续用手机"
+                    self.installLateMirrorHandler()
+                    if !self.paused {
+                        self.startPedometer()
+                        self.startLocation()
+                    }
                     return
                 }
+                // Phone-sourced HealthKit failure → local simulation fallback.
+                // Skip intentional discards (promote timeout / takeover) where usedApple was cleared first.
+                guard self.usedApple || self.recorder.isSessionOpen else { return }
                 self.beginSimulation("锻炼中断（\(message)），已改用本地模拟")
             }
         }
@@ -979,6 +1143,7 @@ final class LiveSession: ObservableObject {
         if !simulating, heartRate <= 0, heartSource == .unknown, elapsed > 35 {
             heartSource = .none
         }
+        refreshWatchSyncStale()
         publishLive()
         if let last = route.last {
             sync.publish(AthleteSnapshot(
@@ -1404,6 +1569,17 @@ final class LiveSession: ObservableObject {
                 oscillationSeries.append(SeriesPoint(second: second, value: latestOscillation))
             }
         }
+    }
+
+    /// WC unreachable while watch-sourced marks sync stale; never changes `sensorSource`.
+    private func refreshWatchSyncStale() {
+        #if os(iOS)
+        guard sensorSource == .watch, phase == .running, !leavingApple else {
+            if sensorSource != .watch { watchSyncStale = false }
+            return
+        }
+        watchSyncStale = !WatchLink.shared.isWatchReachable
+        #endif
     }
 
     private func publishLive() {
