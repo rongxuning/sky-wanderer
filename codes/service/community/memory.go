@@ -224,6 +224,20 @@ func (r *memoryRepo) FindTeam(_ context.Context, id string) (*Team, error) {
 	return found, nil
 }
 
+func (r *memoryRepo) DeleteTeam(_ context.Context, teamID string) error {
+	r.withLock(func() {
+		kept := r.teams[:0]
+		for _, team := range r.teams {
+			if team.ID == teamID {
+				continue
+			}
+			kept = append(kept, team)
+		}
+		r.teams = kept
+	})
+	return nil
+}
+
 func (r *memoryRepo) InsertMember(_ context.Context, m TeamMember) error {
 	r.withLock(func() {
 		r.members = append(r.members, m)
@@ -315,4 +329,18 @@ func (r *memoryRepo) FindInviteByCode(_ context.Context, code string) (*TeamInvi
 		}
 	})
 	return found, nil
+}
+
+func (r *memoryRepo) DeleteInvitesByTeam(_ context.Context, teamID string) error {
+	r.withLock(func() {
+		kept := r.invites[:0]
+		for _, inv := range r.invites {
+			if inv.TeamID == teamID {
+				continue
+			}
+			kept = append(kept, inv)
+		}
+		r.invites = kept
+	})
+	return nil
 }

@@ -19,6 +19,7 @@ type Repository interface {
 
 	InsertTeam(ctx context.Context, team Team) error
 	FindTeam(ctx context.Context, id string) (*Team, error)
+	DeleteTeam(ctx context.Context, teamID string) error
 	InsertMember(ctx context.Context, m TeamMember) error
 	DeleteMember(ctx context.Context, teamID, userID string) error
 	ListMembers(ctx context.Context, teamID string) ([]TeamMember, error)
@@ -27,4 +28,5 @@ type Repository interface {
 
 	InsertInvite(ctx context.Context, inv TeamInvite) error
 	FindInviteByCode(ctx context.Context, code string) (*TeamInvite, error)
+	DeleteInvitesByTeam(ctx context.Context, teamID string) error
 }

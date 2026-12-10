@@ -3,6 +3,7 @@ package community
 import (
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"fmt"
 	"strings"
 	"time"
@@ -178,8 +179,210 @@ func (s *Service) RemoveFriend(ctx context.Context, userID, otherID string) erro
 	})
 }
 
+func (s *Service) CreateTeam(ctx context.Context, ownerID, name string) (Team, TeamInvite, error) {
+	ownerID = strings.TrimSpace(ownerID)
+	name = strings.TrimSpace(name)
+	if ownerID == "" {
+		return Team{}, TeamInvite{}, errf("invalid_user", "user id is required")
+	}
+	if name == "" {
+		return Team{}, TeamInvite{}, errf("invalid_name", "team name is required")
+	}
+	createdAt := formatTime(s.now())
+	team := Team{
+		ID:          s.newID(),
+		Name:        name,
+		CreatedBy:   ownerID,
+		CreatedAt:   createdAt,
+		JoinMode:    "invite",
+		MemberLimit: 50,
+	}
+	invite := TeamInvite{
+		ID:        s.newID(),
+		TeamID:    team.ID,
+		CreatedBy: ownerID,
+		CreatedAt: createdAt,
+		Code:      newInviteCode(),
+	}
+	member := TeamMember{
+		TeamID:   team.ID,
+		UserID:   ownerID,
+		Role:     TeamRoleOwner,
+		JoinedAt: createdAt,
+	}
+	err := s.repo.InTx(ctx, func(repo Repository) error {
+		if err := repo.InsertTeam(ctx, team); err != nil {
+			return err
+		}
+		if err := repo.InsertMember(ctx, member); err != nil {
+			return err
+		}
+		return repo.InsertInvite(ctx, invite)
+	})
+	if err != nil {
+		return Team{}, TeamInvite{}, err
+	}
+	return team, invite, nil
+}
+
+func (s *Service) JoinTeamByCode(ctx context.Context, userID, code string) (Team, error) {
+	userID = strings.TrimSpace(userID)
+	code = strings.TrimSpace(code)
+	if userID == "" {
+		return Team{}, errf("invalid_user", "user id is required")
+	}
+	if code == "" {
+		return Team{}, errf("invalid_invite", "invite code is invalid")
+	}
+	var team Team
+	err := s.repo.InTx(ctx, func(repo Repository) error {
+		inv, err := repo.FindInviteByCode(ctx, code)
+		if err != nil {
+			return err
+		}
+		if inv == nil {
+			return errf("invalid_invite", "invite code is invalid")
+		}
+		found, err := repo.FindTeam(ctx, inv.TeamID)
+		if err != nil {
+			return err
+		}
+		if found == nil {
+			return errf("invalid_invite", "invite code is invalid")
+		}
+		existing, err := repo.FindMember(ctx, found.ID, userID)
+		if err != nil {
+			return err
+		}
+		if existing != nil {
+			team = *found
+			return nil
+		}
+		members, err := repo.ListMembers(ctx, found.ID)
+		if err != nil {
+			return err
+		}
+		if found.MemberLimit <= len(members) {
+			return errf("team_full", "team is full")
+		}
+		if err := repo.InsertMember(ctx, TeamMember{
+			TeamID:   found.ID,
+			UserID:   userID,
+			Role:     TeamRoleMember,
+			JoinedAt: formatTime(s.now()),
+		}); err != nil {
+			return err
+		}
+		team = *found
+		return nil
+	})
+	if err != nil {
+		return Team{}, err
+	}
+	return team, nil
+}
+
+func (s *Service) ListMyTeams(ctx context.Context, userID string) ([]Team, error) {
+	userID = strings.TrimSpace(userID)
+	if userID == "" {
+		return nil, errf("invalid_user", "user id is required")
+	}
+	return s.repo.ListTeamsForUser(ctx, userID)
+}
+
+func (s *Service) ListTeamMembers(ctx context.Context, actorID, teamID string) ([]TeamMember, error) {
+	actorID = strings.TrimSpace(actorID)
+	teamID = strings.TrimSpace(teamID)
+	if actorID == "" {
+		return nil, errf("invalid_user", "user id is required")
+	}
+	if teamID == "" {
+		return nil, errf("not_member", "not a team member")
+	}
+	member, err := s.repo.FindMember(ctx, teamID, actorID)
+	if err != nil {
+		return nil, err
+	}
+	if member == nil {
+		return nil, errf("not_member", "not a team member")
+	}
+	return s.repo.ListMembers(ctx, teamID)
+}
+
+func (s *Service) LeaveTeam(ctx context.Context, userID, teamID string) error {
+	userID = strings.TrimSpace(userID)
+	teamID = strings.TrimSpace(teamID)
+	if userID == "" {
+		return errf("invalid_user", "user id is required")
+	}
+	if teamID == "" {
+		return errf("not_found", "team not found")
+	}
+	return s.repo.InTx(ctx, func(repo Repository) error {
+		member, err := repo.FindMember(ctx, teamID, userID)
+		if err != nil {
+			return err
+		}
+		if member == nil {
+			return errf("not_member", "not a team member")
+		}
+		if member.Role == TeamRoleOwner {
+			return errf("forbidden", "owner cannot leave; dissolve the team instead")
+		}
+		return repo.DeleteMember(ctx, teamID, userID)
+	})
+}
+
+func (s *Service) DissolveTeam(ctx context.Context, actorID, teamID string) error {
+	actorID = strings.TrimSpace(actorID)
+	teamID = strings.TrimSpace(teamID)
+	if actorID == "" {
+		return errf("invalid_user", "user id is required")
+	}
+	if teamID == "" {
+		return errf("not_found", "team not found")
+	}
+	return s.repo.InTx(ctx, func(repo Repository) error {
+		team, err := repo.FindTeam(ctx, teamID)
+		if err != nil {
+			return err
+		}
+		if team == nil {
+			return errf("not_found", "team not found")
+		}
+		member, err := repo.FindMember(ctx, teamID, actorID)
+		if err != nil {
+			return err
+		}
+		if member == nil || member.Role != TeamRoleOwner {
+			return errf("forbidden", "only the owner can dissolve a team")
+		}
+		members, err := repo.ListMembers(ctx, teamID)
+		if err != nil {
+			return err
+		}
+		for _, m := range members {
+			if err := repo.DeleteMember(ctx, teamID, m.UserID); err != nil {
+				return err
+			}
+		}
+		if err := repo.DeleteInvitesByTeam(ctx, teamID); err != nil {
+			return err
+		}
+		return repo.DeleteTeam(ctx, teamID)
+	})
+}
+
 func formatTime(t time.Time) string {
 	return t.UTC().Format(time.RFC3339Nano)
+}
+
+func newInviteCode() string {
+	var raw [9]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return fmt.Sprintf("inv-%d", time.Now().UnixNano())
+	}
+	return base64.RawURLEncoding.EncodeToString(raw[:])
 }
 
 func newID() string {
