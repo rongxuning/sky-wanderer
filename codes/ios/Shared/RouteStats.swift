@@ -167,29 +167,49 @@ enum TrackNoise {
     /// An increase that is still faster than a sprint across that gap is a dump:
     /// pace restarts after it. Seconds after the last increase, while distance
     /// is unchanged, are not part of the pace.
+    /// The oldest sample in a slid window is often still the previous batch.
+    /// Timing the next batch from that sample cuts the gap and reads fast,
+    /// so a segment counts only when both ends sit inside the window.
+    /// The workout start (elapsed about 0) is a real baseline.
     static func rollingPaceSecPerKilometer(
         _ samples: [PaceSample],
         now: TimeInterval,
         window: TimeInterval = 20
     ) -> Double? {
-        let recent = samples.filter {
-            $0.elapsed.isFinite && $0.distanceMeters.isFinite && now - $0.elapsed <= window && now >= $0.elapsed
+        let ordered = samples.filter {
+            $0.elapsed.isFinite && $0.distanceMeters.isFinite && $0.elapsed <= now
         }.sorted { $0.elapsed < $1.elapsed }
-        guard recent.count >= 2 else { return nil }
-        var start = recent[0]
-        var lastMove = recent[0]
-        for sample in recent.dropFirst() {
-            let moved = sample.distanceMeters - lastMove.distanceMeters
+        guard ordered.count >= 2 else { return nil }
+        let windowStart = now - window
+        var baseline = ordered[0]
+        var trustedBaseline = baseline.elapsed <= 0.5
+        var start: PaceSample?
+        var end = baseline
+        for sample in ordered.dropFirst() {
+            let moved = sample.distanceMeters - baseline.distanceMeters
             if moved <= 0 { continue }
-            let dt = sample.elapsed - lastMove.elapsed
-            if dt > 0, moved / dt > maxSpeedMetersPerSecond {
-                start = sample
+            let dt = sample.elapsed - baseline.elapsed
+            let dump = dt > 0 && moved / dt > maxSpeedMetersPerSecond
+            if dump || !trustedBaseline {
+                baseline = sample
+                trustedBaseline = true
+                start = nil
+                continue
             }
-            lastMove = sample
+            let inWindow = sample.elapsed >= windowStart && baseline.elapsed >= windowStart
+            if inWindow {
+                if start == nil { start = baseline }
+                end = sample
+            } else {
+                start = nil
+            }
+            baseline = sample
+            trustedBaseline = true
         }
+        guard let start else { return nil }
         return paceSecPerKilometer(
-            movedMeters: lastMove.distanceMeters - start.distanceMeters,
-            seconds: lastMove.elapsed - start.elapsed,
+            movedMeters: end.distanceMeters - start.distanceMeters,
+            seconds: end.elapsed - start.elapsed,
             maxSeconds: window,
             minSeconds: minRollingPaceSeconds
         )

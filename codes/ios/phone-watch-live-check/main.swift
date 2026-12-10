@@ -206,9 +206,9 @@ check(TrackNoise.paceSecPerKilometer(movedMeters: 0, seconds: 5) == nil, "no mov
 check(TrackNoise.paceSecPerKilometer(movedMeters: 10, seconds: 0) == nil, "zero interval is not a pace")
 check(TrackNoise.paceSecPerKilometer(movedMeters: 40, seconds: 0.5) == nil, "a sprint-faster step is not a pace")
 let rolling = TrackNoise.rollingPaceSecPerKilometer([
-    TrackNoise.PaceSample(elapsed: 600, distanceMeters: 800),
-    TrackNoise.PaceSample(elapsed: 620, distanceMeters: 826)
-], now: 620)
+    TrackNoise.PaceSample(elapsed: 0, distanceMeters: 800),
+    TrackNoise.PaceSample(elapsed: 20, distanceMeters: 826)
+], now: 20)
 check(rolling != nil, "20 s of distance is a live pace")
 if let rolling {
     check(abs(rolling - (1000 / 1.3)) < 0.01, "26 m in 20 s is 1.3 m/s")
@@ -269,6 +269,15 @@ let batchedTailPace = TrackNoise.rollingPaceSecPerKilometer(batchedTail, now: 19
 check(batchedTailPace != nil, "a flat tail after a distance batch is still a live pace")
 if let batchedTailPace {
     check(abs(batchedTailPace - 240) < 0.01, "flat seconds after the last report stay out of the pace")
+}
+let slid = (0...29).map { second -> TrackNoise.PaceSample in
+    let chunk = (second / 10) * 10
+    return TrackNoise.PaceSample(elapsed: TimeInterval(second), distanceMeters: 800 + Double(chunk / 10) * 13)
+}
+let slidPace = TrackNoise.rollingPaceSecPerKilometer(slid, now: 29)
+check(slidPace != nil, "a slid window between distance reports is a live pace")
+if let slidPace {
+    check(abs(slidPace - (1000 / 1.3)) < 0.01, "a flat sample at the window edge does not speed the pace up")
 }
 
 if failures.isEmpty {
