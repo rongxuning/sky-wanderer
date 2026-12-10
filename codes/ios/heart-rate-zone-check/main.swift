@@ -198,6 +198,26 @@ check(
     "40 minutes is not the half-marathon formula"
 )
 
+let pauseHoleEnd = 30.0 * 60
+var pauseSeries = flatSeries(until: 570, bpm: 160)
+var t = 900.0
+while t <= pauseHoleEnd + 0.001 {
+    pauseSeries.append(SeriesPoint(second: t, value: 180))
+    t += 30
+}
+let pauseBeforeHole = workout(
+    minutes: 30,
+    averageHeartRate: 168,
+    heartRate: pauseSeries,
+    start: anchorNow.addingTimeInterval(-5400)
+)
+let pauseHoleResult = HeartRateAnchorMath.computeLTHR(workouts: [pauseBeforeHole], now: anchorNow)
+near(pauseHoleResult.value ?? 0, 180, 0.6, "last-20 drops a five-minute pause before the hard block")
+check(
+    (pauseHoleResult.value ?? 0) > 175,
+    "last-20 is not diluted toward easy heart rate across the pause"
+)
+
 let tooShortForLTHR = workout(
     minutes: 24,
     averageHeartRate: 180,

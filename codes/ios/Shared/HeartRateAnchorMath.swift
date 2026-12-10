@@ -97,7 +97,7 @@ enum HeartRateAnchorMath {
         guard let value = median(candidates.map(\.contribution)) else {
             return (nil, [], "180 天内没有符合时长的跑步心率")
         }
-        let note = "180 天内 \(candidates.count) 条跑步候选的中位数（25–50 分钟取后 20 分钟，50–150 分钟取整次平均 × 0.95）"
+        let note = "180 天内 \(candidates.count) 条跑步候选的中位数（25–50 分钟不含 50 取后 20 分钟，50–150 分钟取整次平均 × 0.95）"
         return (value, candidates, note)
     }
 
@@ -187,7 +187,9 @@ enum HeartRateAnchorMath {
 
     /// Time-weighted mean of samples that overlap the last `window` seconds.
     /// Series `second` is seconds after the workout start, so `end` is elapsed time.
-    /// Long gaps stay in the integral: a thinned Health series is still a series.
+    /// Gaps longer than `trailingGapLimit` are pauses and stay out of the mean,
+    /// matching `TrainingSeriesMath.trainingAverage` and the zone-share widening
+    /// for thinned HealthKit heart-rate series.
     private static func trailingAverage(
         _ points: [SeriesPoint],
         end: Double,
@@ -201,11 +203,14 @@ enum HeartRateAnchorMath {
             guard samples[0].second >= windowStart - 0.001 else { return nil }
             return samples[0].value
         }
+        let gapLimit = trailingGapLimit(samples)
         var area = 0.0
         var span = 0.0
         for index in 1..<samples.count {
             let left = samples[index - 1]
             let right = samples[index]
+            let dt = right.second - left.second
+            guard dt > 0, dt <= gapLimit else { continue }
             let segStart = max(left.second, windowStart)
             let segEnd = min(right.second, end)
             guard segEnd > segStart else { continue }
@@ -216,6 +221,14 @@ enum HeartRateAnchorMath {
         }
         guard span > 0 else { return nil }
         return area / span
+    }
+
+    /// Same widening as the heart-rate fallback in `ZoneDwell.shares`.
+    private static func trailingGapLimit(_ samples: [SeriesPoint]) -> Double {
+        guard samples.count >= 2 else { return TrainingSeriesMath.pauseGapSeconds }
+        let gaps = (1..<samples.count).map { samples[$0].second - samples[$0 - 1].second }.filter { $0 > 0 }
+        guard let typical = median(gaps) else { return TrainingSeriesMath.pauseGapSeconds }
+        return max(TrainingSeriesMath.pauseGapSeconds, typical * 1.5)
     }
 
     private static func interpolate(_ left: SeriesPoint, _ right: SeriesPoint, at second: Double) -> Double {
