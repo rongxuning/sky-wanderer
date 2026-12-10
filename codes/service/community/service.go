@@ -35,6 +35,11 @@ func (s *Service) RequestFriend(ctx context.Context, fromID, toID string) (Frien
 
 	var created FriendRequest
 	err := s.repo.InTx(ctx, func(repo Repository) error {
+		unlock, err := lockFriendPair(ctx, repo, fromID, toID)
+		if err != nil {
+			return err
+		}
+		defer unlock()
 		friends, err := repo.AreFriends(ctx, fromID, toID)
 		if err != nil {
 			return err
@@ -165,7 +170,7 @@ func (s *Service) RemoveFriend(ctx context.Context, userID, otherID string) erro
 		return errf("invalid_user", "user id is required")
 	}
 	if userID == otherID {
-		return errf("invalid_user", "cannot friend yourself")
+		return errf("invalid_user", "cannot remove yourself")
 	}
 	return s.repo.InTx(ctx, func(repo Repository) error {
 		ok, err := repo.AreFriends(ctx, userID, otherID)
@@ -371,6 +376,24 @@ func (s *Service) DissolveTeam(ctx context.Context, actorID, teamID string) erro
 		}
 		return repo.DeleteTeam(ctx, teamID)
 	})
+}
+
+// lockFriendPair serializes the pending check and insert for one unordered pair.
+// Postgres takes pg_advisory_xact_lock on the open transaction. Memory holds a
+// mutex across the rest of this callback. Other repositories are unchanged.
+func lockFriendPair(ctx context.Context, repo Repository, a, b string) (func(), error) {
+	switch store := repo.(type) {
+	case *pgRepo:
+		if err := store.lockFriendPair(ctx, a, b); err != nil {
+			return nil, err
+		}
+		return func() {}, nil
+	case *memoryRepo:
+		store.friendMu.Lock()
+		return store.friendMu.Unlock, nil
+	default:
+		return func() {}, nil
+	}
 }
 
 func formatTime(t time.Time) string {

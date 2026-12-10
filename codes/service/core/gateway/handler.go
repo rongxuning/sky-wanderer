@@ -61,7 +61,11 @@ func communityUserID(auth *user.Service) func(*http.Request) (string, error) {
 		}
 		current, err := auth.CurrentUser(req.Context(), token)
 		if err != nil {
-			return "", &community.Error{Code: "not_authenticated", Message: "session is missing or expired"}
+			var authErr *user.AuthError
+			if errors.As(err, &authErr) && authErr.Code == "not_authenticated" {
+				return "", &community.Error{Code: "not_authenticated", Message: "session is missing or expired"}
+			}
+			return "", err
 		}
 		return current.ID, nil
 	}

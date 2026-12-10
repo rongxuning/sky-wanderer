@@ -18,6 +18,7 @@ func TestReassignUserDataRebuildsFriendshipsAndDropsConflictingMembers(t *testin
 type reassignIDs struct {
 	from, to, other, shared string
 	teamBoth, teamOnly      string
+	teamPromote             string
 	reqKeep, reqDrop        string
 	reqRewrite, reqSelf     string
 	reqMove                 string
@@ -26,18 +27,19 @@ type reassignIDs struct {
 
 func reassignFixture(prefix string) reassignIDs {
 	return reassignIDs{
-		from:       prefix + "-a",
-		to:         prefix + "-b",
-		other:      prefix + "-c",
-		shared:     prefix + "-d",
-		teamBoth:   prefix + "-team-both",
-		teamOnly:   prefix + "-team-only",
-		reqKeep:    prefix + "-req-keep",
-		reqDrop:    prefix + "-req-drop",
-		reqRewrite: prefix + "-req-rewrite",
-		reqSelf:    prefix + "-req-self",
-		reqMove:    prefix + "-req-move",
-		inviteCode: prefix + "-code",
+		from:        prefix + "-a",
+		to:          prefix + "-b",
+		other:       prefix + "-c",
+		shared:      prefix + "-d",
+		teamBoth:    prefix + "-team-both",
+		teamOnly:    prefix + "-team-only",
+		teamPromote: prefix + "-team-promote",
+		reqKeep:     prefix + "-req-keep",
+		reqDrop:     prefix + "-req-drop",
+		reqRewrite:  prefix + "-req-rewrite",
+		reqSelf:     prefix + "-req-self",
+		reqMove:     prefix + "-req-move",
+		inviteCode:  prefix + "-code",
 	}
 }
 
@@ -78,6 +80,16 @@ func assertReassignUserData(t *testing.T, ctx context.Context, repo Repository, 
 		t.Fatal(err)
 	}
 	if err := repo.InsertMember(ctx, TeamMember{TeamID: only.ID, UserID: ids.from, Role: TeamRoleAdmin, JoinedAt: createdAC}); err != nil {
+		t.Fatal(err)
+	}
+	promote := Team{ID: ids.teamPromote, Name: "promote", CreatedBy: ids.from, CreatedAt: createdAC, JoinMode: "invite", MemberLimit: 50}
+	if err := repo.InsertTeam(ctx, promote); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.InsertMember(ctx, TeamMember{TeamID: promote.ID, UserID: ids.to, Role: TeamRoleMember, JoinedAt: createdBD}); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.InsertMember(ctx, TeamMember{TeamID: promote.ID, UserID: ids.from, Role: TeamRoleOwner, JoinedAt: createdAD}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -149,6 +161,26 @@ func assertReassignUserData(t *testing.T, ctx context.Context, repo Repository, 
 	if gone, err := repo.FindMember(ctx, only.ID, ids.from); err != nil || gone != nil {
 		t.Fatalf("loser member %#v %v", gone, err)
 	}
+	promoteMembers, err := repo.ListMembers(ctx, ids.teamPromote)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(promoteMembers) != 1 || promoteMembers[0].UserID != ids.to || promoteMembers[0].Role != TeamRoleOwner || !sameInstant(promoteMembers[0].JoinedAt, createdBD) {
+		t.Fatalf("loser owner should promote survivor %#v", promoteMembers)
+	}
+	if gone, err := repo.FindMember(ctx, ids.teamPromote, ids.from); err != nil || gone != nil {
+		t.Fatalf("loser owner row %#v %v", gone, err)
+	}
+	for _, id := range []string{only.ID, ids.teamPromote} {
+		team, err := repo.FindTeam(ctx, id)
+		if err != nil || team == nil || team.CreatedBy != ids.to {
+			t.Fatalf("team %s created_by %#v %v", id, team, err)
+		}
+	}
+	keptTeam, err := repo.FindTeam(ctx, both.ID)
+	if err != nil || keptTeam == nil || keptTeam.CreatedBy != ids.to {
+		t.Fatalf("survivor team created_by %#v %v", keptTeam, err)
+	}
 
 	kept, err := repo.FindFriendRequest(ctx, ids.reqKeep)
 	if err != nil || kept == nil || kept.FromUserID != ids.to || kept.ToUserID != ids.other || kept.Status != FriendRequestStatusPending {
@@ -185,6 +217,9 @@ func TestMemoryReassignJoinsUserTx(t *testing.T) {
 		if err := repo.UpsertFriendship(ctx, Friendship{UserA: "a", UserB: "b", CreatedAt: created}); err != nil {
 			t.Fatal(err)
 		}
+		if err := repo.InsertTeam(ctx, Team{ID: "team", Name: "t", CreatedBy: "a", CreatedAt: created, JoinMode: "invite", MemberLimit: 50}); err != nil {
+			t.Fatal(err)
+		}
 		invited := "a"
 		if err := repo.InsertInvite(ctx, TeamInvite{
 			ID: "inv", TeamID: "team", Code: "code", InvitedUserID: &invited, CreatedBy: "a", CreatedAt: created,
@@ -216,12 +251,19 @@ func TestMemoryReassignJoinsUserTx(t *testing.T) {
 		if err != nil || inv == nil || inv.CreatedBy != "a" || inv.InvitedUserID == nil || *inv.InvitedUserID != "a" {
 			t.Fatalf("invite %#v %v", inv, err)
 		}
+		team, err := repo.FindTeam(ctx, "team")
+		if err != nil || team == nil || team.CreatedBy != "a" {
+			t.Fatalf("team created_by %#v %v", team, err)
+		}
 	})
 
 	t.Run("commit", func(t *testing.T) {
 		repo := NewMemory()
 		accounts := user.NewMemoryRepository(nil)
 		if err := repo.UpsertFriendship(ctx, Friendship{UserA: "a", UserB: "b", CreatedAt: created}); err != nil {
+			t.Fatal(err)
+		}
+		if err := repo.InsertTeam(ctx, Team{ID: "team", Name: "t", CreatedBy: "a", CreatedAt: created, JoinMode: "invite", MemberLimit: 50}); err != nil {
 			t.Fatal(err)
 		}
 		err := accounts.InTx(ctx, func(ctx context.Context, _ user.Repository) error {
@@ -238,7 +280,33 @@ func TestMemoryReassignJoinsUserTx(t *testing.T) {
 		if err != nil || ok {
 			t.Fatalf("old friendship remained: %v %v", ok, err)
 		}
+		team, err := repo.FindTeam(ctx, "team")
+		if err != nil || team == nil || team.CreatedBy != "c" {
+			t.Fatalf("team created_by %#v %v", team, err)
+		}
 	})
+}
+
+func TestRewriteMembersKeepsStrongerRole(t *testing.T) {
+	cases := []struct {
+		loser, survivor, want string
+	}{
+		{TeamRoleOwner, TeamRoleMember, TeamRoleOwner},
+		{TeamRoleOwner, TeamRoleAdmin, TeamRoleOwner},
+		{TeamRoleAdmin, TeamRoleMember, TeamRoleAdmin},
+		{TeamRoleMember, TeamRoleAdmin, TeamRoleAdmin},
+		{TeamRoleAdmin, TeamRoleOwner, TeamRoleOwner},
+		{TeamRoleMember, TeamRoleOwner, TeamRoleOwner},
+	}
+	for _, tc := range cases {
+		got := rewriteMembers([]TeamMember{
+			{TeamID: "t", UserID: "to", Role: tc.survivor, JoinedAt: "survivor"},
+			{TeamID: "t", UserID: "from", Role: tc.loser, JoinedAt: "loser"},
+		}, "from", "to")
+		if len(got) != 1 || got[0].UserID != "to" || got[0].Role != tc.want || got[0].JoinedAt != "survivor" {
+			t.Fatalf("%s vs %s -> %#v", tc.loser, tc.survivor, got)
+		}
+	}
 }
 
 func sameIDs(got, want []string) bool {

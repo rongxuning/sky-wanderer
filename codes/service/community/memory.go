@@ -6,7 +6,8 @@ import (
 )
 
 type memoryRepo struct {
-	mu sync.Mutex
+	mu       sync.Mutex
+	friendMu sync.Mutex
 
 	friendRequests []FriendRequest
 	friendships    []Friendship

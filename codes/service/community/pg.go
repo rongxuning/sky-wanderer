@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"strings"
 	"time"
 
@@ -98,7 +99,29 @@ func (r *pgRepo) InsertFriendRequest(ctx context.Context, req FriendRequest) err
 		id, from_user_id, to_user_id, status, created_at, resolved_at
 	) VALUES ($1, $2, $3, $4, $5, $6)`,
 		req.ID, req.FromUserID, req.ToUserID, req.Status, created, resolved)
+	return mapFriendRequestInsertErr(err)
+}
+
+func mapFriendRequestInsertErr(err error) error {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+		return errf("request_pending", "a friend request is already pending")
+	}
 	return err
+}
+
+func (r *pgRepo) lockFriendPair(ctx context.Context, a, b string) error {
+	_, err := r.q.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, friendPairLockKey(a, b))
+	return err
+}
+
+func friendPairLockKey(a, b string) int64 {
+	left, right := Pair(a, b)
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(left))
+	_, _ = h.Write([]byte{0})
+	_, _ = h.Write([]byte(right))
+	return int64(h.Sum64())
 }
 
 func (r *pgRepo) FindFriendRequest(ctx context.Context, id string) (*FriendRequest, error) {
@@ -401,6 +424,16 @@ func (r *pgRepo) reassignUserData(ctx context.Context, from, to string) error {
 	ON CONFLICT (user_a, user_b) DO NOTHING`, from, to); err != nil {
 		return err
 	}
+	if _, err := r.q.Exec(ctx, `UPDATE team_members AS survivor
+		SET role = loser.role
+		FROM team_members AS loser
+		WHERE loser.user_id = $1
+		  AND survivor.user_id = $2
+		  AND loser.team_id = survivor.team_id
+		  AND (CASE loser.role WHEN 'owner' THEN 3 WHEN 'admin' THEN 2 WHEN 'member' THEN 1 ELSE 0 END)
+		    > (CASE survivor.role WHEN 'owner' THEN 3 WHEN 'admin' THEN 2 WHEN 'member' THEN 1 ELSE 0 END)`, from, to); err != nil {
+		return err
+	}
 	if _, err := r.q.Exec(ctx, `DELETE FROM team_members AS loser
 		USING team_members AS master
 		WHERE loser.user_id = $1 AND master.user_id = $2 AND loser.team_id = master.team_id`, from, to); err != nil {
@@ -412,7 +445,10 @@ func (r *pgRepo) reassignUserData(ctx context.Context, from, to string) error {
 	if _, err := r.q.Exec(ctx, `UPDATE team_invites SET invited_user_id = $2 WHERE invited_user_id = $1`, from, to); err != nil {
 		return err
 	}
-	_, err := r.q.Exec(ctx, `UPDATE team_invites SET created_by = $2 WHERE created_by = $1`, from, to)
+	if _, err := r.q.Exec(ctx, `UPDATE team_invites SET created_by = $2 WHERE created_by = $1`, from, to); err != nil {
+		return err
+	}
+	_, err := r.q.Exec(ctx, `UPDATE teams SET created_by = $2 WHERE created_by = $1`, from, to)
 	return err
 }
 

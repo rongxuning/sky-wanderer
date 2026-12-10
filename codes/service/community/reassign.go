@@ -10,6 +10,9 @@ import (
 
 // ReassignUserData rewrites community rows from one user id to another.
 // Friend requests, team members, and team invites move with conflict deletes.
+// When both users are already on a team, the survivor keeps the stronger role
+// (owner, then admin, then member) and the loser row is removed.
+// teams.created_by is rewritten to the survivor.
 // Friendships are deleted and rebuilt with Pair so a merge cannot leave a self-loop.
 // Call this from user.ServiceOptions.OnUserDataReassigned. The gateway does that.
 // A process that can merge accounts and also write community rows must set the hook.
@@ -46,10 +49,12 @@ func (r *memoryRepo) reassignUserData(ctx context.Context, from, to string) {
 	prevFriends := append([]Friendship(nil), r.friendships...)
 	prevMembers := append([]TeamMember(nil), r.members...)
 	prevInvites := cloneInvites(r.invites)
+	prevTeams := cloneTeams(r.teams)
 	r.friendRequests = rewriteFriendRequests(r.friendRequests, from, to)
 	r.friendships = rewriteFriendships(r.friendships, from, to)
 	r.members = rewriteMembers(r.members, from, to)
 	rewriteInvites(r.invites, from, to)
+	rewriteTeams(r.teams, from, to)
 	dbtx.OnUndo(ctx, func() {
 		r.mu.Lock()
 		defer r.mu.Unlock()
@@ -57,6 +62,7 @@ func (r *memoryRepo) reassignUserData(ctx context.Context, from, to string) {
 		r.friendships = prevFriends
 		r.members = prevMembers
 		r.invites = prevInvites
+		r.teams = prevTeams
 	})
 }
 
@@ -72,6 +78,14 @@ func cloneInvites(invites []TeamInvite) []TeamInvite {
 	out := make([]TeamInvite, len(invites))
 	for i := range invites {
 		out[i] = cloneTeamInvite(invites[i])
+	}
+	return out
+}
+
+func cloneTeams(teams []Team) []Team {
+	out := make([]Team, len(teams))
+	for i := range teams {
+		out[i] = cloneTeam(teams[i])
 	}
 	return out
 }
@@ -159,25 +173,43 @@ func rewriteFriendships(rows []Friendship, from, to string) []Friendship {
 	return kept
 }
 
-func rewriteMembers(members []TeamMember, from, to string) []TeamMember {
-	masterTeams := map[string]bool{}
-	for _, member := range members {
-		if member.UserID == to {
-			masterTeams[member.TeamID] = true
-		}
+func roleRank(role string) int {
+	switch role {
+	case TeamRoleOwner:
+		return 3
+	case TeamRoleAdmin:
+		return 2
+	case TeamRoleMember:
+		return 1
+	default:
+		return 0
 	}
+}
+
+func rewriteMembers(members []TeamMember, from, to string) []TeamMember {
+	survivorAt := map[string]int{}
 	out := make([]TeamMember, 0, len(members))
+	losers := make([]TeamMember, 0)
 	for _, member := range members {
-		if member.UserID != from {
-			out = append(out, member)
+		if member.UserID == from {
+			losers = append(losers, member)
 			continue
 		}
-		if masterTeams[member.TeamID] {
-			continue
+		if member.UserID == to {
+			survivorAt[member.TeamID] = len(out)
 		}
-		member.UserID = to
-		masterTeams[member.TeamID] = true
 		out = append(out, member)
+	}
+	for _, loser := range losers {
+		if idx, ok := survivorAt[loser.TeamID]; ok {
+			if roleRank(loser.Role) > roleRank(out[idx].Role) {
+				out[idx].Role = loser.Role
+			}
+			continue
+		}
+		loser.UserID = to
+		survivorAt[loser.TeamID] = len(out)
+		out = append(out, loser)
 	}
 	return out
 }
@@ -190,6 +222,14 @@ func rewriteInvites(invites []TeamInvite, from, to string) {
 		}
 		if invites[i].CreatedBy == from {
 			invites[i].CreatedBy = to
+		}
+	}
+}
+
+func rewriteTeams(teams []Team, from, to string) {
+	for i := range teams {
+		if teams[i].CreatedBy == from {
+			teams[i].CreatedBy = to
 		}
 	}
 }

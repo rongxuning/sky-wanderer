@@ -318,6 +318,39 @@ func TestCommunityTeamsHTTP(t *testing.T) {
 	}
 }
 
+func TestCommunityCurrentUserErrorIsNotLogout(t *testing.T) {
+	repo := user.NewMemoryRepository(nil)
+	auth := user.NewService(user.ServiceOptions{Repo: repo, Demo: true})
+	handler := NewHandler(auth, nil, community.NewService(community.NewMemory()))
+	now := time.Now().UTC()
+	if err := repo.InsertSession(context.Background(), user.NewSession{
+		Token:     "session-missing-user",
+		UserID:    "gone",
+		CreatedAt: user.FormatTime(now),
+		ExpiresAt: user.FormatTime(now.Add(time.Hour)),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	missingUser := doJSON(t, handler, http.MethodGet, "/v1/community/teams", nil, "session-missing-user")
+	if missingUser.Code != http.StatusInternalServerError || missingUser.JSON["error"].(map[string]any)["code"] != "internal" {
+		t.Fatalf("user_missing %d %#v", missingUser.Code, missingUser.JSON)
+	}
+	if strings.Contains(missingUser.Body, "not_authenticated") {
+		t.Fatalf("rewrote logout %s", missingUser.Body)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	req := httptest.NewRequest(http.MethodGet, "/v1/community/teams", nil).WithContext(ctx)
+	req.Header.Set("authorization", "Bearer session-missing-user")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusInternalServerError || strings.Contains(rec.Body.String(), "not_authenticated") {
+		t.Fatalf("canceled %d %s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestMatchCommunityPrefersStaticSegment(t *testing.T) {
 	routes := []community.Route{
 		{Method: http.MethodPost, Pattern: "/v1/community/teams/{id}", Handler: http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})},

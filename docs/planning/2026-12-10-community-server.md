@@ -60,7 +60,7 @@ codes/service/community/
 ## 4. 鉴权与错误
 
 - 写操作与读他人摘要：**必须**有效会话。网关用现有 user 会话（Bearer token → `userID`）。
-- 未登录：`401`，`{"error":{"code":"unauthorized","message":"..."}}`。
+- 未登录：`401`，`{"error":{"code":"not_authenticated","message":"..."}}`。
 - 业务错误与 user 一致：`{"error":{"code","message"}}`。
 - 建议错误码：`not_friend`、`already_friends`、`request_pending`、`team_not_found`、`not_member`、`forbidden`、`invalid_invite`、`team_full`、`privacy_blocked`。
 

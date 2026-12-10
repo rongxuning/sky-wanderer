@@ -15,7 +15,7 @@
 
 - **已实现：** 好友申请/列表/解除、团队创建/列表/详情、创建时生成邀请码、`POST …/teams/join` 凭码加入、退出与 owner 解散；`Routes()` 由 `codes/service/core/gateway` 挂载到同一 `PORT`。
 - **仓库：** `NewMemory()` 或 `OpenPostgres`（`migrations/001_community.sql`）。不建 `activity_summaries`、`events`、`community_privacy`。
-- **鉴权：** 网关 `Bearer` → `user.CurrentUser`；失败码 `not_authenticated`（401）。
+- **鉴权：** 网关 `Bearer` → `user.CurrentUser`。空 token 或 `not_authenticated` 为 401；其它 CurrentUser 错误记日志并返回 500。
 - **未做（留在规划 P2+）：** `GET …/users/search`、单独 `POST …/teams/{id}/invites`、`DELETE …/members/{userId}`、摘要/榜单/赛事 HTTP。
 
 ### P1 HTTP（`/v1/community`）
@@ -39,7 +39,7 @@
 
 ## 账号合并
 
-`user.mergeUsers` 先搬走 user 自己的行，再调用 `ServiceOptions.OnUserDataReassigned`。网关把这个回调接到 `ReassignUserData`：好友申请、团队成员、团队邀请里的用户引用改写到保留账号，冲突行删被合并的一侧；好友边删掉后按 `Pair` 重建，合并成自己和自己的边丢掉。
+`user.mergeUsers` 先搬走 user 自己的行，再调用 `ServiceOptions.OnUserDataReassigned`。网关把这个回调接到 `ReassignUserData`：好友申请、团队成员、团队邀请和 `teams.created_by` 改写到保留账号。同一团队两边都在时，保留账号留下更强角色（owner、admin、member）并删掉被合并的成员行。好友边删掉后按 `Pair` 重建，合并成自己和自己的边丢掉。
 
 自己组装 `user.Service` 时如果没挂这个回调，不要同时打开可合并身份和社区写库。社区行会留在已经停用的用户 id 上。
 

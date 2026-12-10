@@ -2,6 +2,7 @@ package community
 
 import (
 	"context"
+	"sync"
 	"testing"
 )
 
@@ -146,6 +147,63 @@ func TestAcceptFriendOnlyRecipientMarksAccepted(t *testing.T) {
 	bobFriends, err := svc.ListFriends(ctx, "bob")
 	if err != nil || len(bobFriends) != 1 || bobFriends[0] != "alice" {
 		t.Fatalf("%v %v", bobFriends, err)
+	}
+}
+
+func TestRemoveFriendRejectsSelf(t *testing.T) {
+	svc := NewService(NewMemory())
+	err := svc.RemoveFriend(context.Background(), "alice", "alice")
+	if codeOf(err) != "invalid_user" || err.Error() != "cannot remove yourself" {
+		t.Fatalf("%v", err)
+	}
+}
+
+func TestRequestFriendConcurrentPending(t *testing.T) {
+	for n := 0; n < 40; n++ {
+		repo := NewMemory()
+		svc := NewService(repo)
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		errs := make([]error, 2)
+		pairs := [][2]string{{"alice", "bob"}, {"bob", "alice"}}
+		for i, pair := range pairs {
+			wg.Add(1)
+			go func(i int, from, to string) {
+				defer wg.Done()
+				<-start
+				_, errs[i] = svc.RequestFriend(context.Background(), from, to)
+			}(i, pair[0], pair[1])
+		}
+		close(start)
+		wg.Wait()
+		ok := 0
+		for _, err := range errs {
+			if err == nil {
+				ok++
+				continue
+			}
+			if codeOf(err) != "request_pending" {
+				t.Fatalf("iter %d: %v", n, err)
+			}
+		}
+		if ok != 1 {
+			t.Fatalf("iter %d successes=%d errs=%v", n, ok, errs)
+		}
+		pending := 0
+		for _, id := range []string{"alice", "bob"} {
+			rows, err := repo.ListFriendRequestsFrom(context.Background(), id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, row := range rows {
+				if row.Status == FriendRequestStatusPending {
+					pending++
+				}
+			}
+		}
+		if pending != 1 {
+			t.Fatalf("iter %d pending=%d", n, pending)
+		}
 	}
 }
 

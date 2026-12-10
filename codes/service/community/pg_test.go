@@ -199,8 +199,8 @@ func TestPostgresServiceRoundTrip(t *testing.T) {
 	}
 	if err := repo.InsertFriendRequest(ctx, FriendRequest{
 		ID: "pend-" + suffix + "-b", FromUserID: alice, ToUserID: bob, Status: FriendRequestStatusPending, CreatedAt: created,
-	}); err == nil {
-		t.Fatal("second pending request was inserted")
+	}); codeOf(err) != "request_pending" {
+		t.Fatalf("second pending request: %v", err)
 	}
 	if err := repo.InsertFriendRequest(ctx, FriendRequest{
 		ID: "old-" + suffix, FromUserID: alice, ToUserID: bob, Status: FriendRequestStatusRejected, CreatedAt: created,
@@ -209,8 +209,8 @@ func TestPostgresServiceRoundTrip(t *testing.T) {
 	}
 
 	svc := NewService(repo)
-	if _, err := svc.RequestFriend(ctx, alice, bob); err == nil {
-		t.Fatal("expected request_pending")
+	if _, err := svc.RequestFriend(ctx, alice, bob); codeOf(err) != "request_pending" {
+		t.Fatalf("expected request_pending, got %v", err)
 	}
 	pending, err := repo.FindPendingRequest(ctx, alice, bob)
 	if err != nil || pending == nil {
@@ -281,7 +281,7 @@ func deleteReassignFixture(ctx context.Context, rawURL string, ids reassignIDs) 
 	}
 	defer pool.Close()
 	users := []any{ids.from, ids.to, ids.other, ids.shared}
-	teams := []any{ids.teamBoth, ids.teamOnly}
+	teams := []any{ids.teamBoth, ids.teamOnly, ids.teamPromote}
 	requests := []any{ids.reqKeep, ids.reqDrop, ids.reqRewrite, ids.reqSelf, ids.reqMove}
 	if _, err := pool.Exec(ctx, `DELETE FROM friendships WHERE user_a IN ($1,$2,$3,$4) OR user_b IN ($1,$2,$3,$4)`, users...); err != nil {
 		return err
@@ -292,15 +292,15 @@ func deleteReassignFixture(ctx context.Context, rawURL string, ids reassignIDs) 
 		return err
 	}
 	if _, err := pool.Exec(ctx, `DELETE FROM team_invites
-		WHERE team_id IN ($1,$2) OR created_by IN ($3,$4,$5,$6) OR invited_user_id IN ($3,$4,$5,$6) OR code = $7`,
-		ids.teamBoth, ids.teamOnly, ids.from, ids.to, ids.other, ids.shared, ids.inviteCode); err != nil {
+		WHERE team_id IN ($1,$2,$3) OR created_by IN ($4,$5,$6,$7) OR invited_user_id IN ($4,$5,$6,$7) OR code = $8`,
+		ids.teamBoth, ids.teamOnly, ids.teamPromote, ids.from, ids.to, ids.other, ids.shared, ids.inviteCode); err != nil {
 		return err
 	}
-	if _, err := pool.Exec(ctx, `DELETE FROM team_members WHERE team_id IN ($1,$2) OR user_id IN ($3,$4,$5,$6)`,
+	if _, err := pool.Exec(ctx, `DELETE FROM team_members WHERE team_id IN ($1,$2,$3) OR user_id IN ($4,$5,$6,$7)`,
 		append(teams, users...)...); err != nil {
 		return err
 	}
-	if _, err := pool.Exec(ctx, `DELETE FROM teams WHERE id IN ($1,$2) OR created_by IN ($3,$4,$5,$6)`,
+	if _, err := pool.Exec(ctx, `DELETE FROM teams WHERE id IN ($1,$2,$3) OR created_by IN ($4,$5,$6,$7)`,
 		append(teams, users...)...); err != nil {
 		return err
 	}
