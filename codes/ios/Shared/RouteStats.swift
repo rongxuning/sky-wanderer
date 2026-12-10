@@ -416,13 +416,29 @@ enum TrackNoise {
             guard next.isFinite, next >= 0 else { return }
             guard next + 0.000_001 >= raw else { return }
             let delta = next - raw
+            // HealthKit polls the same total every second. That repeat is not a new
+            // sample: moving the clock here would time the next real batch over one
+            // second and throw away a normal step.
+            guard delta > 0 else { return }
             let since = markedAt ?? startedAt
             let dt = max(0, now.timeIntervalSince(since))
-            if delta > 0, !accepts(delta, dt) {
+            if !accepts(delta, dt) {
                 baseline += delta
             }
             raw = next
+            // Accepted or not, this total is a new reading. The following batch is
+            // timed from here, so a later snap cannot borrow the minutes since the
+            // last good step and look like a slow run.
             markedAt = now
+        }
+
+        /// Pause does not poll. The next sample is one batch that was already on the way,
+        /// timed over the longest gap the track still treats as a step — not over the
+        /// whole pause, and not over a fraction of a second.
+        /// A multi-kilometer snap still fails the speed check. A few hundred meters do not.
+        mutating func allowLateBatch(now: Date) {
+            let grace = TrackNoise.maxImpliedGapMeters / TrackNoise.maxSpeedMetersPerSecond
+            markedAt = now.addingTimeInterval(-grace)
         }
     }
 

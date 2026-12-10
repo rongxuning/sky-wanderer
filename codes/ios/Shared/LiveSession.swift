@@ -780,7 +780,13 @@ final class LiveSession: ObservableObject {
 
     func resume() {
         guard phase == .running, paused, !reviewHold else { return }
-        runningSince = Date()
+        let now = Date()
+        // Keep a short window for the batch HealthKit had not delivered yet.
+        // The minutes spent paused are not part of that window, so a cached jump
+        // cannot hide in them.
+        healthDistanceCounter.allowLateBatch(now: now)
+        healthEnergyCounter.allowLateBatch(now: now)
+        runningSince = now
         paused = false
         if usedApple { recorder.resume() }
         publishLive()
