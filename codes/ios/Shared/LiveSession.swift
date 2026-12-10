@@ -1386,6 +1386,7 @@ final class LiveSession: ObservableObject {
             }
             return
         }
+        let previousStamp = lastLocation?.timestamp
         if !firstFix {
             gpsDistance += moved
             noteCourse(from: lastLocation, to: location, moved: moved)
@@ -1393,13 +1394,26 @@ final class LiveSession: ObservableObject {
         lastLocation = location
         startTeammates(at: fix)
         if location.speed > TrackNoise.minSpeedMetersPerSecond {
-            paceSecPerKm = 1000 / location.speed
-            paceFromSpeed = true
-            paceSpeedElapsed = elapsed
+            noteInstantPace(1000 / location.speed)
+        } else if location.speed < 0, let previousStamp, !firstFix,
+                  let pace = TrackNoise.paceSecPerKilometer(
+                    movedMeters: moved,
+                    seconds: location.timestamp.timeIntervalSince(previousStamp)
+                  ) {
+            // Watch pushes carry no CL speed. Without this, 实时配速 stays on the
+            // first phone fix while the average line keeps moving.
+            noteInstantPace(pace)
         }
         appendPoint(fix)
         noteAltitude(location.altitude, verticalAccuracy: location.verticalAccuracy)
         refreshDistance()
+    }
+
+    private func noteInstantPace(_ pace: Double) {
+        guard pace.isFinite, pace > 0, pace < 3_600 else { return }
+        paceSecPerKm = pace
+        paceFromSpeed = true
+        paceSpeedElapsed = elapsed
     }
 
     private func noteCourse(from previous: CLLocation?, to location: CLLocation, moved: Double) {

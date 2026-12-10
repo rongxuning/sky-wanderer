@@ -738,7 +738,7 @@ private struct LiveDetailModules: View {
         let current = session.paceSecPerKm
         let average = averagePaceSecPerKm
         let elapsed = max(session.elapsed, 0)
-        let realtimeLine = LivePaceZones.holdTail(realtime, to: elapsed)
+        let realtimeLine = LivePaceZones.holdTail(realtime, to: elapsed, tail: current)
         let averageLine = LivePaceZones.span(averaged, from: 0, to: elapsed, tail: average)
         let realtimePlot = LiveSeriesPlot.paced(realtimeLine)
         let averagePlot = LiveSeriesPlot.paced(averageLine)
@@ -766,7 +766,7 @@ private struct LiveDetailModules: View {
                             samples: showRealtime ? realtimePlot : [],
                             accent: SkyTheme.Color.Metric.pace,
                             average: showAverage ? averagePlot : [],
-                            averageColor: SkyTheme.Color.chartTrack,
+                            averageColor: SkyTheme.Color.chartNeutral,
                             bands: LivePaceZones.bands,
                             invert: true,
                             yDomainOverride: WorkoutChartMath.paceScale(realtimeLine + averageLine).domain,
@@ -1595,10 +1595,12 @@ private enum LivePaceZones {
         bands.firstIndex { $0.contains(pace) } ?? 0
     }
 
-    /// Holds the last sample out to `end` so the line reaches the training clock.
-    static func holdTail(_ points: [SeriesPoint], to end: Double) -> [SeriesPoint] {
+    /// Holds the live pace out to `end` so the line finishes on the 当前 number.
+    /// `tail` is that pace. Without it the last stored sample is kept.
+    static func holdTail(_ points: [SeriesPoint], to end: Double, tail: Double = 0) -> [SeriesPoint] {
         guard let last = points.last, end - last.second > 0.05, last.value > 0 else { return points }
-        return points + [SeriesPoint(second: end, value: last.value)]
+        let value = (tail > 0 && tail < 3_600) ? tail : last.value
+        return points + [SeriesPoint(second: end, value: value)]
     }
 
     /// Average line runs the whole workout. The tail is the headline pace.

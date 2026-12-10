@@ -195,6 +195,16 @@ check(PhoneWatchHealthFinish.parseResult(busy) == nil, "busy is not a saved UUID
 check(!PhoneWatchHealthFinish.isBusy(aborted), "aborted is not busy")
 check(!PhoneWatchHealthFinish.isBusy(finishResult), "finish result is not busy")
 
+let stepPace = TrackNoise.paceSecPerKilometer(movedMeters: 12, seconds: 6)
+check(stepPace != nil, "a 12 m step in 6 s is a pace")
+if let stepPace {
+    check(abs(stepPace - 500) < 0.01, "12 m / 6 s is 500 s/km")
+}
+check(TrackNoise.paceSecPerKilometer(movedMeters: 3, seconds: 10) == nil, "standing speed is not a pace")
+check(TrackNoise.paceSecPerKilometer(movedMeters: 40, seconds: 90) == nil, "a long gap is not an instant pace")
+check(TrackNoise.paceSecPerKilometer(movedMeters: 0, seconds: 5) == nil, "no movement is not a pace")
+check(TrackNoise.paceSecPerKilometer(movedMeters: 10, seconds: 0) == nil, "zero interval is not a pace")
+
 if failures.isEmpty {
     print("phone-watch-live-check: ok")
     exit(0)

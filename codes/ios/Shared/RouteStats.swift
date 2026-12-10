@@ -132,6 +132,19 @@ enum TrackNoise {
     static let maxHorizontalAccuracyMeters = 20.0
     /// Valid Core Location speeds below this mean the person is standing.
     static let minSpeedMetersPerSecond = 0.45
+
+    /// Instant pace from a step whose Core Location speed is unknown.
+    /// Watch fixes arrive with speed `-1`. A short step is a current pace;
+    /// a long gap is not, or it collapses into the workout average.
+    static func paceSecPerKilometer(movedMeters: Double, seconds: TimeInterval) -> Double? {
+        guard movedMeters.isFinite, seconds.isFinite, movedMeters > 0 else { return nil }
+        guard seconds >= 0.5, seconds <= 30 else { return nil }
+        let speed = movedMeters / seconds
+        guard speed > minSpeedMetersPerSecond else { return nil }
+        let pace = 1000 / speed
+        guard pace.isFinite, pace > 0, pace < 3_600 else { return nil }
+        return pace
+    }
     /// Saved scribbles: path shorter than this and footprint smaller than `maxStationaryDiameterMeters`.
     static let maxStationaryPathMeters = 80.0
     static let maxStationaryDiameterMeters = 30.0
