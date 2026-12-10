@@ -115,6 +115,9 @@ final class WatchAppState: ObservableObject {
         next.max.note = Self.maxAnchorNote(computed: maxResult, kept: constrained.max, workouts: workouts)
         next.lactateThreshold.computed = constrained.lthr
         next.lactateThreshold.note = Self.lthrAnchorNote(computed: lthr, kept: constrained.lthr, workouts: workouts)
+        let ftpa = PaceAnchorMath.computeFTPa(workouts: workouts, now: now)
+        next.thresholdPace.computed = ftpa.value
+        next.thresholdPace.note = Self.ftpaAnchorNote(computed: ftpa, workouts: workouts)
         return saveHeartRateZoneProfile(next)
     }
 
@@ -296,6 +299,31 @@ final class WatchAppState: ObservableObject {
             return "最大心率需在 120–220，且比静息心率至少高 20 次/分"
         }
         return computed.note
+    }
+
+    private static func ftpaAnchorNote(
+        computed: (value: Double?, note: String, workoutID: UUID?, sourcePaceSecPerKm: Double?),
+        workouts: [WorkoutRecord]
+    ) -> String {
+        if computed.value != nil {
+            var note = computed.note
+            if let id = computed.workoutID,
+               let workout = workouts.first(where: { $0.id == id }),
+               let sourcePace = computed.sourcePaceSecPerKm {
+                note += "。\(anchorWorkoutPaceLine(workout, paceSecPerKm: sourcePace))"
+            }
+            return note
+        }
+        return computed.note
+    }
+
+    private static func anchorWorkoutPaceLine(_ workout: WorkoutRecord, paceSecPerKm: Double) -> String {
+        let minutes = max(1, Int((workout.trainingDuration / 60).rounded()))
+        var line = "\(Format.dayTime(workout.start)) \(workout.sport.title)，\(minutes) 分钟，\(Format.pace(paceSecPerKm))"
+        if workout.distanceMeters > 1 {
+            line += "，\(Format.kilometers(workout.distanceMeters)) 公里"
+        }
+        return line
     }
 
     private static func lthrAnchorNote(

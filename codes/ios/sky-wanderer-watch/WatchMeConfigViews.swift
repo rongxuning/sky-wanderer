@@ -234,9 +234,11 @@ struct WatchMeHeartRateZonesView: View {
 
     var body: some View {
         let bands = HeartRateZoneMath.bands(profile)
+        let paceBands = PaceZoneMath.bands(profile)
         List {
             methodSection
             bandSection(bands)
+            paceBandSection(paceBands)
             anchorSection
             Section {
                 Text("训练估计，不是医疗建议。")
@@ -317,6 +319,29 @@ struct WatchMeHeartRateZonesView: View {
         }
     }
 
+    private func paceBandSection(_ bands: [ZoneBand]) -> some View {
+        Section {
+            if let fallback = paceFallbackNote {
+                Text(fallback)
+                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .foregroundStyle(Color.omniMuted)
+            }
+            ForEach(Array(bands.enumerated()), id: \.offset) { index, band in
+                bandRow(band, index: index, count: bands.count)
+            }
+        } header: {
+            HStack {
+                Text("当前配速边界")
+                Spacer(minLength: 4)
+                Text("\(bands.count) 区")
+            }
+        }
+    }
+
+    private var paceFallbackNote: String? {
+        profile.thresholdPace.effective == nil ? "未设置阈配速，按默认边界显示。" : nil
+    }
+
     private func bandRow(_ band: ZoneBand, index: Int, count: Int) -> some View {
         let color = WatchHeartZoneMark.color(index: index, count: count)
         return HStack(spacing: 6) {
@@ -342,6 +367,11 @@ struct WatchMeHeartRateZonesView: View {
                     kind.write(updated, to: &next)
                     commit(next)
                 }
+            }
+            WatchThresholdPaceRow(anchor: profile.thresholdPace) { updated in
+                var next = profile
+                next.thresholdPace = updated
+                commit(next)
             }
             Button(recalculating ? "计算中" : "重新计算") {
                 recalculate()
@@ -402,8 +432,135 @@ struct WatchMeHeartRateZonesView: View {
             let any = saved.resting.computed != nil
                 || saved.max.computed != nil
                 || saved.lactateThreshold.computed != nil
+                || saved.thresholdPace.computed != nil
             notice = any ? "已写入自动计算结果。" : "没有算出可用的锚点。说明里写了原因。"
         }
+    }
+}
+
+private struct WatchThresholdPaceRow: View {
+    var anchor: HeartRateAnchor
+    var commit: (HeartRateAnchor) -> Void
+
+    @State private var showsNote = false
+    @FocusState private var crownFocused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Text("阈配速")
+                    .font(.system(size: 14, weight: .bold, design: .rounded))
+                Spacer(minLength: 4)
+                if anchor.auto {
+                    Text(readOnlyValue)
+                        .font(.system(size: 13, weight: .semibold, design: .rounded))
+                        .foregroundStyle(Color.omniCobalt)
+                        .monospacedDigit()
+                }
+            }
+            Toggle(isOn: autoBinding) {
+                Text("自动")
+                    .font(.system(size: 13, weight: .semibold, design: .rounded))
+            }
+            .tint(Color.omniCobalt)
+            if anchor.auto {
+                Button(showsNote ? "收起说明" : "计算说明") {
+                    showsNote.toggle()
+                }
+                .font(.system(size: 12, weight: .semibold, design: .rounded))
+                if showsNote {
+                    Text(anchor.note.isEmpty ? "还没有计算说明。点「重新计算」。" : anchor.note)
+                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .foregroundStyle(Color.omniMuted)
+                }
+            } else {
+                Stepper(value: stepperBinding, in: Format.paceManualSecRange) {
+                    Text(manualLabel)
+                        .font(.system(size: 16, weight: .heavy, design: .rounded))
+                        .monospacedDigit()
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            crownFocused = true
+                            if anchor.manual == nil {
+                                writeManual(displayedSeconds)
+                            }
+                        }
+                }
+                .focusable()
+                .focused($crownFocused)
+                .digitalCrownRotation(
+                    crownBinding,
+                    from: Double(Format.paceManualSecRange.lowerBound),
+                    through: Double(Format.paceManualSecRange.upperBound),
+                    by: 1.0,
+                    sensitivity: .low,
+                    isContinuous: false,
+                    isHapticFeedbackEnabled: true
+                )
+                .accessibilityHint("用数字表冠或加减调整。点按数字写入当前值。")
+            }
+        }
+    }
+
+    private var readOnlyValue: String {
+        guard let sec = anchor.effective else { return "尚未计算" }
+        return "\(Format.pace(sec)) /公里"
+    }
+
+    private var manualLabel: String {
+        guard let manual = anchor.manual else { return "未设置" }
+        return "\(Format.pace(manual)) /公里"
+    }
+
+    private var autoBinding: Binding<Bool> {
+        Binding(
+            get: { anchor.auto },
+            set: { on in
+                var next = anchor
+                next.auto = on
+                if !on, next.manual == nil {
+                    next.manual = next.computed
+                }
+                commit(next)
+            }
+        )
+    }
+
+    private var stepperBinding: Binding<Int> {
+        Binding(
+            get: { displayedSeconds },
+            set: { newValue in
+                guard Format.paceManualSecRange.contains(newValue) else { return }
+                writeManual(newValue)
+            }
+        )
+    }
+
+    private var crownBinding: Binding<Double> {
+        Binding(
+            get: { Double(displayedSeconds) },
+            set: { newValue in
+                let rounded = Int(newValue.rounded())
+                guard Format.paceManualSecRange.contains(rounded) else { return }
+                if let manual = anchor.manual, Int(manual.rounded()) == rounded { return }
+                if anchor.manual == nil, rounded == displayedSeconds { return }
+                writeManual(rounded)
+            }
+        )
+    }
+
+    private var displayedSeconds: Int {
+        let current = anchor.manual ?? anchor.computed ?? Double(Format.paceManualSecRange.lowerBound)
+        let rounded = Int(current.rounded())
+        return min(Format.paceManualSecRange.upperBound, max(Format.paceManualSecRange.lowerBound, rounded))
+    }
+
+    private func writeManual(_ seconds: Int) {
+        var next = anchor
+        next.manual = Double(seconds)
+        next.auto = false
+        commit(next)
     }
 }
 

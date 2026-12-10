@@ -746,16 +746,25 @@ struct PaceRGB: Equatable {
     }
 }
 
-/// Fixed pace-zone scale. Colors follow the chart bands, not this route's min…max.
+/// Pace-zone scale for route coloring. Edges follow `PaceZoneMath` (draft when FTPa unset).
 enum PaceScale {
-    /// Zone edges in sec/km, slow → fast. Same draft as `ZoneScale.pace`.
-    /// Z1 ≥ 420 | Z2 360–419 | Z3 330–359 | Z4 300–329 | Z5 < 300.
-    static let edges: [Double] = [420, 360, 330, 300]
+    /// Zone edges in sec/km, slow → fast — first four band lowers from the pace profile.
+    static func edges(profile: HeartRateZoneProfile = HeartRateZoneStore.persisted()) -> [Double] {
+        let bands = PaceZoneMath.bands(profile)
+        let draft = PaceZoneMath.draftBands
+        let source = bands.count >= 4 ? bands : draft
+        return [source[0].lower, source[1].lower, source[2].lower, source[3].lower]
+    }
+
     /// Fast end of the soft Z5 ramp. Faster than this stays solid sprint red.
     static let sprintFloor: Double = 240
 
     /// Continuous zone index 0…4. Crossing an edge blends the neighboring zone colors.
-    static func index(pace: Double) -> Double {
+    static func index(
+        pace: Double,
+        profile: HeartRateZoneProfile = HeartRateZoneStore.persisted()
+    ) -> Double {
+        let edges = edges(profile: profile)
         guard pace.isFinite, pace > 0 else { return 0 }
         if pace >= edges[0] { return 0 }
         if pace >= edges[1] {
@@ -771,9 +780,12 @@ enum PaceScale {
         return 3 + (edges[3] - pace) / (edges[3] - sprintFloor)
     }
 
-    static func rgb(pace: Double) -> PaceRGB {
+    static func rgb(
+        pace: Double,
+        profile: HeartRateZoneProfile = HeartRateZoneStore.persisted()
+    ) -> PaceRGB {
         let stops = PaceRGB.stops
-        let t = min(Double(stops.count - 1), max(0, index(pace: pace)))
+        let t = min(Double(stops.count - 1), max(0, index(pace: pace, profile: profile)))
         let bucket = Int(t.rounded(.down))
         if bucket >= stops.count - 1 { return stops[stops.count - 1] }
         if bucket < 0 { return stops[0] }
@@ -783,9 +795,13 @@ enum PaceScale {
     }
 
     /// Discrete 0…`steps-1` bucket for polyline runs. Soft blends live in the index.
-    static func bucket(pace: Double, steps: Int) -> Int {
+    static func bucket(
+        pace: Double,
+        steps: Int,
+        profile: HeartRateZoneProfile = HeartRateZoneStore.persisted()
+    ) -> Int {
         let last = max(steps - 1, 1)
-        let unit = index(pace: pace) / Double(PaceRGB.stops.count - 1)
+        let unit = index(pace: pace, profile: profile) / Double(PaceRGB.stops.count - 1)
         return min(last, max(0, Int((unit * Double(last)).rounded())))
     }
 }

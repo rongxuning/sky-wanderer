@@ -659,9 +659,11 @@ struct MeHeartRateZonesScreen: View {
             ScrollView {
                 let gap = SkyTheme.Spacing.section / 2
                 let bands = HeartRateZoneMath.bands(profile)
+                let paceBands = PaceZoneMath.bands(profile)
                 VStack(alignment: .leading, spacing: gap) {
                     methodModule
                     bandModule(bands)
+                    paceBandModule(paceBands)
                     anchorModule
                     VStack(alignment: .leading, spacing: SkyTheme.Spacing.related) {
                         Text("训练估计，不是医疗建议。")
@@ -757,6 +759,28 @@ struct MeHeartRateZonesScreen: View {
         .meModule()
     }
 
+    private func paceBandModule(_ bands: [ZoneBand]) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            MeSectionTitle(title: "当前配速边界", trailing: "\(bands.count) 区")
+            if let fallback = paceFallbackNote {
+                Text(fallback)
+                    .font(SkyTheme.Font.footnote)
+                    .foregroundStyle(SkyTheme.Color.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, SkyTheme.Spacing.cardPadding)
+                    .padding(.bottom, 4)
+            }
+            ForEach(Array(bands.enumerated()), id: \.offset) { index, band in
+                bandRow(band, index: index, count: bands.count)
+            }
+        }
+        .meModule()
+    }
+
+    private var paceFallbackNote: String? {
+        profile.thresholdPace.effective == nil ? "未设置阈配速，按默认边界显示。" : nil
+    }
+
     private func bandRow(_ band: ZoneBand, index: Int, count: Int) -> some View {
         let fills = SkyTheme.Color.Zone.marks(forZoneCount: count)
         let labels = SkyTheme.Color.Zone.Label.marks(forZoneCount: count)
@@ -789,6 +813,11 @@ struct MeHeartRateZonesScreen: View {
                     kind.write(updated, to: &next)
                     commit(next)
                 }
+            }
+            MeThresholdPaceEditor(anchor: profile.thresholdPace) { updated in
+                var next = profile
+                next.thresholdPace = updated
+                commit(next)
             }
             MeCapsuleButton(title: recalculating ? "计算中" : "重新计算", action: recalculate)
                 .disabled(recalculating)
@@ -854,8 +883,160 @@ struct MeHeartRateZonesScreen: View {
             let any = saved.resting.computed != nil
                 || saved.max.computed != nil
                 || saved.lactateThreshold.computed != nil
+                || saved.thresholdPace.computed != nil
             notice = any ? "已写入自动计算结果。" : "没有算出可用的锚点。说明里写了原因。"
         }
+    }
+}
+
+private struct MeThresholdPaceEditor: View {
+    var anchor: HeartRateAnchor
+    var commit: (HeartRateAnchor) -> Void
+
+    @State private var manualText: String
+    @State private var showsNote = false
+    @FocusState private var paceFieldFocused: Bool
+
+    init(anchor: HeartRateAnchor, commit: @escaping (HeartRateAnchor) -> Void) {
+        self.anchor = anchor
+        self.commit = commit
+        _manualText = State(initialValue: Format.paceInputText(anchor.manual))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: SkyTheme.Spacing.related) {
+                Text("阈配速")
+                    .font(SkyTheme.Font.headline)
+                    .foregroundStyle(SkyTheme.Color.ink)
+                Spacer(minLength: SkyTheme.Spacing.related)
+                if anchor.auto {
+                    Text(readOnlyValue)
+                        .font(SkyTheme.Font.headline)
+                        .foregroundStyle(SkyTheme.Color.primary)
+                        .monospacedDigit()
+                }
+            }
+            .padding(.horizontal, SkyTheme.Spacing.cardPadding)
+            Toggle(isOn: autoBinding) {
+                Text("自动")
+                    .font(SkyTheme.Font.subheadline)
+                    .foregroundStyle(SkyTheme.Color.ink)
+            }
+            .tint(SkyTheme.Color.primary)
+            .padding(.horizontal, SkyTheme.Spacing.cardPadding)
+            if anchor.auto {
+                Button(showsNote ? "收起说明" : "计算说明") {
+                    showsNote.toggle()
+                }
+                .font(SkyTheme.Font.footnote)
+                .foregroundStyle(SkyTheme.Color.primary)
+                .buttonStyle(.plain)
+                .frame(minHeight: SkyTheme.Spacing.touchMin, alignment: .leading)
+                .padding(.horizontal, SkyTheme.Spacing.cardPadding)
+                if showsNote {
+                    Text(anchor.note.isEmpty ? "还没有计算说明。点「重新计算」。" : anchor.note)
+                        .font(SkyTheme.Font.footnote)
+                        .foregroundStyle(SkyTheme.Color.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, SkyTheme.Spacing.cardPadding)
+                }
+            } else {
+                HStack(spacing: SkyTheme.Spacing.related) {
+                    TextField("分'秒\" / 秒", text: $manualText)
+                        .keyboardType(.numbersAndPunctuation)
+                        .font(SkyTheme.Font.headline)
+                        .foregroundStyle(SkyTheme.Color.ink)
+                        .meInputChrome()
+                        .focused($paceFieldFocused)
+                        .onSubmit { commitManualText() }
+                    Stepper("配速", value: stepperBinding, in: Format.paceManualSecRange)
+                        .labelsHidden()
+                }
+                .padding(.horizontal, SkyTheme.Spacing.cardPadding)
+            }
+        }
+        .padding(.vertical, 4)
+        .onChange(of: paceFieldFocused) { _, focused in
+            if !focused {
+                commitManualText()
+            }
+        }
+        .onChange(of: anchor.manual) { _, value in
+            guard !paceFieldFocused else { return }
+            let text = Format.paceInputText(value)
+            if manualText != text {
+                manualText = text
+            }
+        }
+    }
+
+    private var readOnlyValue: String {
+        guard let sec = anchor.effective else { return "尚未计算" }
+        return "\(Format.pace(sec)) /公里"
+    }
+
+    private var autoBinding: Binding<Bool> {
+        Binding(
+            get: { anchor.auto },
+            set: { on in
+                var next = anchor
+                next.auto = on
+                if !on, next.manual == nil {
+                    next.manual = next.computed
+                    manualText = Format.paceInputText(next.manual)
+                }
+                commit(next)
+            }
+        )
+    }
+
+    private func commitManualText() {
+        let trimmed = manualText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            guard anchor.manual != nil else {
+                manualText = ""
+                return
+            }
+            var next = anchor
+            next.manual = nil
+            commit(next)
+            manualText = ""
+            return
+        }
+        guard let sec = Format.parsePaceInput(trimmed, requireCompleteClock: true) else {
+            manualText = Format.paceInputText(anchor.manual)
+            return
+        }
+        if anchor.manual == sec {
+            manualText = Format.paceInputText(sec)
+            return
+        }
+        var next = anchor
+        next.manual = sec
+        commit(next)
+        manualText = Format.paceInputText(sec)
+    }
+
+    private var stepperBinding: Binding<Int> {
+        Binding(
+            get: {
+                // Prefer complete uncommitted field text; incomplete clocks fall back to saved.
+                let current = Format.parsePaceInput(manualText, requireCompleteClock: true)
+                    ?? anchor.manual
+                    ?? anchor.computed
+                    ?? Double(Format.paceManualSecRange.lowerBound)
+                let rounded = Int(current.rounded())
+                return min(Format.paceManualSecRange.upperBound, max(Format.paceManualSecRange.lowerBound, rounded))
+            },
+            set: { newValue in
+                paceFieldFocused = false
+                var next = anchor
+                next.manual = Double(newValue)
+                manualText = Format.paceInputText(next.manual)
+                commit(next)
+            }
+        )
     }
 }
 

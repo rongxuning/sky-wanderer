@@ -802,7 +802,7 @@ private struct LiveDetailModules: View {
     }
 
     private func paceHeadlineColor(_ pace: Double) -> Color {
-        let colors = SkyTheme.Color.Zone.Label.orderedFive
+        let colors = SkyTheme.Color.Zone.Label.marks(forZoneCount: LivePaceZones.bands.count)
         let index = LivePaceZones.index(of: pace)
         guard pace > 0, pace < 3_600, colors.indices.contains(index) else { return SkyTheme.Color.Metric.pace }
         return colors[index]
@@ -1576,13 +1576,9 @@ private enum LiveHeartZones {
 
 /// Same pace bands and order as the record-detail pace card.
 private enum LivePaceZones {
-    static let bands: [ZoneBand] = [
-        ZoneBand(name: "有氧基础", range: "≥7'00\"", lower: 420, upper: .infinity),
-        ZoneBand(name: "有氧耐力", range: "6'00\"–6'59\"", lower: 360, upper: 420),
-        ZoneBand(name: "乳酸阈值", range: "5'30\"–5'59\"", lower: 330, upper: 360),
-        ZoneBand(name: "速度耐力", range: "5'00\"–5'29\"", lower: 300, upper: 330),
-        ZoneBand(name: "冲刺能力", range: "<5'00\"", lower: 0.001, upper: 300)
-    ]
+    static var bands: [ZoneBand] {
+        PaceZoneMath.bands(HeartRateZoneStore.persisted())
+    }
 
     static func index(of pace: Double) -> Int {
         bands.firstIndex { $0.contains(pace) } ?? 0
@@ -1646,13 +1642,13 @@ private struct LivePaceZoneList: View {
     }
 
     private func zoneMark(_ index: Int) -> Color {
-        let colors = SkyTheme.Color.Zone.orderedFive
+        let colors = SkyTheme.Color.Zone.marks(forZoneCount: LivePaceZones.bands.count)
         guard colors.indices.contains(index) else { return SkyTheme.Color.Zone.base }
         return colors[index]
     }
 
     private func zoneLabel(_ index: Int) -> Color {
-        let colors = SkyTheme.Color.Zone.Label.orderedFive
+        let colors = SkyTheme.Color.Zone.Label.marks(forZoneCount: LivePaceZones.bands.count)
         guard colors.indices.contains(index) else { return SkyTheme.Color.Zone.Label.base }
         return colors[index]
     }

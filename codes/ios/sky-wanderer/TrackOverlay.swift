@@ -188,7 +188,7 @@ enum PaceTrack {
         var vertices: [(coordinate: CLLocationCoordinate2D, bucket: Int, meters: Double)] = []
         /// Fallback stays in Z1 (有氧基础) when a vertex still has no pace.
         func pace(at index: Int) -> Double {
-            paces[index] ?? PaceScale.edges[0]
+            paces[index] ?? PaceScale.edges()[0]
         }
         var traveled = 0.0
         vertices.append((points[0].coordinate, PaceScale.bucket(pace: pace(at: 0), steps: steps), 0))
