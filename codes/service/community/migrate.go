@@ -60,7 +60,8 @@ func migrateSQL(ctx context.Context, db sqlRunner) error {
 		if err := runStatements(ctx, db, string(script)); err != nil {
 			return err
 		}
-		if _, err := db.Exec(ctx, "INSERT INTO schema_migrations (id, applied_at) VALUES ($1, now())", name); err != nil {
+		if _, err := db.Exec(ctx, `INSERT INTO schema_migrations (id, applied_at) VALUES ($1, now())
+			ON CONFLICT (id) DO NOTHING`, name); err != nil {
 			return err
 		}
 	}
