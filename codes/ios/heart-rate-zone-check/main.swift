@@ -61,6 +61,9 @@ near(friel[1].lower, 175 * 0.85, 0.6, "Z2 85%")
 near(friel[4].lower, 175 * 1.00, 0.6, "Z5a 100%")
 check(HeartRateZoneMath.edwardsWeight(bandIndex: 6, method: .lactateThreshold) == 5, "Z5c weight 5")
 check(HeartRateZoneMath.edwardsWeight(bandIndex: 4, method: .maxHR) == 5, "Z5 weight 5")
+check(friel[1].contains(148.75), "148.75 is Z2 exact lower")
+check(!friel[1].contains(148.74), "just under Z2 stays out")
+check(friel[1].range == "149–157" || friel[1].range.hasPrefix("149"), "Z2 label starts at 149 not 148")
 
 if failures.isEmpty {
     print("heart-rate-zone-check ok")

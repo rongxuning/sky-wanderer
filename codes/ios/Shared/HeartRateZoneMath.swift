@@ -119,16 +119,17 @@ enum HeartRateZoneMath {
         return bands
     }
 
-    /// Integer bpm labels matching `ZoneDwell.heartBands` (left-closed right-open).
+    /// Integer bpm labels matching open-interval membership (left-closed right-open).
     private static func rangeLabel(lower: Double, upper: Double, firstRecovery: Bool) -> String {
+        let eps = 1e-9
         if upper.isInfinite {
-            return "≥\(Int(floor(lower)))"
+            return "≥\(Int(ceil(lower - eps)))"
         }
         if firstRecovery && lower < 1 {
-            return "<\(Int(floor(upper)))"
+            return "<\(Int(ceil(upper - eps)))"
         }
-        let low = Int(floor(lower))
-        let high = Int(floor(upper - 1e-9))
+        let low = Int(ceil(lower - eps))
+        let high = Int(floor(upper - eps))
         return "\(low)–\(high)"
     }
 }
