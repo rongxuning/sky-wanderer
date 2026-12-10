@@ -1021,11 +1021,16 @@ private struct MeThresholdPaceEditor: View {
     private var stepperBinding: Binding<Int> {
         Binding(
             get: {
-                let current = anchor.manual ?? anchor.computed ?? Double(Format.paceManualSecRange.lowerBound)
+                // Prefer in-progress field text so +/- doesn't discard uncommitted typing.
+                let current = Format.parsePaceInput(manualText)
+                    ?? anchor.manual
+                    ?? anchor.computed
+                    ?? Double(Format.paceManualSecRange.lowerBound)
                 let rounded = Int(current.rounded())
                 return min(Format.paceManualSecRange.upperBound, max(Format.paceManualSecRange.lowerBound, rounded))
             },
             set: { newValue in
+                paceFieldFocused = false
                 var next = anchor
                 next.manual = Double(newValue)
                 manualText = Format.paceInputText(next.manual)
