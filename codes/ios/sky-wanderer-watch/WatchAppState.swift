@@ -32,16 +32,21 @@ final class WatchAppState: ObservableObject {
             database = fresh
             AppFiles.save(fresh, name: filename)
         }
-        WatchCompanionMirror.shared.onHeartRateZoneProfile = { [weak self] remote in
-            guard let self else {
-                _ = HeartRateZoneStore().applyRemote(remote)
-                return
-            }
-            if self.heartRateZones.applyRemote(remote) {
-                self.objectWillChange.send()
-                self.heartRateZoneRevision += 1
-            }
+        let mirror = WatchCompanionMirror.shared
+        mirror.onHeartRateZoneProfile = { [weak self] remote in
+            self?.applyRemoteHeartRateZone(remote)
         }
+        // A profile can arrive before this handler exists. Apply it on `self` here;
+        // the closure's weak capture is not used until `init` has returned.
+        if let pending = mirror.consumePendingHeartRateZoneProfile() {
+            applyRemoteHeartRateZone(pending)
+        }
+    }
+
+    private func applyRemoteHeartRateZone(_ remote: HeartRateZoneProfile) {
+        guard heartRateZones.applyRemote(remote) else { return }
+        objectWillChange.send()
+        heartRateZoneRevision += 1
     }
 
     var workouts: [WorkoutRecord] {
