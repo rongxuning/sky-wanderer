@@ -7,6 +7,16 @@ import Foundation
 //   codes/ios/pace-zone-check/main.swift \
 //   -o /tmp/pace-zone-check && /tmp/pace-zone-check
 
+/// `ZoneDwell` uses these from `Models.swift`. This check does not compile Models.
+struct SeriesPoint {
+    var second: Double
+    var value: Double
+}
+
+enum TrainingSeriesMath {
+    static let pauseGapSeconds = 30.0
+}
+
 var failures: [String] = []
 
 func check(_ condition: @autoclosure () -> Bool, _ message: String) {
