@@ -204,6 +204,7 @@ check(TrackNoise.paceSecPerKilometer(movedMeters: 3, seconds: 10) == nil, "stand
 check(TrackNoise.paceSecPerKilometer(movedMeters: 40, seconds: 90) == nil, "a long gap is not an instant pace")
 check(TrackNoise.paceSecPerKilometer(movedMeters: 0, seconds: 5) == nil, "no movement is not a pace")
 check(TrackNoise.paceSecPerKilometer(movedMeters: 10, seconds: 0) == nil, "zero interval is not a pace")
+check(TrackNoise.paceSecPerKilometer(movedMeters: 40, seconds: 0.5) == nil, "a sprint-faster step is not a pace")
 let rolling = TrackNoise.rollingPaceSecPerKilometer([
     TrackNoise.PaceSample(elapsed: 600, distanceMeters: 800),
     TrackNoise.PaceSample(elapsed: 620, distanceMeters: 826)
@@ -218,6 +219,31 @@ check(
     ], now: 10) == nil,
     "one distance sample is not a pace"
 )
+check(
+    TrackNoise.rollingPaceSecPerKilometer([
+        TrackNoise.PaceSample(elapsed: 10, distanceMeters: 100),
+        TrackNoise.PaceSample(elapsed: 10.5, distanceMeters: 102)
+    ], now: 10.5) == nil,
+    "a half-second window is not a live pace"
+)
+check(
+    TrackNoise.rollingPaceSecPerKilometer([
+        TrackNoise.PaceSample(elapsed: 0, distanceMeters: 800),
+        TrackNoise.PaceSample(elapsed: 19, distanceMeters: 800),
+        TrackNoise.PaceSample(elapsed: 20, distanceMeters: 1000)
+    ], now: 20) == nil,
+    "a delayed distance dump is not a live pace"
+)
+let afterDump = TrackNoise.rollingPaceSecPerKilometer([
+    TrackNoise.PaceSample(elapsed: 0, distanceMeters: 800),
+    TrackNoise.PaceSample(elapsed: 19, distanceMeters: 800),
+    TrackNoise.PaceSample(elapsed: 20, distanceMeters: 1000),
+    TrackNoise.PaceSample(elapsed: 28, distanceMeters: 1010.4)
+], now: 28)
+check(afterDump != nil, "movement after a distance dump is a live pace")
+if let afterDump {
+    check(abs(afterDump - (1000 / 1.3)) < 0.01, "the dump is left out of the pace")
+}
 
 if failures.isEmpty {
     print("phone-watch-live-check: ok")

@@ -1405,8 +1405,8 @@ final class LiveSession: ObservableObject {
                     movedMeters: moved,
                     seconds: location.timestamp.timeIntervalSince(previousStamp)
                   ) {
-            // Watch pushes carry no CL speed. Without this, 实时配速 stays on the
-            // first phone fix while the average line keeps moving.
+            // Watch pushes carry no CL speed. A phone speed still inside the
+            // priority window stays; noteInstantPace leaves it in place.
             noteInstantPace(pace, deviceSpeed: false)
         }
         appendPoint(fix)
@@ -1416,6 +1416,9 @@ final class LiveSession: ObservableObject {
 
     private func noteInstantPace(_ pace: Double, deviceSpeed: Bool) {
         guard pace.isFinite, pace > 0, pace < 3_600 else { return }
+        if !deviceSpeed, paceFromDeviceSpeed, elapsed - paceSpeedElapsed <= 8 {
+            return
+        }
         paceSecPerKm = pace
         paceFromSpeed = true
         paceFromDeviceSpeed = deviceSpeed

@@ -132,6 +132,10 @@ enum TrackNoise {
     static let maxHorizontalAccuracyMeters = 20.0
     /// Valid Core Location speeds below this mean the person is standing.
     static let minSpeedMetersPerSecond = 0.45
+    /// Faster than a 100 m sprint. A larger step is a delayed distance catch-up.
+    static let maxSpeedMetersPerSecond = 12.0
+    /// Rolling pace needs this much movement. A shorter span is one lagged tick.
+    static let minRollingPaceSeconds: TimeInterval = 8
 
     struct PaceSample {
         var elapsed: TimeInterval
@@ -144,12 +148,13 @@ enum TrackNoise {
     static func paceSecPerKilometer(
         movedMeters: Double,
         seconds: TimeInterval,
-        maxSeconds: TimeInterval = 30
+        maxSeconds: TimeInterval = 30,
+        minSeconds: TimeInterval = 0.5
     ) -> Double? {
         guard movedMeters.isFinite, seconds.isFinite, movedMeters > 0 else { return nil }
-        guard seconds >= 0.5, seconds <= maxSeconds else { return nil }
+        guard seconds >= minSeconds, seconds <= maxSeconds else { return nil }
         let speed = movedMeters / seconds
-        guard speed > minSpeedMetersPerSecond else { return nil }
+        guard speed > minSpeedMetersPerSecond, speed <= maxSpeedMetersPerSecond else { return nil }
         let pace = 1000 / speed
         guard pace.isFinite, pace > 0, pace < 3_600 else { return nil }
         return pace
@@ -157,6 +162,8 @@ enum TrackNoise {
 
     /// Pace over the recent distance window. Needs a few seconds of movement
     /// so one stale GPS speed cannot sit on 实时 for the rest of the workout.
+    /// A step faster than a sprint is a delayed distance dump: pace restarts
+    /// after that sample instead of treating the dump as movement inside the window.
     static func rollingPaceSecPerKilometer(
         _ samples: [PaceSample],
         now: TimeInterval,
@@ -164,13 +171,21 @@ enum TrackNoise {
     ) -> Double? {
         let recent = samples.filter {
             $0.elapsed.isFinite && $0.distanceMeters.isFinite && now - $0.elapsed <= window && now >= $0.elapsed
+        }.sorted { $0.elapsed < $1.elapsed }
+        guard let newest = recent.last, recent.count >= 2 else { return nil }
+        var start = recent[0]
+        for pair in zip(recent, recent.dropFirst()) {
+            let dt = pair.1.elapsed - pair.0.elapsed
+            let moved = pair.1.distanceMeters - pair.0.distanceMeters
+            if dt > 0, moved > 0, moved / dt > maxSpeedMetersPerSecond {
+                start = pair.1
+            }
         }
-        guard let oldest = recent.min(by: { $0.elapsed < $1.elapsed }),
-              let newest = recent.max(by: { $0.elapsed < $1.elapsed }) else { return nil }
         return paceSecPerKilometer(
-            movedMeters: newest.distanceMeters - oldest.distanceMeters,
-            seconds: newest.elapsed - oldest.elapsed,
-            maxSeconds: window
+            movedMeters: newest.distanceMeters - start.distanceMeters,
+            seconds: newest.elapsed - start.elapsed,
+            maxSeconds: window,
+            minSeconds: minRollingPaceSeconds
         )
     }
     /// Saved scribbles: path shorter than this and footprint smaller than `maxStationaryDiameterMeters`.
