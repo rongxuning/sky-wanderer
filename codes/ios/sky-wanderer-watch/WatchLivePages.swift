@@ -95,6 +95,7 @@ struct WatchLiveMapPage: View {
     var showsUser: Bool
     var userFix: GeoPoint?
     var courseDegrees: Double? = nil
+    var accuracyMeters: Double? = nil
     var userName: String = ""
     var userAvatar: UIImage? = nil
 
@@ -106,6 +107,7 @@ struct WatchLiveMapPage: View {
             userCoordinate: userFix?.coordinate,
             liveUserMarker: true,
             userCourseDegrees: courseDegrees,
+            userAccuracyMeters: accuracyMeters,
             userName: userName,
             userAvatar: userAvatar,
             cornerRadius: 0,
@@ -144,6 +146,7 @@ struct WatchPhoneLiveView: View {
                 showsUser: snap.userFix != nil,
                 userFix: snap.userFix,
                 courseDegrees: snap.courseDegrees,
+                accuracyMeters: snap.accuracyMeters,
                 userName: mirror.userName,
                 userAvatar: mirror.userAvatar
             )

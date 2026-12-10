@@ -36,6 +36,7 @@ type Repository interface {
 	FindIdentity(ctx context.Context, kind, providerSubject string) (*Identity, error)
 	InsertIdentity(ctx context.Context, identity Identity) error
 	UpdateIdentityUser(ctx context.Context, id, userID string) error
+	UpdateIdentityPassword(ctx context.Context, id, passwordHash string) error
 	ListIdentitiesByUser(ctx context.Context, userID string) ([]Identity, error)
 	ListIdentities(ctx context.Context) ([]Identity, error)
 	DeleteIdentity(ctx context.Context, id string) error
@@ -44,6 +45,9 @@ type Repository interface {
 	UpdateSessionUser(ctx context.Context, token, userID string) error
 	DeleteSession(ctx context.Context, token string) error
 	InsertRecord(ctx context.Context, record OwnedRecord) error
+	FindRecordByUserKind(ctx context.Context, userID, kind string) (*OwnedRecord, error)
+	UpsertRecordByUserKind(ctx context.Context, record OwnedRecord) error
+	DeleteRecordByUserKind(ctx context.Context, userID, kind string) error
 	ListRecords(ctx context.Context) ([]OwnedRecord, error)
 	ReassignUserData(ctx context.Context, fromUserID, toUserID string) error
 	FindPhoneCode(ctx context.Context, phone string) (*PhoneCode, error)

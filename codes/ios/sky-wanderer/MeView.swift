@@ -2,14 +2,18 @@ import SwiftUI
 import UIKit
 
 /// Signed-in profile. The home avatar pushes this when a session exists.
+/// Modules match record-detail `detailCard`: full-bleed white bands with a
+/// leading mark on the section title, not inset-grouped list cards.
 struct MeView: View {
     @EnvironmentObject private var app: PhoneAppState
     @State private var confirmLogout = false
 
+    private var moduleGap: CGFloat { SkyTheme.Spacing.section / 2 }
+
     var body: some View {
         Group {
             if app.isLoggedIn {
-                profileList
+                profileScroll
             } else {
                 loggedOut
             }
@@ -32,50 +36,67 @@ struct MeView: View {
         }
     }
 
-    private var profileList: some View {
-        List {
-            Section {
-                NavigationLink(value: MeRoute.avatar) {
-                    profileHeader
-                }
-                .navigationLinkIndicatorVisibility(.hidden)
-                .accessibilityLabel("更换头像，\(displayName)")
-                .meRow()
-
-                meLink("用户名", value: displayName, route: .username)
-                meLink("修改密码", value: passwordMode.rowValue, route: .password)
+    private var profileScroll: some View {
+        ScrollView {
+            VStack(spacing: moduleGap) {
+                accountModule
+                healthModule
+                privacyModule
+                logoutModule
             }
-
-            Section {
-                meLink("健康", value: nil, route: .health)
-                meLink("训练授权", value: nil, route: .trainingAuthorization)
-            } header: {
-                meHeader("健康与训练")
-            }
-
-            Section {
-                meLink("通知设置", value: nil, route: .notifications)
-                meLink("第三方 SDK 清单", value: nil, route: .sdkList)
-            } header: {
-                meHeader("隐私")
-            }
-
-            Section {
-                Button {
-                    confirmLogout = true
-                } label: {
-                    Text("退出登录")
-                        .font(SkyTheme.Font.headline)
-                        .foregroundStyle(SkyTheme.Color.danger)
-                        .frame(maxWidth: .infinity, minHeight: SkyTheme.Spacing.listRowMin)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("退出登录")
-                .meRow()
-            }
+            .padding(.top, moduleGap)
+            .padding(.bottom, SkyTheme.Spacing.section)
+            .frame(maxWidth: .infinity)
         }
-        .listStyle(.insetGrouped)
-        .scrollContentBackground(.hidden)
+        .scrollIndicators(.hidden)
+    }
+
+    private var accountModule: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            MeSectionTitle(title: "账号")
+            NavigationLink(value: MeRoute.avatar) {
+                profileHeader
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("更换头像，\(displayName)")
+
+            meLink("用户名", value: displayName, route: .username)
+            meLink("修改密码", value: passwordMode.rowValue, route: .password)
+        }
+        .meModule()
+    }
+
+    private var healthModule: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            MeSectionTitle(title: "健康与训练")
+            meLink("健康", value: nil, route: .health)
+            meLink("训练授权", value: nil, route: .trainingAuthorization)
+        }
+        .meModule()
+    }
+
+    private var privacyModule: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            MeSectionTitle(title: "隐私")
+            meLink("通知设置", value: nil, route: .notifications)
+            meLink("第三方 SDK 清单", value: nil, route: .sdkList)
+        }
+        .meModule()
+    }
+
+    private var logoutModule: some View {
+        Button {
+            confirmLogout = true
+        } label: {
+            Text("退出登录")
+                .font(SkyTheme.Font.headline)
+                .foregroundStyle(SkyTheme.Color.danger)
+                .frame(maxWidth: .infinity, minHeight: SkyTheme.Spacing.listRowMin)
+                .padding(.horizontal, SkyTheme.Spacing.cardPadding)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("退出登录")
+        .meModule()
     }
 
     private var profileHeader: some View {
@@ -102,6 +123,7 @@ struct MeView: View {
                 .foregroundStyle(SkyTheme.Color.primary)
         }
         .frame(maxWidth: .infinity)
+        .padding(.horizontal, SkyTheme.Spacing.cardPadding)
         .padding(.vertical, SkyTheme.Spacing.related)
     }
 
@@ -134,7 +156,7 @@ struct MeView: View {
     private var passwordMode: MePasswordMode {
         MePasswordMode.resolve(
             usesLocalDirectory: SkyAuthConfig.usesLocalDirectory,
-            hasPassword: !(app.account?.passwordHash.isEmpty ?? true)
+            hasPassword: app.hasAccountPassword
         )
     }
 
@@ -151,17 +173,42 @@ struct MeView: View {
                         .foregroundStyle(SkyTheme.Color.secondary)
                         .lineLimit(1)
                 }
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(SkyTheme.Color.tertiary)
             }
+            .padding(.horizontal, SkyTheme.Spacing.cardPadding)
             .frame(minHeight: SkyTheme.Spacing.listRowMin)
+            .contentShape(Rectangle())
         }
-        .meRow()
+        .buttonStyle(.plain)
     }
+}
 
-    private func meHeader(_ title: String) -> some View {
-        Text(title)
-            .font(SkyTheme.Font.footnote)
-            .foregroundStyle(SkyTheme.Color.secondary)
-            .textCase(nil)
+/// Leading mark + title, same language as record-detail `DetailSectionTitle`.
+struct MeSectionTitle: View {
+    var title: String
+    var trailing: String? = nil
+
+    var body: some View {
+        HStack(spacing: SkyTheme.Spacing.related) {
+            RoundedRectangle(cornerRadius: 2, style: .continuous)
+                .fill(SkyTheme.Color.primary)
+                .frame(width: 4, height: 16)
+            Text(title)
+                .font(SkyTheme.Font.title3)
+                .foregroundStyle(SkyTheme.Color.ink)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            Spacer(minLength: 8)
+            if let trailing {
+                Text(trailing)
+                    .font(SkyTheme.Font.caption)
+                    .foregroundStyle(SkyTheme.Color.secondary)
+                    .padding(.trailing, SkyTheme.Spacing.cardPadding)
+            }
+        }
+        .accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -278,6 +325,13 @@ struct MeCapsuleButtonStyle: ButtonStyle {
 }
 
 extension View {
+    /// Full-bleed white module matching record-detail `detailCard`.
+    func meModule() -> some View {
+        padding(.vertical, SkyTheme.Spacing.cardPadding)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(SkyTheme.Color.card)
+    }
+
     func meRow() -> some View {
         listRowBackground(SkyTheme.Color.card)
             .listRowSeparatorTint(SkyTheme.Color.separator)

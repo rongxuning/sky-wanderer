@@ -167,6 +167,7 @@ struct WatchLiveView: View {
                 showsUser: !session.simulating,
                 userFix: session.userFix,
                 courseDegrees: session.courseDegrees,
+                accuracyMeters: session.accuracyMeters,
                 userName: app.database.accounts.first(where: { $0.retiredAt == nil })?.name ?? ""
             )
             .navigationBarBackButtonHidden(true)
@@ -189,8 +190,22 @@ struct WatchLiveView: View {
     }
 
     private func end() async {
-        let record = await session.stop()
+        let record = session.stopLocal()
         app.add(record)
+        app.markPendingHealthWrite(workoutID: record.id)
+        if let healthID = await session.commitHealthWrite() {
+            app.attachHealthKitWrite(workoutID: record.id, healthKitUUID: healthID)
+            var anchored = record
+            anchored.healthKitUUID = healthID
+            _ = await app.foldParallelHealthWorkouts(around: anchored)
+            await app.importFromApple()
+            if let latest = app.workouts.first(where: { $0.id == record.id }) {
+                _ = await app.foldParallelHealthWorkouts(around: latest)
+            }
+        } else {
+            session.abandonHealthWrite()
+            app.clearPendingHealthWrite(workoutID: record.id)
+        }
         if let warning = session.routeSaveWarning {
             routeWarning = warning
         } else {
@@ -344,6 +359,17 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
     private var session: HKWorkoutSession?
     private var builder: HKLiveWorkoutBuilder?
     private var collecting = false
+    /// True while `finishPrimary` is inside `finishWorkout`, so a session-end callback cannot discard it.
+    private var finishing = false
+    /// Phone ended the mirror, or sent abort, while `finishWorkout` was still running.
+    private var abortRequested = false
+    /// UUID from the one `finishWorkout` on this primary. Kept after the live refs are cleared
+    /// so a late abort can resend it. Cleared when the next session starts.
+    private var savedHealthID: String?
+    /// Session that produced `savedHealthID`. Abort still arrives on this object after `session` is nil.
+    private var savedSession: HKWorkoutSession?
+    /// Last sensor payload pushed to the phone. Skip duplicates so WCSession is not flooded.
+    private var lastPushed = PhoneWatchSensorPush.Reading()
 
     func start(_ configuration: HKWorkoutConfiguration) {
         guard session == nil else { return }
@@ -355,6 +381,10 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
     @MainActor
     private func begin(_ configuration: HKWorkoutConfiguration) async {
         guard session == nil else { return }
+        savedHealthID = nil
+        savedSession = nil
+        finishing = false
+        abortRequested = false
         do {
             // Skip the permission sheet when share is already allowed so the
             // watch can enter workout mode as soon as startWatchApp lands.
@@ -368,6 +398,10 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
             builder.delegate = self
             self.session = session
             self.builder = builder
+            // Stamp before collection. A workout saved without IndoorWorkout shows a
+            // blank icon in 健身「训练与练习」 even when 摘要 already has the App Icon.
+            // The glyph itself is the watch App Icon; the phone reads the companion-settings size.
+            await stamp(builder, sport: SportKind.from(configuration), startPin: nil)
             // Warm sensors, then mirror before beginCollection so the phone
             // adopts this session without waiting on the collection handshake.
             session.prepare()
@@ -399,15 +433,28 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
     @MainActor
     private func discard() {
         let wasCollecting = collecting
-        collecting = false
+        let saved = savedHealthID != nil
+        let target = session
         let builder = self.builder
-        let session = self.session
+        collecting = false
+        finishing = false
+        abortRequested = false
+        if !saved {
+            savedHealthID = nil
+            savedSession = nil
+        }
         self.builder = nil
         self.session = nil
-        if wasCollecting {
+        lastPushed = PhoneWatchSensorPush.Reading()
+        WatchCompanionMirror.shared.apply(.idle())
+        // A saved primary must not be discarded — that deletes the one Health workout.
+        if wasCollecting, !saved {
             builder?.discardWorkout()
         }
-        session?.end()
+        if !saved, let target {
+            sendAborted(session: target)
+        }
+        target?.end()
     }
 
     func workoutSession(
@@ -422,17 +469,161 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
         }
     }
 
-    /// The phone finishes the mirrored workout. Close collection here, and do not finish or discard a second copy.
+    /// Session ended. Discard only when this primary never saved.
+    /// `endCollection` alone lets watchOS write a second workout (户外跑步, activity icon)
+    /// beside the phone's finish (Sky, blank list icon).
+    /// An end that arrives during `finishWorkout` is remembered. Ignoring it left the
+    /// session installed when `finishWorkout` then failed, so the next workout could not start.
     @MainActor
     private func releaseAfterRemoteEnd(_ date: Date) {
+        if finishing {
+            abortRequested = true
+            _ = date
+            return
+        }
         let builder = self.builder
+        let target = session
         let wasCollecting = collecting
+        let saved = savedHealthID != nil
+        clearSessionRefs()
+        guard wasCollecting, let builder, !saved else { return }
+        builder.discardWorkout()
+        if let target {
+            sendAborted(session: target)
+        }
+        _ = date
+    }
+
+    @MainActor
+    private func clearSessionRefs() {
         session = nil
-        self.builder = nil
+        builder = nil
         collecting = false
+        finishing = false
+        abortRequested = false
+        // Keep `savedHealthID` and `savedSession`. The phone's abort often arrives after
+        // these live refs are gone, and it still needs the UUID resent.
+        lastPushed = PhoneWatchSensorPush.Reading()
         WatchCompanionMirror.shared.apply(.idle())
-        guard wasCollecting, let builder else { return }
-        builder.endCollection(withEnd: date) { _, _ in }
+    }
+
+    /// Phone timed out and is waiting. Resend a saved UUID, or discard and say so.
+    /// Do not start a second save on the phone while this primary still has a sample.
+    @MainActor
+    private func abortPrimary() {
+        if let savedHealthID, let target = session ?? savedSession {
+            sendFinished(uuid: savedHealthID, session: target)
+            return
+        }
+        if finishing {
+            abortRequested = true
+            // Still inside finishWorkout. Saying nothing looks like a discard, and the phone
+            // would save its mirror beside this sample.
+            if let target = session {
+                sendBusy(session: target)
+            }
+            return
+        }
+        discard()
+    }
+
+    /// Phone asked this primary to be the only saver. Stamp the real sport (trail / indoor)
+    /// and finish once, then send the UUID back so the phone can discard its mirror.
+    @MainActor
+    private func finishPrimary(sport: SportKind, startPin: GeoPoint?) async {
+        if let savedHealthID, let target = session ?? savedSession {
+            sendFinished(uuid: savedHealthID, session: target)
+            return
+        }
+        if finishing || abortRequested { return }
+        guard let session, let builder else { return }
+        finishing = true
+        await stamp(builder, sport: sport, startPin: startPin)
+        if abortRequested {
+            discard()
+            return
+        }
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            builder.endCollection(withEnd: Date()) { _, _ in
+                continuation.resume()
+            }
+        }
+        if abortRequested {
+            // endCollection without finishWorkout. Discard so watchOS does not keep a second sample.
+            discard()
+            return
+        }
+        let workout: HKWorkout? = await withCheckedContinuation { continuation in
+            builder.finishWorkout { workout, _ in
+                continuation.resume(returning: workout)
+            }
+        }
+        guard let id = workout?.uuid.uuidString else {
+            // Failed save must release the session. Leaving it installed blocks the next workout.
+            discard()
+            return
+        }
+        // Set before clearing `finishing`, so an `.ended` callback cannot discard this sample.
+        // Keep the session object: abort arrives on it after `clearSessionRefs` nils `session`.
+        savedHealthID = id
+        savedSession = session
+        finishing = false
+        sendFinished(uuid: id, session: session)
+        clearSessionRefs()
+    }
+
+    private func sendFinished(uuid: String, session: HKWorkoutSession) {
+        let data = PhoneWatchHealthFinish.resultData(uuid: uuid)
+        session.sendToRemoteWorkoutSession(data: data) { _, _ in }
+    }
+
+    private func sendAborted(session: HKWorkoutSession) {
+        let data = PhoneWatchHealthFinish.abortedData()
+        session.sendToRemoteWorkoutSession(data: data) { _, _ in }
+    }
+
+    private func sendBusy(session: HKWorkoutSession) {
+        let data = PhoneWatchHealthFinish.busyData()
+        session.sendToRemoteWorkoutSession(data: data) { _, _ in }
+    }
+
+    /// Retried once. A missed indoor / brand stamp leaves a blank glyph in 健身「训练与练习」.
+    @MainActor
+    private func stamp(_ builder: HKLiveWorkoutBuilder, sport: SportKind, startPin: GeoPoint?) async {
+        let metadata = sport.healthKitFinishMetadata(startPin: startPin)
+        let stamped = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+            builder.addMetadata(metadata) { success, _ in
+                continuation.resume(returning: success)
+            }
+        }
+        if stamped { return }
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            builder.addMetadata(metadata) { _, _ in
+                continuation.resume()
+            }
+        }
+    }
+
+    func workoutSession(
+        _ workoutSession: HKWorkoutSession,
+        didReceiveDataFromRemoteWorkoutSession data: [Data]
+    ) {
+        for blob in data {
+            if PhoneWatchHealthFinish.isAbort(blob) {
+                Task { @MainActor in
+                    // `clearSessionRefs` nils `session` after a save. Abort still arrives on that object.
+                    guard workoutSession === self.session || workoutSession === self.savedSession else { return }
+                    self.abortPrimary()
+                }
+                return
+            }
+            guard let request = PhoneWatchHealthFinish.parseRequest(blob) else { continue }
+            Task { @MainActor in
+                guard workoutSession === self.session else { return }
+                await self.finishPrimary(sport: request.sport, startPin: request.startPin)
+            }
+            return
+        }
     }
 
     func workoutSession(_ workoutSession: HKWorkoutSession, didFailWithError error: Error) {
@@ -441,7 +632,33 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
         }
     }
 
-    func workoutBuilder(_ workoutBuilder: HKLiveWorkoutBuilder, didCollectDataOf collectedTypes: Set<HKSampleType>) {}
+    func workoutBuilder(_ workoutBuilder: HKLiveWorkoutBuilder, didCollectDataOf collectedTypes: Set<HKSampleType>) {
+        // Push fresh sensor values to the phone immediately. Mirrored HealthKit
+        // statistics on the phone can lag or coalesce; WCSession sendMessage is
+        // the low-latency path for the live training UI.
+        let reading = AppleWorkoutRecorder.liveReading(from: workoutBuilder)
+        let push = PhoneWatchSensorPush.Reading(
+            heartRate: reading.heartRate,
+            distance: reading.distance,
+            steps: reading.steps,
+            energy: reading.energy,
+            power: reading.power,
+            stride: reading.stride,
+            groundContactMilliseconds: reading.groundContactMilliseconds,
+            verticalOscillationMillimeters: reading.verticalOscillationMillimeters
+        )
+        // Dedupe and send only on the main actor so ending the workout cannot
+        // race HealthKit's background builder callback on `lastPushed`.
+        Task { @MainActor in
+            // Match the live builder, not `collecting`: beginCollection awaits
+            // with collecting still false, but early samples should already push.
+            // discard / release nil `builder`, so ended-session callbacks drop.
+            guard self.builder === workoutBuilder else { return }
+            guard push != self.lastPushed else { return }
+            self.lastPushed = push
+            WatchCompanionMirror.shared.pushSensors(push)
+        }
+    }
 
     func workoutBuilderDidCollectEvent(_ workoutBuilder: HKLiveWorkoutBuilder) {}
 }

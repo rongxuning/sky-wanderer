@@ -25,7 +25,7 @@ Sky 是户外运动数据应用。信息结构参考 Strava：运动动态、活
 | `card` | `#FFFFFF` | 卡片底 |
 | `cardBorder` | `#E4F1FF` | 卡片描边。白底叠约 12% 的 `primary`。也可以改用下面的单层阴影 |
 | `recordCard` | `#E6F1FE` | 记录列表卡片底。淡蓝，不另起一套页面色板 |
-| `recordCardToday` | `#B8D4F8` | 记录列表里，开始时间落在设备当地当天的卡片底。比 `recordCard` 更深，用来区分当天 |
+| `recordCardToday` | `#88ACD8` | 记录列表里，开始时间落在设备当地当天的卡片底。比 `recordCard` 更深，用来区分当天 |
 | `ink` | `#1C1C1E` | 主文字、标签。记录列表训练时长也用它 |
 | `recordListLabel` | `#1C1C1E` | 等于 `ink`。记录列表时长专用名 |
 | `recordListChip` | `#3A3A3C` | 旧版记录列表类型标题底，已停用。与 `starryChip` 同色，保留 token |
@@ -49,7 +49,7 @@ Sky 是户外运动数据应用。信息结构参考 Strava：运动动态、活
 
 ### 运动类型色
 
-记录列表的训练时长用 `secondary`（`#8E8E93`）浅灰；开始时间、运动类型标题、距离与消耗主数字一律用 `ink`。类型标题无底色；卡片左侧不再画红蓝竖线。缩略图轨迹线仍用 `recordDistance`（`#1E7DD6`）。列表内年月分段条用与顶栏相同的 `starryGray`（`#2C2C2E`），文字 `onPrimary`，左缘与卡片地图左缘对齐（10pt）。下表只用于仍需类型色的场景。力量训练、综合训练有起点坐标时画该点的邻域地图和圆点（不画轨迹）；无坐标时与其余类型相同，用 `RecordEmptyMark`（蓝色渐变底 + 白色 Sky 标志一体图）。室内定位接受最高约 3000 m 水平精度（模糊定位 / 室内 Wi‑Fi 常见），录制中持续重试，结束时回退上次可用定位。从 Apple Health 导入时，除轨迹系列外还会读取训练 metadata（含归档的 `CLLocation`）与短时间窗内的短路线样本，并在缺坐标时优先回填。其余类型有起点坐标时多点画轨迹，单点画圆点标记。与 Apple Health 的映射不变；展示名：力量训练、综合训练。
+记录列表的训练时长用 `secondary`（`#8E8E93`）浅灰；开始时间、运动类型标题、距离与消耗主数字一律用 `ink`。类型标题无底色；卡片左侧不再画红蓝竖线。缩略图轨迹线仍用 `recordDistance`（`#1E7DD6`）。列表内年月分段条用与顶栏相同的 `starryGray`（`#2C2C2E`），文字 `onPrimary`，左缘与卡片地图左缘对齐（10pt）。下表只用于仍需类型色的场景。力量训练、综合训练有起点坐标时画该点的邻域地图和圆点（不画轨迹）；无坐标时与其余类型相同，用 `RecordEmptyMark`（高山山羊插画）。室内定位接受最高约 3000 m 水平精度（模糊定位 / 室内 Wi‑Fi 常见），录制中持续重试，结束时回退上次可用定位。从 Apple Health 导入时，除轨迹系列外还会读取训练 metadata（含归档的 `CLLocation`）与短时间窗内的短路线样本，并在缺坐标时优先回填。其余类型有起点坐标时多点画轨迹，单点画圆点标记。与 Apple Health 的映射不变；展示名：力量训练、综合训练。
 
 | 类型 | Hex |
 | --- | --- |
@@ -71,8 +71,8 @@ Sky 是户外运动数据应用。信息结构参考 Strava：运动动态、活
 | `metric.duration` | `#A16207` | 训练时间、经过时间。列表时长用 `secondary` 浅灰 |
 | `metric.distance` | `#0277BD` | 详情距离。列表距离用 `recordDistance` |
 | `metric.pace` | `#0B7F7A` | 配速、步频、步幅 |
-| `metric.heartRate` | `#D13924` | 心率。分段里变慢的箭头也用它 |
-| `metric.elevation` | `#15803D` | 爬升、海拔。分段里变快的箭头也用它 |
+| `metric.heartRate` | `#D13924` | 心率。分段里变快的箭头也用它 |
+| `metric.elevation` | `#15803D` | 爬升、海拔。分段里变慢的箭头也用它 |
 | `metric.energy` | `#C2183B` | 详情能量。列表消耗数字用 `ink` |
 | `metric.load` | `#6D28D9` | 训练负荷 |
 | `metric.score` | `#1E88FE` | 训练评分，等于 `primary` |

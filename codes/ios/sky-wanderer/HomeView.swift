@@ -18,6 +18,8 @@ private enum SkyTab: Hashable {
 
 struct SkyHome: View {
     @EnvironmentObject private var app: PhoneAppState
+    @StateObject private var permissionGate = AppPermissionGate()
+    @Environment(\.scenePhase) private var scenePhase
     @State private var tab: SkyTab = .records
     @State private var recordsPath = NavigationPath()
     @State private var analysisPath = NavigationPath()
@@ -153,6 +155,12 @@ struct SkyHome: View {
         }
         .onAppear {
             presentLiveWorkoutIfNeeded()
+            permissionGate.refresh(presentIfNeeded: true)
+        }
+        .onChange(of: scenePhase) { _, phase in
+            guard phase == .active else { return }
+            // Keep the sheet in sync after Settings; do not re-pop after「稍后再说」.
+            permissionGate.refresh(presentIfNeeded: permissionGate.showsPrompt)
         }
         .onChange(of: workoutRunning) { _, _ in
             presentLiveWorkoutIfNeeded()
@@ -168,6 +176,9 @@ struct SkyHome: View {
         }
         .fullScreenCover(isPresented: $showLogin) {
             AuthFlow()
+        }
+        .sheet(isPresented: $permissionGate.showsPrompt) {
+            StartupPermissionSheet(gate: permissionGate)
         }
     }
 
@@ -281,6 +292,8 @@ private enum SkyDestinations {
             LiveWorkoutView()
         case .layout:
             LayoutEditor()
+        case .createRoute:
+            CreateRouteMapView(path: path)
         }
     }
 

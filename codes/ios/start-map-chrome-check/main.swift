@@ -17,54 +17,70 @@ func near(_ actual: ChromeLength, _ expected: ChromeLength, _ message: String) {
     check(delta < 0.001, "\(message): \(actual) !~ \(expected)")
 }
 
-// MARK: - Left column, centered on the full screen
+// MARK: - Left column, first button top on the 35% line
 
 near(StartMapChrome.toolColumnHeight, 200, "four 44pt buttons and three 8pt gaps are 200pt")
-near(StartMapChrome.toolColumnOriginY(screenHeight: 852), 326, "column top on an 852pt phone")
+near(StartMapChrome.toolColumnTopFraction, 0.35, "first button top is 35% of screen height")
+near(StartMapChrome.toolColumnOriginY(screenHeight: 852), 852 * 0.35, "column top on an 852pt phone")
 near(
     StartMapChrome.toolColumnOriginY(screenHeight: 852) + StartMapChrome.toolColumnHeight,
-    526,
+    852 * 0.35 + 200,
     "column bottom on an 852pt phone"
 )
 near(
     StartMapChrome.toolColumnMidY(screenHeight: 852),
-    326 + 100,
+    852 * 0.35 + 100,
     "tool column midline is origin + half of 200pt height"
 )
 near(StartMapChrome.toolLeading, 16, "column sits 16pt from the leading edge")
 near(StartMapChrome.toolDiameter, 44, "each map button is a 44pt target")
 near(StartMapChrome.toolGap, 8, "buttons are 8pt apart")
 near(StartMapChrome.collapsedRailWidth, 5, "collapsed left tools are a 5pt rail")
-check(StartMapChrome.collapsedRailToolCount == 3, "standard rail matches the three-tool detail column")
+check(StartMapChrome.collapsedRailToolCount == 4, "standard rail matches the four-tool detail column")
 near(StartMapChrome.collapsedRailHeightFactor, 0.5, "collapsed rail height is half the standard column")
-near(StartMapChrome.collapsedRailHeight, 74, "standard collapsed rail is (3×44 + 2×8) × 0.5")
+near(StartMapChrome.collapsedRailHeight, 100, "standard collapsed rail is (4×44 + 3×8) × 0.5")
 near(StartMapChrome.collapsedRailHitWidth, 28, "collapsed rail hit strip is wider than the drawn rail")
 near(StartMapChrome.collapsedRailCenterX, 14, "collapsed rail centers on half the hit strip")
-near(StartMapChrome.collapseScrollThreshold, 8, "tools collapse after 8pt of scroll")
+near(StartMapChrome.collapseScrollThreshold, 8, "tools collapse after 8pt of user scroll")
 check(StartMapChrome.toolCount == 4, "one vertical column of four buttons")
+near(StartMapChrome.userLocateSpanDegrees, 0.008, "locate restores a street-level span")
+near(StartMapChrome.userSpanPreserveMinDegrees, 0.0004, "preserve band starts above a tiny delta")
+near(StartMapChrome.userSpanPreserveMaxDegrees, 0.2, "preserve band stops before continent scale")
+check(
+    StartMapChrome.shouldResetUserSpan(latitudeDelta: 40, longitudeDelta: 40, forceDefault: false),
+    "continent-scale first open resets to street level"
+)
+check(
+    StartMapChrome.shouldResetUserSpan(latitudeDelta: 0.008, longitudeDelta: 0.008, forceDefault: false) == false,
+    "a normal neighborhood span is kept while following"
+)
+check(
+    StartMapChrome.shouldResetUserSpan(latitudeDelta: 0.008, longitudeDelta: 0.008, forceDefault: true),
+    "locate / first frame always restores the default span"
+)
 
 check(
-    StartMapChrome.tools.map(\.label) == ["类型", "路线", "组队", "设置"],
-    "top to bottom: 类型, 路线, 组队, 设置"
+    StartMapChrome.tools.map(\.label) == ["类型", "路线", "组队", "定位"],
+    "top to bottom: 类型, 路线, 组队, 定位"
 )
 check(
     StartMapChrome.tools.map(\.symbol) == [
         "figure.run",
         "point.topleft.down.to.point.bottomright.curvepath",
         "person.2",
-        "gearshape",
+        "location.fill",
     ],
-    "symbols are run, path, two people, gear"
+    "symbols are run, path, two people, locate"
 )
 check(StartMapChrome.typeTool.label == "类型", "type tool is the first column item")
 check(
-    StartMapChrome.companionTools.map(\.label) == ["路线", "组队", "设置"],
+    StartMapChrome.companionTools.map(\.label) == ["路线", "组队", "定位"],
     "companions are the three tools under 类型"
 )
 
 let home = StartMapChrome.typeToolHomeCenter(screenHeight: 852)
 near(home.x, 16 + 22, "type tool home x is column center")
-near(home.y, 326 + 22, "type tool home y is top button center")
+near(home.y, 852 * 0.35 + 22, "type tool home y is top button center on the 35% line")
 let screenCenter = StartMapChrome.typeToolScreenCenter(screenWidth: 393, screenHeight: 852)
 near(screenCenter.x, 196.5, "type tool screen center x")
 near(screenCenter.y, 426, "type tool screen center y")
@@ -78,14 +94,14 @@ let arrived = StartMapChrome.typeToolPosition(progress: 1, screenWidth: 393, scr
 near(arrived.x, screenCenter.x, "progress 1 reaches screen center x")
 near(arrived.y, screenCenter.y, "progress 1 reaches screen center y")
 
-// Records filter: center on the screen horizontal midline.
+// Records filter: top edge on the shared 35% line (same as training first button).
 let filterHome = StartMapChrome.filterToolHomeCenter(screenHeight: 852)
 near(filterHome.x, 16 + 22, "filter tool home x matches the left column")
-near(filterHome.y, 426, "filter tool center sits on the screen midline")
+near(filterHome.y, 852 * 0.35 + 22, "filter tool center sits on the first-button 35% line")
 near(
     filterHome.y,
-    StartMapChrome.toolColumnMidY(screenHeight: 852),
-    "filter tool midline matches the training column midline"
+    StartMapChrome.typeToolHomeCenter(screenHeight: 852).y,
+    "filter tool home matches the training first-button center"
 )
 let filterDocked = StartMapChrome.filterToolPosition(progress: 0, screenWidth: 393, screenHeight: 852)
 near(filterDocked.x, filterHome.x, "filter progress 0 stays at home x")
@@ -94,12 +110,12 @@ let filterArrived = StartMapChrome.filterToolPosition(progress: 1, screenWidth: 
 near(filterArrived.x, screenCenter.x, "filter progress 1 reaches screen center x")
 near(filterArrived.y, screenCenter.y, "filter progress 1 reaches screen center y")
 
-// Route search: docked above import; searching rides 12pt above the keyboard.
+// Route search: docked on the 35% line; searching rides 12pt above the keyboard.
 near(StartMapChrome.searchAboveKeyboardGap, 12, "search field clears the keyboard by 12pt")
 near(
     StartMapChrome.routeSearchChromeTop(searchExpanded: false, screenHeight: 852, keyboardTop: nil),
-    852 / 2 - 8 - 44,
-    "docked search top sits one gap above the screen midline"
+    852 * 0.35,
+    "docked search top sits on the shared 35% line"
 )
 near(
     StartMapChrome.routeSearchChromeTop(searchExpanded: true, screenHeight: 852, keyboardTop: 516),
@@ -149,6 +165,51 @@ check(
 check(
     StartMapChrome.startBottomPadding(mapMaxY: screen, tabBarMinY: screen) == nil,
     "a pill reported flush with the map bottom is ignored"
+)
+
+// MARK: - GPS/GO cancel hold ring
+
+near(StartMapChrome.gpsRingExtra, 10, "green GPS ring is 10pt wider than the button")
+near(StartMapChrome.cancelRingExtra, 10, "red cancel ring is 10pt wider than the green ring")
+near(StartMapChrome.gpsRingDiameter, 82, "GPS ring diameter is 72 + 10")
+near(StartMapChrome.cancelRingDiameter, 92, "cancel ring diameter is 82 + 10")
+check(StartMapChrome.cancelHoldSeconds == 1.5, "cancel hold lasts one and a half seconds")
+near(
+    ChromeLength(StartMapChrome.cancelHoldProgress(elapsed: 0)),
+    0,
+    "cancel ring starts empty"
+)
+near(
+    ChromeLength(StartMapChrome.cancelHoldProgress(elapsed: 0.75)),
+    0.5,
+    "cancel ring is half full at 0.75s"
+)
+near(
+    ChromeLength(StartMapChrome.cancelHoldProgress(elapsed: 1.5)),
+    1,
+    "cancel ring closes at 1.5s"
+)
+near(
+    ChromeLength(StartMapChrome.cancelHoldProgress(elapsed: 2)),
+    1,
+    "cancel progress clamps at 1"
+)
+near(
+    ChromeLength(StartMapChrome.cancelHoldProgress(elapsed: -1)),
+    0,
+    "negative elapsed stays empty"
+)
+check(
+    StartMapChrome.isCancelHoldTap(progress: 0.05),
+    "a quick release still counts as a GO tap"
+)
+check(
+    !StartMapChrome.isCancelHoldTap(progress: StartMapChrome.cancelHoldTapMaxProgress),
+    "reaching the tap ceiling abandons cancel without starting"
+)
+check(
+    !StartMapChrome.isCancelHoldTap(progress: 0.5),
+    "a half-finished cancel hold is not a GO tap"
 )
 
 if failures.isEmpty {

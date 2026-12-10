@@ -29,6 +29,180 @@ enum HealthSeries {
         return capped(points)
     }
 
+    /// Heart rate from the workout end through the next two minutes.
+    /// `SeriesPoint.second` is seconds after the workout ended.
+    enum Recovery {
+        static let window: TimeInterval = 120
+
+        struct Reading: Equatable {
+            /// Last heart rate at the workout end. `0` when that sample is missing.
+            var finish: Double
+            /// Finish minus the latest sample inside the window. Nil when either end is missing.
+            var drop: Double?
+            var points: [SeriesPoint]
+        }
+
+        /// Samples whose end falls in `(workoutEnd, workoutEnd + 2 min]`, plus the
+        /// finish rate at second 0 when the workout itself recorded one.
+        /// No post-workout sample means an empty series: the finish rate alone is not recovery.
+        static func series(
+            during heartRate: [SeriesPoint],
+            after samples: [HealthQuantitySample],
+            workoutEnd: Date,
+            elapsed: TimeInterval
+        ) -> [SeriesPoint] {
+            let later = samples.compactMap { sample -> SeriesPoint? in
+                let second = sample.end.timeIntervalSince(workoutEnd)
+                guard second.isFinite, second > 0, second <= window else { return nil }
+                guard sample.value.isFinite, sample.value > 0 else { return nil }
+                return SeriesPoint(second: second, value: sample.value)
+            }
+            guard !later.isEmpty else { return [] }
+            var points = later
+            if let finish = finishRate(heartRate, elapsed: elapsed) {
+                points.append(SeriesPoint(second: 0, value: finish))
+            }
+            return HealthSeries.capped(points)
+        }
+
+        /// Last positive sample in the final two minutes of the workout.
+        /// The session average sits below the finish, so it is not a stand-in.
+        static func finishRate(_ heartRate: [SeriesPoint], elapsed: TimeInterval) -> Double? {
+            guard elapsed.isFinite, elapsed > 0 else { return nil }
+            let nearEnd = heartRate.filter { point in
+                point.second.isFinite && point.value.isFinite && point.value > 0
+                    && point.second >= elapsed - window && point.second <= elapsed + 5
+            }
+            return nearEnd.max { $0.second < $1.second }?.value
+        }
+
+        static func reading(_ points: [SeriesPoint]) -> Reading {
+            let usable = points.filter { point in
+                point.second.isFinite && point.value.isFinite && point.value > 0
+                    && point.second >= 0 && point.second <= window + 0.5
+            }.sorted { $0.second < $1.second }
+            guard let first = usable.first else {
+                return Reading(finish: 0, drop: nil, points: [])
+            }
+            let anchored = first.second <= 5
+            let finish = anchored ? first.value : 0
+            let drop: Double?
+            if finish > 0, let last = usable.last, last.second > first.second {
+                drop = finish - last.value
+            } else {
+                drop = nil
+            }
+            return Reading(finish: finish, drop: drop, points: usable)
+        }
+
+        /// Stored post-workout samples win. Older imports only kept the absolute
+        /// rate about one minute later; that becomes a point at 60s until a refresh
+        /// replaces it with the two-minute series.
+        ///
+        /// Second 0 is always the finish rate on the heart series this record
+        /// actually kept. Merge can keep the phone's heart chart and a recovery
+        /// series anchored to a different Health sample.
+        static func displayPoints(for workout: WorkoutRecord) -> [SeriesPoint] {
+            let stored = reading(workout.heartRateRecovery).points
+            let points: [SeriesPoint]
+            if !stored.isEmpty {
+                points = stored
+            } else {
+                let recovered = workout.aerobicRecoveryHeartRate
+                guard recovered.isFinite, recovered > 0,
+                      let finish = finishRate(workout.heartRate, elapsed: workout.elapsedDuration) else {
+                    return []
+                }
+                points = [
+                    SeriesPoint(second: 0, value: finish),
+                    SeriesPoint(second: 60, value: recovered)
+                ]
+            }
+            return withFinishAnchor(points, heartRate: workout.heartRate, elapsed: workout.elapsedDuration)
+        }
+
+        /// Puts the heart-chart finish at second 0. Later samples stay.
+        /// No finish in the last two minutes leaves the series as stored.
+        static func withFinishAnchor(
+            _ points: [SeriesPoint],
+            heartRate: [SeriesPoint],
+            elapsed: TimeInterval
+        ) -> [SeriesPoint] {
+            guard let finish = finishRate(heartRate, elapsed: elapsed) else { return points }
+            var rest = points.filter { $0.second > 0 }
+            rest.append(SeriesPoint(second: 0, value: finish))
+            return HealthSeries.capped(rest)
+        }
+
+        static func dropText(_ drop: Double?) -> String {
+            guard let drop, drop.isFinite else { return "—" }
+            return String(Int(drop.rounded()))
+        }
+
+        /// Heart rate labels on the drawn line.
+        /// 1:00 and 2:00 are included when the line covers that second.
+        /// A line that stops short of 2:00 labels the last sample instead.
+        /// Inside a minute, a sample within half a second wins; otherwise the
+        /// value is the straight segment between the samples on either side.
+        /// A minute caption within 12 seconds of the last sample is left off,
+        /// so the two numbers do not sit on the same part of the line.
+        static func minuteValues(in points: [SeriesPoint]) -> [SeriesPoint] {
+            var marks = [60.0, 120.0].compactMap { second -> SeriesPoint? in
+                guard let value = value(at: second, points: points) else { return nil }
+                return SeriesPoint(second: second, value: value)
+            }
+            guard !marks.contains(where: { abs($0.second - window) < 0.5 }),
+                  let last = lastSample(in: points) else {
+                return marks
+            }
+            if marks.contains(where: { abs($0.second - last.second) < 0.5 }) {
+                return marks
+            }
+            marks.removeAll { abs($0.second - last.second) <= 12 }
+            marks.append(SeriesPoint(second: last.second, value: last.value))
+            return marks.sorted { $0.second < $1.second }
+        }
+
+        /// Latest usable sample. Two readings at the same second keep the later one.
+        /// A single sample is not a line, so it is not labeled.
+        private static func lastSample(in points: [SeriesPoint]) -> SeriesPoint? {
+            var last: SeriesPoint?
+            var count = 0
+            for point in points {
+                guard point.second.isFinite, point.value.isFinite, point.value > 0,
+                      point.second >= 0, point.second <= window + 0.5 else { continue }
+                count += 1
+                if let current = last, point.second < current.second { continue }
+                last = point
+            }
+            guard count >= 2 else { return nil }
+            return last
+        }
+
+        static func value(at target: Double, points: [SeriesPoint]) -> Double? {
+            guard target.isFinite else { return nil }
+            let usable = points.filter { point in
+                point.second.isFinite && point.value.isFinite && point.value > 0
+                    && point.second >= 0 && point.second <= window + 0.5
+            }.sorted { $0.second < $1.second }
+            guard let first = usable.first, let last = usable.last, usable.count >= 2 else { return nil }
+            // The label sits on the line. A nearby sample past either end does not extend it.
+            guard target >= first.second, target <= last.second else { return nil }
+            if let nearest = usable.min(by: { abs($0.second - target) < abs($1.second - target) }),
+               abs(nearest.second - target) < 0.5 {
+                return nearest.value
+            }
+            guard let upper = usable.firstIndex(where: { $0.second >= target }), upper > 0 else { return nil }
+            let left = usable[upper - 1]
+            let right = usable[upper]
+            let span = right.second - left.second
+            guard span > 0 else { return nil }
+            let value = left.value + (target - left.second) / span * (right.value - left.value)
+            guard value.isFinite, value > 0 else { return nil }
+            return value
+        }
+    }
+
     /// HealthKit reports running ground-contact time in seconds.
     static func groundContactMilliseconds(
         _ samples: [HealthQuantitySample],
@@ -112,7 +286,13 @@ enum HealthSeries {
             referenceDistanceMeters: referenceDistanceMeters
         )
         let progress = progressSeries(sampled)
-        let routeUsable = followed.count >= 2 && (followed.last?.meters ?? 0) >= 50
+        let routeMeters = followed.last?.meters ?? 0
+        // A long trace can replace the distance curve. A trace under 50 m only
+        // stands in when the workout itself is that short, so a 10 m blip cannot
+        // replace a real kilometer curve.
+        let routeUsable = followed.count >= 2
+            && Format.showsListedKilometer(routeMeters)
+            && (routeMeters >= 50 || (referenceDistanceMeters.isFinite && referenceDistanceMeters < 50))
         let official = trustedOfficialDistance(progress, officialMeters: referenceDistanceMeters)
         let paceTimeline: [TimedDistance]
         if routeUsable {
@@ -222,8 +402,10 @@ enum HealthSeries {
         _ timeline: [TimedDistance],
         officialMeters: Double
     ) -> [TimedDistance] {
-        guard let last = timeline.last, last.meters >= 50,
-              officialMeters.isFinite, officialMeters >= 50 else { return timeline }
+        guard let last = timeline.last,
+              Format.showsListedKilometer(last.meters),
+              officialMeters.isFinite,
+              Format.showsListedKilometer(officialMeters) else { return timeline }
         let ratio = officialMeters / last.meters
         guard ratio >= 0.5, ratio <= 2 else { return timeline }
         guard abs(last.meters - officialMeters) > 0.5 else { return timeline }
@@ -373,8 +555,10 @@ enum HealthSeries {
 
     /// Distance samples are the official curve when they land within 15% of the workout total.
     private static func trustedOfficialDistance(_ progress: [SeriesPoint], officialMeters: Double) -> Bool {
-        guard let last = progress.last, last.value >= 50,
-              officialMeters.isFinite, officialMeters >= 50 else { return false }
+        guard let last = progress.last,
+              Format.showsListedKilometer(last.value),
+              officialMeters.isFinite,
+              Format.showsListedKilometer(officialMeters) else { return false }
         let ratio = officialMeters / last.value
         return ratio >= 0.85 && ratio <= 1.15
     }
@@ -592,7 +776,7 @@ enum HealthSeries {
         let leftover = officialMeters - Double(boundaries.count) * 1000
         let endWall = elapsed > startWall ? elapsed : startWall
         let partialDt = movingSeconds(from: startWall, to: endWall, pauses: pauses)
-        if leftover > 30, partialDt > 0 {
+        if Format.showsListedKilometer(leftover), partialDt > 0 {
             rows.append(KilometerSplit(
                 index: rows.count + 1,
                 paceSecPerKm: partialDt / (leftover / 1000),
@@ -647,7 +831,7 @@ enum HealthSeries {
         pauses: [WorkoutPause],
         fitDuration: Bool
     ) -> [KilometerSplit] {
-        guard let first = timeline.first, let last = timeline.last, last.meters > 30 else { return [] }
+        guard let first = timeline.first, let last = timeline.last, Format.showsListedKilometer(last.meters) else { return [] }
         var splits: [KilometerSplit] = []
         var splitStartWall = first.second
         var splitStartMoving = first.movingSecond
@@ -681,7 +865,7 @@ enum HealthSeries {
         }
         let leftover = last.meters - Double(nextKilometer - 1) * 1000
         let dt = max(0, last.movingSecond - splitStartMoving)
-        if leftover > 30, dt > 0 {
+        if Format.showsListedKilometer(leftover), dt > 0 {
             splits.append(KilometerSplit(
                 index: splits.count + 1,
                 paceSecPerKm: dt / (leftover / 1000),
@@ -781,7 +965,7 @@ extension WorkoutRecord {
     /// sources exists, stored rows that already use the official distance are kept,
     /// and anything else is rebuilt from the route.
     var resolvedSplits: [KilometerSplit] {
-        guard distanceMeters > 30 else { return splits }
+        guard Format.showsListedKilometer(distanceMeters) else { return splits }
         let official = HealthSeries.splits(
             distanceProgress: distanceProgress,
             pauses: pauseIntervals,
@@ -820,14 +1004,14 @@ extension WorkoutRecord {
 
     /// True when the saved rows already use the official distance, including a measured leftover.
     private func splitsMatchOfficialDistance() -> Bool {
-        guard distanceMeters >= 50, !splits.isEmpty else { return false }
+        guard Format.showsListedKilometer(distanceMeters), !splits.isEmpty else { return false }
         guard splits.allSatisfy({ $0.durationSeconds > 0 }) else { return false }
         let full = Int(distanceMeters / 1000)
         let remainder = distanceMeters - Double(full) * 1000
         let completed = splits.filter { !$0.partial }
         guard completed.count == full else { return false }
         guard completed.allSatisfy({ abs($0.distanceMeters - 1000) < 5 }) else { return false }
-        if remainder > 30 {
+        if Format.showsListedKilometer(remainder) {
             guard let last = splits.last, last.partial, last.distanceMeters > 0 else { return false }
             guard abs(last.distanceMeters - remainder) < 15 else { return false }
         } else if splits.contains(where: \.partial) {

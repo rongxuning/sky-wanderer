@@ -23,10 +23,11 @@ enum RecordListFilter {
 ///
 /// The map is a fixed rectangle on the left (`mapWidth` × `mapHeight`). The
 /// metrics stack height matches `mapHeight`. Distance is leading and duration
-/// is trailing in equal halves. Secondary metrics are the value row only:
-/// first leading, middle centered, last trailing so the last cell shares
-/// duration’s right edge. The map and the metrics together sit 10pt inside every
-/// card edge.
+/// is trailing in equal halves. Secondary metrics are the value row only.
+/// One to three cells use equal columns: first leading, middle centered, last
+/// trailing, so the last cell shares duration’s right edge. Four cells use
+/// equal gaps instead (`RecordListSecondarySpacing`). The map and the metrics
+/// together sit 10pt inside every card edge.
 enum RecordListCardLayout {
     /// Card height: vertical insets plus the fixed text / map height.
     static var standardHeight: Double {
@@ -48,13 +49,31 @@ enum RecordListCardLayout {
     /// Horizontal gap reserved beside the sticky month title.
     /// Same value as `SkyTheme.Spacing.related`.
     static let headerGap = 8.0
-    /// Space under the header row before the list starts.
+    /// Sticky top chrome height below the status bar. Shared by records,
+    /// analysis, and routes so the three tabs line up.
+    static let headerBarHeight = 40.0
+    /// Legacy bottom inset under the old chip header row. Prefer
+    /// `headerBarHeight` for the sticky chrome.
     static let filterBarBottom = 10.0
     /// Legacy chip metrics — kept for routes header height math.
     static let filterChipGap = 8.0
     static let filterChipPaddingH = 12.0
     static let filterChipPaddingV = 7.0
-    static let firstCardGap = 10.0
+    /// Gap between the sticky header and the first scroll-area card.
+    /// Shared by records, analysis, and routes.
+    static let firstCardGap = 4.0
+    /// Analysis top-right 周/月/年/总 capsule cell (fits inside `headerBarHeight`).
+    static let analysisPeriodCell = 28.0
+    /// Label inside each analysis period cell.
+    static let analysisPeriodFont = 12.0
+    /// Inset of the selected white circle from the cell edge.
+    static let analysisPeriodCircleInset = 2.0
+    /// Outer padding around the period cells inside the dark capsule.
+    static let analysisPeriodCapsulePad = 2.0
+    /// Value size on 总-mode year cards. Label is `analysisYearLabelFont`.
+    static let analysisYearValueFont = 15.0
+    /// Label size on 总-mode year cards — 4pt under the value.
+    static let analysisYearLabelFont = analysisYearValueFont - 4.0
     /// Top inset of an in-list year-month label. Half of `SkyTheme.Spacing.section`.
     static let monthSectionTop = 12.0
     /// Bottom inset under an in-list year-month label before the first card.
@@ -242,8 +261,9 @@ struct RecordListSecondaryMetric: Equatable, Identifiable {
         if load != "—" {
             items.append(RecordListSecondaryMetric(column: .load, value: load))
         }
-        if RecordListCardText.score != "—" {
-            items.append(RecordListSecondaryMetric(column: .score, value: RecordListCardText.score))
+        let score = RecordListCardText.score(of: workout)
+        if score != "—" {
+            items.append(RecordListSecondaryMetric(column: .score, value: score))
         }
         return items
     }
@@ -252,6 +272,7 @@ struct RecordListSecondaryMetric: Equatable, Identifiable {
 /// Horizontal alignment inside an equal-width secondary column.
 /// First leading, middle centered, last trailing — so three cells read evenly
 /// and the last cell shares the duration’s right edge.
+/// Used only when `RecordListSecondaryDistribution` is `equalColumns`.
 enum RecordListSecondaryColumnAlign: Equatable {
     case leading
     case center
@@ -262,6 +283,60 @@ enum RecordListSecondaryColumnAlign: Equatable {
         if index == 0 { return .leading }
         if index == count - 1 { return .trailing }
         return .center
+    }
+}
+
+/// How the lower metric row shares the track.
+enum RecordListSecondaryDistribution: Equatable {
+    /// Equal-width columns. Alignment comes from `RecordListSecondaryColumnAlign`.
+    case equalColumns
+    /// Intrinsic widths and equal gaps. First cell leading, last cell trailing.
+    case evenGaps
+
+    /// Four cells in equal columns do not space evenly. The two centered
+    /// middles (配速 and 负荷) sit one column apart at their centers, so the
+    /// gap between them is tighter than the gaps beside 心率 and 评分.
+    /// Even gaps keep the first cell on the distance’s leading edge and the
+    /// last on the duration’s trailing edge, with the same space between each pair.
+    static func resolve(count: Int) -> RecordListSecondaryDistribution {
+        count >= 4 ? .evenGaps : .equalColumns
+    }
+}
+
+/// Frames for the even-gap secondary row. Foundation-only so the list check
+/// can lock the spacing without SwiftUI.
+enum RecordListSecondarySpacing {
+    struct Frame: Equatable {
+        var x: Double
+        var width: Double
+    }
+
+    /// Places each cell at its own width across `rowWidth`.
+    /// The first cell starts at 0. The last cell ends at `rowWidth`.
+    /// Leftover width is split into equal gaps. When the cells are wider
+    /// than the row, each width scales down by the same factor and the gaps
+    /// are 0, so the row still ends on the trailing edge.
+    static func evenGapFrames(cellWidths: [Double], rowWidth: Double) -> [Frame] {
+        guard !cellWidths.isEmpty else { return [] }
+        var widths = cellWidths.map { $0.isFinite ? max(0, $0) : 0 }
+        let row = rowWidth.isFinite ? max(0, rowWidth) : 0
+        if widths.count == 1 {
+            let width = row > 0 ? min(widths[0], row) : widths[0]
+            return [Frame(x: 0, width: width)]
+        }
+        let content = widths.reduce(0, +)
+        if content > row, content > 0 {
+            let scale = row / content
+            widths = widths.map { $0 * scale }
+        }
+        let fitted = widths.reduce(0, +)
+        let gap = (row - fitted) / Double(widths.count - 1)
+        var x = 0.0
+        return widths.map { width in
+            let frame = Frame(x: x, width: width)
+            x += width + gap
+            return frame
+        }
     }
 }
 
@@ -284,10 +359,10 @@ enum RecordListCardText {
         return String(format: "%02d:%02d:%02d", seconds / 3600, (seconds % 3600) / 60, seconds % 60)
     }
 
-    /// One decimal and 公里, or 「—」 at or below 1 meter.
+    /// Two decimals and 公里, or 「—」 at or below 1 meter.
     static func distance(_ meters: Double) -> String {
         guard meters.isFinite, meters > 1 else { return "—" }
-        return String(format: "%.1f", meters / 1000) + "公里"
+        return String(format: "%.2f", meters / 1000) + "公里"
     }
 
     /// Whole kilocalories and 千卡, or 「—」 when none were recorded.
@@ -308,8 +383,11 @@ enum RecordListCardText {
         load > 0 ? "\(load)" : "—"
     }
 
-    /// `WorkoutRecord` has no per-record score. The list does not invent one.
-    static let score = "—"
+    /// Weighted composite of this workout's eight axes. `0` stays 「—」 and the cell is omitted.
+    static func score(of workout: WorkoutRecord) -> String {
+        let composite = AnalysisScore.session(workout).composite
+        return composite > 0 ? "\(composite)" : "—"
+    }
 
     private static let startFormatter: DateFormatter = {
         let formatter = DateFormatter()
@@ -332,13 +410,13 @@ enum RecordListCardText {
 /// Copy for the load and score explanation.
 ///
 /// Load is the existing Edwards TRIMP integer from `TrainingEstimate.sessionLoad`.
-/// It is not an arbitrary unit. The list score is absent: analysis uses a separate
-/// duration-weighted heart-rate intensity, and that number is not written onto the row.
+/// The list score is `AnalysisScore.session`'s composite for this workout. It is
+/// not the analysis page's duration-weighted heart-rate intensity, and it is not stored.
 enum RecordMetricHelp {
     static let title = "指标说明"
     static let loadTitle = "训练负荷"
     static let loadBody = "单次负荷是 Edwards TRIMP 的整数。各心率区间的训练分钟分别乘 1、2、3、4、5，相加后四舍五入。区间与详情页心率区间相同，参考最大心率 190：低于 114、114–132、133–151、152–170、171 及以上。有心率序列时按各区时间计算，暂停空档不计入。没有序列、但平均心率大于 0 时，整段训练时间记入该心率所在的区间。没有可用心率时，列表不展示负荷。"
     static let scoreTitle = "训练评分"
-    static let scoreBody = "单次记录没有评分字段，所以列表不展示评分。分析页的训练评分是另一项汇总：只计入有心率的记录，强度为平均心率除以 180、上限 100，再按经过时间加权。列表不把这项汇总写进每一行。"
+    static let scoreBody = "单次评分是这一次八维的加权综合分，0 到 100。体力、力量、爆发、多样、技术、经验、意志、恢复只看这一次的心率区间、爬升、时长和跑姿，不读其他日子。权重与分析页八维相同。分析页另有一项训练评分：有心率的记录按平均心率除以 180、上限 100，再按经过时间加权，和这一格不是同一个数。综合分为 0 时列表不展示评分。"
     static let missing = "没有数值的指标不出现在列表卡片上，不是 0。"
 }

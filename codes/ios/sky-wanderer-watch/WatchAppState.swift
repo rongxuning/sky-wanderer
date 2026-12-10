@@ -15,8 +15,9 @@ final class WatchAppState: ObservableObject {
             let needsLines = loaded.workouts.contains { RecordMotivation.storedLine($0.motivationLine) == nil }
             Self.ensurePresetRoute(&loaded)
             RecordMotivation.assignMissing(&loaded.workouts)
+            let routesDetached = RouteTrackStore.migrate(&loaded.routes)
             database = loaded
-            if loaded.workouts.count != before || needsLines || loaded.routes.count != routeCount {
+            if loaded.workouts.count != before || needsLines || loaded.routes.count != routeCount || routesDetached {
                 AppFiles.save(loaded, name: filename)
             }
         } else {
@@ -78,14 +79,17 @@ final class WatchAppState: ObservableObject {
         mutate { database in
             let previous = database.workouts.first { existing in
                 if existing.id == record.id { return true }
-                if let healthID = record.healthKitUUID, existing.healthKitUUID == healthID {
+                if let healthID = WorkoutDenylist.healthIdentity(record.healthKitUUID),
+                   WorkoutDenylist.healthIdentity(existing.healthKitUUID) == healthID {
                     return true
                 }
                 return false
             }
             database.workouts.removeAll { $0.id == record.id }
-            if let healthID = record.healthKitUUID {
-                database.workouts.removeAll { $0.healthKitUUID == healthID }
+            if let healthID = WorkoutDenylist.healthIdentity(record.healthKitUUID) {
+                database.workouts.removeAll {
+                    WorkoutDenylist.healthIdentity($0.healthKitUUID) == healthID
+                }
             }
             var record = record
             if RecordMotivation.storedLine(record.motivationLine) == nil {
@@ -95,6 +99,82 @@ final class WatchAppState: ObservableObject {
             database.workouts.sort { $0.start > $1.start }
             RecordMotivation.assignMissing(&database.workouts)
         }
+    }
+
+    func markPendingHealthWrite(workoutID: UUID) {
+        mutate { database in
+            database.markPendingSkyHealthWrite(workoutID)
+        }
+    }
+
+    func clearPendingHealthWrite(workoutID: UUID) {
+        mutate { database in
+            database.clearPendingSkyHealthWrite(workoutID)
+        }
+    }
+
+    func attachHealthKitWrite(workoutID: UUID, healthKitUUID: String) {
+        guard let id = WorkoutDenylist.healthIdentity(healthKitUUID) else { return }
+        mutate { database in
+            guard let index = database.workouts.firstIndex(where: { $0.id == workoutID }) else { return }
+            let previous = WorkoutDenylist.healthIdentity(database.workouts[index].healthKitUUID)
+            if let previous, previous != id {
+                database.deletedWorkouts.rememberHealthKitUUID(previous)
+                database.workouts.removeAll {
+                    $0.id != workoutID && WorkoutDenylist.healthIdentity($0.healthKitUUID) == previous
+                }
+            }
+            database.workouts[index].healthKitUUID = id
+            database.rememberSkyHealthWrite(id)
+            database.clearPendingSkyHealthWrite(workoutID)
+            database.workouts.removeAll {
+                $0.id != workoutID && WorkoutDenylist.healthIdentity($0.healthKitUUID) == id
+            }
+        }
+    }
+
+    @discardableResult
+    func foldParallelHealthWorkouts(around anchor: WorkoutRecord) async -> AppleHealth.FoldParallelOutcome {
+        guard database.isSkyHealthWrite(anchor.healthKitUUID) else {
+            return .empty
+        }
+        let parallels = await AppleHealth.parallelWorkouts(around: anchor)
+        let foreignIDs = parallels.filter { !$0.ownedBySky }.map(\.healthKitUUID)
+        let deletableOwned = parallels.compactMap { row -> String? in
+            guard row.ownedBySky else { return nil }
+            if database.isSkyHealthWrite(row.healthKitUUID) { return nil }
+            return row.healthKitUUID
+        }
+        let deletedOwned = await AppleHealth.deleteOwnedWorkouts(uuids: deletableOwned)
+        let deletedSet = Set(deletedOwned.compactMap { WorkoutDenylist.healthIdentity($0) })
+        let undeletedOwned = deletableOwned.filter {
+            guard let id = WorkoutDenylist.healthIdentity($0) else { return true }
+            return !deletedSet.contains(id)
+        }
+        mutate { database in
+            var denyIDs = Set(
+                (foreignIDs + deletedOwned + undeletedOwned).compactMap { WorkoutDenylist.healthIdentity($0) }
+            )
+            denyIDs = Set(denyIDs.filter { !database.isSkyHealthWrite($0) })
+            for row in database.workouts where row.id != anchor.id {
+                guard let healthID = WorkoutDenylist.healthIdentity(row.healthKitUUID) else { continue }
+                if database.isSkyHealthWrite(healthID) { continue }
+                if WorkoutOverlap.isParallel(anchor, row) {
+                    denyIDs.insert(healthID)
+                }
+            }
+            for healthID in denyIDs {
+                database.deletedWorkouts.rememberHealthKitUUID(healthID)
+                database.workouts.removeAll {
+                    WorkoutDenylist.healthIdentity($0.healthKitUUID) == healthID
+                }
+            }
+        }
+        return AppleHealth.FoldParallelOutcome(
+            foreignHealthUUIDs: foreignIDs,
+            deletedOwnedUUIDs: deletedOwned,
+            undeletedOwnedUUIDs: undeletedOwned
+        )
     }
 
     func importFromApple() async {
@@ -111,7 +191,13 @@ final class WatchAppState: ObservableObject {
         }
         guard !outcome.failed, !outcome.cancelled else { return }
         mutate { database in
-            WorkoutImport.merge(outcome.records, into: &database.workouts, skipping: database.deletedWorkouts)
+            WorkoutImport.merge(
+                outcome.records,
+                into: &database.workouts,
+                skipping: &database.deletedWorkouts,
+                skyWritten: Set(database.skyWrittenHealthKitUUIDs),
+                pendingSkyHealthWriteIDs: Set(database.pendingSkyHealthWriteIDs)
+            )
         }
     }
 

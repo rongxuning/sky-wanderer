@@ -5,6 +5,13 @@ enum Format {
         String(format: "%.2f", meters / 1000)
     }
 
+    /// True when this length still prints as at least 0.01 km.
+    /// A shorter tail rounds to 0.00 and is not its own split row.
+    static func showsListedKilometer(_ meters: Double) -> Bool {
+        guard meters.isFinite, meters > 0 else { return false }
+        return kilometers(meters) != kilometers(0)
+    }
+
     static func pace(_ secondsPerKm: Double) -> String {
         guard secondsPerKm.isFinite, secondsPerKm > 0, secondsPerKm < 3_600 else { return "—" }
         let total = Int(secondsPerKm.rounded())

@@ -11,6 +11,32 @@ typealias ChromeLength = Double
 enum StartMapChrome {
     /// Circular primary button. One per screen.
     static let startDiameter: ChromeLength = 72
+    /// Green GPS progress ring sits this much wider than the button.
+    static let gpsRingExtra: ChromeLength = 10
+    /// Red cancel ring sits this much wider than the green GPS ring.
+    static let cancelRingExtra: ChromeLength = 10
+    /// Hold GPS/GO this long to unwind back to 开始.
+    static let cancelHoldSeconds: TimeInterval = 1.5
+    /// Release below this cancel-ring fill still counts as a GO tap (~0.18s).
+    static let cancelHoldTapMaxProgress: Double = 0.12
+
+    static var gpsRingDiameter: ChromeLength { startDiameter + gpsRingExtra }
+    static var cancelRingDiameter: ChromeLength { gpsRingDiameter + cancelRingExtra }
+
+    /// 0…1 fill for the cancel ring while the finger stays down.
+    static func cancelHoldProgress(
+        elapsed: TimeInterval,
+        duration: TimeInterval = cancelHoldSeconds
+    ) -> Double {
+        guard duration > 0 else { return 1 }
+        return max(0, min(1, elapsed / duration))
+    }
+
+    /// True when a release should still fire GO instead of abandoning a cancel hold.
+    static func isCancelHoldTap(progress: Double) -> Bool {
+        progress < cancelHoldTapMaxProgress
+    }
+
     /// Gap from the bottom edge of Start to the top edge of the glass pill.
     /// An earlier draft used 8; the map needs the extra air.
     static let gapAboveTabBar: ChromeLength = 16
@@ -21,14 +47,35 @@ enum StartMapChrome {
     static let toolGap: ChromeLength = 8
     static let toolLeading: ChromeLength = 16
     static let toolCount = 4
+    /// Start-map locate. Latitude/longitude delta for a street-level “normal” zoom.
+    static let userLocateSpanDegrees: ChromeLength = 0.008
+    /// Keep a pinch/zoom only inside this band; continent-scale cameras reset to `userLocateSpanDegrees`.
+    static let userSpanPreserveMinDegrees: ChromeLength = 0.0004
+    static let userSpanPreserveMaxDegrees: ChromeLength = 0.2
+
+    /// Whether locating / first frame should replace the current camera span.
+    /// Continent-scale and tiny spans reset; a normal street/neighborhood span is kept
+    /// unless `forceDefault` (first open or the locate button).
+    static func shouldResetUserSpan(
+        latitudeDelta: Double,
+        longitudeDelta: Double,
+        forceDefault: Bool
+    ) -> Bool {
+        if forceDefault { return true }
+        let minimum = Double(userSpanPreserveMinDegrees)
+        let maximum = Double(userSpanPreserveMaxDegrees)
+        let latitudeOK = latitudeDelta > minimum && latitudeDelta < maximum
+        let longitudeOK = longitudeDelta > minimum && longitudeDelta < maximum
+        return !(latitudeOK && longitudeOK)
+    }
     /// Collapsed left-tool grip on 训练详情 / 记录列表 / 路线列表.
     static let collapsedRailWidth: ChromeLength = 5
-    /// Detail’s standard collapsed column: 分享 / 分段 / 回到轨迹 (three tools).
-    static let collapsedRailToolCount = 3
+    /// Detail’s standard collapsed column: 分享 / 路线 / 回到轨迹 / 轨迹回放 (four tools).
+    static let collapsedRailToolCount = 4
     /// Drawn height is this fraction of the standard detail column height.
     static let collapsedRailHeightFactor: ChromeLength = 0.5
     /// Shared collapsed-rail height for every page that supports collapse.
-    /// `(3 × 44 + 2 × 8) × 0.5 = 74`.
+    /// `(4 × 44 + 3 × 8) × 0.5 = 100`.
     static var collapsedRailHeight: ChromeLength {
         let tools = ChromeLength(collapsedRailToolCount)
         let column = tools * toolDiameter + (tools - 1) * toolGap
@@ -36,7 +83,7 @@ enum StartMapChrome {
     }
     /// Tappable strip wider than the drawn rail so the grip stays easy to hit.
     static let collapsedRailHitWidth: ChromeLength = 28
-    /// Scroll past this offset collapses the left tools into the rail.
+    /// User finger-scroll past this offset collapses the left tools into the rail.
     static let collapseScrollThreshold: ChromeLength = 8
 
     /// Horizontal center for `.position` when the left tools are collapsed.
@@ -57,10 +104,14 @@ enum StartMapChrome {
         ChromeLength(toolCount) * toolDiameter + ChromeLength(toolCount - 1) * toolGap
     }
 
-    /// Top of the icon column when it is centered on a screen of `screenHeight`.
-    /// On an 852pt phone this is 326, so the 200pt column runs to 526.
+    /// Screen-height fraction for the top edge of the first left-tool button.
+    /// Use the 35% line from the top.
+    static let toolColumnTopFraction: ChromeLength = 0.35
+
+    /// Top edge of the first left-tool button on a screen of `screenHeight`.
+    /// On an 852pt phone this is 298.2; a 200pt four-button column then runs to 498.2.
     static func toolColumnOriginY(screenHeight: ChromeLength) -> ChromeLength {
-        max(0, (screenHeight - toolColumnHeight) / 2)
+        max(0, screenHeight * toolColumnTopFraction)
     }
 
     /// Horizontal midline of the left tool column.
@@ -76,12 +127,12 @@ enum StartMapChrome {
         )
     }
 
-    /// Records-page filter tool while docked. Center sits on the screen
-    /// horizontal midline (`screenHeight / 2`), same as the training column.
+    /// Records-page filter tool while docked. Top edge shares the 35% line with
+    /// the training column’s first button.
     static func filterToolHomeCenter(screenHeight: ChromeLength) -> (x: ChromeLength, y: ChromeLength) {
         (
             toolLeading + toolDiameter / 2,
-            screenHeight / 2
+            toolColumnOriginY(screenHeight: screenHeight) + toolDiameter / 2
         )
     }
 
@@ -108,8 +159,7 @@ enum StartMapChrome {
         )
     }
 
-    /// Records filter flight: docked on the screen midline → screen center.
-    /// Docked Y already matches the roulette midline, so flight is mostly horizontal.
+    /// Records filter flight: docked on the 35% line → screen center.
     static func filterToolPosition(
         progress: ChromeLength,
         screenWidth: ChromeLength,
@@ -124,9 +174,9 @@ enum StartMapChrome {
         )
     }
 
-    /// Route-list search chrome. Docked: search sits above import with import's
-    /// top on the screen midline. Searching: the search row’s bottom sits
-    /// 12pt above `keyboardTop`, measured in the same space as `screenHeight`.
+    /// Route-list search chrome. Docked: search (first button) top sits on the
+    /// shared 35% line. Searching: the search row’s bottom sits 12pt above
+    /// `keyboardTop`, measured in the same space as `screenHeight`.
     /// Without a keyboard frame, it rests 12pt above the view’s bottom edge.
     static func routeSearchChromeTop(
         searchExpanded: Bool,
@@ -134,7 +184,7 @@ enum StartMapChrome {
         keyboardTop: ChromeLength?
     ) -> ChromeLength {
         guard searchExpanded else {
-            return screenHeight / 2 - toolGap - toolDiameter
+            return toolColumnOriginY(screenHeight: screenHeight)
         }
         let bottomEdge = keyboardTop ?? screenHeight
         return bottomEdge - searchAboveKeyboardGap - toolDiameter
@@ -157,7 +207,7 @@ enum StartMapChrome {
         Tool(symbol: "figure.run", label: "类型"),
         Tool(symbol: "point.topleft.down.to.point.bottomright.curvepath", label: "路线"),
         Tool(symbol: "person.2", label: "组队"),
-        Tool(symbol: "gearshape", label: "设置"),
+        Tool(symbol: "location.fill", label: "定位"),
     ]
 
     static var typeTool: Tool { tools[0] }

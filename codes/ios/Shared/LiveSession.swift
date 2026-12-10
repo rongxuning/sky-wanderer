@@ -39,6 +39,8 @@ final class LiveSession: ObservableObject {
 
     @Published var phase: Phase = .idle
     @Published var paused = false
+    /// True while the end-review sheet is up. `resume()` is refused until it is released.
+    @Published private(set) var reviewHold = false
     @Published var simulating = false
     @Published var statusText = ""
     @Published var elapsed: TimeInterval = 0
@@ -57,12 +59,18 @@ final class LiveSession: ObservableObject {
     @Published private(set) var heartSeries: [SeriesPoint] = []
     /// Cadence samples taken while moving, in steps per minute.
     @Published private(set) var cadenceSeries: [SeriesPoint] = []
+    /// Instantaneous GPS pace, seconds per kilometer. Empty until speed is known.
+    @Published private(set) var paceSeries: [SeriesPoint] = []
+    /// Cumulative pace, elapsed moving time ÷ distance. The live chart's 平均 line.
+    @Published private(set) var averagePaceSeries: [SeriesPoint] = []
     /// Downsampled for the map. The saved record and the HealthKit route use `recordedRoute`.
     @Published var route: [GeoPoint] = []
     /// Latest accepted fix. The live map recenters on this, including before the track has two points.
     @Published var userFix: GeoPoint?
     /// Degrees clockwise from true north for the live user puck. `nil` until a course exists.
     @Published var courseDegrees: Double?
+    /// Horizontal accuracy in meters for the live puck signal fan. Lower is stronger GPS.
+    @Published var accuracyMeters: Double?
     @Published var splits: [KilometerSplit] = []
     /// Where each full kilometer ended. The live map draws one numbered disc per entry.
     @Published private(set) var kilometerMarks: [KilometerMarker] = []
@@ -75,6 +83,7 @@ final class LiveSession: ObservableObject {
     private let recorder = AppleWorkoutRecorder()
     private let sync: TeammateSync = LocalTeammateSimulator()
     private let pedometer = CMPedometer()
+    private let altimeter = CMAltimeter()
     private let location = CLLocationManager()
     private let locationProxy = LocationProxy()
     /// HealthKit samples from the watch or a Bluetooth strap while this session runs.
@@ -89,6 +98,20 @@ final class LiveSession: ObservableObject {
     private var lastAltitude: Double?
     /// Thresholded climb/drop. Raw GPS altitude still updates `altitudeMeters` for display.
     private var elevationTotals = ElevationNoise.Totals()
+    /// Relative altitude from the barometer, once a sample has arrived.
+    private var barometerRelative: Double?
+    /// GPS altitude at the first barometer sample. Chart altitudes are anchor + relative.
+    private var barometerAnchor: Double?
+    /// Short window so a one-second pressure pulse (traffic under a bridge) does not count.
+    private var barometerWindow: [Double] = []
+    /// True after climb totals have been reset onto the barometer.
+    private var usesBarometerClimb = false
+    /// False after `stopAltimeter`, so a late callback cannot feed the simulation.
+    private var acceptBarometer = false
+    /// `paceSecPerKm` came from GPS speed, not from elapsed ÷ distance.
+    private var paceFromSpeed = false
+    /// Moving time of the last GPS speed sample. Stale speed is not a realtime pace point.
+    private var paceSpeedElapsed: TimeInterval = -1
     /// First fix after resume is the cached pre-pause coordinate. Do not anchor on it.
     private var ignoreNextLocation = false
     /// Samples stamped before this were taken during the pause.
@@ -98,7 +121,6 @@ final class LiveSession: ObservableObject {
     private var splitStartEnergy = 0.0
     private var splitHearts: [Double] = []
     private var splitCadences: [Double] = []
-    private var paceSeries: [SeriesPoint] = []
     private var strideSeries: [SeriesPoint] = []
     private var elevationSeries: [SeriesPoint] = []
     private var contactSeries: [SeriesPoint] = []
@@ -108,6 +130,12 @@ final class LiveSession: ObservableObject {
     /// Watch step totals. Phone pedometer cadence is ignored while this window is still fresh.
     private var watchStepsAnchor: (count: Double, date: Date)?
     private var watchCadenceFreshUntil = Date.distantPast
+    /// WCSession heart pushes are fresher than mirrored HealthKit / probe.
+    private var heartPushFreshUntil = Date.distantPast
+    /// WCSession steps / energy / running-dynamics pushes. Kept separate from
+    /// heart so a step-only payload cannot block HealthKit heart updates.
+    private var metricsPushFreshUntil = Date.distantPast
+    private static let sensorPushHoldSeconds: TimeInterval = 4
     private var latestPower = 0.0
     private var latestStride = 0.0
     private var latestContact = 0.0
@@ -180,15 +208,19 @@ final class LiveSession: ObservableObject {
         // to the fallback origin and appended a fake track onto them.
         if AppleHealth.available {
             do {
+                // Join the GPS-phase / GO prewarm (or start a new launch) while Health
+                // auth runs, so the watch is already collecting HR when sensors come up.
+                installLateMirrorHandler()
+                async let watchMirror = adoptMirroredWatch()
                 try await AppleHealth.authorize()
                 guard phase == .running else { return }
                 // GPS and the heart probe start before the watch answers, so the
                 // first seconds of the track and any early HealthKit samples are kept.
                 startPedometer()
                 startLocation()
+                startAltimeter()
                 startHeartProbe()
-                installLateMirrorHandler()
-                if await adoptMirroredWatch() {
+                if await watchMirror {
                     scheduleTeammates()
                     return
                 }
@@ -240,6 +272,8 @@ final class LiveSession: ObservableObject {
 
     /// Reads heart-rate samples written during this workout (mirrored watch, lingering
     /// watch session, or a paired Bluetooth strap). Does not invent older resting samples.
+    /// GPS-phase recognition may already have seen a BPM; recording into `heartSeries`
+    /// still starts only on the post-GO tick loop below.
     private func startHeartProbe() {
         heartProbe.onHeart = { [weak self] bpm in
             Task { @MainActor in
@@ -247,13 +281,79 @@ final class LiveSession: ObservableObject {
             }
         }
         heartProbe.start(from: startedAt)
+        #if os(iOS)
+        // Seed the live number from GPS recognition so the sheet is not blank
+        // while the first in-workout sample arrives. Series recording waits for tick().
+        if let prewarm = WatchLink.shared.takePrewarmHeartBPM(), prewarm > 0 {
+            noteHeart(prewarm)
+        }
+        WatchLink.shared.onSensorReading = { [weak self] reading in
+            self?.applySensorPush(reading)
+        }
+        #endif
     }
 
     private func applyProbedHeart(_ bpm: Double) {
         guard phase == .running, !paused, !simulating, !leavingApple else { return }
         guard bpm > 0 else { return }
+        // A live WCSession heart sample is newer than HealthKit probe sync.
+        guard !heartPushIsFresh else { return }
+        noteHeart(bpm)
+    }
+
+    /// Direct WatchConnectivity samples from the watch builder. Prefer these over
+    /// HealthKit sync when both arrive for the same beat.
+    private func applySensorPush(_ reading: PhoneWatchSensorPush.Reading) {
+        guard phase == .running, !paused, !simulating, !leavingApple else { return }
+        let hold = Date().addingTimeInterval(Self.sensorPushHoldSeconds)
+        if let heart = reading.heartRate, heart > 0 {
+            noteHeart(heart)
+            heartPushFreshUntil = hold
+        }
+        var metricsTouched = false
+        if preferWatchMetrics, let steps = reading.steps {
+            noteWatchSteps(steps)
+            metricsTouched = true
+        }
+        if let energy = reading.energy, energy > 0 {
+            energyKilocalories = energy
+            metricsTouched = true
+        }
+        if let power = reading.power, power > 0 {
+            latestPower = power
+            metricsTouched = true
+        }
+        if let stride = reading.stride, stride > 0 {
+            latestStride = stride
+            metricsTouched = true
+        }
+        if let contact = reading.groundContactMilliseconds, contact > 0 {
+            latestContact = contact
+            metricsTouched = true
+        }
+        if let oscillation = reading.verticalOscillationMillimeters, oscillation > 0 {
+            latestOscillation = oscillation
+            metricsTouched = true
+        }
+        if let distance = reading.distance, distance > healthDistance {
+            healthDistance = distance
+            refreshDistance()
+        }
+        if metricsTouched {
+            metricsPushFreshUntil = hold
+        }
+    }
+
+    private var heartPushIsFresh: Bool {
+        Date() < heartPushFreshUntil
+    }
+
+    private var metricsPushIsFresh: Bool {
+        Date() < metricsPushFreshUntil
+    }
+
+    private func noteHeart(_ bpm: Double) {
         heartRate = bpm
-        splitHearts.append(bpm)
         if heartSource == .unknown || heartSource == .none {
             heartSource = .watch
         }
@@ -335,7 +435,7 @@ final class LiveSession: ObservableObject {
             recorder.discard()
         }
         do {
-            try await recorder.adoptMirrored(mirrored)
+            try await recorder.adoptMirrored(mirrored, preferredSport: sport)
         } catch {
             recorder.discard()
             return false
@@ -398,13 +498,27 @@ final class LiveSession: ObservableObject {
         // Drop the altitude baseline so resume does not credit pause-time GPS
         // wander as climb/descent. Cumulative gain/loss stay as-is.
         elevationTotals.baselineMeters = nil
+        // The altimeter keeps running. noteBarometer still refreshes the median
+        // while paused, and this nil baseline makes the first sample after resume
+        // a new zero instead of booking the pause as climb or descent.
         if usedApple { recorder.pause() }
         pedometer.stopUpdates()
         publishLive()
     }
 
+    /// Pauses the clock and keeps it paused until the end review is answered.
+    func holdForReview() {
+        pause()
+        reviewHold = true
+    }
+
+    /// 返回训练 leaves the workout paused; the user resumes it explicitly.
+    func releaseReviewHold() {
+        reviewHold = false
+    }
+
     func resume() {
-        guard phase == .running, paused else { return }
+        guard phase == .running, paused, !reviewHold else { return }
         runningSince = Date()
         paused = false
         if usedApple { recorder.resume() }
@@ -416,7 +530,12 @@ final class LiveSession: ObservableObject {
         startLocation()
     }
 
-    func stop() async -> WorkoutRecord {
+    /// True after `stopLocal` while the HealthKit builder is still open for commit or discard.
+    private var healthCommitPending = false
+
+    /// Stops sensors and builds the local record. Keeps the HealthKit builder open so the
+    /// caller can save to Sky first, then `commitHealthWrite()` or `abandonHealthWrite()`.
+    func stopLocal() -> WorkoutRecord {
         let stoppedAt: Date
         if phase == .running {
             let now = Date()
@@ -432,29 +551,54 @@ final class LiveSession: ObservableObject {
         pedometer.stopUpdates()
         seedIndoorStartPinIfNeeded()
         stopLocationUpdates()
+        stopAltimeter()
         heartProbe.stop()
         heartProbe.onHeart = nil
+        #if os(iOS)
+        WatchLink.shared.onSensorReading = nil
+        #endif
         scrubStationaryTrack()
         let leftover = distanceMeters - splitStartDistance
-        if leftover > 30 {
+        if Format.showsListedKilometer(leftover) {
             closeSplit(distance: leftover, partial: true)
         }
         leavingApple = true
         clearLateMirrorHandler()
-        var healthID: String?
-        if usedApple {
-            let outcome = await recorder.finish(route: recordedRoute)
-            healthID = outcome.healthID
-            if let routeError = outcome.routeError {
-                routeSaveWarning = "路线没有写入健康：\(routeError)"
-                statusText = routeSaveWarning ?? ""
-            }
-        }
-        usedApple = false
+        healthCommitPending = usedApple
         sync.stop()
         liveActivity?.endLive()
         watchMirror?.endLive()
-        return makeRecord(healthID: healthID, stoppedAt: stoppedAt)
+        return makeRecord(healthID: nil, stoppedAt: stoppedAt)
+    }
+
+    /// Writes the open builder into Health / Fitness. Call only after the local Sky row is saved.
+    @discardableResult
+    func commitHealthWrite() async -> String? {
+        guard healthCommitPending else { return nil }
+        healthCommitPending = false
+        usedApple = false
+        let outcome = await recorder.finish(route: recordedRoute)
+        if let routeError = outcome.routeError {
+            routeSaveWarning = "路线没有写入健康：\(routeError)"
+            statusText = routeSaveWarning ?? ""
+        }
+        return outcome.healthID
+    }
+
+    /// Drops the open builder without writing to Health. No-op when already committed.
+    func abandonHealthWrite() {
+        guard healthCommitPending else { return }
+        healthCommitPending = false
+        usedApple = false
+        recorder.discard()
+    }
+
+    /// Local finalize + discard any open Health session (no write-back). Prefer
+    /// `stopLocal` + `commitHealthWrite` on the phone complete path.
+    func stop() async -> WorkoutRecord {
+        let record = stopLocal()
+        abandonHealthWrite()
+        return record
     }
 
     /// Drops an in-place GPS nest so the saved record and Health route are not a scribble.
@@ -464,9 +608,11 @@ final class LiveSession: ObservableObject {
         recordedRoute = cleaned
         route = Self.displayRoute(recordedRoute)
         guard recordedRoute.count < 2 else { return }
+        // The collapsed path is GPS wander. The watch builder's walking distance
+        // is a separate measurement and stays, so a short effort the phone GPS
+        // rejected is still the saved distance.
         gpsDistance = 0
-        healthDistance = 0
-        distanceMeters = 0
+        distanceMeters = healthDistance
         elevationGainMeters = 0
         elevationLossMeters = 0
         elevationTotals = ElevationNoise.Totals()
@@ -477,7 +623,24 @@ final class LiveSession: ObservableObject {
         }
         kilometerMarks = []
         splits = []
-        paceSecPerKm = 0
+        splitStartDistance = 0
+        splitStartElapsed = 0
+        splitStartEnergy = 0
+        splitHearts = heartSeries.map(\.value).filter { $0 > 0 }
+        splitCadences = cadenceSeries.map(\.value).filter { $0 > 0 }
+        // Per-kilometer clocks belonged to the GPS path just dropped. A kept
+        // distance of a kilometer or more has no split times, so the table stays
+        // empty instead of one row timed from the previous kilometer.
+        if distanceMeters >= 1000 {
+            splitStartDistance = distanceMeters
+            splitStartElapsed = elapsed
+            splitStartEnergy = energyKilocalories
+        }
+        if distanceMeters > 1, elapsed > 0 {
+            paceSecPerKm = elapsed / (distanceMeters / 1000)
+        } else {
+            paceSecPerKm = 0
+        }
     }
 
     /// Drops the Apple session without saving it, then records only simulated points.
@@ -487,9 +650,13 @@ final class LiveSession: ObservableObject {
         clearLateMirrorHandler()
         usedApple = false
         stopLocationUpdates()
+        stopAltimeter()
         pedometer.stopUpdates()
         heartProbe.stop()
         heartProbe.onHeart = nil
+        #if os(iOS)
+        WatchLink.shared.onSensorReading = nil
+        #endif
         if recorder.isSessionOpen {
             recorder.discard()
         }
@@ -532,6 +699,8 @@ final class LiveSession: ObservableObject {
                     self.heartSource = self.heartRate > 0 ? .watch : .unknown
                     self.watchCadenceFreshUntil = .distantPast
                     self.watchStepsAnchor = nil
+                    self.heartPushFreshUntil = .distantPast
+                    self.metricsPushFreshUntil = .distantPast
                     self.statusText = "手表锻炼中断，已改用手机传感器"
                     return
                 }
@@ -631,6 +800,50 @@ final class LiveSession: ObservableObject {
         manager.startUpdatingLocation()
     }
 
+    /// Barometer relative altitude. GPS height under a bridge is often tens of meters
+    /// off and then "corrects" on open road; the pressure sensor does not follow that jump.
+    private func startAltimeter() {
+        guard sport.usesOutdoorLocation else { return }
+        guard CMAltimeter.isRelativeAltitudeAvailable() else { return }
+        acceptBarometer = true
+        altimeter.startRelativeAltitudeUpdates(to: .main) { [weak self] data, _ in
+            guard let relative = data?.relativeAltitude.doubleValue, relative.isFinite else { return }
+            Task { @MainActor in
+                self?.noteBarometer(relative)
+            }
+        }
+    }
+
+    private func stopAltimeter() {
+        acceptBarometer = false
+        altimeter.stopRelativeAltitudeUpdates()
+        barometerRelative = nil
+        barometerWindow.removeAll()
+    }
+
+    /// Median of the latest samples. A truck under the bridge can pulse pressure for a second.
+    private func smoothedBarometer(_ relative: Double) -> Double {
+        barometerWindow.append(relative)
+        if barometerWindow.count > 5 {
+            barometerWindow.removeFirst(barometerWindow.count - 5)
+        }
+        let sorted = barometerWindow.sorted()
+        return sorted[sorted.count / 2]
+    }
+
+    private func noteBarometer(_ relative: Double) {
+        guard acceptBarometer, phase == .running, !simulating, !leavingApple else { return }
+        let smoothed = smoothedBarometer(relative)
+        barometerRelative = smoothed
+        // Pause keeps the median current and does not move climb. Resume then
+        // seeds the cleared baseline with the altitude at resume, not the one from before the pause.
+        guard !paused else { return }
+        let anchorSource = barometerAnchor ?? recordedRoute.last?.altitude
+        guard let anchorSource else { return }
+        if barometerAnchor == nil { barometerAnchor = anchorSource }
+        adoptBarometer(anchor: barometerAnchor ?? anchorSource, relative: smoothed)
+    }
+
     /// Indoor / strength sessions only need the gym location once.
     /// Continuous updates until the first fix; then `apply` stops them.
     private func beginIndoorStartPin(_ manager: CLLocationManager) {
@@ -693,6 +906,7 @@ final class LiveSession: ObservableObject {
         recordedRoute = [fix]
         route = Self.displayRoute(recordedRoute)
         userFix = fix
+        accuracyMeters = cached.horizontalAccuracy >= 0 ? cached.horizontalAccuracy : nil
         lastLocation = cached
     }
 
@@ -701,13 +915,23 @@ final class LiveSession: ObservableObject {
         elapsed = movingTime(at: Date())
         if simulating {
             advanceSimulation()
+        } else if usedApple {
+            // Builder callbacks can coalesce; poll so the live number keeps moving.
+            recorder.poll()
         }
         refreshDistance()
         noteSplitProgress()
         sampleTick += 1
-        // Heart rate every second once a sensor is live; other series every 5s.
+        // Heart + cadence every second once a sensor is live; other series every 5s.
+        // Split hearts are time-weighted here so a steady BPM still counts.
         if heartRate > 0 {
             heartSeries.append(SeriesPoint(second: elapsed, value: heartRate))
+            if !simulating {
+                splitHearts.append(heartRate)
+            }
+        }
+        if cadence > 0 {
+            cadenceSeries.append(SeriesPoint(second: elapsed, value: cadence))
         }
         if sampleTick % 5 == 0 {
             captureSample()
@@ -719,6 +943,11 @@ final class LiveSession: ObservableObject {
            !simulating,
            sampleTick % 10 == 0 {
             beginIndoorStartPin(location)
+        }
+        // Phone has no optical HR. After a short wait with no watch / strap sample,
+        // mark `.none` so the live sheet can show 「无来源」 without staying on `.unknown`.
+        if !simulating, heartRate <= 0, heartSource == .unknown, elapsed > 35 {
+            heartSource = .none
         }
         publishLive()
         if let last = route.last {
@@ -743,10 +972,13 @@ final class LiveSession: ObservableObject {
         gpsDistance += speed
         appendPoint(simPoint)
         userFix = simPoint
+        accuracyMeters = 12
         var degrees = (simHeading * 180 / .pi).truncatingRemainder(dividingBy: 360)
         if degrees < 0 { degrees += 360 }
         courseDegrees = degrees
         paceSecPerKm = 1000 / speed
+        paceFromSpeed = true
+        paceSpeedElapsed = elapsed
         heartRate = (sport.isRunFamily ? 156 : 118) + sin(elapsed / 12) * 6
         cadence = sport.isRunFamily ? 174 + sin(elapsed / 9) * 4 : 110 + sin(elapsed / 10) * 3
         // HealthKit is not feeding energy here. Rough display estimate only: 65 kcal/km running, 50 otherwise.
@@ -758,26 +990,31 @@ final class LiveSession: ObservableObject {
 
     private func apply(_ reading: AppleWorkoutRecorder.Reading) {
         guard phase == .running, !paused, !simulating, !leavingApple else { return }
-        if let heart = reading.heartRate, heart > 0 {
-            heartRate = heart
-            splitHearts.append(heart)
-            if heartSource == .unknown || heartSource == .none {
-                heartSource = .watch
-            }
+        // Mirrored builder / poll can lag behind WCSession. Hold each field
+        // family only while that family's push is still fresh.
+        if !heartPushIsFresh, let heart = reading.heartRate, heart > 0 {
+            noteHeart(heart)
         }
-        if let distance = reading.distance, distance > 0 {
+        // Cumulative distance only moves up. A lagged phone sample must not
+        // replace a larger distance the watch already pushed.
+        if let distance = reading.distance, distance > healthDistance {
             healthDistance = distance
         }
-        if preferWatchMetrics, let steps = reading.steps {
+        let holdMetrics = metricsPushIsFresh
+        if !holdMetrics, preferWatchMetrics, let steps = reading.steps {
             noteWatchSteps(steps)
         }
-        if let energy = reading.energy, energy > 0 {
+        if !holdMetrics, let energy = reading.energy, energy > 0 {
             energyKilocalories = energy
         }
-        if let power = reading.power, power > 0 { latestPower = power }
-        if let stride = reading.stride, stride > 0 { latestStride = stride }
-        if let contact = reading.groundContactMilliseconds, contact > 0 { latestContact = contact }
-        if let oscillation = reading.verticalOscillationMillimeters, oscillation > 0 { latestOscillation = oscillation }
+        if !holdMetrics, let power = reading.power, power > 0 { latestPower = power }
+        if !holdMetrics, let stride = reading.stride, stride > 0 { latestStride = stride }
+        if !holdMetrics, let contact = reading.groundContactMilliseconds, contact > 0 {
+            latestContact = contact
+        }
+        if !holdMetrics, let oscillation = reading.verticalOscillationMillimeters, oscillation > 0 {
+            latestOscillation = oscillation
+        }
         refreshDistance()
     }
 
@@ -788,13 +1025,17 @@ final class LiveSession: ObservableObject {
         if let anchor = watchStepsAnchor {
             let span = now.timeIntervalSince(anchor.date)
             let delta = steps - anchor.count
-            if span >= 3, delta >= 0 {
+            // Flat polls (delta == 0) must not restart the window, or a later
+            // catch-up burst looks like an impossible cadence and is discarded.
+            if span >= 3, delta > 0 {
                 let cadence = delta / (span / 60)
                 if cadence >= 40, cadence <= 250 {
                     self.cadence = cadence
                     splitCadences.append(cadence)
                     watchCadenceFreshUntil = now.addingTimeInterval(8)
                 }
+                watchStepsAnchor = (steps, now)
+            } else if delta < 0 {
                 watchStepsAnchor = (steps, now)
             }
         } else {
@@ -820,6 +1061,7 @@ final class LiveSession: ObservableObject {
             guard acceptsIndoorPin(location, maxAge: Self.indoorLiveFixMaxAge) else { return }
             ignoreNextLocation = false
             userFix = fix
+            accuracyMeters = location.horizontalAccuracy
             lastLocation = location
             appendPoint(fix)
             if location.altitude.isFinite {
@@ -835,6 +1077,7 @@ final class LiveSession: ObservableObject {
         }
         // Map follow uses every usable fix. Track and climb wait for real movement.
         userFix = fix
+        accuracyMeters = location.horizontalAccuracy
         let firstFix = lastLocation == nil
         let moved = lastLocation.map { location.distance(from: $0) } ?? 0
         let advancesTrack = TrackNoise.acceptsTrackFix(
@@ -866,6 +1109,8 @@ final class LiveSession: ObservableObject {
         startTeammates(at: fix)
         if location.speed > TrackNoise.minSpeedMetersPerSecond {
             paceSecPerKm = 1000 / location.speed
+            paceFromSpeed = true
+            paceSpeedElapsed = elapsed
         }
         appendPoint(fix)
         noteAltitude(location.altitude, verticalAccuracy: location.verticalAccuracy)
@@ -925,6 +1170,7 @@ final class LiveSession: ObservableObject {
         elevationTotals = ElevationNoise.Totals()
         userFix = nil
         courseDegrees = nil
+        accuracyMeters = nil
         ignoreNextLocation = false
         resumeAnchorDate = .distantPast
         splits = []
@@ -937,7 +1183,12 @@ final class LiveSession: ObservableObject {
         heartSeries = []
         cadenceSeries = []
         paceSeries = []
+        averagePaceSeries = []
         strideSeries = []
+        paceFromSpeed = false
+        paceSpeedElapsed = -1
+        barometerAnchor = nil
+        usesBarometerClimb = false
         elevationSeries = []
         contactSeries = []
         powerSeries = []
@@ -945,6 +1196,8 @@ final class LiveSession: ObservableObject {
         stepCount = 0
         watchStepsAnchor = nil
         watchCadenceFreshUntil = .distantPast
+        heartPushFreshUntil = .distantPast
+        metricsPushFreshUntil = .distantPast
         preferWatchMetrics = false
         heartSource = .unknown
         latestPower = 0
@@ -968,14 +1221,60 @@ final class LiveSession: ObservableObject {
     private func noteAltitude(_ altitude: Double, verticalAccuracy: Double = 5) {
         guard altitude.isFinite else { return }
         altitudeMeters = altitude
+        if let relative = barometerRelative {
+            if barometerAnchor == nil { barometerAnchor = altitude }
+            adoptBarometer(anchor: barometerAnchor ?? altitude, relative: relative)
+            return
+        }
+        let beforeGain = elevationTotals.gainMeters
+        let beforeLoss = elevationTotals.lossMeters
         ElevationNoise.note(
             altitude: altitude,
             verticalAccuracy: verticalAccuracy,
-            into: &elevationTotals
+            into: &elevationTotals,
+            opening: elapsed < 180
         )
+        publishElevationTotals()
+        guard elevationTotals.rebased, let baseline = elevationTotals.baselineMeters else { return }
+        // Opening correction (bridge → open sky) before any real hill: flatten the track.
+        // A later spike only corrects the point just stored, so earlier climb stays on the chart.
+        if beforeGain == 0, beforeLoss == 0 {
+            rewriteTrackAltitude(baseline)
+        } else if !recordedRoute.isEmpty {
+            recordedRoute[recordedRoute.count - 1].altitude = baseline
+            route = Self.displayRoute(recordedRoute)
+        }
+    }
+
+    /// Climb follows the barometer. GPS altitude stays on `altitudeMeters` for the watch.
+    private func adoptBarometer(anchor: Double, relative: Double) {
+        let smoothed = anchor + relative
+        if !usesBarometerClimb {
+            elevationTotals = ElevationNoise.Totals()
+            usesBarometerClimb = true
+            rewriteTrackAltitude(smoothed)
+        }
+        ElevationNoise.note(altitude: smoothed, verticalAccuracy: 0, into: &elevationTotals)
+        publishElevationTotals()
+        guard !recordedRoute.isEmpty else { return }
+        recordedRoute[recordedRoute.count - 1].altitude = smoothed
+        route = Self.displayRoute(recordedRoute)
+    }
+
+    private func publishElevationTotals() {
         lastAltitude = elevationTotals.baselineMeters
         elevationGainMeters = elevationTotals.gainMeters
         elevationLossMeters = elevationTotals.lossMeters
+    }
+
+    private func rewriteTrackAltitude(_ altitude: Double) {
+        for index in recordedRoute.indices {
+            recordedRoute[index].altitude = altitude
+        }
+        route = Self.displayRoute(recordedRoute)
+        for index in elevationSeries.indices {
+            elevationSeries[index].value = altitude
+        }
     }
 
     private func noteSplitProgress() {
@@ -1028,9 +1327,19 @@ final class LiveSession: ObservableObject {
 
     private func captureSample() {
         let second = elapsed
-        // Heart rate is appended every tick above so the detail chart stays dense.
-        if cadence > 0 { cadenceSeries.append(SeriesPoint(second: second, value: cadence)) }
-        if paceSecPerKm > 0 { paceSeries.append(SeriesPoint(second: second, value: paceSecPerKm)) }
+        // Heart rate and cadence are appended every tick above so live charts stay dense.
+        // Realtime pace is GPS speed only. The cumulative average is a separate curve,
+        // so a fallback elapsed÷distance value is not drawn as if it were instantaneous.
+        let speedFresh = paceFromSpeed && second - paceSpeedElapsed <= 8
+        if speedFresh, paceSecPerKm > 0, paceSecPerKm < 3_600 {
+            paceSeries.append(SeriesPoint(second: second, value: paceSecPerKm))
+        }
+        if distanceMeters > 30, second > 0 {
+            let average = second / (distanceMeters / 1000)
+            if average > 0, average < 3_600 {
+                averagePaceSeries.append(SeriesPoint(second: second, value: average))
+            }
+        }
         elevationSeries.append(SeriesPoint(second: second, value: lastAltitude ?? route.last?.altitude ?? 0))
         if simulating {
             let stride = sport.isRunFamily ? 1.12 + sin(elapsed / 15) * 0.06 : 0.76 + sin(elapsed / 18) * 0.04
@@ -1083,6 +1392,7 @@ final class LiveSession: ObservableObject {
             paused: paused,
             userFix: userFix,
             courseDegrees: courseDegrees,
+            accuracyMeters: accuracyMeters,
             route: recordedRoute.isEmpty ? route : recordedRoute,
             kilometers: kilometerMarks
         ))

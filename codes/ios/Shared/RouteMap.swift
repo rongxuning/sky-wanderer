@@ -12,6 +12,8 @@ struct RouteMap: View {
     /// Live workout puck. When set with `showsUser`, replaces the system blue dot.
     var liveUserMarker: Bool = false
     var userCourseDegrees: Double? = nil
+    /// Horizontal accuracy in meters for the live puck signal fan.
+    var userAccuracyMeters: Double? = nil
     var userName: String = ""
     #if canImport(UIKit)
     var userAvatar: UIImage? = nil
@@ -64,12 +66,14 @@ struct RouteMap: View {
                         name: userName,
                         image: userAvatar,
                         courseDegrees: userCourseDegrees,
+                        accuracyMeters: userAccuracyMeters,
                         diameter: 26
                     )
                     #else
                     LiveUserMarker(
                         name: userName,
                         courseDegrees: userCourseDegrees,
+                        accuracyMeters: userAccuracyMeters,
                         diameter: 26
                     )
                     #endif
@@ -315,8 +319,8 @@ enum GeoFit {
             maxLon = max(maxLon, coordinate.longitude)
         }
         let center = CLLocationCoordinate2D(latitude: (minLat + maxLat) / 2, longitude: (minLon + maxLon) / 2)
-        // 1.6× is the full-screen pad for workout, share, and the library map.
-        // Route detail fits the band between the title and the card with RouteBandFit.
+        // 1.6× is the full-screen pad for share, library, and maps without a
+        // title/card band. Workout detail and route detail use RouteBandFit (1.2×).
         let span = MKCoordinateSpan(
             latitudeDelta: max(0.008, (maxLat - minLat) * 1.6),
             longitudeDelta: max(0.008, (maxLon - minLon) * 1.6)
@@ -373,6 +377,15 @@ final class LocationPermission: NSObject, ObservableObject, CLLocationManagerDel
 
     func request() {
         manager.requestWhenInUseAuthorization()
+        #if os(iOS)
+        if manager.authorizationStatus == .authorizedWhenInUse
+            || manager.authorizationStatus == .authorizedAlways,
+           manager.accuracyAuthorization != .fullAccuracy {
+            manager.requestTemporaryFullAccuracyAuthorization(
+                withPurposeKey: "FullAccuracy"
+            ) { _ in }
+        }
+        #endif
         manager.startUpdatingLocation()
         if CLLocationManager.headingAvailable() {
             manager.startUpdatingHeading()

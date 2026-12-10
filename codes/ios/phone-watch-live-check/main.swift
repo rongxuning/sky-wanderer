@@ -3,6 +3,7 @@ import Foundation
 // swiftc -swift-version 5 \
 //   codes/ios/Shared/Models.swift \
 //   codes/ios/Shared/RouteStats.swift \
+//   codes/ios/Shared/StartGPSGate.swift \
 //   codes/ios/Shared/PhoneWatchLiveSync.swift \
 //   codes/ios/phone-watch-live-check/main.swift \
 //   -o /tmp/phone-watch-live-check && /tmp/phone-watch-live-check
@@ -41,6 +42,8 @@ let snap = PhoneWatchLiveSnapshot.from(
     altitudeMeters: 34,
     paused: false,
     userFix: route.last,
+    courseDegrees: 42,
+    accuracyMeters: 14,
     route: route,
     kilometers: marks,
     routeLimit: 80
@@ -61,13 +64,82 @@ check(decoded?.elapsed == 625, "elapsed survives the wire")
 check(decoded?.kilometerMarks.count == 2, "kilometer markers decode")
 check(decoded?.routePoints.count == 80, "route points decode")
 near(decoded?.userFix?.latitude ?? -1, route.last?.latitude ?? -2, 0.00001, "user fix")
+near(decoded?.courseDegrees ?? -1, 42, 0.001, "course survives the wire")
+near(decoded?.accuracyMeters ?? -1, 14, 0.001, "accuracy survives the wire")
 
 let idle = PhoneWatchLiveSnapshot.idle()
 check(!idle.active, "idle clears the watch UI")
 check(idle.route.isEmpty, "idle has no route")
+check(idle.accuracyMeters == nil, "idle has no accuracy")
 
 let short = PhoneWatchLiveSnapshot.compactRoute(Array(route.prefix(12)), limit: 80)
 check(short.count == 12, "short routes are not padded")
+
+let sensor = PhoneWatchSensorPush.Reading(
+    heartRate: 162,
+    steps: 840,
+    energy: 48,
+    power: 255,
+    stride: 1.12,
+    groundContactMilliseconds: 228,
+    verticalOscillationMillimeters: 86
+)
+let sensorPayload = PhoneWatchSensorPush.message(sensor)
+let sensorDecoded = PhoneWatchSensorPush.parse(sensorPayload)
+check(sensorDecoded != nil, "sensor payload parses")
+near(sensorDecoded?.heartRate ?? -1, 162, 0.01, "sensor heart")
+near(sensorDecoded?.steps ?? -1, 840, 0.01, "sensor steps")
+near(sensorDecoded?.energy ?? -1, 48, 0.01, "sensor energy")
+near(sensorDecoded?.power ?? -1, 255, 0.01, "sensor power")
+near(sensorDecoded?.stride ?? -1, 1.12, 0.001, "sensor stride")
+near(sensorDecoded?.groundContactMilliseconds ?? -1, 228, 0.01, "sensor contact")
+near(sensorDecoded?.verticalOscillationMillimeters ?? -1, 86, 0.01, "sensor oscillation")
+check(sensorDecoded?.distance == nil, "sensor without distance stays nil")
+var withDistance = sensor
+withDistance.distance = 23
+let distanceDecoded = PhoneWatchSensorPush.parse(PhoneWatchSensorPush.message(withDistance))
+near(distanceDecoded?.distance ?? -1, 23, 0.01, "sensor distance")
+let distanceOnly = PhoneWatchSensorPush.Reading(distance: 23)
+check(!PhoneWatchSensorPush.message(distanceOnly).isEmpty, "distance alone is a sensor reading")
+near(PhoneWatchSensorPush.parse(PhoneWatchSensorPush.message(distanceOnly))?.distance ?? -1, 23, 0.01, "distance-only payload")
+check(PhoneWatchSensorPush.message(.init()).isEmpty, "empty sensor reading sends nothing")
+check(PhoneWatchSensorPush.parse([:]) == nil, "unrelated dictionaries are ignored")
+check(
+    PhoneWatchSensorPush.parse(PhoneWatchGPSWarmup.statusMessage(accuracyMeters: 12, ready: true)) == nil,
+    "GPS warm-up payload is not a sensor reading"
+)
+
+let finishRequest = PhoneWatchHealthFinish.requestData(
+    sport: .trailRunning,
+    startPin: GeoPoint(latitude: 31.2, longitude: 121.5, altitude: 4, timestamp: nil)
+)
+let parsedRequest = PhoneWatchHealthFinish.parseRequest(finishRequest)
+check(parsedRequest?.sport == .trailRunning, "finish request carries the sport")
+near(parsedRequest?.startPin?.latitude ?? 0, 31.2, 0.000001, "finish request pin latitude")
+check(PhoneWatchHealthFinish.parseResult(finishRequest) == nil, "a finish request is not a result")
+let finishResult = PhoneWatchHealthFinish.resultData(uuid: "ABC-1")
+check(PhoneWatchHealthFinish.parseResult(finishResult) == "ABC-1", "finish result carries the Health UUID")
+check(PhoneWatchHealthFinish.parseRequest(finishResult) == nil, "a finish result is not a request")
+let abort = PhoneWatchHealthFinish.abortData()
+check(PhoneWatchHealthFinish.isAbort(abort), "abort payload is recognized")
+check(PhoneWatchHealthFinish.parseRequest(abort) == nil, "abort is not a finish request")
+check(PhoneWatchHealthFinish.parseResult(abort) == nil, "abort is not a finish result")
+check(!PhoneWatchHealthFinish.isAbort(finishRequest), "finish request is not an abort")
+check(!PhoneWatchHealthFinish.isAbort(finishResult), "finish result is not an abort")
+let aborted = PhoneWatchHealthFinish.abortedData()
+check(PhoneWatchHealthFinish.isAborted(aborted), "aborted payload is recognized")
+check(!PhoneWatchHealthFinish.isAbort(aborted), "aborted is not an abort request")
+check(PhoneWatchHealthFinish.parseRequest(aborted) == nil, "aborted is not a finish request")
+check(PhoneWatchHealthFinish.parseResult(aborted) == nil, "aborted is not a saved UUID")
+check(!PhoneWatchHealthFinish.isAborted(abort), "abort request is not an aborted result")
+check(!PhoneWatchHealthFinish.isAborted(finishResult), "finish result is not aborted")
+let busy = PhoneWatchHealthFinish.busyData()
+check(PhoneWatchHealthFinish.isBusy(busy), "busy payload is recognized")
+check(!PhoneWatchHealthFinish.isAborted(busy), "busy is not an aborted result")
+check(!PhoneWatchHealthFinish.isAbort(busy), "busy is not an abort request")
+check(PhoneWatchHealthFinish.parseResult(busy) == nil, "busy is not a saved UUID")
+check(!PhoneWatchHealthFinish.isBusy(aborted), "aborted is not busy")
+check(!PhoneWatchHealthFinish.isBusy(finishResult), "finish result is not busy")
 
 if failures.isEmpty {
     print("phone-watch-live-check: ok")

@@ -20,14 +20,24 @@ struct Database {
     /// Workouts the user removed on this phone. Missing in older files.
     /// Health imports are remembered by `healthKitUUID`. Device-only rows are remembered by id.
     var deletedWorkouts: WorkoutDenylist = WorkoutDenylist()
+    /// HealthKit UUIDs this app wrote via `finishWorkout`. Missing in older files.
+    /// Overlap folding only anchors on these ids — never on `origin == .apple` alone.
+    var skyWrittenHealthKitUUIDs: [String] = []
+    /// Local workout ids waiting for `attachHealthKitWrite` after Sky-first save.
+    /// Import may reclaim a Health sample onto these rows only. Missing in older files.
+    var pendingSkyHealthWriteIDs: [UUID] = []
 }
 
 extension Database {
     /// Drops the workout from this device and remembers it so a later import cannot restore it.
     /// A Health row is remembered by `healthKitUUID`. A row with no Health id is remembered by its id.
     /// Does not delete the workout from HealthKit.
-    mutating func deleteWorkout(id: UUID) {
-        guard let workout = workouts.first(where: { $0.id == id }) else { return }
+    /// - Parameter deleteSidecars: When false, only the denylist and row are updated. The caller
+    ///   deletes track files after `phone.json` is written, so confirming delete can publish the
+    ///   list immediately without waiting on disk.
+    @discardableResult
+    mutating func deleteWorkout(id: UUID, deleteSidecars: Bool = true) -> [WorkoutRecord] {
+        guard let workout = workouts.first(where: { $0.id == id }) else { return [] }
         deletedWorkouts.remember(workout)
         let removed: [WorkoutRecord]
         if let healthID = WorkoutDenylist.healthIdentity(workout.healthKitUUID) {
@@ -37,10 +47,36 @@ extension Database {
             removed = [workout]
             workouts.removeAll { $0.id == id }
         }
-        for row in removed {
-            WorkoutTrackStore.delete(filename: row.routeTrackFilename)
-            WorkoutTrackStore.delete(workoutID: row.id)
+        if deleteSidecars {
+            for row in removed {
+                WorkoutTrackStore.delete(filename: row.routeTrackFilename)
+                WorkoutTrackStore.delete(workoutID: row.id)
+            }
         }
+        return removed
+    }
+
+    /// Remembers a Health UUID that Sky finished into HealthKit.
+    mutating func rememberSkyHealthWrite(_ raw: String) {
+        guard let id = WorkoutDenylist.healthIdentity(raw) else { return }
+        if !skyWrittenHealthKitUUIDs.contains(where: { WorkoutDenylist.healthIdentity($0) == id }) {
+            skyWrittenHealthKitUUIDs.append(id)
+        }
+    }
+
+    func isSkyHealthWrite(_ raw: String?) -> Bool {
+        guard let id = WorkoutDenylist.healthIdentity(raw) else { return false }
+        return skyWrittenHealthKitUUIDs.contains { WorkoutDenylist.healthIdentity($0) == id }
+    }
+
+    mutating func markPendingSkyHealthWrite(_ workoutID: UUID) {
+        if !pendingSkyHealthWriteIDs.contains(workoutID) {
+            pendingSkyHealthWriteIDs.append(workoutID)
+        }
+    }
+
+    mutating func clearPendingSkyHealthWrite(_ workoutID: UUID) {
+        pendingSkyHealthWriteIDs.removeAll { $0 == workoutID }
     }
 
     /// Appends a workout unless it is denylisted or repeats a Health uuid already stored.
@@ -48,8 +84,8 @@ extension Database {
     @discardableResult
     mutating func insertWorkout(_ record: WorkoutRecord) -> Bool {
         if deletedWorkouts.blocks(record) { return false }
-        if let healthID = record.healthKitUUID,
-           workouts.contains(where: { $0.healthKitUUID == healthID }) {
+        if let healthID = WorkoutDenylist.healthIdentity(record.healthKitUUID),
+           workouts.contains(where: { WorkoutDenylist.healthIdentity($0.healthKitUUID) == healthID }) {
             return false
         }
         var record = record
@@ -88,7 +124,7 @@ extension Database: Codable {
     private enum CodingKeys: String, CodingKey {
         case accounts, identities, authSessions, authRecords, sessionAccountID, sessionToken
         case workouts, posts, metricOrder, selectedTeammateIDs, seeded, routes, sampleRouteSeeded
-        case deletedWorkouts
+        case deletedWorkouts, skyWrittenHealthKitUUIDs, pendingSkyHealthWriteIDs
     }
 
     init(from decoder: Decoder) throws {
@@ -107,6 +143,8 @@ extension Database: Codable {
         routes = try container.decodeIfPresent([SavedRoute].self, forKey: .routes) ?? []
         sampleRouteSeeded = try container.decodeIfPresent(Bool.self, forKey: .sampleRouteSeeded) ?? false
         deletedWorkouts = try container.decodeIfPresent(WorkoutDenylist.self, forKey: .deletedWorkouts) ?? WorkoutDenylist()
+        skyWrittenHealthKitUUIDs = try container.decodeIfPresent([String].self, forKey: .skyWrittenHealthKitUUIDs) ?? []
+        pendingSkyHealthWriteIDs = try container.decodeIfPresent([UUID].self, forKey: .pendingSkyHealthWriteIDs) ?? []
     }
 
     func encode(to encoder: Encoder) throws {
@@ -125,6 +163,8 @@ extension Database: Codable {
         try container.encode(routes, forKey: .routes)
         try container.encode(sampleRouteSeeded, forKey: .sampleRouteSeeded)
         try container.encode(deletedWorkouts, forKey: .deletedWorkouts)
+        try container.encode(skyWrittenHealthKitUUIDs, forKey: .skyWrittenHealthKitUUIDs)
+        try container.encode(pendingSkyHealthWriteIDs, forKey: .pendingSkyHealthWriteIDs)
     }
 }
 
@@ -153,13 +193,20 @@ enum AppFiles {
         return try? decoder.decode(Database.self, from: data)
     }
 
-    static func save(_ database: Database, name: String) {
-        guard let url = try? file(name) else { return }
+    /// Returns false when encode or write fails so callers can keep a dirty generation.
+    @discardableResult
+    static func save(_ database: Database, name: String) -> Bool {
+        guard let url = try? file(name) else { return false }
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         // Compact JSON: pretty/sorted encoding of full workout history blew past the
         // scene-create watchdog on phones with many GPS tracks.
-        guard let data = try? encoder.encode(database) else { return }
-        try? data.write(to: url, options: .atomic)
+        guard let data = try? encoder.encode(database) else { return false }
+        do {
+            try data.write(to: url, options: .atomic)
+            return true
+        } catch {
+            return false
+        }
     }
 }

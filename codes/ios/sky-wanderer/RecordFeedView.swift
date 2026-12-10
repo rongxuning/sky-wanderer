@@ -3,7 +3,7 @@ import UIKit
 
 /// Records tab. Month title stays fixed at the top. Sport filter is a left
 /// compass tool (same roulette as training), with 全部 prepended. Docked, the
-/// tool’s center sits on the screen horizontal midline.
+/// tool’s top edge sits on the shared 35% line (`StartMapChrome.toolColumnOriginY`).
 struct RecordFeedView: View {
     var isActive: Bool = true
     @Binding var peripheralChromeVisible: Bool
@@ -131,9 +131,9 @@ struct RecordFeedView: View {
     }
 
     private func filterToolChrome(in geo: GeometryProxy) -> some View {
-        // Docked: center on the screen horizontal midline. Flight ends at
-        // screen center so the roulette arc midline matches. After scroll,
-        // the docked tool collapses to a 5pt leading rail until tapped open.
+        // Docked: top edge on the shared 35% line. Flight ends at screen center
+        // so the roulette arc midline matches. After scroll, the docked tool
+        // collapses to a 5pt leading rail until tapped open.
         let point = StartMapChrome.filterToolPosition(
             progress: ChromeLength(filterToolFlight),
             screenWidth: ChromeLength(geo.size.width),
@@ -284,7 +284,7 @@ struct RecordFeedView: View {
         }
         .padding(.leading, SkyTheme.Spacing.screenInset)
         .padding(.trailing, SkyTheme.Spacing.screenInset)
-        .padding(.bottom, CGFloat(RecordListCardLayout.filterBarBottom))
+        .frame(height: CGFloat(RecordListCardLayout.headerBarHeight), alignment: .center)
         .background(SkyTheme.Color.grouped, ignoresSafeAreaEdges: .top)
         .zIndex(1)
     }
@@ -588,6 +588,11 @@ private struct RecordSwipeCard: View {
         reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.32, dampingFraction: 0.86)
     }
 
+    /// Prefer the measured row; fall back so 删除 is never a zero-height hit target.
+    private var deleteHitHeight: CGFloat {
+        rowHeight > 0 ? rowHeight : CGFloat(RecordListCardLayout.standardHeight)
+    }
+
     var body: some View {
         NavigationLink(value: RecordRoute.detail(workout.id)) {
             RecordSummaryCard(
@@ -643,11 +648,13 @@ private struct RecordSwipeCard: View {
         }
         .overlay(alignment: .trailing) {
             if deleteArmed {
-                Color.clear
-                    .frame(width: RecordSwipeMetrics.buttonWidth, height: rowHeight)
-                    .contentShape(Rectangle())
-                    .onTapGesture { onRequestDelete() }
-                    .accessibilityLabel("删除")
+                Button(action: onRequestDelete) {
+                    Color.clear
+                        .frame(width: RecordSwipeMetrics.buttonWidth, height: deleteHitHeight)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("删除")
             }
         }
         .contentShape(Rectangle())
@@ -674,7 +681,7 @@ private struct RecordSwipeCard: View {
             .fontWeight(.semibold)
             .foregroundStyle(SkyTheme.Color.onPrimary)
             .frame(width: RecordSwipeMetrics.buttonWidth)
-            .frame(height: rowHeight > 0 ? rowHeight : nil)
+            .frame(height: deleteHitHeight)
             .background(SkyTheme.Color.danger)
             .opacity(offset < -4 ? 1 : 0)
             .allowsHitTesting(false)
@@ -683,6 +690,8 @@ private struct RecordSwipeCard: View {
 
     private var deletePan: RecordDeletePan {
         RecordDeletePan(
+            // Keep 删除 taps out of the pan so cancelsTouchesInView cannot eat them.
+            excludedTrailingWidth: deleteArmed ? RecordSwipeMetrics.buttonWidth : 0,
             onBegan: {
                 dragBase = offset
                 gestureToken += 1
@@ -716,11 +725,18 @@ private struct RecordSwipeCard: View {
                 } else if revealedID == workout.id {
                     revealedID = nil
                 }
+                // Arm immediately when open. A settle delay used to swallow the first tap on 删除.
+                deleteArmed = RecordCardSwipe.deleteControlArmed(open: open, offset: resting)
+                if open {
+                    suppressNavigation = true
+                    return
+                }
                 let token = gestureToken
                 Task { @MainActor in
-                    try? await Task.sleep(for: .milliseconds(120))
+                    try? await Task.sleep(
+                        for: .milliseconds(RecordCardSwipe.navigationSuppressionMilliseconds)
+                    )
                     guard token == gestureToken else { return }
-                    deleteArmed = open && offset != 0
                     if offset == 0 {
                         suppressNavigation = false
                     }
@@ -730,18 +746,35 @@ private struct RecordSwipeCard: View {
     }
 
     private func close() {
+        gestureToken += 1
         withAnimation(snap) { offset = 0 }
         deleteArmed = false
-        suppressNavigation = false
+        // Keep the link cold briefly so closing the swipe cannot open detail.
+        suppressNavigation = true
         if revealedID == workout.id {
             revealedID = nil
+        }
+        let token = gestureToken
+        Task { @MainActor in
+            try? await Task.sleep(
+                for: .milliseconds(RecordCardSwipe.navigationSuppressionMilliseconds)
+            )
+            guard token == gestureToken else { return }
+            if offset == 0 {
+                suppressNavigation = false
+            }
         }
     }
 }
 
 /// Horizontal pan for 删除. `shouldBegin` returns false for a vertical or diagonal move,
 /// so the recognizer never claims that touch and the list scroll keeps it.
+/// When the pan begins, `cancelsTouchesInView` cancels the card's NavigationLink touch so a
+/// completed swipe cannot also push the detail page. Trailing 删除 taps are excluded so that
+/// cancel does not eat the delete control.
 struct RecordDeletePan: UIGestureRecognizerRepresentable {
+    /// Trailing strip (pt) that must not start this pan — used for the revealed 删除 button.
+    var excludedTrailingWidth: CGFloat = 0
     var onBegan: () -> Void
     var onChanged: (CGFloat) -> Void
     var onEnded: (_ translation: CGFloat, _ velocity: CGFloat) -> Void
@@ -753,13 +786,18 @@ struct RecordDeletePan: UIGestureRecognizerRepresentable {
     func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
         let pan = UIPanGestureRecognizer()
         pan.delegate = context.coordinator
-        pan.cancelsTouchesInView = false
+        // Cancel the NavigationLink once this pan claims the touch. Leaving touches alive was
+        // letting finger-up after a swipe activate the detail push.
+        pan.cancelsTouchesInView = true
         pan.delaysTouchesBegan = false
         pan.delaysTouchesEnded = false
+        context.coordinator.excludedTrailingWidth = excludedTrailingWidth
         return pan
     }
 
-    func updateUIGestureRecognizer(_ recognizer: UIPanGestureRecognizer, context: Context) {}
+    func updateUIGestureRecognizer(_ recognizer: UIPanGestureRecognizer, context: Context) {
+        context.coordinator.excludedTrailingWidth = excludedTrailingWidth
+    }
 
     func gestureRecognizerShouldBegin(_ recognizer: UIPanGestureRecognizer) -> Bool {
         Self.begins(recognizer)
@@ -802,10 +840,20 @@ struct RecordDeletePan: UIGestureRecognizerRepresentable {
 
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         var claimed = false
+        var excludedTrailingWidth: CGFloat = 0
 
         func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
             guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return false }
             return RecordDeletePan.begins(pan)
+        }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldReceive touch: UITouch
+        ) -> Bool {
+            guard excludedTrailingWidth > 0, let view = gestureRecognizer.view else { return true }
+            let point = touch.location(in: view)
+            return point.x < view.bounds.maxX - excludedTrailingWidth
         }
 
         func gestureRecognizer(

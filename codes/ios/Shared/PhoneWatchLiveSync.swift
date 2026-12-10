@@ -22,6 +22,8 @@ struct PhoneWatchLiveSnapshot: Codable, Equatable {
     var longitude: Double?
     /// Degrees clockwise from true north for the live user puck.
     var courseDegrees: Double?
+    /// Horizontal accuracy in meters for the live puck signal fan.
+    var accuracyMeters: Double?
     var route: [PhoneWatchCoord]
     var kilometers: [PhoneWatchKilometer]
 
@@ -72,6 +74,7 @@ struct PhoneWatchLiveSnapshot: Codable, Equatable {
             latitude: nil,
             longitude: nil,
             courseDegrees: nil,
+            accuracyMeters: nil,
             route: [],
             kilometers: []
         )
@@ -88,6 +91,7 @@ struct PhoneWatchLiveSnapshot: Codable, Equatable {
         paused: Bool,
         userFix: GeoPoint?,
         courseDegrees: Double? = nil,
+        accuracyMeters: Double? = nil,
         route: [GeoPoint],
         kilometers: [KilometerMarker],
         routeLimit: Int = 80
@@ -106,6 +110,7 @@ struct PhoneWatchLiveSnapshot: Codable, Equatable {
             latitude: userFix?.latitude,
             longitude: userFix?.longitude,
             courseDegrees: courseDegrees,
+            accuracyMeters: accuracyMeters,
             route: compactRoute(route, limit: routeLimit),
             kilometers: kilometers.map {
                 PhoneWatchKilometer(km: $0.kilometer, lat: $0.latitude, lon: $0.longitude, alt: $0.altitude)
@@ -155,4 +160,208 @@ struct PhoneWatchKilometer: Codable, Equatable {
 protocol PhoneWatchLiveSink: AnyObject {
     func pushLive(_ snapshot: PhoneWatchLiveSnapshot)
     func endLive()
+}
+
+/// Watch → Phone live sensor samples. Bypasses HealthKit sync delay so the
+/// phone UI can update as soon as the watch builder collects a new quantity.
+enum PhoneWatchSensorPush {
+    static let key = "sky.sensor.v1"
+    static let heartKey = "hr"
+    static let distanceKey = "meters"
+    static let stepsKey = "steps"
+    static let energyKey = "kcal"
+    static let powerKey = "watts"
+    static let strideKey = "stride"
+    static let contactKey = "contactMs"
+    static let oscillationKey = "oscMm"
+
+    struct Reading: Equatable {
+        var heartRate: Double? = nil
+        /// Walking and running distance from the watch builder, in meters.
+        var distance: Double? = nil
+        var steps: Double? = nil
+        var energy: Double? = nil
+        var power: Double? = nil
+        var stride: Double? = nil
+        var groundContactMilliseconds: Double? = nil
+        var verticalOscillationMillimeters: Double? = nil
+    }
+
+    static func message(_ reading: Reading) -> [String: Any] {
+        var body: [String: Any] = [:]
+        if let heartRate = reading.heartRate, heartRate.isFinite, heartRate > 0 {
+            body[heartKey] = heartRate
+        }
+        if let distance = reading.distance, distance.isFinite, distance > 0 {
+            body[distanceKey] = distance
+        }
+        if let steps = reading.steps, steps.isFinite, steps >= 0 {
+            body[stepsKey] = steps
+        }
+        if let energy = reading.energy, energy.isFinite, energy > 0 {
+            body[energyKey] = energy
+        }
+        if let power = reading.power, power.isFinite, power > 0 {
+            body[powerKey] = power
+        }
+        if let stride = reading.stride, stride.isFinite, stride > 0 {
+            body[strideKey] = stride
+        }
+        if let contact = reading.groundContactMilliseconds, contact.isFinite, contact > 0 {
+            body[contactKey] = contact
+        }
+        if let oscillation = reading.verticalOscillationMillimeters, oscillation.isFinite, oscillation > 0 {
+            body[oscillationKey] = oscillation
+        }
+        guard !body.isEmpty else { return [:] }
+        return [key: body]
+    }
+
+    static func parse(_ dictionary: [String: Any]) -> Reading? {
+        guard let body = dictionary[key] as? [String: Any] else { return nil }
+        let reading = Reading(
+            heartRate: positive(body[heartKey]),
+            distance: positive(body[distanceKey]),
+            steps: nonNegative(body[stepsKey]),
+            energy: positive(body[energyKey]),
+            power: positive(body[powerKey]),
+            stride: positive(body[strideKey]),
+            groundContactMilliseconds: positive(body[contactKey]),
+            verticalOscillationMillimeters: positive(body[oscillationKey])
+        )
+        if reading.heartRate == nil,
+           reading.distance == nil,
+           reading.steps == nil,
+           reading.energy == nil,
+           reading.power == nil,
+           reading.stride == nil,
+           reading.groundContactMilliseconds == nil,
+           reading.verticalOscillationMillimeters == nil {
+            return nil
+        }
+        return reading
+    }
+
+    private static func positive(_ value: Any?) -> Double? {
+        guard let number = double(value), number.isFinite, number > 0 else { return nil }
+        return number
+    }
+
+    private static func nonNegative(_ value: Any?) -> Double? {
+        guard let number = double(value), number.isFinite, number >= 0 else { return nil }
+        return number
+    }
+
+    private static func double(_ value: Any?) -> Double? {
+        if let number = value as? Double { return number }
+        if let number = value as? NSNumber { return number.doubleValue }
+        return nil
+    }
+}
+
+/// Phone → watch "save this mirrored session once" and the UUID the watch sends back.
+/// The watch is the primary session. Only that side calls `finishWorkout`, unless the
+/// phone times out and sends `abort` so it can save the mirror itself.
+enum PhoneWatchHealthFinish {
+    static let requestMark = "sky.health.finish"
+    static let resultMark = "sky.health.finished"
+    static let abortMark = "sky.health.abort"
+    static let abortedMark = "sky.health.aborted"
+    static let busyMark = "sky.health.busy"
+    /// `MirroredFinishWait` resume value when the watch discarded and did not save.
+    static let abortedToken = "sky.health.aborted"
+    /// Watch is inside `finishWorkout`. The phone must not save its mirror yet.
+    static let busyToken = "sky.health.busy"
+    private static let sportKey = "sport"
+    private static let pinKey = "pin"
+    private static let uuidKey = "uuid"
+
+    struct Request: Equatable {
+        var sport: SportKind
+        var startPin: GeoPoint?
+    }
+
+    static func requestData(sport: SportKind, startPin: GeoPoint?) -> Data {
+        var body: [String: String] = [
+            requestMark: "1",
+            sportKey: sport.rawValue
+        ]
+        if let pin = startPin.flatMap({
+            GeoPoint.valid(latitude: $0.latitude, longitude: $0.longitude, altitude: $0.altitude, timestamp: $0.timestamp)
+        }) {
+            body[pinKey] = String(
+                format: "%.6f,%.6f,%.2f",
+                locale: Locale(identifier: "en_US_POSIX"),
+                pin.latitude,
+                pin.longitude,
+                pin.altitude
+            )
+        }
+        return (try? JSONSerialization.data(withJSONObject: body)) ?? Data()
+    }
+
+    static func parseRequest(_ data: Data) -> Request? {
+        guard let body = json(data), body[requestMark] == "1" else { return nil }
+        let sport = SportKind(rawValue: body[sportKey] ?? "") ?? .other
+        return Request(sport: sport, startPin: pin(body[pinKey]))
+    }
+
+    static func resultData(uuid: String) -> Data {
+        let body = [resultMark: "1", uuidKey: uuid]
+        return (try? JSONSerialization.data(withJSONObject: body)) ?? Data()
+    }
+
+    static func parseResult(_ data: Data) -> String? {
+        guard let body = json(data), body[resultMark] == "1" else { return nil }
+        let uuid = body[uuidKey]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return uuid.isEmpty ? nil : uuid
+    }
+
+    /// Phone gave up waiting. The watch must discard the unsaved primary so it does not
+    /// also `finishWorkout` after the phone saves the mirror.
+    static func abortData() -> Data {
+        let body = [abortMark: "1"]
+        return (try? JSONSerialization.data(withJSONObject: body)) ?? Data()
+    }
+
+    static func isAbort(_ data: Data) -> Bool {
+        guard let body = json(data) else { return false }
+        return body[abortMark] == "1"
+    }
+
+    /// Watch dropped the unsaved primary. The phone may save its mirror.
+    static func abortedData() -> Data {
+        let body = [abortedMark: "1"]
+        return (try? JSONSerialization.data(withJSONObject: body)) ?? Data()
+    }
+
+    static func isAborted(_ data: Data) -> Bool {
+        guard let body = json(data) else { return false }
+        return body[abortedMark] == "1"
+    }
+
+    /// Watch is still inside `finishWorkout`. Silence is not a discard.
+    static func busyData() -> Data {
+        let body = [busyMark: "1"]
+        return (try? JSONSerialization.data(withJSONObject: body)) ?? Data()
+    }
+
+    static func isBusy(_ data: Data) -> Bool {
+        guard let body = json(data) else { return false }
+        return body[busyMark] == "1"
+    }
+
+    private static func json(_ data: Data) -> [String: String]? {
+        try? JSONSerialization.jsonObject(with: data) as? [String: String]
+    }
+
+    private static func pin(_ raw: String?) -> GeoPoint? {
+        guard let raw else { return nil }
+        let parts = raw.split(separator: ",").map { String($0) }
+        guard parts.count == 3,
+              let latitude = Double(parts[0]),
+              let longitude = Double(parts[1]),
+              let altitude = Double(parts[2]) else { return nil }
+        return GeoPoint.valid(latitude: latitude, longitude: longitude, altitude: altitude, timestamp: nil)
+    }
 }

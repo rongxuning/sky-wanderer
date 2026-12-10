@@ -22,34 +22,44 @@ extension EnvironmentValues {
     }
 }
 
-enum StartSheet: String, Identifiable {
-    case settings
-    var id: String { rawValue }
-}
-
 struct StartMapView: View {
     @EnvironmentObject private var app: PhoneAppState
     @EnvironmentObject private var draft: WorkoutDraft
     @Binding var path: NavigationPath
     /// The training tab uses this as its root. There is nothing to pop; the glass bar leaves the tab.
     var showsBackButton = false
-    /// False while another home tab is showing. The view stays mounted, so this is what stops a countdown.
+    /// False while another home tab is showing. The view stays mounted, so this resets GPS arming.
     var isActive = true
     /// Home glass tab bar follows companion tools / 开始. Binding — PreferenceKey does not leave NavigationStack.
     var peripheralChromeVisible: Binding<Bool> = .constant(true)
     @StateObject private var location = LocationPermission()
+    @StateObject private var gps = StartGPSController()
     @ObservedObject private var basemap = SkyBasemapCenter.shared
-    @State private var sheet: StartSheet?
     @State private var showSportRoulette = false
     /// 0 =「类型」docked in the column, 1 = screen center.
     @State private var typeToolFlight: CGFloat = 0
     @State private var companionToolsVisible = true
     @State private var rouletteTransitionTask: Task<Void, Never>?
     @State private var pickingRoute = false
-    @State private var counting = false
-    @State private var count = 3
+    /// Set while the route sheet is up; push create-route after the sheet finishes dismissing.
+    @State private var pendingCreateRoute = false
     @State private var launching = false
-    @State private var countdownTask: Task<Void, Never>?
+    /// 0…1 counterclockwise red ring while holding GPS/GO to return to 开始.
+    @State private var cancelProgress: Double = 0
+    @State private var cancelHoldTask: Task<Void, Never>?
+    /// Finger is down on Start; release handling owns tap vs cancel.
+    @State private var startPressActive = false
+    /// Phase captured at press-down so a completed cancel cannot look like a new idle tap.
+    @State private var startPressPhase: StartGPSGate.Phase?
+    /// Set when the 1.5s red ring finishes; release must not re-arm GPS.
+    @State private var startPressCancelCompleted = false
+    /// Bumps on each press so a stale hold task cannot cancel after the gesture dies.
+    @State private var startPressGeneration = 0
+    /// Tracks the live DragGesture; resets automatically if the system cancels it.
+    @GestureState private var startFingerDown = false
+    /// Locate pins the camera on the user until a pan/pinch or a new route selection.
+    @State private var followUser = false
+    @State private var locateToken = 0
     /// Global minY of the glass pill. `.unmeasured` until HomeView reads the bar.
     @Environment(\.skyTabBarAnchor) private var tabBarAnchor
 
@@ -68,17 +78,24 @@ struct StartMapView: View {
                     checkpoints: course.checkpoints,
                     showsUser: true,
                     userCoordinate: location.coordinate,
-                    userHeadingDegrees: location.headingDegrees,
                     userAccuracyMeters: location.horizontalAccuracyMeters,
+                    // Same avatar + 60° signal fan as the live workout map.
+                    liveUserMarker: true,
+                    userCourseDegrees: location.headingDegrees,
+                    userName: app.account?.name ?? "",
+                    userAvatar: app.accountAvatar,
                     showsEndpoints: course.showsEndpoints,
                     paintsElevation: course.paintsElevation,
                     basemapMode: basemap.mode,
-                    creditPlacement: .topCenter
+                    creditPlacement: .topCenter,
+                    refitsOnChange: !followUser,
+                    suspendRefitAfterGesture: true,
+                    followsUser: followUser,
+                    locateToken: locateToken,
+                    resetsSpanOnLocate: true,
+                    onUserCameraChange: { followUser = false }
                 )
                 .ignoresSafeArea()
-                if counting {
-                    countdown
-                }
             }
             .overlay {
                 if showSportRoulette {
@@ -94,7 +111,7 @@ struct StartMapView: View {
             .overlay(alignment: .topLeading) {
                 if showsBackButton {
                     Button {
-                        cancelCountdown()
+                        cancelArming()
                         path = NavigationPath()
                     } label: {
                         Image(systemName: "chevron.left")
@@ -129,10 +146,8 @@ struct StartMapView: View {
         .tint(SkyTheme.Color.primary)
         .onAppear {
             location.request()
-            if countdownTask == nil {
-                launching = false
-            }
-            if !isActive { cancelCountdown() }
+            launching = false
+            if !isActive { cancelArming() }
             publishPeripheralChrome()
         }
         .onChange(of: companionToolsVisible) { _, _ in
@@ -140,13 +155,13 @@ struct StartMapView: View {
         }
         .onChange(of: isActive) { _, active in
             if !active {
-                cancelCountdown()
+                cancelArming()
                 closeSportRoulette(animated: false)
             }
             publishPeripheralChrome()
         }
         .onDisappear {
-            cancelCountdown()
+            cancelArming()
             rouletteTransitionTask?.cancel()
             rouletteTransitionTask = nil
             showSportRoulette = false
@@ -164,26 +179,25 @@ struct StartMapView: View {
                 )
             }
         }
-        .sheet(item: $sheet) { item in
-            switch item {
-            case .settings: StartSettingsSheet().presentationDetents([.medium])
+        .onChange(of: location.horizontalAccuracyMeters) { _, meters in
+            gps.notePhoneAccuracy(meters)
+        }
+        .onChange(of: draft.sport) { _, _ in
+            cancelArming()
+        }
+        .onChange(of: draft.routeID) { _, _ in
+            cancelArming()
+            followUser = false
+        }
+        .sheet(isPresented: $pickingRoute, onDismiss: {
+            guard pendingCreateRoute else { return }
+            pendingCreateRoute = false
+            path.append(TrainRoute.createRoute)
+        }) {
+            TrainingRoutePicker {
+                pendingCreateRoute = true
             }
         }
-        .sheet(isPresented: $pickingRoute) {
-            TrainingRoutePicker()
-        }
-    }
-
-    private var countdown: some View {
-        Text("\(count)")
-            .font(.system(size: 64, weight: .bold))
-            .foregroundStyle(SkyTheme.Color.primary)
-            .frame(width: 140, height: 140)
-            .background(.ultraThinMaterial, in: Circle())
-            .overlay {
-                Circle().strokeBorder(SkyTheme.Color.card.opacity(0.55), lineWidth: 0.5)
-            }
-            .accessibilityLabel("倒计时 \(count)")
     }
 
     private func toolChrome(in geo: GeometryProxy) -> some View {
@@ -248,21 +262,160 @@ struct StartMapView: View {
     }
 
     private var startButton: some View {
-        Button(action: start) {
-            Text("开始")
-                .font(.system(size: 20, weight: .semibold))
-                .foregroundStyle(SkyTheme.Color.onPrimary)
-                .frame(width: CGFloat(StartMapChrome.startDiameter), height: CGFloat(StartMapChrome.startDiameter))
-                .background(SkyTheme.Color.primary, in: Circle())
+        let side = CGFloat(StartMapChrome.startDiameter)
+        let gpsRingSide = CGFloat(StartMapChrome.gpsRingDiameter)
+        let cancelRingSide = CGFloat(StartMapChrome.cancelRingDiameter)
+        return ZStack {
+            Circle()
+                .fill(SkyTheme.Color.primary)
+                .frame(width: side, height: side)
                 .shadow(
                     color: SkyTheme.Shadow.card.color.opacity(SkyTheme.Shadow.card.opacity),
                     radius: SkyTheme.Shadow.card.radius,
                     y: SkyTheme.Shadow.card.y
                 )
+            Text(gps.label)
+                .font(.system(size: gps.phase == .acquiring ? 18 : 20, weight: .semibold))
+                .foregroundStyle(SkyTheme.Color.onPrimary)
+            if gps.phase != .idle {
+                Circle()
+                    .trim(from: 0, to: CGFloat(max(0.001, gps.progress)))
+                    .stroke(
+                        SkyTheme.Color.success,
+                        style: StrokeStyle(lineWidth: 4, lineCap: .round)
+                    )
+                    .rotationEffect(.degrees(-90))
+                    .frame(width: gpsRingSide, height: gpsRingSide)
+                    .animation(.easeInOut(duration: 0.25), value: gps.progress)
+            }
         }
-        .buttonStyle(.plain)
+        .frame(width: gpsRingSide, height: gpsRingSide)
+        .overlay {
+            if cancelProgress > 0 {
+                // Outside the green ring; mirrored so it advances counterclockwise.
+                Circle()
+                    .trim(from: 0, to: CGFloat(max(0.001, cancelProgress)))
+                    .stroke(
+                        SkyTheme.Color.danger,
+                        style: StrokeStyle(lineWidth: 4, lineCap: .round)
+                    )
+                    .rotationEffect(.degrees(-90))
+                    .scaleEffect(x: -1, y: 1)
+                    .frame(width: cancelRingSide, height: cancelRingSide)
+                    .allowsHitTesting(false)
+            }
+        }
         .contentShape(Circle())
-        .accessibilityLabel("开始")
+        .gesture(startPressGesture(hitDiameter: gpsRingSide))
+        .onChange(of: startFingerDown) { _, down in
+            // Cancelled gestures skip onEnded; reclaim after onEnded has had a chance to run.
+            guard !down else { return }
+            Task { @MainActor in
+                guard startPressActive else { return }
+                endStartPress(inside: false)
+            }
+        }
+        .allowsHitTesting(!launching)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(gps.label)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityHint(gps.phase == .idle ? "" : "长按三秒取消")
+        .accessibilityAction { activateStartFromAccessibility() }
+        .accessibilityAction(named: Text("取消")) {
+            guard gps.phase != .idle else { return }
+            cancelArming()
+        }
+    }
+
+    private func startPressGesture(hitDiameter: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 0, coordinateSpace: .local)
+            .updating($startFingerDown) { _, state, _ in
+                state = true
+            }
+            .onChanged { _ in
+                if !startPressActive {
+                    beginStartPress()
+                }
+            }
+            .onEnded { value in
+                let radius = hitDiameter / 2
+                let dx = value.location.x - radius
+                let dy = value.location.y - radius
+                let inside = (dx * dx + dy * dy) <= (radius * radius)
+                endStartPress(inside: inside)
+            }
+    }
+
+    private func beginStartPress() {
+        guard !launching else { return }
+        // A cancelled DragGesture can skip onEnded; drop any stale press before starting again.
+        if startPressActive {
+            endStartPress(inside: false)
+        }
+        startPressGeneration += 1
+        let generation = startPressGeneration
+        startPressActive = true
+        startPressPhase = gps.phase
+        startPressCancelCompleted = false
+        cancelProgress = 0
+        guard gps.phase == .acquiring || gps.phase == .ready else { return }
+        cancelHoldTask?.cancel()
+        cancelHoldTask = Task { @MainActor in
+            let started = Date()
+            let duration = StartMapChrome.cancelHoldSeconds
+            while !Task.isCancelled {
+                guard generation == startPressGeneration, startPressActive else { return }
+                let elapsed = Date().timeIntervalSince(started)
+                let next = StartMapChrome.cancelHoldProgress(elapsed: elapsed, duration: duration)
+                cancelProgress = next
+                if next >= 1 {
+                    guard generation == startPressGeneration, startPressActive else { return }
+                    startPressCancelCompleted = true
+                    cancelHoldTask = nil
+                    cancelProgress = 0
+                    // Keep startPressActive until finger-up so release cannot re-arm.
+                    gps.cancel()
+                    launching = false
+                    return
+                }
+                try? await Task.sleep(nanoseconds: 16_666_667)
+            }
+        }
+    }
+
+    private func endStartPress(inside: Bool) {
+        guard startPressActive else { return }
+        let phase = startPressPhase
+        let progress = cancelProgress
+        let completedCancel = startPressCancelCompleted
+        startPressActive = false
+        startPressPhase = nil
+        startPressCancelCompleted = false
+        cancelHoldTask?.cancel()
+        cancelHoldTask = nil
+        withAnimation(.easeOut(duration: 0.15)) {
+            cancelProgress = 0
+        }
+        // Completed cancel, slide-off, gesture cancel, or mid-hold abandon: do not start / re-arm.
+        guard !completedCancel, inside, !launching else { return }
+        switch phase {
+        case .idle:
+            start()
+        case .ready where StartMapChrome.isCancelHoldTap(progress: progress):
+            start()
+        case .acquiring, .ready, .none:
+            break
+        }
+    }
+
+    private func activateStartFromAccessibility() {
+        guard !launching else { return }
+        switch gps.phase {
+        case .idle, .ready:
+            start()
+        case .acquiring:
+            break
+        }
     }
 
     /// Distance from the bottom of this full-bleed reader to the bottom of Start.
@@ -306,15 +459,17 @@ struct StartMapView: View {
             }
         case "路线":
             closeSportRoulette(animated: false)
-            cancelCountdown()
+            cancelArming()
             pickingRoute = true
         case "组队":
             closeSportRoulette(animated: false)
-            cancelCountdown()
+            cancelArming()
             path.append(TrainRoute.team)
-        case "设置":
+        case "定位":
             closeSportRoulette(animated: false)
-            sheet = .settings
+            location.request()
+            followUser = true
+            locateToken += 1
         default:
             break
         }
@@ -368,78 +523,56 @@ struct StartMapView: View {
 
     private func start() {
         guard !launching else { return }
+        if app.isClosingHealthSession {
+            app.banner = "上一趟还在写入健康，请稍等再开始"
+            return
+        }
         closeSportRoulette(animated: false)
         if app.activeSession?.phase == .running {
             launching = true
+            gps.cancel()
             path.append(TrainRoute.live)
             return
         }
-        guard draft.countdown else {
+        switch gps.phase {
+        case .idle:
+            // Phone GPS + watch check/prewarm. Phone recognizes HR; recording waits for GO.
+            location.request()
+            gps.begin(
+                outdoor: draft.sport.usesOutdoorLocation,
+                sport: draft.sport,
+                phoneAccuracyMeters: location.horizontalAccuracyMeters
+            )
+        case .acquiring:
+            break
+        case .ready:
             launching = true
-            path.append(TrainRoute.live)
-            return
-        }
-        launching = true
-        counting = true
-        count = 3
-        countdownTask = Task { @MainActor in
-            for value in stride(from: 3, through: 1, by: -1) {
-                if Task.isCancelled { return }
-                count = value
-                do {
-                    try await Task.sleep(nanoseconds: 700_000_000)
-                } catch {
-                    return
-                }
-            }
-            guard !Task.isCancelled else { return }
-            counting = false
-            countdownTask = nil
+            // Reuse GPS-phase prewarm when present; otherwise launch now.
+            WatchWorkoutBridge.kickoffTraining(for: draft.sport)
+            // Keep parked mirror + recognized BPM for LiveSession recording after GO.
+            gps.cancel(notifyWatch: false)
+            WatchLink.shared.endGPSWarmup()
             path.append(TrainRoute.live)
         }
     }
 
-    private func cancelCountdown() {
-        countdownTask?.cancel()
-        countdownTask = nil
-        counting = false
+    private func cancelArming() {
+        cancelHoldTask?.cancel()
+        cancelHoldTask = nil
+        startPressGeneration += 1
+        startPressActive = false
+        startPressPhase = nil
+        startPressCancelCompleted = false
+        cancelProgress = 0
+        // GO sets `launching` then pushes live. onDisappear / isActive then call
+        // here — keep the parked mirror and recognized BPM for LiveSession.
+        if launching {
+            gps.cancel(notifyWatch: false)
+            WatchLink.shared.endGPSWarmup()
+        } else {
+            gps.cancel()
+        }
         launching = false
-    }
-}
-
-struct StartSettingsSheet: View {
-    @EnvironmentObject private var app: PhoneAppState
-    @EnvironmentObject private var draft: WorkoutDraft
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: SkyTheme.Spacing.related) {
-            Text("设置")
-                .font(SkyTheme.Font.title)
-                .foregroundStyle(SkyTheme.Color.ink)
-            Text("\(draft.sport.title) · \(plannedTitle)")
-                .font(SkyTheme.Font.subheadline)
-                .foregroundStyle(SkyTheme.Color.secondary)
-            Toggle(isOn: $draft.countdown) {
-                Text("开始前倒计时")
-                    .font(SkyTheme.Font.headline)
-                    .foregroundStyle(SkyTheme.Color.ink)
-            }
-            .tint(SkyTheme.Color.primary)
-            Text("有健康数据权限时，这次训练会写入 Apple 健康。写不进去时，运动页会标明本地模拟。组队位置来自本机模拟，没有服务器。")
-                .font(SkyTheme.Font.footnote)
-                .foregroundStyle(SkyTheme.Color.secondary)
-            Spacer(minLength: 0)
-        }
-        .padding(SkyTheme.Spacing.screenInset)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(SkyTheme.Color.grouped)
-        .presentationBackground(SkyTheme.Color.grouped)
-        .tint(SkyTheme.Color.primary)
-    }
-
-    private var plannedTitle: String {
-        let planned = draft.plannedRoute(saved: app.savedRoutes, workouts: app.workouts)
-        return planned.id == PlannedRoute.free.id ? "自由跑" : planned.name
     }
 }
 
@@ -448,52 +581,200 @@ struct TrainingRoutePicker: View {
     @EnvironmentObject private var app: PhoneAppState
     @EnvironmentObject private var draft: WorkoutDraft
     @Environment(\.dismiss) private var dismiss
+    /// Dismisses the sheet, then opens the create-route map (tab bar hides with the push).
+    var onCreateRoute: () -> Void = {}
 
     private var plannedID: String {
         draft.plannedRoute(saved: app.savedRoutes, workouts: app.workouts).id
     }
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                LazyVStack(spacing: SkyTheme.Spacing.related) {
+        ScrollView {
+            LazyVStack(spacing: SkyTheme.Spacing.related) {
+                HStack(spacing: SkyTheme.Spacing.related) {
                     Button {
                         draft.selectFreeRun()
                         dismiss()
                     } label: {
-                        FreeRunSummaryCard(selected: plannedID == PlannedRoute.free.id)
+                        TrainingRouteChoiceCard(
+                            title: "自由跑",
+                            subtitle: "无固定路线",
+                            selected: plannedID == PlannedRoute.free.id
+                        )
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel(
+                        plannedID == PlannedRoute.free.id
+                            ? "自由跑，无固定路线，已用于训练"
+                            : "自由跑，无固定路线"
+                    )
 
-                    if app.importedRoutes.isEmpty {
-                        Text("还没有导入的路线")
-                            .font(SkyTheme.Font.footnote)
-                            .foregroundStyle(SkyTheme.Color.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.top, SkyTheme.Spacing.related)
-                    } else {
-                        ForEach(app.importedRoutes) { route in
-                            Button {
-                                draft.select(route: route)
-                                dismiss()
-                            } label: {
-                                RouteSummaryCard(route: route, selected: draft.routeID == route.id)
-                            }
-                            .buttonStyle(.plain)
+                    Button {
+                        onCreateRoute()
+                        dismiss()
+                    } label: {
+                        TrainingRouteChoiceCard(
+                            title: "创建路线",
+                            subtitle: "支持手绘路线",
+                            selected: false
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("创建路线，支持手绘路线")
+                }
+
+                if app.importedRoutes.isEmpty {
+                    Text("还没有导入的路线")
+                        .font(SkyTheme.Font.footnote)
+                        .foregroundStyle(SkyTheme.Color.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.top, SkyTheme.Spacing.related)
+                } else {
+                    ForEach(app.importedRoutes) { route in
+                        Button {
+                            draft.select(route: route)
+                            dismiss()
+                        } label: {
+                            RouteSummaryCard(route: route, selected: draft.routeID == route.id)
                         }
+                        .buttonStyle(.plain)
                     }
                 }
-                .padding(.horizontal, SkyTheme.Spacing.screenInset)
-                .padding(.vertical, SkyTheme.Spacing.screenInset)
             }
-            .background(SkyTheme.Color.grouped)
-            .navigationTitle("路线")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(SkyTheme.Color.grouped, for: .navigationBar)
+            .padding(.horizontal, SkyTheme.Spacing.screenInset - 8)
+            .padding(.top, SkyTheme.Spacing.related + 6)
+            .padding(.bottom, SkyTheme.Spacing.screenInset)
         }
+        .background(SkyTheme.Color.grouped)
         .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
         .presentationBackground(SkyTheme.Color.grouped)
         .tint(SkyTheme.Color.primary)
+    }
+}
+
+/// Half-width action tile on the training route sheet (自由跑 / 创建路线).
+struct TrainingRouteChoiceCard: View {
+    var title: String
+    var subtitle: String
+    var selected: Bool
+
+    private var cardShape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: SkyTheme.Radius.card, style: .continuous)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: RouteCardLayout.rowSpacing) {
+            Text(title)
+                .font(SkyTheme.Font.headline)
+                .fontWeight(.bold)
+                .foregroundStyle(SkyTheme.Color.ink)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Text(subtitle)
+                .font(SkyTheme.Font.footnote)
+                .foregroundStyle(SkyTheme.Color.secondary)
+                .lineLimit(2)
+                .truncationMode(.tail)
+        }
+        .padding(.horizontal, RouteCardLayout.horizontalInset)
+        .padding(.vertical, RouteCardLayout.verticalInset)
+        .frame(maxWidth: .infinity, minHeight: 72, alignment: .leading)
+        .background(SkyTheme.Color.card, in: cardShape)
+        .overlay {
+            if selected {
+                cardShape.strokeBorder(SkyTheme.Color.primary, lineWidth: 1.5)
+            }
+        }
+        .shadow(
+            color: SkyTheme.Shadow.card.color.opacity(SkyTheme.Shadow.card.opacity),
+            radius: SkyTheme.Shadow.card.radius,
+            y: SkyTheme.Shadow.card.y
+        )
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isButton)
+    }
+}
+
+/// Training → 创建路线. Full-bleed map, back only; drawing tools TBD.
+struct CreateRouteMapView: View {
+    @Binding var path: NavigationPath
+    @EnvironmentObject private var draft: WorkoutDraft
+    @ObservedObject private var basemap = SkyBasemapCenter.shared
+    @StateObject private var location = LocationPermission()
+    /// Pins the camera until the first live fix (or a pan) so we do not lock onto Shanghai fallback.
+    @State private var followUser = true
+    @State private var locateToken = 0
+    @State private var didLocateLiveFix = false
+
+    /// Live fix when ready; otherwise a real training-map fix (never `MapOrigin.fallback`).
+    private var userCoordinate: CLLocationCoordinate2D? {
+        if let live = location.coordinate { return live }
+        let origin = draft.origin
+        guard origin != MapOrigin.fallback else { return nil }
+        return origin.coordinate
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .topLeading) {
+                SkyTrackMap(
+                    route: [],
+                    showsUser: true,
+                    userCoordinate: userCoordinate,
+                    userHeadingDegrees: location.headingDegrees,
+                    userAccuracyMeters: location.horizontalAccuracyMeters,
+                    basemapMode: basemap.mode,
+                    creditPlacement: .topCenter,
+                    suspendRefitAfterGesture: true,
+                    followsUser: followUser,
+                    locateToken: locateToken,
+                    resetsSpanOnLocate: true,
+                    onUserCameraChange: { followUser = false }
+                )
+                .ignoresSafeArea()
+
+                Button {
+                    if !path.isEmpty {
+                        path.removeLast()
+                    }
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(SkyTheme.Color.ink)
+                        .frame(width: SkyTheme.Spacing.touchMin, height: SkyTheme.Spacing.touchMin)
+                        .background(.ultraThinMaterial, in: Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("返回")
+                .padding(.leading, SkyTheme.Spacing.related)
+                .padding(.top, geo.safeAreaInsets.top)
+            }
+        }
+        .ignoresSafeArea()
+        .navigationBarHidden(true)
+        .toolbar(.hidden, for: .navigationBar)
+        .onAppear {
+            location.request()
+            // Seeded non-fallback origin: street-level frame once while waiting for a live fix.
+            if location.coordinate == nil, draft.origin != MapOrigin.fallback {
+                followUser = true
+                locateToken += 1
+            }
+        }
+        .onChange(of: location.coordinate?.latitude) { _, _ in
+            guard let coordinate = location.coordinate else { return }
+            draft.origin = GeoPoint(
+                latitude: coordinate.latitude,
+                longitude: coordinate.longitude,
+                altitude: 0,
+                timestamp: nil
+            )
+            guard !didLocateLiveFix else { return }
+            didLocateLiveFix = true
+            followUser = true
+            locateToken += 1
+        }
     }
 }
 

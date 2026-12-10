@@ -2,6 +2,7 @@ import SwiftUI
 
 @main
 struct SkyWandererApp: App {
+    @Environment(\.scenePhase) private var scenePhase
     @StateObject private var app = PhoneAppState()
     @StateObject private var draft = WorkoutDraft()
 
@@ -11,6 +12,12 @@ struct SkyWandererApp: App {
                 .environmentObject(app)
                 .environmentObject(draft)
                 .tint(Color.omniCobalt)
+                .onChange(of: scenePhase) { _, phase in
+                    // Deferred phone.json encodes must land before suspension / kill.
+                    // flushPersist no-ops when memory already matches disk.
+                    guard phase == .inactive || phase == .background else { return }
+                    app.flushPersist()
+                }
         }
     }
 }
@@ -20,6 +27,8 @@ enum TrainRoute: Hashable {
     case team
     case live
     case layout
+    /// Training route picker → hand-drawn course. Drawing tools still TBD.
+    case createRoute
 }
 
 enum RecordRoute: Hashable {
@@ -43,6 +52,8 @@ enum MapRoute: Hashable {
 
 struct RootView: View {
     var body: some View {
-        SkyHome()
+        LaunchSplashGate {
+            SkyHome()
+        }
     }
 }

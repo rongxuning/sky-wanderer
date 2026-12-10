@@ -168,6 +168,7 @@ enum SampleLibrary {
         let duration = minutes * 60
         let end = start.addingTimeInterval(duration)
         let distance = kilometers * 1000
+        let hearts = wave(duration, base: heart, amp: 8, floor: 70)
         let route = routeLine(start: start, meters: distance, lat: originLat, lon: originLon, climb: climb)
         let fullCount = Int(kilometers)
         let remainder = distance - Double(fullCount) * 1000
@@ -197,7 +198,7 @@ enum SampleLibrary {
             elevationGainMeters: climb,
             route: route,
             splits: splits,
-            heartRate: wave(duration, base: heart, amp: 8, floor: 70),
+            heartRate: hearts,
             cadenceSeries: wave(duration, base: cadence, amp: 6, floor: 60),
             paceSeries: wave(duration, base: duration / kilometers, amp: 18, floor: 180),
             stride: wave(duration, base: sport.isRunFamily ? 1.15 : 0.78, amp: 0.08, floor: 0.4),
@@ -205,7 +206,8 @@ enum SampleLibrary {
             groundContact: wave(duration, base: sport.isRunFamily ? 228 : 286, amp: 14, floor: 160),
             power: wave(duration, base: sport.isRunFamily ? 246 : 150, amp: 24, floor: 40),
             origin: .sample,
-            healthKitUUID: nil
+            healthKitUUID: nil,
+            heartRateRecovery: recoveryCurve(finish: hearts.last?.value ?? heart)
         )
     }
 
@@ -219,6 +221,24 @@ enum SampleLibrary {
         parts.hour = hour
         parts.minute = minute
         return parts.date ?? Date()
+    }
+
+    /// Ease-out drop across the two minutes after the sample workout ends.
+    /// Second 0 is the finish rate, so the recovery card continues the heart series.
+    /// `120` matches `HealthSeries.Recovery.window`. SampleLibrary does not import that type.
+    private static func recoveryCurve(finish: Double) -> [SeriesPoint] {
+        guard finish.isFinite, finish > 0 else { return [] }
+        let window = 120.0
+        let drop = 24.0
+        var points: [SeriesPoint] = []
+        var second = 0.0
+        while second <= window + 0.01 {
+            let t = min(1, second / window)
+            let eased = 1 - pow(1 - t, 1.35)
+            points.append(SeriesPoint(second: second, value: max(55, finish - drop * eased)))
+            second += 5
+        }
+        return points
     }
 
     private static func wave(_ duration: TimeInterval, base: Double, amp: Double, floor: Double) -> [SeriesPoint] {

@@ -15,8 +15,8 @@ enum SkyTheme {
         static let cardBorder = SkyHex.color(0xE4F1FF)
         /// Pale blue fill for a record-list card. Not a white `card`.
         static let recordCard = SkyHex.color(0xE6F1FE)
-        /// Darker blue for a record whose start falls on the device's current local day.
-        static let recordCardToday = SkyHex.color(0xB8D4F8)
+        /// Blue fill for a record whose start falls on the device's current local day.
+        static let recordCardToday = SkyHex.color(0x88ACD8)
         static let ink = SkyHex.color(0x1C1C1E)
         static let secondary = SkyHex.color(0x8E8E93)
         /// Nickname under the detail-hero avatar. Darker than `secondary`.
@@ -39,9 +39,17 @@ enum SkyTheme {
         static let chartNeutralMuted = SkyHex.color(0xC6C6C8)
         /// Record-list map track stroke.
         static let recordTrack = SkyHex.color(0x1E7DD6)
-        /// Text on the `recordTrack` detail summary fill.
+        /// Detail first-screen summary sheet. Same fill as left tool buttons.
+        static let detailSummary = starryGray
+        /// Text on the detail summary fill.
         static let onRecordTrack = SwiftUI.Color.white
         static let onRecordTrackMuted = SwiftUI.Color.white.opacity(0.82)
+        /// Detail-map weather stack tint from `WeatherConditionScale` hex.
+        /// Missing readings fall back to `ink`.
+        static func weatherReading(_ hex: UInt32?) -> SwiftUI.Color {
+            guard let hex else { return ink }
+            return SkyHex.color(hex)
+        }
         /// Same blue as the thumbnail track. List distance text uses `ink`.
         static let recordDistance = SkyHex.color(0x1E7DD6)
         /// Pace lightning on the record list. Deep yellow.
@@ -58,7 +66,7 @@ enum SkyTheme {
             static let duration = SkyHex.color(0xA16207)
             /// Distinct from brand `primary` `#1E88FE`.
             static let distance = SkyHex.color(0x0277BD)
-            /// Pace, cadence, and stride.
+            /// Pace chart and pace metric values.
             static let pace = SkyHex.color(0x0B7F7A)
             static let heartRate = SkyHex.color(0xD13924)
             /// Climb and elevation.

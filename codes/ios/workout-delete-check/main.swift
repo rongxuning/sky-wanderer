@@ -339,8 +339,12 @@ check(
     "a diagonal pan does not begin"
 )
 check(
-    RecordCardSwipe.shouldBeginDeletePan(translationX: -1, translationY: 0.2, velocityX: -220, velocityY: 30),
-    "a fast sideways flick may begin before the finger has traveled far"
+    !RecordCardSwipe.shouldBeginDeletePan(translationX: -1, translationY: 0.2, velocityX: -220, velocityY: 30),
+    "velocity alone does not begin the pan, so a quick tap on 删除 / 收藏 is not cancelled"
+)
+check(
+    RecordCardSwipe.shouldBeginDeletePan(translationX: -12, translationY: 1, velocityX: -220, velocityY: 30),
+    "a fast sideways flick still begins once travel clears 8pt"
 )
 let flicked = RecordCardSwipe.predictedTranslation(translation: -30, velocity: -200)
 check(
@@ -351,6 +355,44 @@ let nudged = RecordCardSwipe.predictedTranslation(translation: -10, velocity: -2
 check(
     RecordCardSwipe.restingOffset(base: 0, translation: -10, predicted: nudged, revealed: 80) == 0,
     "a short slow drag stays closed"
+)
+check(
+    RecordCardSwipe.deleteControlArmed(open: true, offset: -80),
+    "an open swipe arms 删除 immediately"
+)
+check(
+    !RecordCardSwipe.deleteControlArmed(open: false, offset: 0),
+    "a closed swipe does not arm 删除"
+)
+check(
+    !RecordCardSwipe.deleteControlArmed(open: true, offset: 0),
+    "a zero offset does not arm 删除"
+)
+check(
+    RecordCardSwipe.navigationSuppressionMilliseconds >= 200,
+    "navigation stays suppressed briefly after a claimed pan so finger-up cannot open detail"
+)
+
+var sidecarDatabase = Database()
+let sidecarID = UUID(uuidString: "CAFECAFE-CAFE-CAFE-CAFE-CAFECAFECAFE")!
+var sidecarWorkout = makeWorkout(id: sidecarID, start: start, healthKitUUID: nil, origin: .simulated)
+sidecarWorkout.routeTrackFilename = WorkoutTrackStore.filename(for: sidecarID)
+_ = WorkoutTrackStore.save(
+    [GeoPoint(latitude: 31.2, longitude: 121.5, altitude: 0, timestamp: nil)],
+    workoutID: sidecarID
+)
+sidecarDatabase.workouts = [sidecarWorkout]
+let keptSidecars = sidecarDatabase.deleteWorkout(id: sidecarID, deleteSidecars: false)
+check(keptSidecars.map(\.id) == [sidecarID], "delete without sidecars still returns the removed row")
+check(sidecarDatabase.workouts.isEmpty, "delete without sidecars still removes the row")
+check(
+    WorkoutTrackStore.load(filename: WorkoutTrackStore.filename(for: sidecarID)) != nil,
+    "delete without sidecars leaves the track file for the caller"
+)
+WorkoutTrackStore.delete(workoutID: sidecarID)
+check(
+    WorkoutTrackStore.load(filename: WorkoutTrackStore.filename(for: sidecarID)) == nil,
+    "the caller can remove the deferred sidecar"
 )
 
 var shanghai = Calendar(identifier: .gregorian)

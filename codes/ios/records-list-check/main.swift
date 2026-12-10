@@ -5,6 +5,9 @@ import Foundation
 //   codes/ios/Shared/SampleLibrary.swift codes/ios/Shared/Database.swift \
 //   codes/ios/Shared/AccountIdentity.swift codes/ios/Shared/Formatting.swift \
 //   codes/ios/Shared/RecordFeedList.swift \
+//   codes/ios/Shared/AnalysisPeriod.swift \
+//   codes/ios/Shared/AnalysisScorePlaceholder.swift \
+//   codes/ios/Shared/AnalysisScore.swift \
 //   codes/ios/Shared/RecordListCard.swift \
 //   codes/ios/Shared/RecordListThumbnailFile.swift \
 //   codes/ios/Shared/RecordListThumbnailQuality.swift \
@@ -246,9 +249,11 @@ check(
 )
 check(!RecordListCardText.started(saturday).contains(":39"), "seconds are not part of the list date")
 
-check(RecordListCardText.distance(1_500) == "1.5公里", "1.5 km keeps one decimal and 公里")
-check(RecordListCardText.distance(25_100) == "25.1公里", "25.1 km")
-check(RecordListCardText.distance(123_456.7) == "123.5公里", "large distance rounds to one decimal")
+check(RecordListCardText.distance(1_500) == "1.50公里", "1.50 km keeps two decimals and 公里")
+check(RecordListCardText.distance(25_100) == "25.10公里", "25.10 km")
+check(RecordListCardText.distance(123_456.7) == "123.46公里", "large distance rounds to two decimals")
+check(RecordListCardText.distance(10) == "0.01公里", "10 m lists as 0.01 km")
+check(RecordListCardText.distance(70) == "0.07公里", "70 m lists as 0.07 km")
 check(RecordListCardText.distance(1) == "—", "a meter or less is missing, not zero")
 check(RecordListCardText.distance(0) == "—", "zero distance is missing")
 check(RecordListCardText.distance(.nan) == "—", "a non-finite distance is missing")
@@ -272,7 +277,31 @@ check(
     SportKind.allCases.filter { !$0.listShowsRouteMetrics } == [.functionalStrength, .hiit, .other],
     "strength, mixed training, and other use the energy card"
 )
-check(RecordListCardText.score == "—", "the list has no per-record score")
+check(
+    RecordListCardText.score(of: WorkoutRecord(
+        id: UUID(),
+        sport: .outdoorRunning,
+        start: Date(timeIntervalSince1970: 0),
+        end: Date(timeIntervalSince1970: 0),
+        distanceMeters: 0,
+        energyKilocalories: 0,
+        averageHeartRate: 0,
+        averageCadence: 0,
+        elevationGainMeters: 0,
+        route: [],
+        splits: [],
+        heartRate: [],
+        cadenceSeries: [],
+        paceSeries: [],
+        stride: [],
+        elevation: [],
+        groundContact: [],
+        power: [],
+        origin: .apple,
+        healthKitUUID: nil
+    )) == "—",
+    "a blank record has no score cell"
+)
 
 check(
     RecordListMetricColumn.allCases.map(\.rawValue) == ["heartRate", "pace", "load", "score"],
@@ -301,6 +330,61 @@ check(
     ] == [.leading, .trailing],
     "two secondary cells are leading and trailing"
 )
+check(
+    RecordListSecondaryDistribution.resolve(count: 1) == .equalColumns
+        && RecordListSecondaryDistribution.resolve(count: 2) == .equalColumns
+        && RecordListSecondaryDistribution.resolve(count: 3) == .equalColumns,
+    "one to three secondary cells stay in equal columns"
+)
+check(
+    RecordListSecondaryDistribution.resolve(count: 4) == .evenGaps,
+    "four secondary cells use equal gaps instead of equal columns"
+)
+
+let fourWidths = [42.0, 64.0, 78.0, 36.0]
+let fourFrames = RecordListSecondarySpacing.evenGapFrames(cellWidths: fourWidths, rowWidth: 268)
+check(fourFrames.count == 4, "even gaps place heart rate, pace, load, and score")
+check(fourFrames.first?.x == 0, "the first secondary cell starts on the leading edge")
+if let last = fourFrames.last {
+    check(
+        abs((last.x + last.width) - 268) < 0.001,
+        "the last secondary cell ends on the trailing edge"
+    )
+}
+if fourFrames.count == 4 {
+    let gapHeartToPace = fourFrames[1].x - (fourFrames[0].x + fourFrames[0].width)
+    let gapPaceToLoad = fourFrames[2].x - (fourFrames[1].x + fourFrames[1].width)
+    let gapLoadToScore = fourFrames[3].x - (fourFrames[2].x + fourFrames[2].width)
+    check(gapHeartToPace > 1, "leftover width becomes the gap, not extra cell width")
+    check(
+        abs(gapHeartToPace - gapPaceToLoad) < 0.001 && abs(gapPaceToLoad - gapLoadToScore) < 0.001,
+        "heart rate, pace, load, and score have equal gaps"
+    )
+    check(abs(fourFrames[1].width - 64) < 0.001, "pace keeps its own width inside an even gap")
+    check(abs(fourFrames[2].width - 78) < 0.001, "load keeps its own width inside an even gap")
+}
+
+let overflowFrames = RecordListSecondarySpacing.evenGapFrames(
+    cellWidths: [80, 80, 80, 80],
+    rowWidth: 200
+)
+if overflowFrames.count == 4 {
+    let overflowGaps = (0..<3).map { index in
+        overflowFrames[index + 1].x - (overflowFrames[index].x + overflowFrames[index].width)
+    }
+    check(
+        overflowGaps.allSatisfy { abs($0) < 0.001 },
+        "cells wider than the row meet without overlap"
+    )
+    check(
+        abs((overflowFrames[3].x + overflowFrames[3].width) - 200) < 0.001,
+        "overflowing cells still end on the trailing edge"
+    )
+}
+check(
+    RecordListSecondarySpacing.evenGapFrames(cellWidths: [], rowWidth: 100).isEmpty,
+    "an empty secondary row has no frames"
+)
 
 check(RecordListCardLayout.standardTextBlock == 82, "standard text block matches the map height")
 check(RecordListCardLayout.standardMapBlock == 82, "map height equals the metrics stack height")
@@ -322,11 +406,28 @@ check(
     "a 320pt phone shrinks the information track instead of covering the map"
 )
 check(RecordListCardLayout.headerGap == 8, "month header keeps an 8pt trailing gap")
-check(RecordListCardLayout.filterBarBottom == 10, "header row has 10pt under it")
+check(RecordListCardLayout.headerBarHeight == 40, "records / analysis / routes share a 40pt top bar")
+check(RecordListCardLayout.filterBarBottom == 10, "legacy chip-row bottom inset stays 10pt")
+check(RecordListCardLayout.analysisPeriodCell == 28, "analysis period cell is 28pt")
+check(RecordListCardLayout.analysisPeriodFont == 12, "analysis period label is 12pt")
+check(RecordListCardLayout.analysisPeriodCircleInset == 2, "selected period circle inset is 2pt")
+check(RecordListCardLayout.analysisPeriodCapsulePad == 2, "period capsule pad is 2pt")
+check(
+    RecordListCardLayout.analysisPeriodCell
+        + RecordListCardLayout.analysisPeriodCapsulePad * 2
+        <= RecordListCardLayout.headerBarHeight,
+    "period switcher fits inside the shared 40pt top bar"
+)
+check(RecordListCardLayout.analysisYearValueFont == 15, "总 year-card value is 15pt")
+check(
+    RecordListCardLayout.analysisYearLabelFont
+        == RecordListCardLayout.analysisYearValueFont - 4,
+    "总 year-card label is 4pt under the value"
+)
 check(RecordListCardLayout.filterChipGap == 8, "legacy chip gap stays 8pt for routes math")
 check(RecordListCardLayout.filterChipPaddingH == 12, "legacy chip horizontal padding is 12pt")
 check(RecordListCardLayout.filterChipPaddingV == 7, "legacy chip vertical padding is 7pt")
-check(RecordListCardLayout.firstCardGap == 10, "first card sits 10pt below the header")
+check(RecordListCardLayout.firstCardGap == 4, "first card sits 4pt below the header")
 check(RecordListCardLayout.monthSectionTop == 12, "in-list month top inset is half of section")
 check(RecordListCardLayout.monthSectionBottom == 8, "in-list month bottom inset matches the related gap")
 check(
@@ -481,7 +582,8 @@ check(!help.contains("AU"), "help does not call the load AU")
 check(!help.contains("此稿"), "help does not quote the design draft")
 check(!help.contains("任意单位"), "help does not invent an arbitrary unit")
 check(RecordMetricHelp.loadBody.contains("Edwards TRIMP"), "load help names the existing calculation")
-check(RecordMetricHelp.scoreBody.contains("不展示"), "score help says the list omits the cell")
+check(RecordMetricHelp.scoreBody.contains("不展示"), "score help says a zero composite is omitted")
+check(RecordMetricHelp.scoreBody.contains("这一次"), "score help describes this workout, not a period")
 check(RecordMetricHelp.missing.contains("不是 0"), "missing values are not zero")
 
 check(
@@ -534,13 +636,27 @@ check(
 )
 
 let withHeart = listedWorkout(sport: .outdoorRunning, start: saturday)
+let heartScore = AnalysisScore.session(withHeart)
+check(heartScore.composite > 0, "a one-minute run with heart rate has a session score")
 check(
-    RecordListSecondaryMetric.visible(in: withHeart).map(\.column) == [.heartRate, .pace, .load],
-    "running shows heart rate, pace, and load when each has a value"
+    RecordListSecondaryMetric.visible(in: withHeart).map(\.column) == [.heartRate, .pace, .load, .score],
+    "running shows heart rate, pace, load, and score when each has a value"
 )
 check(
-    !RecordListSecondaryMetric.visible(in: withHeart).contains { $0.column == .score },
-    "missing score is omitted from the secondary row"
+    RecordListSecondaryMetric.visible(in: withHeart).last?.value == "\(heartScore.composite)",
+    "the score cell is this session's composite"
+)
+var blankScore = withHeart
+blankScore.end = blankScore.start
+blankScore.distanceMeters = 0
+blankScore.averageHeartRate = 0
+blankScore.averageCadence = 0
+blankScore.heartRate = []
+blankScore.elevationGainMeters = 0
+check(AnalysisScore.session(blankScore).composite == 0, "a zero-length record scores 0")
+check(
+    !RecordListSecondaryMetric.visible(in: blankScore).contains { $0.column == .score },
+    "a zero composite is omitted from the secondary row"
 )
 var noHeart = withHeart
 noHeart.averageHeartRate = 0

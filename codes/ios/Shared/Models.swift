@@ -64,7 +64,7 @@ enum SportKind: String, Codable, Hashable, CaseIterable, Identifiable {
 
     /// Legacy sport-specific glass-plate assets. The list card no longer uses
     /// these: no-track / no-location plates draw the full-color
-    /// `RecordEmptyMark` (blue gradient + white mark) for every sport.
+    /// `RecordEmptyMark` (alpine goat illustration) for every sport.
     var listThumbnailAsset: String? {
         switch self {
         case .functionalStrength: return "RecordSportStrength"
@@ -513,6 +513,10 @@ struct WorkoutRecord: Codable, Hashable, Identifiable {
     /// Estimated VO2 max near this workout, mL/(kg·min).
     /// `0` means unknown; the detail grid omits this cell when missing.
     var vo2Max: Double = 0
+    /// Heart rate from the workout end through the next two minutes, beats/min.
+    /// `SeriesPoint.second` is seconds after `end`. Empty when HealthKit had no
+    /// samples in that window, or this file was saved before the series existed.
+    var heartRateRecovery: [SeriesPoint] = []
 
     /// Wall-clock span from `start` to `end`, including any pauses.
     var elapsedDuration: TimeInterval { end.timeIntervalSince(start) }
@@ -654,8 +658,12 @@ struct Account: Hashable, Identifiable {
     var name: String
     var email: String
     var passwordHash: String
-    /// JPEG in app support. The account service does not store this file.
+    /// JPEG in app support. When the account service is configured, the same
+    /// bytes are also stored under the avatar config record.
     var avatarFilename: String? = nil
+    /// True when the current avatar file is known to match the account service.
+    /// A local-only avatar (false) is uploaded instead of cleared on login.
+    var avatarSynced: Bool = false
     var createdAt: Date = Date()
     /// Set when this account was merged into an earlier one and must not be used.
     var retiredAt: Date?
@@ -667,7 +675,7 @@ struct Account: Hashable, Identifiable {
 
 extension Account: Codable {
     private enum CodingKeys: String, CodingKey {
-        case id, name, email, passwordHash, avatarFilename, createdAt, retiredAt, mergedIntoUserID, mergedFromUserIDs
+        case id, name, email, passwordHash, avatarFilename, avatarSynced, createdAt, retiredAt, mergedIntoUserID, mergedFromUserIDs
     }
 
     init(from decoder: Decoder) throws {
@@ -677,6 +685,7 @@ extension Account: Codable {
         email = try container.decodeIfPresent(String.self, forKey: .email) ?? ""
         passwordHash = try container.decodeIfPresent(String.self, forKey: .passwordHash) ?? ""
         avatarFilename = try container.decodeIfPresent(String.self, forKey: .avatarFilename)
+        avatarSynced = try container.decodeIfPresent(Bool.self, forKey: .avatarSynced) ?? false
         // Stored as a numeric timestamp so two accounts created in the same second
         // still merge toward the earlier one after the JSON file is reloaded.
         // Accounts saved before identities existed have no timestamp and sort first.
@@ -701,6 +710,7 @@ extension Account: Codable {
         try container.encode(email, forKey: .email)
         try container.encode(passwordHash, forKey: .passwordHash)
         try container.encodeIfPresent(avatarFilename, forKey: .avatarFilename)
+        try container.encode(avatarSynced, forKey: .avatarSynced)
         try container.encode(createdAt.timeIntervalSince1970, forKey: .createdAt)
         if let retiredAt {
             try container.encode(retiredAt.timeIntervalSince1970, forKey: .retiredAt)
@@ -754,7 +764,7 @@ extension WorkoutRecord {
         case stride, elevation, groundContact, power, verticalOscillation
         case origin, healthKitUUID, trainingDurationSeconds, conditions, startPlace
         case distanceProgress, pauseIntervals, lapMarks, motivationLine, plannedRouteID
-        case aerobicRecoveryHeartRate, vo2Max
+        case aerobicRecoveryHeartRate, vo2Max, heartRateRecovery
     }
 
     init(from decoder: Decoder) throws {
@@ -802,6 +812,7 @@ extension WorkoutRecord {
         }
         aerobicRecoveryHeartRate = try container.decodeIfPresent(Double.self, forKey: .aerobicRecoveryHeartRate) ?? 0
         vo2Max = try container.decodeIfPresent(Double.self, forKey: .vo2Max) ?? 0
+        heartRateRecovery = try container.decodeIfPresent([SeriesPoint].self, forKey: .heartRateRecovery) ?? []
     }
 
     func encode(to encoder: Encoder) throws {
@@ -839,6 +850,7 @@ extension WorkoutRecord {
         try container.encodeIfPresent(plannedRouteID, forKey: .plannedRouteID)
         try container.encode(aerobicRecoveryHeartRate, forKey: .aerobicRecoveryHeartRate)
         try container.encode(vo2Max, forKey: .vo2Max)
+        try container.encode(heartRateRecovery, forKey: .heartRateRecovery)
     }
 }
 
@@ -1042,6 +1054,18 @@ struct SavedRoute: Codable, Hashable, Identifiable {
     var factOverrides: RouteFactOverrides?
     /// Province / city of the first track point. Nil until reverse-geocode finishes.
     var startRegion: RouteStartRegion?
+    /// When the user favorited this route. Nil means not favorited.
+    /// Older saves decode as nil. Favorites sort above the rest by this time, newest first.
+    var favoritedAt: Date?
+    /// Full track relative to Application Support, `route-tracks/<id>.json`.
+    /// Nil when the polyline still lives in `points` (short routes or pre-detach saves).
+    var trackFilename: String?
+    /// Full track point count. Side-file routes use the file length; list chrome can read this.
+    var pointCount: Int
+    /// Distance from the full track at detach time. List cards must not recompute from summary `points`.
+    var trackDistanceMeters: Double
+    /// Ascent from the full track at detach time. List cards must not recompute from summary `points`.
+    var trackAscentMeters: Double
 
     enum Kind: String, Codable {
         /// The one running route the phone editor can change.
@@ -1063,7 +1087,12 @@ struct SavedRoute: Codable, Hashable, Identifiable {
         gpxFilename: String? = nil,
         cutoffResolved: Bool = false,
         factOverrides: RouteFactOverrides? = nil,
-        startRegion: RouteStartRegion? = nil
+        startRegion: RouteStartRegion? = nil,
+        favoritedAt: Date? = nil,
+        trackFilename: String? = nil,
+        pointCount: Int = 0,
+        trackDistanceMeters: Double = 0,
+        trackAscentMeters: Double = 0
     ) {
         self.id = id
         self.name = name
@@ -1076,6 +1105,11 @@ struct SavedRoute: Codable, Hashable, Identifiable {
         self.cutoffResolved = cutoffResolved
         self.factOverrides = factOverrides
         self.startRegion = startRegion
+        self.favoritedAt = favoritedAt
+        self.trackFilename = trackFilename
+        self.pointCount = pointCount > 0 ? pointCount : points.count
+        self.trackDistanceMeters = trackDistanceMeters
+        self.trackAscentMeters = trackAscentMeters
     }
 
     var creatorLabel: String {
@@ -1083,8 +1117,16 @@ struct SavedRoute: Codable, Hashable, Identifiable {
         return trimmed.isEmpty ? "未知" : trimmed
     }
 
+    var isFavorite: Bool { favoritedAt != nil }
+
+    /// List / accessibility count: prefer the full-track stamp when present.
+    var listPointCount: Int {
+        pointCount > 0 ? pointCount : points.count
+    }
+
     private enum CodingKeys: String, CodingKey {
-        case id, name, points, kind, importedAt, creator, waypoints, gpxFilename, cutoffResolved, factOverrides, startRegion
+        case id, name, points, kind, importedAt, creator, waypoints, gpxFilename, cutoffResolved, factOverrides, startRegion, favoritedAt
+        case trackFilename, pointCount, trackDistanceMeters, trackAscentMeters
     }
 
     init(from decoder: Decoder) throws {
@@ -1100,6 +1142,12 @@ struct SavedRoute: Codable, Hashable, Identifiable {
         cutoffResolved = try container.decodeIfPresent(Bool.self, forKey: .cutoffResolved) ?? false
         factOverrides = try container.decodeIfPresent(RouteFactOverrides.self, forKey: .factOverrides)
         startRegion = try container.decodeIfPresent(RouteStartRegion.self, forKey: .startRegion)
+        favoritedAt = try container.decodeIfPresent(Date.self, forKey: .favoritedAt)
+        trackFilename = try container.decodeIfPresent(String.self, forKey: .trackFilename)
+        let decodedCount = try container.decodeIfPresent(Int.self, forKey: .pointCount) ?? 0
+        pointCount = decodedCount > 0 ? decodedCount : points.count
+        trackDistanceMeters = try container.decodeIfPresent(Double.self, forKey: .trackDistanceMeters) ?? 0
+        trackAscentMeters = try container.decodeIfPresent(Double.self, forKey: .trackAscentMeters) ?? 0
     }
 
     func encode(to encoder: Encoder) throws {
@@ -1115,6 +1163,11 @@ struct SavedRoute: Codable, Hashable, Identifiable {
         try container.encode(cutoffResolved, forKey: .cutoffResolved)
         try container.encodeIfPresent(factOverrides, forKey: .factOverrides)
         try container.encodeIfPresent(startRegion, forKey: .startRegion)
+        try container.encodeIfPresent(favoritedAt, forKey: .favoritedAt)
+        try container.encodeIfPresent(trackFilename, forKey: .trackFilename)
+        try container.encode(pointCount, forKey: .pointCount)
+        try container.encode(trackDistanceMeters, forKey: .trackDistanceMeters)
+        try container.encode(trackAscentMeters, forKey: .trackAscentMeters)
     }
 }
 
@@ -1136,6 +1189,8 @@ struct TrainingStats {
     /// Duration-weighted mean of heart-rate intensity (HR / 180, capped at 100).
     /// 0 when no workout in the window has a heart rate.
     var trainingScore: Double
+    /// Sum of active energy in the window, kilocalories.
+    var totalEnergyKilocalories: Double
 
     static let empty = TrainingStats(
         distanceMeters: 0,
@@ -1147,7 +1202,8 @@ struct TrainingStats {
         averageStrideMeters: 0,
         averageSessionLoad: 0,
         totalSessionLoad: 0,
-        trainingScore: 0
+        trainingScore: 0,
+        totalEnergyKilocalories: 0
     )
 }
 
@@ -1209,6 +1265,29 @@ enum TrainingSeriesMath {
         }
         if span > 0 { return area / span }
         return samples.reduce(0) { $0 + $1.value } / Double(samples.count)
+    }
+
+    /// Cumulative `trainingAverage` at each sample. The last value is that average,
+    /// so a live chart's average line ends on the same number as the headline.
+    /// A pause keeps the average reached so far and does not stretch across the gap.
+    static func runningAverage(_ points: [SeriesPoint]) -> [SeriesPoint] {
+        let samples = positiveUnique(points)
+        guard let first = samples.first else { return [] }
+        var area = 0.0
+        var span = 0.0
+        var sum = first.value
+        var result = [SeriesPoint(second: first.second, value: first.value)]
+        for index in 1..<samples.count {
+            let dt = samples[index].second - samples[index - 1].second
+            if dt > 0, dt <= pauseGapSeconds {
+                area += (samples[index].value + samples[index - 1].value) / 2 * dt
+                span += dt
+            }
+            sum += samples[index].value
+            let value = span > 0 ? area / span : sum / Double(index + 1)
+            result.append(SeriesPoint(second: samples[index].second, value: value))
+        }
+        return result
     }
 
     /// Series training average when it exists. Otherwise a positive stored mean.
@@ -1306,32 +1385,39 @@ struct WorkoutDenylist: Codable, Hashable {
     }
 
     /// A non-empty Health id is the identity. Blank ids are device-only.
+    /// Lowercased so `skyWritten` / denylist / import comparisons stay stable across case.
     static func healthIdentity(_ raw: String?) -> String? {
         guard let raw else { return nil }
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
+        return trimmed.isEmpty ? nil : trimmed.lowercased()
     }
 
     mutating func remember(_ workout: WorkoutRecord) {
         if let healthID = Self.healthIdentity(workout.healthKitUUID) {
-            if !healthKitUUIDs.contains(healthID) {
-                healthKitUUIDs.append(healthID)
-            }
+            rememberHealthKitUUID(healthID)
         } else if !localWorkoutIDs.contains(workout.id) {
             localWorkoutIDs.append(workout.id)
         }
     }
 
+    /// Remembers a Health id so a later import cannot restore that workout.
+    mutating func rememberHealthKitUUID(_ raw: String) {
+        guard let healthID = Self.healthIdentity(raw) else { return }
+        if !healthKitUUIDs.contains(where: { Self.healthIdentity($0) == healthID }) {
+            healthKitUUIDs.append(healthID)
+        }
+    }
+
     func blocks(_ workout: WorkoutRecord) -> Bool {
         if let healthID = Self.healthIdentity(workout.healthKitUUID) {
-            return healthKitUUIDs.contains(healthID)
+            return healthKitUUIDs.contains { Self.healthIdentity($0) == healthID }
         }
         return localWorkoutIDs.contains(workout.id)
     }
 
     func containsHealthKitUUID(_ raw: String?) -> Bool {
         guard let healthID = Self.healthIdentity(raw) else { return false }
-        return healthKitUUIDs.contains(healthID)
+        return healthKitUUIDs.contains { Self.healthIdentity($0) == healthID }
     }
 }
 
@@ -1341,6 +1427,9 @@ enum RecordCardSwipe {
     /// Travel, in points, before a drag may choose an axis.
     /// Below this, and whenever vertical travel wins, the list scroll keeps the touch.
     static let axisThreshold: Double = 18
+    /// After a claimed pan snaps closed, keep NavigationLink hit-testing off this long so the
+    /// finger-up that ended the swipe cannot open the detail page.
+    static let navigationSuppressionMilliseconds: Int = 280
 
     static func restingOffset(base: Double, translation: Double, predicted: Double, revealed: Double) -> Double {
         guard revealed > 0 else { return 0 }
@@ -1367,6 +1456,8 @@ enum RecordCardSwipe {
 
     /// Whether the delete pan may leave `.possible`. Vertical and diagonal pans return false
     /// and never claim the touch, so the list scroll keeps it.
+    /// Requires real travel before claiming. A velocity-only path used to fire on quick button
+    /// taps and, with `cancelsTouchesInView`, cancelled 删除 / 收藏.
     static func shouldBeginDeletePan(
         translationX: Double,
         translationY: Double,
@@ -1374,16 +1465,21 @@ enum RecordCardSwipe {
         velocityY: Double
     ) -> Bool {
         let travel = (translationX * translationX + translationY * translationY).squareRoot()
-        if travel >= 8 {
-            return claimsHorizontal(dx: translationX, dy: translationY, threshold: 8)
-        }
-        // A fast sideways flick can be obvious before the finger has moved 8pt.
-        return claimsHorizontal(dx: velocityX, dy: velocityY, threshold: 120)
+        guard travel >= 8 else { return false }
+        // Velocity is unused for begin; callers still pass it for API stability.
+        _ = (velocityX, velocityY)
+        return claimsHorizontal(dx: translationX, dy: translationY, threshold: 8)
     }
 
     /// Where the finger would be after a short deceleration. Fed to `restingOffset`.
     static func predictedTranslation(translation: Double, velocity: Double) -> Double {
         translation + velocity * 0.2
+    }
+
+    /// Whether 删除 may receive taps after a pan ends. Open cards arm immediately so the first
+    /// tap is not lost to a settle delay.
+    static func deleteControlArmed(open: Bool, offset: Double) -> Bool {
+        open && offset != 0
     }
 }
 
@@ -1849,6 +1945,117 @@ enum RecordTrackPath {
     }
 }
 
+/// Time-window rules for “same outing, second Health sample” folding.
+/// Anchors must be Sky-written (`skyWrittenHealthKitUUIDs`); never use `origin == .apple`.
+enum WorkoutOverlap {
+    /// Starts farther apart than this are not the same outing.
+    /// Watch / Fitness auto-detect often starts a few minutes before Sky GO.
+    static let maxStartSkewSeconds: TimeInterval = 15 * 60
+    /// With ≥90% coverage of the shorter session, allow a wider start skew.
+    static let wideStartSkewSeconds: TimeInterval = 30 * 60
+    /// Overlap / shorter wall duration must be at least this.
+    static let minOverlapRatio: Double = 0.70
+    /// Near-containment ratio that unlocks `wideStartSkewSeconds`.
+    static let strongOverlapRatio: Double = 0.90
+    /// A one-to-three minute outing. Mirrored and auto-detect twins of a short
+    /// session often miss the 70% bar when their starts differ by under a minute.
+    static let briefSessionSeconds: TimeInterval = 3 * 60
+    static let briefStartSkewSeconds: TimeInterval = 2 * 60
+    static let briefOverlapRatio: Double = 0.40
+
+    /// Run family collapses outdoor / indoor / trail. Walk and run stay separate.
+    /// `.other` never shares a family — Health maps many unrelated types there.
+    static func family(for sport: SportKind) -> String? {
+        switch sport {
+        case .outdoorRunning, .indoorRunning, .trailRunning: return "run"
+        case .outdoorWalking: return "walk"
+        case .hiking: return "hike"
+        case .functionalStrength: return "strength"
+        case .hiit: return "hiit"
+        case .other: return nil
+        }
+    }
+
+    static func sameFamily(_ a: SportKind, _ b: SportKind) -> Bool {
+        guard let left = family(for: a), let right = family(for: b) else { return false }
+        return left == right
+    }
+
+    /// Closed wall intervals `[start, end]`.
+    static func overlapSeconds(
+        startA: Date,
+        endA: Date,
+        startB: Date,
+        endB: Date
+    ) -> TimeInterval {
+        let start = max(startA, startB)
+        let end = min(endA, endB)
+        return max(0, end.timeIntervalSince(start))
+    }
+
+    static func isParallel(
+        sportA: SportKind,
+        startA: Date,
+        endA: Date,
+        sportB: SportKind,
+        startB: Date,
+        endB: Date
+    ) -> Bool {
+        guard sameFamily(sportA, sportB) else { return false }
+        let skew = abs(startA.timeIntervalSince(startB))
+        let durationA = max(0, endA.timeIntervalSince(startA))
+        let durationB = max(0, endB.timeIntervalSince(startB))
+        let shorter = min(durationA, durationB)
+        guard shorter > 0 else { return false }
+        let overlap = overlapSeconds(startA: startA, endA: endA, startB: startB, endB: endB)
+        let ratio = overlap / shorter
+        guard ratio >= minOverlapRatio else {
+            let brief = shorter <= briefSessionSeconds && skew <= briefStartSkewSeconds
+            return brief && ratio >= briefOverlapRatio
+        }
+        if skew <= maxStartSkewSeconds { return true }
+        // Auto-detect that started earlier but still covers almost the whole Sky session.
+        return ratio >= strongOverlapRatio && skew <= wideStartSkewSeconds
+    }
+
+    static func isParallel(_ a: WorkoutRecord, _ b: WorkoutRecord) -> Bool {
+        isParallel(
+            sportA: a.sport,
+            startA: a.start,
+            endA: a.end,
+            sportB: b.sport,
+            startB: b.start,
+            endB: b.end
+        )
+    }
+}
+
+/// Which overlapping Health sample to keep when the local row has no Sky-written id yet.
+enum HealthTwinPick {
+    struct Twin: Equatable {
+        var healthKitUUID: String
+        var ownedBySky: Bool
+    }
+
+    /// Keep the first Sky-authored id. Every other id is denied so it cannot
+    /// sit beside that row. With no Sky-authored sample, deny the foreign ones
+    /// and keep nothing — the device row stays the only list entry.
+    static func choose(twins: [Twin]) -> (keep: String?, deny: [String]) {
+        let sky = twins.filter(\.ownedBySky)
+        let foreign = twins.filter { !$0.ownedBySky }.map(\.healthKitUUID)
+        guard let first = sky.first else { return (nil, foreign) }
+        return (first.healthKitUUID, sky.dropFirst().map(\.healthKitUUID) + foreign)
+    }
+
+    /// Pending stays until a Sky sample is bound. Foreign twins alone must not
+    /// clear it: the Sky workout may still be syncing, and clearing lets that
+    /// sample append as a second row (and a later fold can delete it, because
+    /// the original row was never registered as Sky-written).
+    static func clearsPending(keep: String?) -> Bool {
+        keep != nil
+    }
+}
+
 enum WorkoutImport {
     /// Appends new Health workouts and fills cadence or series an earlier import left empty.
     /// A later import that only has empty series does not clear a richer row.
@@ -1861,16 +2068,47 @@ enum WorkoutImport {
     /// Drops bundled sample workouts, including the fixed sample ids, so the list keeps real sessions.
     /// `denylist` keeps user-deleted Health workouts from being appended or refreshed.
     /// A stored list-card line stays on the existing row. A newly appended row gets one unused line.
+    /// `skyWritten` is the set of Health UUIDs Sky finished itself. A new import that overlaps
+    /// one of those anchors is denylisted and not appended (system auto-detect twin).
     static func merge(
         _ imported: [WorkoutRecord],
         into workouts: inout [WorkoutRecord],
-        skipping denylist: WorkoutDenylist = WorkoutDenylist()
+        skipping denylist: inout WorkoutDenylist,
+        skyWritten: Set<String> = [],
+        pendingSkyHealthWriteIDs: Set<UUID> = []
     ) {
+        let written = Set(skyWritten.compactMap { WorkoutDenylist.healthIdentity($0) })
+        let anchors = workouts.filter { workout in
+            guard let id = WorkoutDenylist.healthIdentity(workout.healthKitUUID) else { return false }
+            return written.contains(id)
+        }
         for record in imported {
-            guard let healthID = record.healthKitUUID else { continue }
+            guard let healthID = WorkoutDenylist.healthIdentity(record.healthKitUUID) else { continue }
             if denylist.containsHealthKitUUID(healthID) { continue }
-            if let index = workouts.firstIndex(where: { $0.healthKitUUID == healthID }) {
+            if let index = workouts.firstIndex(where: {
+                WorkoutDenylist.healthIdentity($0.healthKitUUID) == healthID
+            }) {
                 workouts[index] = merging(workouts[index], with: record)
+                continue
+            }
+            // Only reclaim onto rows still waiting for attachHealthKitWrite — never
+            // onto arbitrary device-only history. A second parallel sample in the
+            // same batch replaces the id on that row instead of appending. Absorb
+            // then binds the Sky-authored sample from Health.
+            if let index = workouts.firstIndex(where: { workout in
+                guard pendingSkyHealthWriteIDs.contains(workout.id) else { return false }
+                if let id = WorkoutDenylist.healthIdentity(workout.healthKitUUID), written.contains(id) {
+                    return false
+                }
+                return WorkoutOverlap.isParallel(workout, record)
+            }) {
+                var merged = merging(workouts[index], with: record)
+                merged.healthKitUUID = healthID
+                workouts[index] = merged
+                continue
+            }
+            if anchors.contains(where: { WorkoutOverlap.isParallel($0, record) }) {
+                denylist.rememberHealthKitUUID(healthID)
                 continue
             }
             workouts.append(record)
@@ -1880,8 +2118,32 @@ enum WorkoutImport {
         RecordMotivation.assignMissing(&workouts)
     }
 
+    /// Compatibility wrapper when the caller does not need denylist mutations from overlap folding.
+    static func merge(
+        _ imported: [WorkoutRecord],
+        into workouts: inout [WorkoutRecord],
+        skipping denylist: WorkoutDenylist = WorkoutDenylist(),
+        skyWritten: Set<String> = [],
+        pendingSkyHealthWriteIDs: Set<UUID> = []
+    ) {
+        var denied = denylist
+        merge(
+            imported,
+            into: &workouts,
+            skipping: &denied,
+            skyWritten: skyWritten,
+            pendingSkyHealthWriteIDs: pendingSkyHealthWriteIDs
+        )
+    }
+
     static func merging(_ existing: WorkoutRecord, with imported: WorkoutRecord) -> WorkoutRecord {
         var merged = existing
+        // A stationary GPS scrub can leave the local row at 0 m while the Health
+        // workout still has the watch distance. Fill only that empty distance.
+        // A distance Sky already recorded stays as recorded.
+        if merged.distanceMeters <= 1, imported.distanceMeters > 1 {
+            merged.distanceMeters = imported.distanceMeters
+        }
         if merged.cadenceSeries.isEmpty, imported.averageCadence > 0 {
             merged.averageCadence = imported.averageCadence
         }
@@ -1893,6 +2155,22 @@ enum WorkoutImport {
         }
         fill(&merged.splits, imported.splits)
         fill(&merged.heartRate, imported.heartRate)
+        // Recovery is not recorded on the phone. Health is the source, and the
+        // first refresh can land before the two-minute window has finished.
+        // A later import replaces the stored series when it reaches further,
+        // or when it adds the finish anchor the stored series is missing.
+        // A blank or shorter import leaves the stored series alone.
+        if let incomingEnd = imported.heartRateRecovery.map(\.second).filter(\.isFinite).max(),
+           imported.heartRateRecovery.contains(where: { $0.value.isFinite && $0.value > 0 }) {
+            let storedEnd = merged.heartRateRecovery.map(\.second).filter(\.isFinite).max() ?? -1
+            let incomingAnchored = recoveryHasFinishAnchor(imported.heartRateRecovery)
+            let storedAnchored = recoveryHasFinishAnchor(merged.heartRateRecovery)
+            if merged.heartRateRecovery.isEmpty
+                || incomingEnd > storedEnd + 1
+                || (incomingAnchored && !storedAnchored) {
+                merged.heartRateRecovery = imported.heartRateRecovery
+            }
+        }
         fill(&merged.cadenceSeries, imported.cadenceSeries)
         fill(&merged.paceSeries, imported.paceSeries)
         fill(&merged.stride, imported.stride)
@@ -1925,6 +2203,11 @@ enum WorkoutImport {
             merged.motivationLine = RecordMotivation.storedLine(imported.motivationLine)
         }
         return merged
+    }
+
+    /// A sample in the first five seconds is the finish rate the curve starts from.
+    private static func recoveryHasFinishAnchor(_ points: [SeriesPoint]) -> Bool {
+        points.contains { $0.second.isFinite && $0.second >= 0 && $0.second <= 5 && $0.value.isFinite && $0.value > 0 }
     }
 
     private static func fill<T>(_ existing: inout [T], _ incoming: [T]) {

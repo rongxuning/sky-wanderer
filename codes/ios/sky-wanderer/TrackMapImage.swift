@@ -4,9 +4,9 @@ import UIKit
 /// Share image from the same basemap and the same `TrackOverlay` as the screen.
 /// This is an offscreen `MKMapView`, not an `MKMapSnapshotter` of the system map.
 /// `thumbnail` drops the credit capsule, the legal line, the provider logo,
-/// and the empty-route caption. Multi-point routes omit endpoint markers and
-/// center the track so its longer axis meets a half-stroke inset. A single
-/// start coordinate draws a round pin on a neighborhood map. Record cards use it.
+/// and the empty-route caption. Share renders paint pace color, 起/终 pins, and
+/// every-kilometer discs. Record-list thumbnails omit those marks and center the
+/// track so its longer axis meets a half-stroke inset.
 enum TrackMapImage {
     @MainActor
     static func render(route: [GeoPoint], size: CGSize, overlap: CGFloat, thumbnail: Bool = false) async -> UIImage? {
@@ -104,7 +104,8 @@ private final class TrackMapSnapshotHost: NSObject, MKMapViewDelegate {
     }
 
     func mapView(_ mapView: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView? {
-        TrackAnnotationViews.view(for: annotation, on: mapView)
+        // Share images use the white route-style kilometer discs.
+        TrackAnnotationViews.view(for: annotation, on: mapView, kilometerStyle: .route)
     }
 
     func mapViewDidFinishRenderingMap(_ mapView: MKMapView, fullyRendered: Bool) {
@@ -129,11 +130,22 @@ private final class TrackMapSnapshotHost: NSObject, MKMapViewDelegate {
             // Detail share uses pace coloring; list thumbnails keep the solid record-list stroke.
             let style: TrackStyle = thumbnail ? .recordList : .pace
             map.addOverlay(TrackOverlay(points: shown, style: style))
-            if !thumbnail, let first = shown.first?.coordinate {
-                map.addAnnotation(EndpointAnnotation(coordinate: first, square: false))
-            }
-            if !thumbnail, shown.count >= 2, let last = shown.last?.coordinate {
-                map.addAnnotation(EndpointAnnotation(coordinate: last, square: true))
+            if !thumbnail {
+                if let first = shown.first?.coordinate {
+                    map.addAnnotation(EndpointAnnotation(coordinate: first, square: false))
+                }
+                if let last = shown.last?.coordinate {
+                    map.addAnnotation(EndpointAnnotation(coordinate: last, square: true))
+                }
+                // Markers along the displayed path so 起/终/公里点 match the painted track.
+                for marker in RouteKilometers.markers(along: shown) {
+                    let coordinate = CLLocationCoordinate2D(
+                        latitude: marker.latitude,
+                        longitude: marker.longitude
+                    )
+                    guard CLLocationCoordinate2DIsValid(coordinate) else { continue }
+                    map.addAnnotation(TrackKilometerAnnotation(marker: marker, coordinate: coordinate))
+                }
             }
         } else if thumbnail, shown.count == 1 {
             // Neighborhood basemap only. The list card overlays the start pin in
@@ -199,8 +211,8 @@ private final class TrackMapSnapshotHost: NSObject, MKMapViewDelegate {
             context.fill(CGRect(origin: .zero, size: size))
             window.drawHierarchy(in: CGRect(origin: .zero, size: size), afterScreenUpdates: true)
         }
-        // Drop failed black plates so the list keeps the SwiftUI track stroke.
-        if thumbnail, !RecordListThumbnailQuality.isUsable(image) {
+        // Drop failed black / blank plates (list thumbs and share maps alike).
+        if !RecordListThumbnailQuality.isUsable(image) {
             return nil
         }
         return image

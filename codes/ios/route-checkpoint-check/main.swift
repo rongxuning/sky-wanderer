@@ -7,6 +7,7 @@ import Foundation
 //   codes/ios/Shared/Formatting.swift codes/ios/Shared/RouteStats.swift \
 //   codes/ios/Shared/RouteGPXStore.swift \
 //   codes/ios/Shared/WorkoutTrackStore.swift \
+//   codes/ios/Shared/RouteTrackStore.swift \
 //   codes/ios/Shared/RouteBandFit.swift \
 //   codes/ios/route-checkpoint-check/main.swift \
 //   -o /tmp/route-checkpoint-check && /tmp/route-checkpoint-check
@@ -49,6 +50,12 @@ check(oldRoute.waypoints.isEmpty, "old waypoints default to empty")
 check(oldRoute.gpxFilename == nil, "old file reference defaults to nil")
 check(oldRoute.importedAt == nil, "old import time stays nil")
 check(oldRoute.startRegion == nil, "old saves have no start region yet")
+check(oldRoute.favoritedAt == nil, "old saves are not favorited")
+check(oldRoute.isFavorite == false, "old saves report not favorite")
+check(oldRoute.trackFilename == nil, "old saves have no route track file")
+check(oldRoute.pointCount == oldRoute.points.count, "old saves default pointCount to embedded length")
+check(oldRoute.trackDistanceMeters == 0, "old saves have no cached track distance")
+check(oldRoute.trackAscentMeters == 0, "old saves have no cached track ascent")
 
 check(
     RouteStartRegionText.label(province: "浙江省", city: "杭州市") == "浙江省杭州市",
@@ -92,6 +99,23 @@ check(regionAgain.startRegion?.province == "浙江省", "start region province e
 check(regionAgain.startRegion?.city == "杭州市", "start region city encodes")
 check(oldRoute.cutoffResolved == false, "old route has not read a cutoff")
 check(oldRoute.factOverrides == nil, "old save has no fact overrides")
+
+let favoritedAt = Date(timeIntervalSince1970: 1_700_400_000)
+let favoriteRoute = SavedRoute(
+    id: "fav",
+    name: "收藏线",
+    points: [point(30.2, 120.1, 4)],
+    kind: .gpx,
+    creator: "阿宁",
+    favoritedAt: favoritedAt
+)
+let favoriteEncoded = try! JSONEncoder().encode(favoriteRoute)
+let favoriteDecoded = try! JSONDecoder().decode(SavedRoute.self, from: favoriteEncoded)
+check(favoriteDecoded.isFavorite, "favorited route round-trips as favorite")
+check(
+    abs((favoriteDecoded.favoritedAt ?? .distantPast).timeIntervalSince1970 - favoritedAt.timeIntervalSince1970) < 0.001,
+    "favoritedAt round-trips"
+)
 
 let legacyPoint = try! JSONDecoder().decode(
     RouteWaypoint.self,
@@ -138,6 +162,41 @@ near(RouteStats.ascent(climb), 14, 0.001, "ascent")
 near(RouteStats.descent(climb), 6, 0.001, "descent")
 check(RouteStats.descent([point(0, 0, 5)]) == 0, "descent of one point")
 
+// Stored routes use the same 3m baseline step as live GPS.
+let flutter = [
+    point(0, 0, 100),
+    point(0, 0.001, 101.5),
+    point(0, 0.002, 99),
+    point(0, 0.003, 102),
+    point(0, 0.004, 98.5),
+    point(0, 0.005, 101),
+    point(0, 0.006, 99.5)
+]
+near(RouteStats.ascent(flutter), 0, 0.001, "route sub-3m flutter is not climb")
+near(RouteStats.descent(flutter), 0, 0.001, "route sub-3m flutter is not descent")
+let stepped = [point(0, 0, 100), point(0, 0.001, 101), point(0, 0.002, 104)]
+near(RouteStats.ascent(stepped), 4, 0.001, "route climb waits for a 3m step from baseline")
+
+// A sub-3m rise before a checkpoint stays on the baseline and counts in the next segment.
+// Map layout and pager progress must share that continuous baseline.
+let boundaryLine = [point(0, 0, 100), point(0, 0.01, 101), point(0, 0.02, 104)]
+let boundaryWaypoint = [RouteWaypoint(name: "中", latitude: 0, longitude: 0.01, elevation: nil)]
+let boundaryProgress = RouteCheckpoints.progress(waypoints: boundaryWaypoint, points: boundaryLine)
+let boundaryLayout = RouteCheckpoints.layout(waypoints: boundaryWaypoint, points: boundaryLine)
+check(boundaryProgress.count == 1, "one checkpoint on the boundary line")
+near(boundaryProgress[0].segmentAscentMeters, 0, 0.001, "sub-3m rise before the checkpoint is not climb yet")
+near(boundaryProgress[0].ascentMeters, 0, 0.001, "cumulative climb is still zero at the checkpoint")
+check(boundaryLayout.segments.count == 2, "layout adds start and finish around the checkpoint")
+near(boundaryLayout.segments[0].ascentMeters, 0, 0.001, "layout first segment matches the pager")
+near(boundaryLayout.segments[1].ascentMeters, 4, 0.001, "the 4m step after the checkpoint belongs to the next segment")
+near(
+    boundaryLayout.segments[0].ascentMeters,
+    boundaryProgress[0].segmentAscentMeters,
+    0.001,
+    "layout and progress share the continuous baseline"
+)
+near(RouteStats.ascent(Array(boundaryLine[1...2])), 3, 0.001, "a fresh slice from the checkpoint would disagree")
+
 // Live GPS. Standing still flutters ±2m; that must not become climb or drop.
 var gpsElevation = ElevationNoise.Totals()
 ElevationNoise.note(altitude: 10, verticalAccuracy: 4, into: &gpsElevation)
@@ -163,6 +222,38 @@ check(
     !ElevationNoise.note(altitude: 20, verticalAccuracy: -1, into: &badVertical),
     "invalid verticalAccuracy is ignored"
 )
+
+// Started under a bridge: the first altitudes are a bad lock. Leaving the bridge
+// corrects them. That correction is not climb or descent while the opening is unconfirmed.
+var bridge = ElevationNoise.Totals()
+check(ElevationNoise.note(altitude: 30, verticalAccuracy: 18, into: &bridge, opening: true), "bridge baseline")
+check(ElevationNoise.note(altitude: 26, verticalAccuracy: 16, into: &bridge, opening: true), "bridge step rebases")
+check(bridge.rebased && bridge.gainMeters == 0 && bridge.lossMeters == 0, "unconfirmed drop is not descent")
+check(ElevationNoise.note(altitude: 18, verticalAccuracy: 12, into: &bridge, opening: true), "still rebasing")
+check(ElevationNoise.note(altitude: 10, verticalAccuracy: 6, into: &bridge, opening: true), "open-sky altitude replaces the bridge")
+near(bridge.gainMeters, 0, 0.001, "bridge correction adds no climb")
+near(bridge.lossMeters, 0, 0.001, "bridge correction adds no descent")
+near(bridge.baselineMeters ?? -1, 10, 0.001, "baseline is the open-sky altitude")
+for sample in [10.4, 9.7, 10.2, 9.9] {
+    check(!ElevationNoise.note(altitude: sample, verticalAccuracy: 5, into: &bridge, opening: true), "flat road holds the baseline")
+}
+check(bridge.stableFixes >= ElevationNoise.confirmFixes, "flat samples confirm the baseline")
+check(ElevationNoise.note(altitude: 14, verticalAccuracy: 5, into: &bridge, opening: true), "a real rise after settling counts")
+check(!bridge.rebased, "settled rise is terrain")
+near(bridge.gainMeters, 4, 0.001, "4m of real climb after the bridge")
+near(bridge.lossMeters, 0, 0.001, "settled climb did not add descent")
+
+// A single GPS spike larger than a hill step still rebases during the opening.
+var spike = ElevationNoise.Totals()
+ElevationNoise.note(altitude: 12, verticalAccuracy: 5, into: &spike, opening: true)
+for _ in 0..<6 {
+    ElevationNoise.note(altitude: 12.4, verticalAccuracy: 5, into: &spike, opening: true)
+}
+let climbBeforeSpike = spike.gainMeters
+check(ElevationNoise.note(altitude: 28, verticalAccuracy: 5, into: &spike, opening: true), "8m-class jump rebases")
+check(spike.rebased, "spike is marked as a rebase")
+near(spike.gainMeters, climbBeforeSpike, 0.001, "spike adds no climb")
+near(spike.lossMeters, 0, 0.001, "spike adds no descent")
 
 check(
     TrackNoise.acceptsTrackFix(horizontalAccuracy: 8, speedMetersPerSecond: -1, movedMeters: 0, isFirst: true),
@@ -237,6 +328,66 @@ let bare = parse("""
 check(bare.first?.name == "导入路线", "missing names use the fallback title")
 check(bare.first?.creator == "C", "gpx creator is kept")
 check(bare.first?.waypoints.isEmpty == true, "a file with no names has no checkpoints")
+
+let fromExtensions = parse("""
+<gpx creator="GPSBabel - http://www.gpsbabel.org">
+  <trk><trkseg>
+    <trkpt lat="1" lon="1"><ele>2</ele></trkpt>
+    <trkpt lat="1" lon="2"><ele>3</ele></trkpt>
+  </trkseg></trk>
+  <extensions>
+    <name>2026雁荡山四尖越野赛30k</name>
+    <CreaterName>一路向北</CreaterName>
+    <Distance>27542.774421</Distance>
+    <ElevationGain>1825.954033</ElevationGain>
+    <ElevationLoss>1827.789612</ElevationLoss>
+  </extensions>
+</gpx>
+""")
+check(fromExtensions.first?.name == "2026雁荡山四尖越野赛30k", "root extensions name fills the fallback title")
+check(fromExtensions.first?.creator == "一路向北", "CreaterName replaces the machine gpx creator")
+near(fromExtensions.first?.declaredDistanceMeters ?? -1, 27542.774421, 0.001, "extensions Distance")
+near(fromExtensions.first?.declaredAscentMeters ?? -1, 1825.954033, 0.001, "extensions ElevationGain")
+near(fromExtensions.first?.declaredDescentMeters ?? -1, 1827.789612, 0.001, "extensions ElevationLoss")
+
+let authorBeatsCreator = parse("""
+<gpx creator="GPSBabel">
+  <metadata><author><name>作者</name></author></metadata>
+  <trk><trkseg>
+    <trkpt lat="1" lon="1"><ele>2</ele></trkpt>
+    <trkpt lat="1" lon="2"><ele>3</ele></trkpt>
+  </trkseg></trk>
+  <extensions>
+    <name>扩展名</name>
+    <CreaterName>扩展创建人</CreaterName>
+  </extensions>
+</gpx>
+""")
+check(authorBeatsCreator.first?.name == "扩展名", "extensions name still fills when metadata has no title")
+check(authorBeatsCreator.first?.creator == "作者", "author still wins over CreaterName")
+
+let multiTrackExtensions = parse("""
+<gpx creator="GPSBabel">
+  <trk><name>甲</name><trkseg>
+    <trkpt lat="0" lon="0"><ele>1</ele></trkpt>
+    <trkpt lat="0" lon="0.01"><ele>5</ele></trkpt>
+  </trkseg></trk>
+  <trk><name>乙</name><trkseg>
+    <trkpt lat="1" lon="1"><ele>2</ele></trkpt>
+    <trkpt lat="1" lon="1.01"><ele>6</ele></trkpt>
+  </trkseg></trk>
+  <extensions>
+    <Distance>27542.774421</Distance>
+    <ElevationGain>1825.954033</ElevationGain>
+    <ElevationLoss>1827.789612</ElevationLoss>
+  </extensions>
+</gpx>
+""")
+check(multiTrackExtensions.count == 2, "two tracks still parse with root extensions")
+check(multiTrackExtensions[0].declaredDistanceMeters == nil, "file totals do not attach to the first of many tracks")
+check(multiTrackExtensions[1].declaredDistanceMeters == nil, "file totals do not attach to the second of many tracks")
+check(multiTrackExtensions[0].declaredAscentMeters == nil, "file climb does not attach to many tracks")
+check(multiTrackExtensions[1].declaredDescentMeters == nil, "file descent does not attach to many tracks")
 
 check(parse("<gpx><wpt lat=\"1\" lon=\"1\"><name>孤</name></wpt></gpx>").isEmpty, "a waypoint alone is not a route")
 check(parse("<gpx><trk><name>短</name><trkseg><trkpt lat=\"1\" lon=\"1\"><name>点</name></trkpt></trkseg></trk></gpx>").isEmpty, "one point is not a route")
@@ -317,7 +468,7 @@ let split = parse("""
   <wpt lat="0" lon="0"><name>甲点</name><ele>4</ele></wpt>
   <trk><name>甲</name><trkseg>
     <trkpt lat="0" lon="0"><ele>1</ele></trkpt>
-    <trkpt lat="0" lon="0.01"><ele>3</ele><name>甲中</name></trkpt>
+    <trkpt lat="0" lon="0.01"><ele>5</ele><name>甲中</name></trkpt>
     <trkpt lat="0" lon="0.02"><ele>2</ele></trkpt>
   </trkseg></trk>
   <trk><name>乙</name><trkseg>
@@ -332,20 +483,20 @@ check(split[0].name == "甲" && split[1].name == "乙", "track names")
 check(split[0].waypoints.map(\.name) == ["甲点", "甲中"], "甲 keeps its own points \(split[0].waypoints.map(\.name))")
 check(split[1].waypoints.map(\.name) == ["乙点"], "乙 gets the nearer waypoint \(split[1].waypoints.map(\.name))")
 check(split[0].waypoints[0].elevation == 4, "甲点 elevation")
-check(split[0].waypoints[1].elevation == 3, "甲中 elevation")
+check(split[0].waypoints[1].elevation == 5, "甲中 elevation")
 let jia = RouteCheckpoints.layout(waypoints: split[0].waypoints, points: split[0].points)
 let yi = RouteCheckpoints.layout(waypoints: split[1].waypoints, points: split[1].points)
 check(jia.marks.map(\.name) == ["甲点", "甲中", "终点"], "甲 already starts on a waypoint \(jia.marks.map(\.name))")
 check(yi.marks.map(\.name) == ["乙点", "终点"], "乙 labels the finish \(yi.marks.map(\.name))")
 near(yi.segments[0].ascentMeters, 4, 0.001, "乙 climb")
 near(yi.segments[0].descentMeters, 3, 0.001, "乙 descent")
-near(jia.segments[0].ascentMeters, 2, 0.001, "甲 first climb")
-near(jia.segments[1].descentMeters, 1, 0.001, "甲 second descent")
+near(jia.segments[0].ascentMeters, 4, 0.001, "甲 first climb")
+near(jia.segments[1].descentMeters, 3, 0.001, "甲 second descent")
 
 let routeOnly = parse("""
 <gpx><rte><name>路</name>
   <rtept lat="1" lon="1"><ele>1</ele><name>起</name></rtept>
-  <rtept lat="1" lon="2"><ele>2</ele></rtept>
+  <rtept lat="1" lon="2"><ele>5</ele></rtept>
   <rtept lat="1" lon="3"><ele>0</ele><name>终</name></rtept>
 </rte></gpx>
 """)
@@ -355,8 +506,8 @@ check(routeOnly[0].waypoints.map(\.name) == ["起", "终"], "unnamed rtept is no
 let routeLayout = RouteCheckpoints.layout(waypoints: routeOnly[0].waypoints, points: routeOnly[0].points)
 check(routeLayout.marks.map(\.name) == ["起", "终"], "route ends are the named points")
 check(routeLayout.segments.map(\.title) == ["起→终"], "one route segment")
-near(routeLayout.segments[0].ascentMeters, 1, 0.001, "route climb")
-near(routeLayout.segments[0].descentMeters, 2, 0.001, "route descent")
+near(routeLayout.segments[0].ascentMeters, 4, 0.001, "route climb")
+near(routeLayout.segments[0].descentMeters, 5, 0.001, "route descent")
 
 for id in ["check-a", "check-b"] {
     RouteGPXStore.delete(filename: RouteGPXStore.filename(for: id))
@@ -1544,26 +1695,57 @@ near(RouteFacts.displayFinish(decodedComputed!, route: decodedFinish).cumulative
 near(RouteFacts.displayFinish(decodedComputed!, route: decodedFinish).segmentDistanceMeters, decodedComputed!.segmentDistanceMeters, 0.01, "a missing finish segment stays computed")
 check(RouteFacts.displayFinish(decodedComputed!, route: decodedFinish).name == "终点", "decoded finish title")
 
-let axisRoute = midRoute
-let axisMarks = ElevationProfileAxis.marks(for: axisRoute)
-let axisKilometers = [midRows[0].distanceMeters, midRows[1].distanceMeters].map(Format.kilometers)
-check(axisMarks.map(\.name) == axisKilometers, "axis labels are cumulative kilometers \(axisMarks.map(\.name))")
-check(axisMarks.map(\.id) == ["w0", "w1"], "axis keeps the two intermediate waypoints in track order \(axisMarks.map(\.id))")
-check(axisMarks.allSatisfy { $0.id != "finish" }, "the finish tick is omitted because it repeats the route total")
-check(axisMarks.allSatisfy { !$0.name.contains("公里") && $0.name != "泉水" && $0.name != "CP2" && $0.name != "终点" }, "axis text is the number only \(axisMarks.map(\.name))")
-near(axisMarks[0].distanceMeters, midRows[0].distanceMeters, 0.01, "first tick sits on CP1")
-near(axisMarks[1].distanceMeters, midRows[1].distanceMeters, 0.01, "second tick sits on CP2")
-for mark in axisMarks {
-    let span = max(wholeDistance, 0.000001)
-    near(mark.fraction * span, mark.distanceMeters, 0.02, "tick fraction matches \(mark.name)")
-    check(mark.name == Format.kilometers(mark.distanceMeters), "tick text uses Format.kilometers")
-}
-let endedMarks = ElevationProfileAxis.marks(for: endedRoute)
-check(endedMarks.map(\.name) == [Format.kilometers(endedRows[0].distanceMeters)], "the ending waypoint is omitted when its kilometers match the total \(endedMarks.map(\.name))")
-check(endedMarks.allSatisfy { $0.id != "finish" }, "the ending waypoint is not the synthetic finish tick")
-near(endedMarks[0].distanceMeters, endedRows[0].distanceMeters, 0.01, "the earlier tick keeps its own distance")
-check(ElevationProfileAxis.marks(for: bareRoute).isEmpty, "no waypoints means no axis ticks")
-check(ElevationProfileAxis.marks(for: startOnly).isEmpty, "a start waypoint and the finish both repeat 0 and the total")
+let shortTicks = ElevationProfileAxis.marks(for: midRoute)
+check(shortTicks.map(\.id) == ["0", "finish"], "a short route only marks the start and finish \(shortTicks.map(\.id))")
+check(shortTicks.first?.name == "0", "the first tick is 0")
+check(shortTicks.last?.name == Format.kilometers(wholeDistance), "the finish tick uses Format.kilometers \(shortTicks.last?.name ?? "")")
+near(shortTicks.last?.fraction ?? -1, 1, 0.000001, "the finish tick sits at the end")
+
+let longTicks = ElevationProfileAxis.distanceTicks(totalMeters: 33_500)
+check(
+    longTicks.map(\.name) == ["0", "5", "10", "15", "20", "25", "30", Format.kilometers(33_500)],
+    "long routes mark every 5 km plus the finish \(longTicks.map(\.name))"
+)
+check(longTicks.map(\.id).contains("finish"), "the finish tick is always present")
+near(longTicks[1].distanceMeters, 5000, 0.001, "the first step is 5 km")
+check(
+    ElevationProfileAxis.distanceTicks(totalMeters: 5200).map(\.name) == ["0", Format.kilometers(5200)],
+    "a tick within 500 m of the finish is dropped \(ElevationProfileAxis.distanceTicks(totalMeters: 5200).map(\.name))"
+)
+check(ElevationProfileAxis.distanceTicks(totalMeters: 0).isEmpty, "no ticks without distance")
+check(ElevationProfileAxis.marks(for: bareRoute).map(\.id) == ["0", "finish"], "no waypoints still marks 0 and the finish")
+
+let axisCheckpoints = ElevationProfileAxis.checkpoints(for: midRoute)
+check(axisCheckpoints.map(\.name) == ["CP1", "CP2", "终点"], "checkpoint callouts follow the segment cards \(axisCheckpoints.map(\.name))")
+near(axisCheckpoints[0].distanceMeters, midRows[0].distanceMeters, 0.01, "CP1 cumulative matches the card")
+near(axisCheckpoints[0].nextDistanceMeters ?? -1, midRows[1].distanceMeters - midRows[0].distanceMeters, 0.01, "CP1 next distance reaches CP2")
+near(axisCheckpoints[1].nextDistanceMeters ?? -1, wholeDistance - midRows[1].distanceMeters, 0.01, "CP2 next distance reaches the finish")
+check(axisCheckpoints.last?.nextDistanceMeters == nil, "the finish has no next station")
+check(ElevationProfileAxis.checkpoints(for: bareRoute).isEmpty, "no waypoints means no checkpoint callouts")
+check(
+    !ElevationProfileAxis.hidesLeader(for: axisCheckpoints[0]),
+    "mid-route CP1 keeps its elevation leader"
+)
+check(
+    !ElevationProfileAxis.hidesLeader(for: axisCheckpoints[1]),
+    "mid-route CP2 keeps its elevation leader"
+)
+check(
+    ElevationProfileAxis.hidesLeader(for: axisCheckpoints[2]),
+    "synthetic finish hides the elevation leader"
+)
+
+let endedCheckpoints = ElevationProfileAxis.checkpoints(for: endedRoute)
+check(endedCheckpoints.map(\.name) == ["CP1", "终点站"], "an ending waypoint is a normal callout \(endedCheckpoints.map(\.name))")
+check(endedCheckpoints.last?.nextDistanceMeters == nil, "the last real waypoint has no next station when it is the end")
+check(
+    ElevationProfileAxis.hidesLeader(for: endedCheckpoints[1]),
+    "a waypoint on the track end hides the elevation leader"
+)
+check(
+    !ElevationProfileAxis.hidesLeader(for: endedCheckpoints[0]),
+    "a mid-route waypoint on an ending route keeps its leader"
+)
 
 // Equirectangular meters at the equator: longitude degrees = meters / 111_320.
 func axisLongitude(_ meters: Double) -> Double { meters / 111_320 }
@@ -1590,12 +1772,29 @@ check(Format.kilometers(edgeRows[1].distanceMeters) == "0.00", "four meters stil
 check(Format.kilometers(edgeRows[2].distanceMeters) == "0.02", "twenty meters formats as 0.02")
 check(Format.kilometers(edgeRows[3].distanceMeters) == "0.50", "five hundred meters formats as 0.50")
 check(Format.kilometers(edgeRows[4].distanceMeters) == Format.kilometers(edgeTotal), "four meters short of the end formats as the total")
-let edgeMarks = ElevationProfileAxis.marks(for: edgeRoute)
-check(edgeMarks.map(\.name) == ["0.02", "0.50"], "only intermediate kilometers are drawn \(edgeMarks.map(\.name))")
-check(edgeMarks.map(\.id) == ["w2", "w3"], "endpoint collisions drop the tick as well as the label \(edgeMarks.map(\.id))")
-check(edgeMarks.allSatisfy { !$0.name.contains("起点") && !$0.name.contains("几乎") && !$0.name.contains("中间") }, "edge ticks do not use waypoint names")
-near(edgeMarks[0].distanceMeters, edgeRows[2].distanceMeters, 0.01, "the 0.02 tick stays on its waypoint")
-near(edgeMarks[1].distanceMeters, edgeRows[3].distanceMeters, 0.01, "the 0.50 tick stays on its waypoint")
+let edgeTicks = ElevationProfileAxis.marks(for: edgeRoute)
+check(edgeTicks.map(\.id) == ["0", "finish"], "a 1 km route has no 5 km tick \(edgeTicks.map(\.id))")
+check(edgeTicks.last?.name == Format.kilometers(edgeTotal), "the short finish tick uses Format.kilometers")
+let edgeCheckpoints = ElevationProfileAxis.checkpoints(for: edgeRoute)
+check(edgeCheckpoints.count == 5, "every snapped waypoint becomes a callout")
+check(edgeCheckpoints.map(\.name).contains("中间"), "callouts keep waypoint names")
+check(
+    ElevationProfileAxis.hidesLeader(for: edgeCheckpoints[0]),
+    "start callout hides the elevation leader"
+)
+check(
+    !ElevationProfileAxis.hidesLeader(for: edgeCheckpoints[1]),
+    "four meters from the start still keeps its elevation leader"
+)
+check(
+    !ElevationProfileAxis.hidesLeader(for: edgeCheckpoints[3]),
+    "middle callout keeps its elevation leader"
+)
+check(
+    !ElevationProfileAxis.hidesLeader(for: edgeCheckpoints[4]),
+    "four meters short of the end keeps its elevation leader"
+)
+near(edgeCheckpoints[4].fraction, 0.996, 0.001, "almost-end fraction stays under the hide threshold")
 
 let sparseMarks = [
     ElevationAxisMark(id: "a", name: "甲", distanceMeters: 20, fraction: 0.2),
@@ -1640,6 +1839,11 @@ near(ElevationProfileLayout.contentWidth(totalKilometers: 32, viewport: 300), 32
 near(ElevationProfileLayout.contentWidth(totalKilometers: 0, viewport: 0), 1, 0.001, "empty viewport still has a floor")
 
 check(RouteBandFit.contentSpanScale > 1 && RouteBandFit.contentSpanScale < 1.6, "band padding is tighter than the full-screen 1.6× box")
+check(
+    RouteBandFit.detailContentSpanScale > 1
+        && RouteBandFit.detailContentSpanScale < RouteBandFit.contentSpanScale,
+    "detail padding is tighter than the shared band scale"
+)
 check(RouteBandFit.contentSpan(latitudes: [], longitudes: []) == nil, "no span without points")
 let onePoint = RouteBandFit.contentSpan(latitudes: [31.2], longitudes: [121.5])
 check(onePoint?.latitudeDelta == RouteBandFit.minimumDelta, "a point keeps the small floor")
@@ -1659,6 +1863,21 @@ if let padded {
     near(padded.centerLatitude, 31.0 + trackLat / 2, 0.0000001, "content is centered on the track")
     near(padded.centerLongitude, 121.0 + trackLon / 2, 0.0000001, "content longitude is centered")
     check(padded.latitudeDelta < trackLat * 1.6, "this fit is tighter than GeoFit.region")
+}
+let detailPadded = RouteBandFit.contentSpan(
+    latitudes: [31.0, 31.0 + trackLat],
+    longitudes: [121.0, 121.0 + trackLon],
+    padding: RouteBandFit.detailContentSpanScale
+)
+check(detailPadded != nil, "detail padding still spans the track")
+if let detailPadded, let padded {
+    near(
+        detailPadded.latitudeDelta,
+        trackLat * RouteBandFit.detailContentSpanScale,
+        0.0000001,
+        "detail latitude pad uses the tighter scale"
+    )
+    check(detailPadded.latitudeDelta < padded.latitudeDelta, "detail span is smaller than route-detail span")
 }
 
 let untouched = RouteSpan(centerLatitude: 31, centerLongitude: 121, latitudeDelta: 0.02, longitudeDelta: 0.05)
@@ -1719,6 +1938,48 @@ let tallBand = bandEdges(tallCamera, top: wideTop, bottom: wideBottom)
 near(tallBand.north - tallBand.south, tallContent.latitudeDelta, 0.000001, "a tall route fills the band's height")
 near((tallBand.south + tallBand.north) / 2, tallContent.centerLatitude, 0.000001, "a tall route is centered between the title and the card")
 check(tallCamera.longitudeDelta > tallContent.longitudeDelta, "a tall route keeps horizontal room")
+
+// Workout detail: positive bias shifts the track down within spare band room.
+check(
+    RouteBandFit.detailContentVerticalBias > 0.08 && RouteBandFit.detailContentVerticalBias < 0.25,
+    "detail bias sits the track nearer the summary card"
+)
+let biasedCamera = RouteBandFit.visibleRegion(
+    content: wideContent,
+    viewWidth: 390,
+    viewHeight: 844,
+    topFraction: wideTop,
+    bottomFraction: wideBottom,
+    verticalBias: RouteBandFit.detailContentVerticalBias
+)
+check(biasedCamera.centerLatitude > wideCamera.centerLatitude, "downward bias moves the camera north")
+let biasedBand = bandEdges(biasedCamera, top: wideTop, bottom: wideBottom)
+near(biasedBand.north - biasedBand.south, wideBand.north - wideBand.south, 0.000001, "bias keeps the same band height")
+check(
+    (biasedBand.south + biasedBand.north) / 2 > wideContent.centerLatitude,
+    "biased content center sits below the band midpoint"
+)
+check(
+    wideContentSouth >= biasedBand.south - 0.0000001,
+    "biased wide route still clears the summary card"
+)
+
+// Tall routes already fill the band: bias must not slide them under the card.
+let tallBiased = RouteBandFit.visibleRegion(
+    content: tallContent,
+    viewWidth: 390,
+    viewHeight: 844,
+    topFraction: wideTop,
+    bottomFraction: wideBottom,
+    verticalBias: RouteBandFit.detailContentVerticalBias
+)
+near(tallBiased.centerLatitude, tallCamera.centerLatitude, 0.000001, "tall routes ignore unused downward bias")
+let tallBiasedBand = bandEdges(tallBiased, top: wideTop, bottom: wideBottom)
+let tallContentSouth = tallContent.centerLatitude - tallContent.latitudeDelta / 2
+check(
+    tallContentSouth >= tallBiasedBand.south - 0.0000001,
+    "biased tall route stays above the summary card"
+)
 
 let unknownSize = RouteBandFit.visibleRegion(
     content: wideContent,
@@ -1859,6 +2120,127 @@ near(RouteZoomBaseline.publishedMultiplier(
     userGesture: true,
     programmatic: false
 ) ?? -1, RouteZoomBaseline.maximum, 0.000001, "zoom in stops at 16×")
+
+var editable = SavedRoute(
+    id: "reorder-route",
+    name: "排序",
+    points: [
+        GeoPoint(latitude: 0, longitude: 0, altitude: 0, timestamp: nil),
+        GeoPoint(latitude: 0, longitude: 0.01, altitude: 10, timestamp: nil),
+        GeoPoint(latitude: 0, longitude: 0.02, altitude: 20, timestamp: nil),
+        GeoPoint(latitude: 0, longitude: 0.03, altitude: 30, timestamp: nil),
+        GeoPoint(latitude: 0, longitude: 0.04, altitude: 40, timestamp: nil)
+    ],
+    kind: .gpx,
+    waypoints: [
+        RouteWaypoint(name: "A", latitude: 0, longitude: 0.01, elevation: 10),
+        RouteWaypoint(name: "B", latitude: 0, longitude: 0.02, elevation: 20),
+        RouteWaypoint(name: "C", latitude: 0, longitude: 0.03, elevation: 30)
+    ]
+)
+let beforeNames = RouteCheckpoints.progress(waypoints: editable.waypoints, points: editable.points).map(\.name)
+check(beforeNames == ["A", "B", "C"], "track order starts A B C \(beforeNames)")
+RouteCheckpoints.applyProgressOrder(&editable, orderedIDs: [2, 0, 1])
+let afterNames = RouteCheckpoints.progress(waypoints: editable.waypoints, points: editable.points).map(\.name)
+check(afterNames == ["C", "A", "B"], "progress order remaps names along the track \(afterNames)")
+near(editable.waypoints[0].longitude, 0.01, 0.000001, "first slot keeps the earliest track longitude")
+near(editable.waypoints[1].longitude, 0.02, 0.000001, "second slot keeps the middle track longitude")
+
+var growing = editable
+let created = RouteCheckpoints.insert(&growing, name: "新点", cutoff: "12:00")
+check(created != nil, "insert returns a progress row")
+check(growing.waypoints.contains(where: { $0.name == "新点" && $0.cutoff == "12:00" }), "insert appends the named checkpoint")
+check(growing.waypoints.count == editable.waypoints.count + 1, "insert adds one waypoint")
+
+// A fact override on an unnamed checkpoint follows the checkpoint when the order changes.
+let unnamedLine = (0..<5).map { GeoPoint(latitude: 0, longitude: Double($0) * 0.01, altitude: Double($0) * 10, timestamp: nil) }
+var unnamed = SavedRoute(
+    id: "reorder-unnamed",
+    name: "无名",
+    points: unnamedLine,
+    kind: .gpx,
+    waypoints: [
+        RouteWaypoint(name: "", latitude: 0, longitude: 0.01, elevation: 10),
+        RouteWaypoint(name: "", latitude: 0, longitude: 0.02, elevation: 20),
+        RouteWaypoint(name: "", latitude: 0, longitude: 0.03, elevation: 30)
+    ]
+)
+let unnamedRows = RouteCheckpoints.progress(waypoints: unnamed.waypoints, points: unnamed.points)
+check(unnamedRows.map(\.name) == ["CP1", "CP2", "CP3"], "unnamed checkpoints are numbered by position \(unnamedRows.map(\.name))")
+RouteFacts.applyWaypoint(
+    &unnamed,
+    progress: unnamedRows[0],
+    name: .clear,
+    cutoff: .set("07:00"),
+    segmentDistance: .clear,
+    segmentAscent: .clear,
+    segmentDescent: .clear,
+    cumulativeDistance: .clear,
+    cumulativeAscent: .clear,
+    cumulativeDescent: .clear
+)
+RouteCheckpoints.applyProgressOrder(&unnamed, orderedIDs: [1, 0, 2])
+let movedRows = RouteCheckpoints.progress(waypoints: unnamed.waypoints, points: unnamed.points)
+check(RouteFacts.displayWaypoint(movedRows[0], route: unnamed).cutoff == nil, "the card that took the first slot does not inherit the override")
+check(RouteFacts.displayWaypoint(movedRows[1], route: unnamed).cutoff == "07:00", "the unnamed override moved with its checkpoint")
+
+// Two checkpoints with the same name keep their own overrides through a swap.
+var twins = SavedRoute(
+    id: "reorder-twins",
+    name: "同名",
+    points: unnamedLine,
+    kind: .gpx,
+    waypoints: [
+        RouteWaypoint(name: "泉", latitude: 0, longitude: 0.01, elevation: 10),
+        RouteWaypoint(name: "泉", latitude: 0, longitude: 0.02, elevation: 20)
+    ]
+)
+let twinRows = RouteCheckpoints.progress(waypoints: twins.waypoints, points: twins.points)
+RouteFacts.applyWaypoint(
+    &twins,
+    progress: twinRows[0],
+    name: .clear,
+    cutoff: .set("08:00"),
+    segmentDistance: .clear,
+    segmentAscent: .clear,
+    segmentDescent: .clear,
+    cumulativeDistance: .clear,
+    cumulativeAscent: .clear,
+    cumulativeDescent: .clear
+)
+RouteFacts.applyWaypoint(
+    &twins,
+    progress: twinRows[1],
+    name: .clear,
+    cutoff: .set("09:00"),
+    segmentDistance: .clear,
+    segmentAscent: .clear,
+    segmentDescent: .clear,
+    cumulativeDistance: .clear,
+    cumulativeAscent: .clear,
+    cumulativeDescent: .clear
+)
+RouteCheckpoints.applyProgressOrder(&twins, orderedIDs: [1, 0])
+let swappedRows = RouteCheckpoints.progress(waypoints: twins.waypoints, points: twins.points)
+check(RouteFacts.displayWaypoint(swappedRows[0], route: twins).cutoff == "09:00", "the second twin's override moved to the first slot")
+check(RouteFacts.displayWaypoint(swappedRows[1], route: twins).cutoff == "08:00", "the first twin's override moved to the second slot")
+
+// On an out-and-back, a new checkpoint is found by identity even when an earlier one sits at the same place.
+let loopLongitudes = [0.0, 0.01, 0.02, 0.01, 0.0]
+var looped = SavedRoute(
+    id: "insert-loop",
+    name: "往返",
+    points: loopLongitudes.enumerated().map { GeoPoint(latitude: 0, longitude: $0.element, altitude: Double($0.offset), timestamp: nil) },
+    kind: .gpx,
+    waypoints: [
+        RouteWaypoint(name: "A", latitude: 0, longitude: 0.02, elevation: 2),
+        RouteWaypoint(name: "B", latitude: 0, longitude: 0.01, elevation: 1)
+    ]
+)
+let loopCreated = RouteCheckpoints.insert(&looped, name: "新点", cutoff: nil)
+check(loopCreated?.name == "新点", "insert returns the new row, not the checkpoint at the same place \(loopCreated?.name ?? "nil")")
+let duplicateName = RouteCheckpoints.insert(&looped, name: "A", cutoff: nil)
+check(duplicateName?.name == "A 2", "a repeated name gets a suffix so overrides stay separate \(duplicateName?.name ?? "nil")")
 
 if failures.isEmpty {
     print("route-checkpoint-check ok")

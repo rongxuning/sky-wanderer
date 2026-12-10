@@ -1,9 +1,10 @@
 import Foundation
 
 /// Primary metrics on the workout detail summary card.
-/// Order matches the three-column grid: 训练时间 → … → 负荷 → 能量（第四行第一列）→ 有氧恢复心率 → 最大摄氧量.
-/// Recovery HR and VO2 Max stay out of the grid when their stored values are missing.
-/// Strength and mixed training also drop empty cells (distance, pace, and the rest).
+/// Order matches the three-column grid: 训练时间 → … → 负荷 → 能量.
+/// Distance (or energy for strength / mixed) leaves the grid and becomes the card title.
+/// Aerobic recovery HR and VO2 Max stay off the summary card.
+/// Strength and mixed training also drop empty cells (pace, cadence, and the rest).
 enum DetailPrimaryMetricKind: String, CaseIterable, Equatable, Hashable {
     case trainingTime
     case elapsedTime
@@ -15,10 +16,8 @@ enum DetailPrimaryMetricKind: String, CaseIterable, Equatable, Hashable {
     case stride
     case load
     case energy
-    case aerobicRecoveryHeartRate
-    case vo2Max
 
-    /// Fixed display order for the summary grid.
+    /// Fixed display order for the summary grid (before title promotion).
     static let displayOrder: [DetailPrimaryMetricKind] = [
         .trainingTime,
         .elapsedTime,
@@ -29,27 +28,54 @@ enum DetailPrimaryMetricKind: String, CaseIterable, Equatable, Hashable {
         .climb,
         .stride,
         .load,
-        .energy,
-        .aerobicRecoveryHeartRate,
-        .vo2Max
+        .energy
     ]
 
-    /// Kinds that appear for this workout. Optional fitness numbers drop out when ≤ 0.
+    /// Metric shown as the summary-card title instead of the sport name.
+    /// Strength and mixed training promote energy; every other sport promotes distance.
+    static func titleMetric(for sport: SportKind) -> DetailPrimaryMetricKind {
+        switch sport {
+        case .functionalStrength, .hiit:
+            return .energy
+        case .outdoorRunning, .indoorRunning, .trailRunning, .outdoorWalking, .hiking, .other:
+            return .distance
+        }
+    }
+
+    /// Card title: `10.01 公里` or `1109 千卡`, or 「—」 when that value is missing.
+    static func summaryTitle(for workout: WorkoutRecord) -> String {
+        if let parts = summaryTitleParts(for: workout) {
+            return "\(parts.value) \(parts.unit)"
+        }
+        return "—"
+    }
+
+    /// Value and unit for the summary-card title, so the number can be styled alone.
+    /// Nil when the promoted metric is missing (title shows 「—」).
+    static func summaryTitleParts(for workout: WorkoutRecord) -> (value: String, unit: String)? {
+        switch titleMetric(for: workout.sport) {
+        case .energy:
+            guard workout.energyKilocalories > 0 else { return nil }
+            return ("\(Int(workout.energyKilocalories.rounded()))", "千卡")
+        case .distance:
+            guard workout.distanceMeters > 1 else { return nil }
+            return (Format.kilometers(workout.distanceMeters), "公里")
+        default:
+            return nil
+        }
+    }
+
+    /// Kinds that appear for this workout. The title metric never appears in the grid.
     /// Strength / mixed training also hide any metric that would render as 「—」.
     /// `climbMeters` is the climb the summary sheet actually displays; nil falls back to the stored gain.
     static func visible(in workout: WorkoutRecord, climbMeters: Double? = nil) -> [DetailPrimaryMetricKind] {
         let omitEmpty = !workout.sport.detailShowsRouteModules
         let climb = climbMeters ?? workout.elevationGainMeters
+        let promoted = titleMetric(for: workout.sport)
         return displayOrder.filter { kind in
-            switch kind {
-            case .aerobicRecoveryHeartRate:
-                return workout.aerobicRecoveryHeartRate > 0
-            case .vo2Max:
-                return workout.vo2Max > 0
-            default:
-                guard omitEmpty else { return true }
-                return hasStoredValue(kind, in: workout, climbMeters: climb)
-            }
+            if kind == promoted { return false }
+            guard omitEmpty else { return true }
+            return hasStoredValue(kind, in: workout, climbMeters: climb)
         }
     }
 
@@ -91,10 +117,6 @@ enum DetailPrimaryMetricKind: String, CaseIterable, Equatable, Hashable {
             return workout.sessionLoad > 0
         case .energy:
             return workout.energyKilocalories > 0
-        case .aerobicRecoveryHeartRate:
-            return workout.aerobicRecoveryHeartRate > 0
-        case .vo2Max:
-            return workout.vo2Max > 0
         }
     }
 }

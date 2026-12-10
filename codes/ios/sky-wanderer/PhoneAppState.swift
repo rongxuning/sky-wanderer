@@ -20,12 +20,25 @@ final class PhoneAppState: ObservableObject {
     @Published var banner = ""
     @Published var activeSession: LiveSession?
     @Published var finishedToken = 0
+    /// The workout whose HealthKit session is still inside `finishWorkout`.
+    /// A new live session must wait; a mirrored watch can hold this for tens of seconds.
+    @Published private(set) var isClosingHealthSession = false
+    private var healthFinishSession: LiveSession?
 
     private let filename = "phone.json"
     private var pendingResetEmail: String?
     private var verifiedResetEmail: String?
     /// One Health import shared by the records list, the analysis tab, and pull-to-refresh.
     private var healthImport: (id: UUID, task: Task<RecordsRefresh.Outcome, Never>)?
+    /// Serial disk writes so UI can publish before JSON encode finishes.
+    /// Favorite taps used to stall on the main-thread encode of every route point.
+    private let persistQueue = DispatchQueue(label: "sky.phone.persist", qos: .utility)
+    /// Bumped on every in-memory mutate; advanced after that snapshot reaches disk.
+    private var memoryGeneration = 0
+    private var persistedGeneration = 0
+    /// Track sidecars waiting for a successful `phone.json` write. Retried from any persist path
+    /// so a failed first save cannot leave GPS files after a later flush commits the deletion.
+    private var pendingTrackSidecarDeletes: [(id: UUID, filename: String?)] = []
 
     init() {
         var loaded: Database
@@ -51,6 +64,7 @@ final class PhoneAppState: ObservableObject {
         RecordMotivation.assignMissing(&loaded.workouts)
         // Pull long GPS tracks out of phone.json before the launch encode.
         _ = WorkoutTrackStore.migrate(&loaded.workouts)
+        _ = RouteTrackStore.migrate(&loaded.routes)
         database = loaded
         AppFiles.save(loaded, name: filename)
         for name in retiredSampleFiles {
@@ -65,6 +79,11 @@ final class PhoneAppState: ObservableObject {
     /// The records list keeps `workout.route` as a short summary only.
     func routePoints(for workout: WorkoutRecord) -> [GeoPoint] {
         WorkoutTrackStore.points(for: workout)
+    }
+
+    /// Full planned-route polyline. List cards keep a short summary in `SavedRoute.points`.
+    func routePoints(for route: SavedRoute) -> [GeoPoint] {
+        RouteTrackStore.points(for: route)
     }
 
     private static func ensurePreset(_ database: inout Database) {
@@ -83,6 +102,14 @@ final class PhoneAppState: ObservableObject {
         return database.identities.filter { $0.userId == id }
     }
 
+    /// Local hash for the on-device directory, or an email identity on the account service.
+    var hasAccountPassword: Bool {
+        if SkyAuthConfig.usesLocalDirectory {
+            return !(account?.passwordHash.isEmpty ?? true)
+        }
+        return identities.contains { $0.type == .email }
+    }
+
     var isLoggedIn: Bool { account != nil }
 
     var workouts: [WorkoutRecord] {
@@ -98,15 +125,42 @@ final class PhoneAppState: ObservableObject {
     var savedRoutes: [SavedRoute] { database.routes }
 
     var importedRoutes: [SavedRoute] {
-        database.routes
-            .filter { $0.kind == .gpx }
-            .sorted { ($0.importedAt ?? .distantPast) > ($1.importedAt ?? .distantPast) }
+        RouteListSearch.ordered(database.routes.filter { $0.kind == .gpx })
     }
 
     func replacePresetRunning(points: [GeoPoint]) {
-        mutate { database in
+        guard let preset = database.routes.first(where: { $0.kind == .presetRunning }) else { return }
+        let previousFilename = preset.trackFilename
+        let previousRouteID = preset.id
+        // Long → long overwrites the same path inside detach; keep a copy to restore on save failure.
+        let backupPoints = RouteTrackStore.load(filename: previousFilename)
+        var nextFilename: String?
+        let saved = mutate(persist: .immediate) { database in
             guard let index = database.routes.firstIndex(where: { $0.kind == .presetRunning }) else { return }
             database.routes[index].points = points
+            database.routes[index].trackFilename = nil
+            database.routes[index].pointCount = 0
+            database.routes[index].trackDistanceMeters = 0
+            database.routes[index].trackAscentMeters = 0
+            _ = RouteTrackStore.detach(&database.routes[index])
+            nextFilename = database.routes[index].trackFilename
+        }
+        if saved {
+            // Short replace leaves the previous side file unreferenced once phone.json commits.
+            if previousFilename != nextFilename {
+                RouteTrackStore.delete(filename: previousFilename)
+            }
+            return
+        }
+        if let nextFilename, nextFilename != previousFilename {
+            // Detach wrote a new side file but phone.json did not commit — drop the orphan.
+            RouteTrackStore.delete(filename: nextFilename)
+        } else if nextFilename != nil,
+                  nextFilename == previousFilename,
+                  let backupPoints,
+                  !backupPoints.isEmpty {
+            // Same path was overwritten before the failed save — put the old track back.
+            _ = RouteTrackStore.save(backupPoints, routeID: previousRouteID)
         }
     }
 
@@ -114,7 +168,9 @@ final class PhoneAppState: ObservableObject {
     func addGPXRoutes(_ imported: [GPXTrack], source: Data) -> [String] {
         var identifiers: [String] = []
         var warm: [(id: String, points: [GeoPoint])] = []
-        mutate { database in
+        var createdGPX: [String] = []
+        var createdTracks: [String] = []
+        let saved = mutate(persist: .immediate) { database in
             for item in imported where item.points.count >= 2 {
                 let identifier = UUID().uuidString
                 var title = item.name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -127,22 +183,38 @@ final class PhoneAppState: ObservableObject {
                 }
                 let creator = item.creator.trimmingCharacters(in: .whitespacesAndNewlines)
                 let filename = RouteGPXStore.save(source, routeID: identifier)
-                database.routes.append(
-                    SavedRoute(
-                        id: identifier,
-                        name: title,
-                        points: item.points,
-                        kind: .gpx,
-                        importedAt: Date(),
-                        creator: creator,
-                        waypoints: item.waypoints,
-                        gpxFilename: filename,
-                        cutoffResolved: true
-                    )
+                if let filename {
+                    createdGPX.append(filename)
+                }
+                var route = SavedRoute(
+                    id: identifier,
+                    name: title,
+                    points: item.points,
+                    kind: .gpx,
+                    importedAt: Date(),
+                    creator: creator,
+                    waypoints: item.waypoints,
+                    gpxFilename: filename,
+                    cutoffResolved: true
                 )
+                _ = RouteTrackStore.detach(&route)
+                Self.applyDeclaredRouteStats(item, to: &route)
+                if let trackFilename = route.trackFilename {
+                    createdTracks.append(trackFilename)
+                }
+                database.routes.append(route)
                 identifiers.append(identifier)
                 warm.append((identifier, item.points))
             }
+        }
+        guard saved else {
+            for name in createdGPX {
+                RouteGPXStore.delete(filename: name)
+            }
+            for name in createdTracks {
+                RouteTrackStore.delete(filename: name)
+            }
+            return []
         }
         for item in warm {
             RouteMapThumbnails.shared.enqueueWarm(
@@ -157,13 +229,66 @@ final class PhoneAppState: ObservableObject {
         return identifiers
     }
 
+    /// Prefer outdoor-app `<extensions>` distance / climb when the file declares them.
+    /// Seeds list caches and the totals / 终点 cards so import matches the published route.
+    private static func applyDeclaredRouteStats(_ track: GPXTrack, to route: inout SavedRoute) {
+        let distance = track.declaredDistanceMeters
+        let ascent = track.declaredAscentMeters
+        let descent = track.declaredDescentMeters
+        guard distance != nil || ascent != nil || descent != nil else { return }
+        if let distance, distance > 0 {
+            route.trackDistanceMeters = distance
+        }
+        if let ascent, ascent > 0 {
+            route.trackAscentMeters = ascent
+        }
+        var totals = route.factOverrides?.totals ?? RouteTotalOverrides()
+        if let distance, distance > 0 { totals.distanceMeters = distance }
+        if let ascent, ascent > 0 { totals.ascentMeters = ascent }
+        if let descent, descent > 0 { totals.descentMeters = descent }
+        var finish = route.factOverrides?.finish ?? RouteFinishFactOverride()
+        if let distance, distance > 0 { finish.cumulativeDistanceMeters = distance }
+        if let ascent, ascent > 0 { finish.cumulativeAscentMeters = ascent }
+        if let descent, descent > 0 { finish.cumulativeDescentMeters = descent }
+        var overrides = route.factOverrides ?? RouteFactOverrides()
+        overrides.totals = totals.isEmpty ? nil : totals
+        overrides.finish = finish.isEmpty ? nil : finish
+        route.factOverrides = overrides.isEmpty ? nil : overrides
+    }
+
+    /// Turns a finished workout GPS track into an imported GPX route.
+    /// Uses planned-route checkpoints when the workout was along a library route;
+    /// otherwise kilometer markers. Returns false when there is no usable track.
+    @discardableResult
+    func saveWorkoutTrackAsRoute(_ record: WorkoutRecord) -> Bool {
+        let title = "\(record.sport.title) \(Format.dayTime(record.start))"
+        let track = routePoints(for: record)
+        let course: [RouteWaypoint]
+        if let plannedID = record.plannedRouteID,
+           let waypoints = savedRoutes.first(where: { $0.id == plannedID })?.waypoints {
+            course = waypoints
+        } else {
+            course = []
+        }
+        guard let gpx = WorkoutTrackExport.gpx(name: title, points: track, course: course) else {
+            return false
+        }
+        let parsed = GPXFile.parse(gpx)
+        return !addGPXRoutes(parsed, source: gpx).isEmpty
+    }
+
     func deleteRoute(id: String) {
         guard id != SavedRoute.presetRunningID else { return }
-        let filename = database.routes.first(where: { $0.id == id && $0.kind == .gpx })?.gpxFilename
-        mutate { database in
+        let row = database.routes.first(where: { $0.id == id && $0.kind == .gpx })
+        let gpxFilename = row?.gpxFilename
+        let trackFilename = row?.trackFilename
+        // phone.json must drop the route before the GPX / track side files are removed.
+        let saved = mutate(persist: .immediate) { database in
             database.routes.removeAll { $0.id == id && $0.kind == .gpx }
         }
-        RouteGPXStore.delete(filename: filename)
+        guard saved else { return }
+        RouteGPXStore.delete(filename: gpxFilename)
+        RouteTrackStore.delete(filename: trackFilename)
         RouteMapThumbnails.shared.forget(id: id)
     }
 
@@ -183,6 +308,19 @@ final class PhoneAppState: ObservableObject {
         guard database.routes.contains(where: { $0.id == id && $0.factOverrides != stored }) else { return }
         mutate { database in
             guard let index = database.routes.firstIndex(where: { $0.id == id }) else { return }
+            database.routes[index].factOverrides = stored
+        }
+    }
+
+    /// Replaces the on-device checkpoint list for one route. The original GPX file is not rewritten.
+    func updateRouteWaypoints(id: String, waypoints: [RouteWaypoint], factOverrides: RouteFactOverrides?) {
+        let stored: RouteFactOverrides? = (factOverrides?.isEmpty == false) ? factOverrides : nil
+        guard database.routes.contains(where: {
+            $0.id == id && ($0.waypoints != waypoints || $0.factOverrides != stored)
+        }) else { return }
+        mutate { database in
+            guard let index = database.routes.firstIndex(where: { $0.id == id }) else { return }
+            database.routes[index].waypoints = waypoints
             database.routes[index].factOverrides = stored
         }
     }
@@ -207,6 +345,20 @@ final class PhoneAppState: ObservableObject {
         mutate { database in
             guard let index = database.routes.firstIndex(where: { $0.id == id }) else { return }
             database.routes[index].creator = trimmed
+        }
+    }
+
+    /// Toggles favorite on an imported GPX route. Favoriting stamps `favoritedAt` with now;
+    /// clearing sets it back to nil so the route returns to import-time order.
+    func toggleRouteFavorite(id: String) {
+        guard database.routes.contains(where: { $0.id == id && $0.kind == .gpx }) else { return }
+        mutate { database in
+            guard let index = database.routes.firstIndex(where: { $0.id == id && $0.kind == .gpx }) else { return }
+            if database.routes[index].favoritedAt == nil {
+                database.routes[index].favoritedAt = Date()
+            } else {
+                database.routes[index].favoritedAt = nil
+            }
         }
     }
 
@@ -462,9 +614,8 @@ final class PhoneAppState: ObservableObject {
         logout(revokeRemote: true)
     }
 
-    /// Writes the display name on this device. There is no account-service profile route,
-    /// so the next server login replaces it with that response's `displayName`.
-    func updateDisplayName(_ raw: String) throws {
+    /// Writes the display name locally, and on the account service when configured.
+    func updateDisplayName(_ raw: String) async throws {
         guard let account else {
             throw AuthFailure(message: MeProfileError.notSignedIn.message)
         }
@@ -475,12 +626,24 @@ final class PhoneAppState: ObservableObject {
         case .success(let value):
             name = value
         }
-        if database.accounts.contains(where: {
-            $0.id != account.id
-                && $0.retiredAt == nil
-                && $0.name.compare(name, options: .caseInsensitive) == .orderedSame
-        }) {
-            throw AuthFailure(message: "这个用户名已经有人使用")
+        if SkyAuthConfig.usesLocalDirectory {
+            if database.accounts.contains(where: {
+                $0.id != account.id
+                    && $0.retiredAt == nil
+                    && $0.name.compare(name, options: .caseInsensitive) == .orderedSame
+            }) {
+                throw AuthFailure(message: "这个用户名已经有人使用")
+            }
+        } else {
+            let token = try requireToken()
+            let remote = try await catching {
+                try await SkyAuthClient.updateProfile(displayName: name, token: token)
+            }
+            mutate { database in
+                guard let index = database.accounts.firstIndex(where: { $0.id == account.id && $0.retiredAt == nil }) else { return }
+                database.accounts[index].name = remote.displayName
+            }
+            return
         }
         mutate { database in
             guard let index = database.accounts.firstIndex(where: { $0.id == account.id && $0.retiredAt == nil }) else { return }
@@ -488,16 +651,12 @@ final class PhoneAppState: ObservableObject {
         }
     }
 
-    /// Local directory only. A configured API has no password route, so this refuses instead of
-    /// writing a hash the server will never check.
-    func changePassword(current: String, newPassword: String, confirm: String) throws {
-        guard SkyAuthConfig.usesLocalDirectory else {
-            throw AuthFailure(message: MePasswordMode.remoteUnavailable.screenNote)
-        }
+    /// Local directory writes a device hash. Account service updates the email identity password.
+    func changePassword(current: String, newPassword: String, confirm: String) async throws {
         guard let account else {
             throw AuthFailure(message: MeProfileError.notSignedIn.message)
         }
-        let hasPassword = !account.passwordHash.isEmpty
+        let hasPassword = hasAccountPassword
         let password: String
         switch MeProfileRules.validatePasswordChange(
             current: current,
@@ -510,43 +669,165 @@ final class PhoneAppState: ObservableObject {
         case .success(let value):
             password = value
         }
-        if hasPassword, Self.hash(current) != account.passwordHash {
-            throw AuthFailure(message: "当前密码不正确")
+        if SkyAuthConfig.usesLocalDirectory {
+            if hasPassword, Self.hash(current) != account.passwordHash {
+                throw AuthFailure(message: "当前密码不正确")
+            }
+            mutate { database in
+                guard let index = database.accounts.firstIndex(where: { $0.id == account.id && $0.retiredAt == nil }) else { return }
+                database.accounts[index].passwordHash = Self.hash(password)
+            }
+            return
         }
-        mutate { database in
-            guard let index = database.accounts.firstIndex(where: { $0.id == account.id && $0.retiredAt == nil }) else { return }
-            database.accounts[index].passwordHash = Self.hash(password)
+        guard hasPassword else {
+            throw AuthFailure(message: MeProfileError.passwordUnavailable.message)
+        }
+        let token = try requireToken()
+        try await catching {
+            try await SkyAuthClient.changePassword(
+                currentPassword: current,
+                newPassword: password,
+                token: token
+            )
         }
     }
 
-    func setAvatarImage(_ data: Data) throws {
-        guard let account else {
+    /// Server avatar writes run one at a time, in request order. Each step updates
+    /// local state itself, so the next step always sees the result of the previous one.
+    private var avatarWriteQueue: Task<Void, Never>?
+
+    private func serializeAvatarWrite(_ work: @escaping @MainActor () async throws -> Void) async throws {
+        let previous = avatarWriteQueue
+        let job = Task { @MainActor () async throws -> Void in
+            _ = await previous?.value
+            try await work()
+        }
+        avatarWriteQueue = Task { @MainActor in _ = try? await job.value }
+        try await job.value
+    }
+
+    func setAvatarImage(_ data: Data) async throws {
+        guard let accountID = account?.id else {
             throw AuthFailure(message: MeProfileError.notSignedIn.message)
         }
-        guard let filename = storeImage(data) else {
+        guard let prepared = prepareAvatarJPEG(data) else {
             throw AuthFailure(message: "这张照片没法保存")
         }
-        let previous = account.avatarFilename
-        mutate { database in
-            guard let index = database.accounts.firstIndex(where: { $0.id == account.id && $0.retiredAt == nil }) else { return }
-            database.accounts[index].avatarFilename = filename
+        let synced = !SkyAuthConfig.usesLocalDirectory
+        let token: String? = try synced ? requireToken() : nil
+        try await serializeAvatarWrite { () async throws -> Void in
+            if let token {
+                try await self.catching {
+                    try await SkyAuthClient.setAvatar(
+                        imageBase64: prepared.jpeg.base64EncodedString(),
+                        contentType: "image/jpeg",
+                        token: token
+                    )
+                }
+            }
+            guard let filename = self.storeJPEG(prepared.jpeg) else {
+                throw AuthFailure(message: "这张照片没法保存")
+            }
+            let previous = self.account?.avatarFilename
+            self.setAvatarFile(filename, synced: synced, accountID: accountID, expecting: previous)
+            guard self.account?.avatarFilename == filename else {
+                self.removeStoredImage(filename)
+                throw AuthFailure(message: MeProfileError.notSignedIn.message)
+            }
         }
-        guard self.account?.avatarFilename == filename else {
-            removeStoredImage(filename)
+    }
+
+    func clearAvatar() async throws {
+        guard let accountID = account?.id else {
             throw AuthFailure(message: MeProfileError.notSignedIn.message)
+        }
+        let synced = !SkyAuthConfig.usesLocalDirectory
+        let token: String? = try synced ? requireToken() : nil
+        try await serializeAvatarWrite { () async throws -> Void in
+            if let token {
+                try await self.catching {
+                    try await SkyAuthClient.clearAvatar(token: token)
+                }
+            }
+            if let local = self.account?.avatarFilename {
+                self.setAvatarFile(nil, synced: false, accountID: accountID, expecting: local)
+            }
+        }
+    }
+
+    func refreshNotificationConfig() async {
+        guard !SkyAuthConfig.usesLocalDirectory, let token = try? requireToken() else { return }
+        guard let payload = try? await SkyAuthClient.getConfig(kind: "notifications", token: token) else { return }
+        MeNotificationPreference.apply(payload: payload)
+        objectWillChange.send()
+    }
+
+    func syncNotificationConfig() async {
+        guard !SkyAuthConfig.usesLocalDirectory, let token = try? requireToken() else { return }
+        _ = try? await SkyAuthClient.putConfig(
+            kind: "notifications",
+            payload: MeNotificationPreference.payload(),
+            token: token
+        )
+    }
+
+    /// Reconciles the local avatar with the account service.
+    /// - Server has an avatar: it becomes the local copy.
+    /// - Server has none and the local copy was never synced: upload it.
+    /// - Server has none and the local copy was synced before: it was deleted elsewhere, so clear it.
+    /// A failed request, or an avatar change made while it was in flight, leaves local state alone.
+    func refreshRemoteAvatar() async {
+        guard !SkyAuthConfig.usesLocalDirectory, let accountID = account?.id, let token = try? requireToken() else { return }
+        let startedWith = account?.avatarFilename
+        let remote: RemoteAvatar?
+        do {
+            remote = try await SkyAuthClient.getAvatar(token: token)
+        } catch {
+            return
+        }
+        guard let current = account, current.id == accountID, current.avatarFilename == startedWith else { return }
+
+        if let remote {
+            guard let raw = Data(base64Encoded: remote.imageBase64),
+                  let filename = storeImage(raw) else { return }
+            setAvatarFile(filename, synced: true, accountID: accountID, expecting: startedWith)
+            return
+        }
+
+        guard let local = current.avatarFilename else { return }
+        if current.avatarSynced {
+            setAvatarFile(nil, synced: false, accountID: accountID, expecting: local)
+            return
+        }
+        guard let url = try? AppFiles.file(local),
+              let data = try? Data(contentsOf: url),
+              let prepared = prepareAvatarJPEG(data) else { return }
+        _ = try? await serializeAvatarWrite { () async throws -> Void in
+            guard self.account?.id == accountID,
+                  self.account?.avatarFilename == local,
+                  self.account?.avatarSynced == false else { return }
+            try await self.catching {
+                try await SkyAuthClient.setAvatar(
+                    imageBase64: prepared.jpeg.base64EncodedString(),
+                    contentType: "image/jpeg",
+                    token: token
+                )
+            }
+            self.setAvatarFile(local, synced: true, accountID: accountID, expecting: local)
+        }
+    }
+
+    private func setAvatarFile(_ filename: String?, synced: Bool, accountID: UUID, expecting: String?) {
+        guard let current = account, current.id == accountID, current.avatarFilename == expecting else { return }
+        let previous = current.avatarFilename
+        mutate { database in
+            guard let index = database.accounts.firstIndex(where: { $0.id == accountID && $0.retiredAt == nil }) else { return }
+            database.accounts[index].avatarFilename = filename
+            database.accounts[index].avatarSynced = synced
         }
         if let previous, previous != filename {
             removeStoredImage(previous)
         }
-    }
-
-    func clearAvatar() {
-        guard let account, let previous = account.avatarFilename else { return }
-        mutate { database in
-            guard let index = database.accounts.firstIndex(where: { $0.id == account.id && $0.retiredAt == nil }) else { return }
-            database.accounts[index].avatarFilename = nil
-        }
-        removeStoredImage(previous)
     }
 
     var accountAvatar: UIImage? {
@@ -604,6 +885,10 @@ final class PhoneAppState: ObservableObject {
         if let activeSession, activeSession.phase != .finished {
             return activeSession
         }
+        if let healthFinishSession {
+            banner = "上一趟还在写入健康，请稍等再开始"
+            return healthFinishSession
+        }
         let created = LiveSession(sport: sport, plannedRoute: route, teammates: teammates)
         activeSession = created
         return created
@@ -627,13 +912,287 @@ final class PhoneAppState: ObservableObject {
         }
     }
 
+    /// Health finish, twin fold, and import. The end sheet does not wait on this:
+    /// `finishWorkout` on a mirrored watch can sit for tens of seconds, and the
+    /// import walks the whole Health history. The local row is already saved.
+    func reconcileHealthWrite(session: LiveSession, workoutID: UUID) {
+        healthFinishSession = session
+        isClosingHealthSession = true
+        Task { @MainActor in
+            let commit = Task { @MainActor in
+                await session.commitHealthWrite()
+            }
+            // Watch finish is already capped (12s + 8s + 20s) and each phone callback
+            // gives up after 8s. This is the backstop if one of those waits still never returns.
+            let watchdog = Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 70_000_000_000)
+                self.releaseHealthFinish(session)
+            }
+            let healthID = await commit.value
+            watchdog.cancel()
+            self.releaseHealthFinish(session)
+            if let healthID {
+                attachHealthKitWrite(workoutID: workoutID, healthKitUUID: healthID)
+                guard var anchored = database.workouts.first(where: { $0.id == workoutID }) else { return }
+                anchored.healthKitUUID = healthID
+                var fold = await foldParallelHealthWorkouts(around: anchored)
+                await importFromApple()
+                if let latest = database.workouts.first(where: { $0.id == workoutID }) {
+                    fold = await foldParallelHealthWorkouts(around: latest)
+                }
+                noteHealthFold(session: session, fold: fold)
+            } else {
+                session.abandonHealthWrite()
+                await importFromApple()
+                let fold = await absorbPendingHealthTwins(workoutID: workoutID, retries: 8)
+                noteHealthFold(session: session, fold: fold)
+            }
+        }
+    }
+
+    /// Drops the hold once this session's HealthKit builder has closed.
+    /// A later finish must not clear a newer hold.
+    private func releaseHealthFinish(_ session: LiveSession) {
+        guard healthFinishSession === session else { return }
+        healthFinishSession = nil
+        isClosingHealthSession = false
+    }
+
+    private func noteHealthFold(session: LiveSession, fold: AppleHealth.FoldParallelOutcome) {
+        if let warning = session.routeSaveWarning, !warning.isEmpty {
+            banner = warning
+        } else if !fold.foreignHealthUUIDs.isEmpty {
+            banner = "健身里若还有系统自动记录，请在健康 App 里删掉那一条，只留 Sky。"
+        } else if !fold.undeletedOwnedUUIDs.isEmpty {
+            banner = "健身里若还有多余的 Sky 记录，请在健康 App 里删掉重复的那一条。"
+        }
+    }
+
+    /// Marks a just-saved local row so an in-flight import can reclaim onto it only.
+    func markPendingHealthWrite(workoutID: UUID) {
+        mutate { database in
+            database.markPendingSkyHealthWrite(workoutID)
+        }
+    }
+
+    func clearPendingHealthWrite(workoutID: UUID) {
+        mutate { database in
+            database.clearPendingSkyHealthWrite(workoutID)
+        }
+    }
+
+    /// After Health `finishWorkout`, stamp the local row and register the UUID as Sky-written.
+    /// Drops any other list row that already carries the same Health id (import race).
+    /// If an in-flight import reclaimed a foreign twin onto this row, that twin is denylisted.
+    func attachHealthKitWrite(workoutID: UUID, healthKitUUID: String) {
+        guard let id = WorkoutDenylist.healthIdentity(healthKitUUID) else { return }
+        mutate { database in
+            guard let index = database.workouts.firstIndex(where: { $0.id == workoutID }) else { return }
+            let previous = WorkoutDenylist.healthIdentity(database.workouts[index].healthKitUUID)
+            if let previous, previous != id {
+                database.deletedWorkouts.rememberHealthKitUUID(previous)
+                let stale = database.workouts.filter {
+                    $0.id != workoutID && WorkoutDenylist.healthIdentity($0.healthKitUUID) == previous
+                }
+                database.workouts.removeAll {
+                    $0.id != workoutID && WorkoutDenylist.healthIdentity($0.healthKitUUID) == previous
+                }
+                for row in stale {
+                    WorkoutTrackStore.delete(filename: row.routeTrackFilename)
+                    WorkoutTrackStore.delete(workoutID: row.id)
+                    RecordMapThumbnails.shared.forget(id: row.id)
+                }
+            }
+            database.workouts[index].healthKitUUID = id
+            database.rememberSkyHealthWrite(id)
+            database.clearPendingSkyHealthWrite(workoutID)
+            let duplicates = database.workouts.filter {
+                $0.id != workoutID && WorkoutDenylist.healthIdentity($0.healthKitUUID) == id
+            }
+            database.workouts.removeAll {
+                $0.id != workoutID && WorkoutDenylist.healthIdentity($0.healthKitUUID) == id
+            }
+            for row in duplicates {
+                WorkoutTrackStore.delete(filename: row.routeTrackFilename)
+                WorkoutTrackStore.delete(workoutID: row.id)
+                RecordMapThumbnails.shared.forget(id: row.id)
+            }
+        }
+    }
+
+    /// Denylists Health twins that overlap a Sky-written anchor so the list stays one row.
+    /// Also sweeps already-imported local twins and deletes Sky-owned Health duplicates.
+    @discardableResult
+    func foldParallelHealthWorkouts(around anchor: WorkoutRecord) async -> AppleHealth.FoldParallelOutcome {
+        guard database.isSkyHealthWrite(anchor.healthKitUUID) else {
+            return .empty
+        }
+        let parallels = await AppleHealth.parallelWorkouts(around: anchor)
+        let foreignIDs = parallels.filter { !$0.ownedBySky }.map(\.healthKitUUID)
+        // Only delete Sky-authored orphans — never another intentional skyWritten session.
+        let deletableOwned = parallels.compactMap { row -> String? in
+            guard row.ownedBySky else { return nil }
+            if database.isSkyHealthWrite(row.healthKitUUID) { return nil }
+            return row.healthKitUUID
+        }
+        let deletedOwned = await AppleHealth.deleteOwnedWorkouts(uuids: deletableOwned)
+        let deletedSet = Set(deletedOwned.compactMap { WorkoutDenylist.healthIdentity($0) })
+        let undeletedOwned = deletableOwned.filter {
+            guard let id = WorkoutDenylist.healthIdentity($0) else { return true }
+            return !deletedSet.contains(id)
+        }
+        mutate { database in
+            var denyIDs = Set(
+                (foreignIDs + deletedOwned + undeletedOwned).compactMap { WorkoutDenylist.healthIdentity($0) }
+            )
+            // Never fold another Sky-written session that we intentionally kept.
+            denyIDs = Set(denyIDs.filter { !database.isSkyHealthWrite($0) })
+            for row in database.workouts where row.id != anchor.id {
+                guard let healthID = WorkoutDenylist.healthIdentity(row.healthKitUUID) else { continue }
+                if database.isSkyHealthWrite(healthID) { continue }
+                if WorkoutOverlap.isParallel(anchor, row) {
+                    denyIDs.insert(healthID)
+                }
+            }
+            guard !denyIDs.isEmpty else { return }
+            for healthID in denyIDs {
+                database.deletedWorkouts.rememberHealthKitUUID(healthID)
+                let removed = database.workouts.filter {
+                    WorkoutDenylist.healthIdentity($0.healthKitUUID) == healthID
+                }
+                database.workouts.removeAll {
+                    WorkoutDenylist.healthIdentity($0.healthKitUUID) == healthID
+                }
+                for row in removed {
+                    WorkoutTrackStore.delete(filename: row.routeTrackFilename)
+                    WorkoutTrackStore.delete(workoutID: row.id)
+                    RecordMapThumbnails.shared.forget(id: row.id)
+                }
+            }
+        }
+        return AppleHealth.FoldParallelOutcome(
+            foreignHealthUUIDs: foreignIDs,
+            deletedOwnedUUIDs: deletedOwned,
+            undeletedOwnedUUIDs: undeletedOwned
+        )
+    }
+
+    /// Finish returned no UUID (watch reply missed, or the phone builder was only a mirror).
+    /// Keep one Sky-authored Health sample on the local row and denylist the other twins.
+    /// When Health has not synced yet, leave the row pending so the next import can reclaim it.
+    @discardableResult
+    func absorbPendingHealthTwins(workoutID: UUID, retries: Int = 0) async -> AppleHealth.FoldParallelOutcome {
+        guard let local = database.workouts.first(where: { $0.id == workoutID }) else {
+            clearPendingHealthWrite(workoutID: workoutID)
+            return .empty
+        }
+        if database.isSkyHealthWrite(local.healthKitUUID) {
+            let fold = await foldParallelHealthWorkouts(around: local)
+            clearPendingHealthWrite(workoutID: workoutID)
+            return fold
+        }
+        // Import may already have stamped this row. Excluding that id hid a Sky
+        // sample from the twin search, so it was never registered as Sky-written.
+        if let stamped = WorkoutDenylist.healthIdentity(local.healthKitUUID),
+           let sample = await AppleHealth.workout(uuid: stamped),
+           AppleHealth.isSkySource(sample) {
+            attachHealthKitWrite(workoutID: workoutID, healthKitUUID: stamped)
+            if let latest = database.workouts.first(where: { $0.id == workoutID }) {
+                return await foldParallelHealthWorkouts(around: latest)
+            }
+            return .empty
+        }
+        var twins: [AppleHealth.ParallelWorkout] = []
+        let attempts = max(retries, 0)
+        for attempt in 0...attempts {
+            twins = await AppleHealth.overlappingWorkouts(
+                sport: local.sport,
+                start: local.start,
+                end: local.end,
+                excluding: nil
+            )
+            if twins.contains(where: \.ownedBySky) { break }
+            if attempt < attempts {
+                try? await Task.sleep(nanoseconds: 500_000_000)
+            }
+        }
+        let choice = HealthTwinPick.choose(twins: twins.map {
+            HealthTwinPick.Twin(healthKitUUID: $0.healthKitUUID, ownedBySky: $0.ownedBySky)
+        })
+        if let keep = choice.keep {
+            let extras = twins.compactMap { row -> String? in
+                guard row.ownedBySky else { return nil }
+                guard WorkoutDenylist.healthIdentity(row.healthKitUUID) != WorkoutDenylist.healthIdentity(keep) else {
+                    return nil
+                }
+                return row.healthKitUUID
+            }
+            _ = await AppleHealth.deleteOwnedWorkouts(uuids: extras)
+            attachHealthKitWrite(workoutID: workoutID, healthKitUUID: keep)
+        }
+        var deniedForeign: [String] = []
+        mutate { database in
+            for raw in choice.deny {
+                guard let healthID = WorkoutDenylist.healthIdentity(raw) else { continue }
+                if database.isSkyHealthWrite(healthID) { continue }
+                database.deletedWorkouts.rememberHealthKitUUID(healthID)
+                deniedForeign.append(healthID)
+                // A pending row may already carry this foreign id from import.
+                // Detach it so the row survives and a later Sky sample can reclaim.
+                if let index = database.workouts.firstIndex(where: { $0.id == workoutID }),
+                   WorkoutDenylist.healthIdentity(database.workouts[index].healthKitUUID) == healthID {
+                    database.workouts[index].healthKitUUID = nil
+                }
+                let removed = database.workouts.filter {
+                    $0.id != workoutID && WorkoutDenylist.healthIdentity($0.healthKitUUID) == healthID
+                }
+                database.workouts.removeAll {
+                    $0.id != workoutID && WorkoutDenylist.healthIdentity($0.healthKitUUID) == healthID
+                }
+                for row in removed {
+                    WorkoutTrackStore.delete(filename: row.routeTrackFilename)
+                    WorkoutTrackStore.delete(workoutID: row.id)
+                    RecordMapThumbnails.shared.forget(id: row.id)
+                }
+            }
+            if HealthTwinPick.clearsPending(keep: choice.keep) {
+                database.clearPendingSkyHealthWrite(workoutID)
+            }
+        }
+        guard choice.keep != nil || !twins.isEmpty else { return .empty }
+        if let latest = database.workouts.first(where: { $0.id == workoutID }),
+           database.isSkyHealthWrite(latest.healthKitUUID) {
+            return await foldParallelHealthWorkouts(around: latest)
+        }
+        return AppleHealth.FoldParallelOutcome(
+            foreignHealthUUIDs: deniedForeign,
+            deletedOwnedUUIDs: [],
+            undeletedOwnedUUIDs: []
+        )
+    }
+
     /// Removes the workout from this phone and remembers it so Health import cannot restore it.
     /// Apple Health is left unchanged.
+    /// Publishes the list update first, then encodes `phone.json` on the persist queue. Track
+    /// sidecars are queued before that write is scheduled, and removed after any successful
+    /// persist — confirming delete no longer freezes the feed, and a failed first save still
+    /// cleans up once a later flush commits.
     func deleteWorkout(id: UUID) {
-        mutate { database in
-            database.deleteWorkout(id: id)
+        var copy = database
+        let removed = copy.deleteWorkout(id: id, deleteSidecars: false)
+        guard !removed.isEmpty else { return }
+        // Queue before `schedulePersist` snapshots the pending list.
+        pendingTrackSidecarDeletes.append(
+            contentsOf: removed.map { (id: $0.id, filename: $0.routeTrackFilename) }
+        )
+        if let credential = SessionContinuity.credential(in: copy) {
+            SessionKeychain.store(credential)
         }
+        memoryGeneration += 1
+        let generation = memoryGeneration
+        database = copy
         RecordMapThumbnails.shared.forget(id: id)
+        schedulePersist(copy, generation: generation)
     }
 
     /// Writes cached weather or a start-place name onto one record. Other fields stay.
@@ -714,12 +1273,21 @@ final class PhoneAppState: ObservableObject {
                 return !known.contains(id)
             }.count
             mutate { database in
-                WorkoutImport.merge(outcome.records, into: &database.workouts, skipping: database.deletedWorkouts)
+                WorkoutImport.merge(
+                    outcome.records,
+                    into: &database.workouts,
+                    skipping: &database.deletedWorkouts,
+                    skyWritten: Set(database.skyWrittenHealthKitUUIDs),
+                    pendingSkyHealthWriteIDs: Set(database.pendingSkyHealthWriteIDs)
+                )
                 _ = WorkoutTrackStore.migrate(&database.workouts)
             }
             // Warm plates for pin-less strength / mixed rows that just gained a start fix.
             for record in outcome.records where record.sport.listUsesStartLocationMap {
-                guard let stored = database.workouts.first(where: { $0.healthKitUUID == record.healthKitUUID }),
+                let importedID = WorkoutDenylist.healthIdentity(record.healthKitUUID)
+                guard let stored = database.workouts.first(where: {
+                    WorkoutDenylist.healthIdentity($0.healthKitUUID) == importedID
+                }),
                       RecordListThumbnailKind.resolve(routeCount: stored.listThumbnailPointCount) != .swatch else {
                     continue
                 }
@@ -735,6 +1303,12 @@ final class PhoneAppState: ObservableObject {
             last = outcome
             if unseen < AppleHealth.newBatchSize { break }
         }
+        // A finish that never received the watch UUID leaves the row pending.
+        // Reclaim now that this import can see the Health samples.
+        for id in database.pendingSkyHealthWriteIDs {
+            _ = await absorbPendingHealthTwins(workoutID: id, retries: 0)
+        }
+        await AppleHealth.flushPendingRoutes(attemptsEach: 1)
         return last
     }
 
@@ -775,16 +1349,27 @@ final class PhoneAppState: ObservableObject {
     private func logout(revokeRemote: Bool) {
         let token = database.sessionToken
         let remote = revokeRemote && !SkyAuthConfig.usesLocalDirectory
-        mutate { database in
+        // Immediate persist: Keychain clears inside mutate only after disk matches.
+        let saved = mutate(persist: .immediate) { database in
             if let token = database.sessionToken {
                 database.authSessions.removeAll { $0.token == token }
             }
             database.sessionToken = nil
             database.sessionAccountID = nil
         }
-        if remote, let token, !token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            Task { await SkyAuthClient.logout(token: token) }
-        }
+        // Only revoke remotely after phone.json and Keychain both committed the logout.
+        guard saved,
+              remote,
+              let token,
+              !token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        Task { await SkyAuthClient.logout(token: token) }
+    }
+
+    /// Flush a deferred `phone.json` encode before the scene leaves the foreground.
+    /// No-op when memory already matches the last successful write.
+    func flushPersist() {
+        guard memoryGeneration != persistedGeneration else { return }
+        persistImmediately(database)
     }
 
     private func confirmRemoteSession() async {
@@ -942,6 +1527,7 @@ final class PhoneAppState: ObservableObject {
             if let index = database.accounts.firstIndex(where: { $0.id == userId }) {
                 account.passwordHash = database.accounts[index].passwordHash
                 account.avatarFilename = database.accounts[index].avatarFilename
+                account.avatarSynced = database.accounts[index].avatarSynced
                 database.accounts[index] = account
             } else {
                 database.accounts.append(account)
@@ -957,6 +1543,10 @@ final class PhoneAppState: ObservableObject {
             database.sessionAccountID = userId
         }
         banner = ""
+        Task { @MainActor in
+            await refreshRemoteAvatar()
+            await refreshNotificationConfig()
+        }
         return IdentityAuthResult(account: account, session: session, created: payload.created ?? false, merged: payload.merged ?? false)
     }
 
@@ -995,9 +1585,38 @@ final class PhoneAppState: ObservableObject {
     }
 
     private func storeImage(_ data: Data?) -> String? {
-        guard let data, let image = UIImage(data: data), let jpeg = image.jpegData(compressionQuality: 0.82) else {
-            return nil
+        guard let prepared = prepareAvatarJPEG(data) else { return nil }
+        return storeJPEG(prepared.jpeg)
+    }
+
+    private struct PreparedAvatar {
+        var jpeg: Data
+    }
+
+    /// Downscales for the 200KB account-service limit while keeping a usable local copy.
+    private func prepareAvatarJPEG(_ data: Data?) -> PreparedAvatar? {
+        guard let data, let image = UIImage(data: data) else { return nil }
+        let maxEdge: CGFloat = 512
+        let scaled: UIImage
+        if max(image.size.width, image.size.height) > maxEdge {
+            let ratio = maxEdge / max(image.size.width, image.size.height)
+            let size = CGSize(width: image.size.width * ratio, height: image.size.height * ratio)
+            let renderer = UIGraphicsImageRenderer(size: size)
+            scaled = renderer.image { _ in image.draw(in: CGRect(origin: .zero, size: size)) }
+        } else {
+            scaled = image
         }
+        var quality: CGFloat = 0.82
+        var jpeg = scaled.jpegData(compressionQuality: quality)
+        while let bytes = jpeg, bytes.count > 180_000, quality > 0.4 {
+            quality -= 0.1
+            jpeg = scaled.jpegData(compressionQuality: quality)
+        }
+        guard let jpeg, !jpeg.isEmpty, jpeg.count <= 200_000 else { return nil }
+        return PreparedAvatar(jpeg: jpeg)
+    }
+
+    private func storeJPEG(_ jpeg: Data) -> String? {
         let name = UUID().uuidString + ".jpg"
         guard let url = try? AppFiles.file(name) else { return nil }
         do {
@@ -1060,18 +1679,116 @@ final class PhoneAppState: ObservableObject {
         database.authSessions.append(AuthSession(token: token, userId: accountID, createdAt: Date()))
     }
 
-    private func mutate(_ body: (inout Database) -> Void) {
+    private enum PersistTiming {
+        /// Encode off the main thread after UI publishes (favorite taps, renames, …).
+        case deferred
+        /// Block until `phone.json` matches memory (logout, route delete, scene flush).
+        case immediate
+    }
+
+    /// Returns whether an immediate persist reached disk. Deferred writes schedule work and return true.
+    @discardableResult
+    private func mutate(
+        persist: PersistTiming = .deferred,
+        _ body: (inout Database) -> Void
+    ) -> Bool {
         var copy = database
         body(&copy)
-        let signingOut = SessionContinuity.credential(in: database) != nil
+        let previousCredential = SessionContinuity.credential(in: database)
+        let signingOut = previousCredential != nil
             && SessionContinuity.credential(in: copy) == nil
+        memoryGeneration += 1
+        let generation = memoryGeneration
+
         if signingOut {
+            // Keychain → disk → memory. A failed write restores Keychain and leaves UI signed in.
             SessionKeychain.store(nil)
+            let saved = persistImmediately(copy, generation: generation)
+            guard saved else {
+                if let previousCredential {
+                    SessionKeychain.store(previousCredential)
+                }
+                return false
+            }
+            database = copy
+            return true
         }
-        database = copy
-        AppFiles.save(copy, name: filename)
+
         if let credential = SessionContinuity.credential(in: copy) {
             SessionKeychain.store(credential)
+        }
+        switch persist {
+        case .deferred:
+            // Publish first so list chrome (favorite heart, etc.) flips immediately.
+            database = copy
+            schedulePersist(copy, generation: generation)
+            return true
+        case .immediate:
+            // Destructive / import paths wait for disk so sidecar cleanup sees a real commit.
+            let saved = persistImmediately(copy, generation: generation)
+            guard saved else { return false }
+            database = copy
+            return true
+        }
+    }
+
+    private func schedulePersist(_ snapshot: Database, generation: Int) {
+        let name = filename
+        let sidecars = pendingTrackSidecarDeletes
+        persistQueue.async { [weak self] in
+            let ok = AppFiles.save(snapshot, name: name)
+            if ok {
+                Self.deleteTrackSidecars(sidecars)
+            }
+            DispatchQueue.main.async {
+                // Failed encodes must leave memoryGeneration ahead so flushPersist retries.
+                guard ok else { return }
+                self?.notePersisted(generation)
+                self?.clearPendingTrackSidecars(sidecars)
+            }
+        }
+    }
+
+    /// Encode on the persist queue (never the caller). Main waits via semaphore so
+    /// an idle serial queue cannot run `AppFiles.save` on the main thread.
+    /// Returns whether the snapshot reached disk.
+    @discardableResult
+    private func persistImmediately(_ snapshot: Database, generation: Int? = nil) -> Bool {
+        let name = filename
+        let generation = generation ?? memoryGeneration
+        let sidecars = pendingTrackSidecarDeletes
+        let done = DispatchSemaphore(value: 0)
+        var ok = false
+        persistQueue.async {
+            ok = AppFiles.save(snapshot, name: name)
+            if ok {
+                Self.deleteTrackSidecars(sidecars)
+            }
+            done.signal()
+        }
+        done.wait()
+        if ok {
+            notePersisted(generation)
+            clearPendingTrackSidecars(sidecars)
+        }
+        return ok
+    }
+
+    private static func deleteTrackSidecars(_ sidecars: [(id: UUID, filename: String?)]) {
+        for item in sidecars {
+            WorkoutTrackStore.delete(filename: item.filename)
+            WorkoutTrackStore.delete(workoutID: item.id)
+        }
+    }
+
+    private func clearPendingTrackSidecars(_ sidecars: [(id: UUID, filename: String?)]) {
+        let ids = Set(sidecars.map(\.id))
+        pendingTrackSidecarDeletes.removeAll { ids.contains($0.id) }
+    }
+
+    private func notePersisted(_ generation: Int) {
+        if generation > persistedGeneration {
+            persistedGeneration = generation
         }
     }
 

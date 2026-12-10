@@ -38,8 +38,14 @@ struct WatchRoutesView: View {
     }
 
     private func routeSummary(_ route: SavedRoute) -> String {
-        let distance = Format.kilometers(RouteStats.distance(route.points))
-        let climb = Int(RouteStats.ascent(route.points).rounded())
+        let distanceMeters = route.trackDistanceMeters > 0
+            ? route.trackDistanceMeters
+            : RouteStats.distance(RouteTrackStore.points(for: route))
+        let ascentMeters = route.trackAscentMeters > 0
+            ? route.trackAscentMeters
+            : RouteStats.ascent(RouteTrackStore.points(for: route))
+        let distance = Format.kilometers(distanceMeters)
+        let climb = Int(ascentMeters.rounded())
         return "\(distance) 公里 · 爬升 \(climb) 米"
     }
 }
@@ -51,12 +57,20 @@ enum WatchRoutePush: Hashable {
 struct WatchRouteDetailView: View {
     var route: SavedRoute
 
+    private var fullPoints: [GeoPoint] {
+        RouteTrackStore.points(for: route)
+    }
+
     private var distanceMeters: Double {
-        RouteStats.distance(route.points)
+        route.trackDistanceMeters > 0
+            ? route.trackDistanceMeters
+            : RouteStats.distance(fullPoints)
     }
 
     private var ascentMeters: Double {
-        RouteStats.ascent(route.points)
+        route.trackAscentMeters > 0
+            ? route.trackAscentMeters
+            : RouteStats.ascent(fullPoints)
     }
 
     var body: some View {
@@ -73,8 +87,8 @@ struct WatchRouteDetailView: View {
                     metric(ascentText, color: .skyMetricElevation)
                 }
                 RouteMap(
-                    route: route.points,
-                    kilometers: RouteKilometers.markers(along: route.points),
+                    route: fullPoints,
+                    kilometers: RouteKilometers.markers(along: fullPoints),
                     cornerRadius: 12,
                     routeColor: Color.omniCobalt,
                     hidesMapControls: true

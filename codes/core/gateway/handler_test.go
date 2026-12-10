@@ -206,6 +206,60 @@ func TestEmailPasswordHTTP(t *testing.T) {
 	if rec.Code != 200 || strings.Contains(rec.Body.String(), "passwordHash") {
 		t.Fatalf("%d %s", rec.Code, rec.Body.String())
 	}
+
+	profile := doJSON(t, handler, http.MethodPatch, "/v1/auth/profile", map[string]any{
+		"displayName": "阿宁",
+	}, token)
+	if profile.Code != 200 || profile.JSON["user"].(map[string]any)["displayName"] != "阿宁" {
+		t.Fatalf("%d %#v", profile.Code, profile.JSON)
+	}
+
+	badPassword := postJSON(t, handler, "/v1/auth/password", map[string]any{
+		"currentPassword": "wrong-password", "newPassword": "fresh-password",
+	}, token)
+	if badPassword.Code != 401 || badPassword.JSON["error"].(map[string]any)["code"] != "invalid_password" {
+		t.Fatalf("%d %#v", badPassword.Code, badPassword.JSON)
+	}
+	changed := postJSON(t, handler, "/v1/auth/password", map[string]any{
+		"currentPassword": "correct-horse", "newPassword": "fresh-password",
+	}, token)
+	if changed.Code != 204 {
+		t.Fatalf("%d %s", changed.Code, changed.Body)
+	}
+	withNew := postJSON(t, handler, "/v1/auth/login", map[string]any{
+		"type": "email", "email": "walker@example.com", "password": "fresh-password",
+	}, "")
+	if withNew.Code != 200 {
+		t.Fatalf("%d %s", withNew.Code, withNew.Body)
+	}
+	token = withNew.JSON["session"].(map[string]any)["token"].(string)
+
+	emptyAvatar := doJSON(t, handler, http.MethodGet, "/v1/auth/avatar", nil, token)
+	if emptyAvatar.Code != 200 || emptyAvatar.JSON["avatar"] != nil {
+		t.Fatalf("%d %#v", emptyAvatar.Code, emptyAvatar.JSON)
+	}
+	putAvatar := doJSON(t, handler, http.MethodPut, "/v1/auth/avatar", map[string]any{
+		"imageBase64": "iVBORw0KGgo=", "contentType": "image/png",
+	}, token)
+	if putAvatar.Code != 204 {
+		t.Fatalf("%d %s", putAvatar.Code, putAvatar.Body)
+	}
+	gotAvatar := doJSON(t, handler, http.MethodGet, "/v1/auth/avatar", nil, token)
+	avatar := gotAvatar.JSON["avatar"].(map[string]any)
+	if gotAvatar.Code != 200 || avatar["imageBase64"] != "iVBORw0KGgo=" {
+		t.Fatalf("%d %#v", gotAvatar.Code, gotAvatar.JSON)
+	}
+
+	putConfig := doJSON(t, handler, http.MethodPut, "/v1/auth/config/notifications", map[string]any{
+		"payload": map[string]any{"workout": true, "health": false},
+	}, token)
+	if putConfig.Code != 200 || putConfig.JSON["payload"].(map[string]any)["workout"] != true {
+		t.Fatalf("%d %#v", putConfig.Code, putConfig.JSON)
+	}
+	gotConfig := doJSON(t, handler, http.MethodGet, "/v1/auth/config/notifications", nil, token)
+	if gotConfig.Code != 200 || gotConfig.JSON["kind"] != "notifications" {
+		t.Fatalf("%d %#v", gotConfig.Code, gotConfig.JSON)
+	}
 }
 
 func TestHealthUnavailable(t *testing.T) {

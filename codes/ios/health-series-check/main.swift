@@ -50,6 +50,54 @@ check(heart.count == 2, "heart keeps two finite points, got \(heart)")
 check(heart.first?.second == 10 && heart.first?.value == 130, "same-second heart keeps the later sample")
 check(heart.last?.second == 50 && heart.last?.value == 140, "later heart sample kept")
 
+let recovery = HealthSeries.Recovery.series(
+    during: [
+        SeriesPoint(second: 700, value: 150),
+        SeriesPoint(second: 890, value: 168)
+    ],
+    after: [
+        HealthQuantitySample(start: end.addingTimeInterval(1), end: end.addingTimeInterval(30), value: 150),
+        HealthQuantitySample(start: end.addingTimeInterval(110), end: end.addingTimeInterval(121), value: 139),
+        HealthQuantitySample(start: end.addingTimeInterval(90), end: end.addingTimeInterval(120), value: 140),
+        HealthQuantitySample(start: end.addingTimeInterval(-10), end: end.addingTimeInterval(5), value: 160),
+        HealthQuantitySample(start: end, end: end.addingTimeInterval(60), value: 0),
+        HealthQuantitySample(start: end, end: end.addingTimeInterval(60), value: .nan),
+        HealthQuantitySample(start: end.addingTimeInterval(60), end: end.addingTimeInterval(60), value: 155),
+        HealthQuantitySample(start: end.addingTimeInterval(60), end: end.addingTimeInterval(60), value: 154)
+    ],
+    workoutEnd: end,
+    elapsed: 900
+)
+check(recovery.contains { $0.second == 0 && $0.value == 168 }, "recovery starts at the finish rate, got \(recovery)")
+check(recovery.contains { $0.second == 5 && $0.value == 160 }, "a sample ending just after the workout stays")
+check(recovery.contains { $0.second == 30 && $0.value == 150 }, "30s recovery sample stays")
+check(recovery.contains { $0.second == 120 && $0.value == 140 }, "the sample at 2:00 stays")
+check(!recovery.contains { $0.second > 120 }, "a sample past 2:00 is dropped")
+check(recovery.filter { $0.second == 60 }.count == 1, "two samples on the same recovery second collapse")
+check(!recovery.contains { $0.value == 0 }, "a zero recovery sample is dropped")
+let recoveryReading = HealthSeries.Recovery.reading(recovery)
+near(recoveryReading.finish, 168, tolerance: 0.01, "recovery reading uses the finish")
+near(recoveryReading.drop ?? -1, 28, tolerance: 0.01, "drop is finish minus the rate at 2:00")
+check(HealthSeries.Recovery.dropText(recoveryReading.drop) == "28", "drop text is the rounded bpm")
+check(HealthSeries.Recovery.dropText(0) == "0", "a flat recovery still shows 0")
+check(HealthSeries.Recovery.dropText(-8.2) == "-8", "a rise shows a negative drop")
+check(HealthSeries.Recovery.dropText(nil) == "—", "a missing drop stays —")
+let noAfter = HealthSeries.Recovery.series(
+    during: [SeriesPoint(second: 890, value: 168)],
+    after: [],
+    workoutEnd: end,
+    elapsed: 900
+)
+check(noAfter.isEmpty, "finish rate alone is not a recovery series")
+let unanchored = HealthSeries.Recovery.series(
+    during: [SeriesPoint(second: 100, value: 140)],
+    after: [HealthQuantitySample(start: end, end: end.addingTimeInterval(40), value: 130)],
+    workoutEnd: end,
+    elapsed: 900
+)
+check(unanchored.count == 1 && unanchored[0].second == 40, "a finish outside the last two minutes is not pinned at 0")
+check(HealthSeries.Recovery.reading(unanchored).drop == nil, "an unanchored recovery has no drop")
+
 let contact = HealthSeries.groundContactMilliseconds(
     [sample(0, 5, 0.228), sample(10, 15, 0)],
     workoutStart: start,
@@ -263,8 +311,57 @@ check(filled.heartRate == liveHeart, "non-empty heart series stays")
 check(filled.paceSeries == importedPace, "empty pace series is filled")
 check(filled.splits == tracked.splits, "empty splits are filled")
 check(filled.verticalOscillation == oscillation, "empty vertical oscillation is filled")
+var withRecovery = imported
+withRecovery.heartRateRecovery = [
+    SeriesPoint(second: 0, value: 160),
+    SeriesPoint(second: 120, value: 136)
+]
+let gainedRecovery = WorkoutImport.merging(existing, with: withRecovery)
+check(gainedRecovery.heartRateRecovery.count == 2, "merge stores heart-rate recovery")
+check(gainedRecovery.heartRateRecovery[1].value == 136, "merge keeps the stored recovery values")
+let keptRecovery = WorkoutImport.merging(gainedRecovery, with: makeWorkout(healthKitUUID: "health-1"))
+check(keptRecovery.heartRateRecovery.count == 2, "blank import does not clear heart-rate recovery")
+var replacementRecovery = withRecovery
+replacementRecovery.heartRateRecovery = [
+    SeriesPoint(second: 0, value: 150),
+    SeriesPoint(second: 60, value: 140),
+    SeriesPoint(second: 120, value: 130)
+]
+let alreadyRecovered = WorkoutImport.merging(gainedRecovery, with: replacementRecovery)
+check(
+    alreadyRecovered.heartRateRecovery.count == 2 && alreadyRecovered.heartRateRecovery[1].value == 136,
+    "merge keeps a recovery series that already reaches as far"
+)
+var partialRecovery = existing
+partialRecovery.heartRateRecovery = [
+    SeriesPoint(second: 0, value: 160),
+    SeriesPoint(second: 20, value: 154)
+]
+let extendedRecovery = WorkoutImport.merging(partialRecovery, with: withRecovery)
+check(
+    extendedRecovery.heartRateRecovery.count == 2 && extendedRecovery.heartRateRecovery[1].second == 120,
+    "a later import that reaches further replaces a partial recovery series"
+)
+var unanchoredRecovery = existing
+unanchoredRecovery.heartRateRecovery = [
+    SeriesPoint(second: 40, value: 150),
+    SeriesPoint(second: 120, value: 136)
+]
+let anchoredImport = WorkoutImport.merging(unanchoredRecovery, with: withRecovery)
+check(
+    anchoredImport.heartRateRecovery.contains { $0.second == 0 && $0.value == 160 },
+    "merge stores a finish anchor the stored series lacked"
+)
 check(filled.averageCadence == 172, "missing cadence scalar is filled")
-check(filled.distanceMeters == existing.distanceMeters, "merge does not rewrite summary scalars")
+check(filled.distanceMeters == existing.distanceMeters, "merge does not rewrite a recorded distance")
+var emptyDistance = existing
+emptyDistance.distanceMeters = 0
+var healthDistance = imported
+healthDistance.distanceMeters = 23
+let recoveredDistance = WorkoutImport.merging(emptyDistance, with: healthDistance)
+near(recoveredDistance.distanceMeters, 23, tolerance: 0.01, "empty local distance takes the Health statistic")
+let keptDistance = WorkoutImport.merging(existing, with: healthDistance)
+check(keptDistance.distanceMeters == existing.distanceMeters, "Health does not replace a recorded distance")
 
 var withCurve = imported
 withCurve.distanceProgress = [
@@ -633,6 +730,159 @@ let officialSum = official.splits.reduce(0.0) { $0 + $1.durationSeconds }
 near(officialSum, 800, tolerance: 0.5, "split times sum to the training total")
 check(official.splits.allSatisfy { $0.durationSeconds < 500 }, "a 20 minute pause is not dumped into one kilometer")
 check(official.splits.dropLast().allSatisfy { $0.listedDistanceText == "1.00" }, "full kilometers stay 1.00")
+
+let tenMeterTail = HealthSeries.track(
+    route: [],
+    distanceSamples: [
+        sample(0, 600, 1_000),
+        sample(600, 1_200, 1_000),
+        sample(1_200, 1_260, 10)
+    ],
+    workoutStart: start,
+    workoutEnd: start.addingTimeInterval(1_260),
+    referenceDistanceMeters: 2_010,
+    heartRate: [],
+    cadence: []
+)
+check(tenMeterTail.splits.count == 3, "a 0.01 km leftover is its own row, got \(tenMeterTail.splits.count)")
+check(tenMeterTail.splits.last?.partial == true, "0.01 km leftover is partial")
+near(tenMeterTail.splits.last?.distanceMeters ?? 0, 10, tolerance: 0.5, "0.01 km leftover stores 10 m")
+check(tenMeterTail.splits.last?.listedDistanceText == "0.01", "0.01 km leftover lists 0.01, got \(tenMeterTail.splits.last?.listedDistanceText ?? "")")
+
+let seventyMeterTail = HealthSeries.track(
+    route: [],
+    distanceSamples: [
+        sample(0, 600, 1_000),
+        sample(600, 1_200, 1_000),
+        sample(1_200, 1_320, 70)
+    ],
+    workoutStart: start,
+    workoutEnd: start.addingTimeInterval(1_320),
+    referenceDistanceMeters: 2_070,
+    heartRate: [],
+    cadence: []
+)
+check(seventyMeterTail.splits.count == 3, "a 0.07 km leftover stays a row, got \(seventyMeterTail.splits.count)")
+check(seventyMeterTail.splits.last?.listedDistanceText == "0.07", "0.07 km leftover lists 0.07, got \(seventyMeterTail.splits.last?.listedDistanceText ?? "")")
+
+let fourMeterTail = HealthSeries.track(
+    route: [],
+    distanceSamples: [
+        sample(0, 600, 1_000),
+        sample(600, 1_200, 1_000),
+        sample(1_200, 1_224, 4)
+    ],
+    workoutStart: start,
+    workoutEnd: start.addingTimeInterval(1_224),
+    referenceDistanceMeters: 2_004,
+    heartRate: [],
+    cadence: []
+)
+check(fourMeterTail.splits.count == 2, "a tail that prints as 0.00 km is not a row, got \(fourMeterTail.splits.count)")
+check(fourMeterTail.splits.allSatisfy { !$0.partial }, "a 4 m tail does not become a partial row")
+
+let lappedTenMeters = HealthSeries.track(
+    route: [],
+    distanceSamples: [
+        sample(0, 600, 1_000),
+        sample(600, 1_200, 1_000),
+        sample(1_200, 1_260, 10)
+    ],
+    workoutStart: start,
+    workoutEnd: start.addingTimeInterval(1_260),
+    referenceDistanceMeters: 2_010,
+    heartRate: [],
+    cadence: [],
+    laps: [
+        WorkoutLapMark(second: 600, distanceMeters: 1_000),
+        WorkoutLapMark(second: 1_200, distanceMeters: 1_000)
+    ]
+)
+check(lappedTenMeters.splits.count == 3, "lap rows keep a 0.01 km leftover, got \(lappedTenMeters.splits.count)")
+check(lappedTenMeters.splits.last?.partial == true && lappedTenMeters.splits.last?.listedDistanceText == "0.01", "lap leftover lists 0.01, got \(lappedTenMeters.splits.last?.listedDistanceText ?? "")")
+
+var storedTenMeters = makeWorkout()
+storedTenMeters.distanceMeters = 2_010
+storedTenMeters.end = start.addingTimeInterval(1_260)
+storedTenMeters.trainingDurationSeconds = 1_260
+storedTenMeters.splits = [
+    KilometerSplit(index: 1, paceSecPerKm: 600, cadence: 160, heartRate: 140, partial: false, distanceMeters: 1_000, durationSeconds: 600),
+    KilometerSplit(index: 2, paceSecPerKm: 600, cadence: 160, heartRate: 150, partial: false, distanceMeters: 1_000, durationSeconds: 600)
+]
+storedTenMeters.distanceProgress = [
+    SeriesPoint(second: 0, value: 0),
+    SeriesPoint(second: 600, value: 1_000),
+    SeriesPoint(second: 1_200, value: 2_000),
+    SeriesPoint(second: 1_260, value: 2_010)
+]
+let shownTenMeters = storedTenMeters.resolvedSplits
+check(shownTenMeters.count == 3, "detail rebuilds a stored 0.01 km tail that was omitted, got \(shownTenMeters.count)")
+check(shownTenMeters.last?.partial == true, "rebuilt 0.01 km tail is partial")
+check(shownTenMeters.last?.listedDistanceText == "0.01", "rebuilt tail lists 0.01, got \(shownTenMeters.last?.listedDistanceText ?? "")")
+check(storedTenMeters.splits.count == 2, "detail rebuild does not rewrite the stored rows")
+
+let onlyTenMeters = HealthSeries.track(
+    route: [],
+    distanceSamples: [sample(0, 60, 10)],
+    workoutStart: start,
+    workoutEnd: start.addingTimeInterval(60),
+    referenceDistanceMeters: 10,
+    heartRate: [],
+    cadence: []
+)
+check(onlyTenMeters.splits.count == 1 && onlyTenMeters.splits[0].partial, "a 0.01 km workout is one partial row, got \(onlyTenMeters.splits.count)")
+check(onlyTenMeters.splits.first?.listedDistanceText == "0.01", "a 10 m workout lists 0.01, got \(onlyTenMeters.splits.first?.listedDistanceText ?? "")")
+
+let onlyFourMeters = HealthSeries.track(
+    route: [],
+    distanceSamples: [sample(0, 30, 4)],
+    workoutStart: start,
+    workoutEnd: start.addingTimeInterval(30),
+    referenceDistanceMeters: 4,
+    heartRate: [],
+    cadence: []
+)
+check(onlyFourMeters.splits.isEmpty, "a workout that prints as 0.00 km has no split row, got \(onlyFourMeters.splits.count)")
+
+var importedTenMeters = makeWorkout()
+importedTenMeters.distanceMeters = 10
+importedTenMeters.end = start.addingTimeInterval(60)
+importedTenMeters.route = []
+importedTenMeters.splits = []
+importedTenMeters.distanceProgress = [
+    SeriesPoint(second: 0, value: 0),
+    SeriesPoint(second: 60, value: 10)
+]
+let shownOnlyTen = importedTenMeters.resolvedSplits
+check(shownOnlyTen.count == 1 && shownOnlyTen[0].partial, "detail rebuilds a 10 m import, got \(shownOnlyTen.count)")
+check(shownOnlyTen.first?.listedDistanceText == "0.01", "a rebuilt 10 m import lists 0.01, got \(shownOnlyTen.first?.listedDistanceText ?? "")")
+
+let shortRouteOnly = HealthSeries.track(
+    route: northRoute(count: 3, stepMeters: 5, stepSeconds: 10, firstOffset: 0, altitude: 20),
+    distanceSamples: [],
+    workoutStart: start,
+    workoutEnd: start.addingTimeInterval(30),
+    referenceDistanceMeters: 10,
+    heartRate: [],
+    cadence: []
+)
+check(shortRouteOnly.splits.count == 1 && shortRouteOnly.splits[0].partial, "a 10 m route is one partial row, got \(shortRouteOnly.splits.count)")
+check(shortRouteOnly.splits.first?.listedDistanceText == "0.01", "a 10 m route lists 0.01, got \(shortRouteOnly.splits.first?.listedDistanceText ?? "")")
+
+let shortBlip = HealthSeries.track(
+    route: northRoute(count: 3, stepMeters: 5, stepSeconds: 10, firstOffset: 0, altitude: 20),
+    distanceSamples: [
+        sample(0, 600, 1_000),
+        sample(600, 1_200, 1_000)
+    ],
+    workoutStart: start,
+    workoutEnd: start.addingTimeInterval(1_200),
+    referenceDistanceMeters: 2_000,
+    heartRate: [],
+    cadence: []
+)
+check(shortBlip.splits.count == 2, "a 10 m gps blip does not replace a 2 km curve, got \(shortBlip.splits.count)")
+check(shortBlip.splits.allSatisfy { !$0.partial && abs($0.distanceMeters - 1_000) < 1 }, "the 2 km curve stays two full kilometers")
 
 let unscaled = HealthSeries.track(
     route: lineRoute(points: 26, pauseAt: -1, pauseSeconds: 0),
@@ -1101,6 +1351,128 @@ near(shownLaps[0].durationSeconds, 540, tolerance: 0.5, "display prefers stored 
 near(shownLaps[1].durationSeconds, 460, tolerance: 0.5, "display leaves the stored pause out of the lap kilometer")
 near(shownLaps[0].heartRate, 140, tolerance: 0.01, "display heart follows the lap window")
 check(storedLaps.splits[0].durationSeconds == 600, "lap rebuild does not rewrite the stored rows")
+
+var olderRecovery = makeWorkout(heartRate: [SeriesPoint(second: 880, value: 170)])
+olderRecovery.aerobicRecoveryHeartRate = 142
+let olderPoints = HealthSeries.Recovery.displayPoints(for: olderRecovery)
+check(olderPoints.count == 2, "older one-minute rate becomes a recovery curve, got \(olderPoints)")
+check(olderPoints[0].second == 0 && olderPoints[0].value == 170, "fallback starts at the finish")
+check(olderPoints[1].second == 60 && olderPoints[1].value == 142, "fallback marks one minute")
+var storedRecovery = olderRecovery
+storedRecovery.heartRateRecovery = [
+    SeriesPoint(second: 0, value: 170),
+    SeriesPoint(second: 120, value: 130)
+]
+let preferredRecovery = HealthSeries.Recovery.displayPoints(for: storedRecovery)
+check(preferredRecovery.last?.second == 120, "stored two-minute series wins over the one-minute scalar")
+var chartHeart = makeWorkout(heartRate: [SeriesPoint(second: 880, value: 172)])
+chartHeart.heartRateRecovery = [
+    SeriesPoint(second: 0, value: 155),
+    SeriesPoint(second: 120, value: 130)
+]
+let aligned = HealthSeries.Recovery.displayPoints(for: chartHeart)
+check(aligned.first?.second == 0 && aligned.first?.value == 172, "display anchors recovery to the heart chart, got \(aligned)")
+check(aligned.contains { $0.second == 120 && $0.value == 130 }, "display keeps the later recovery samples")
+var missingAnchor = chartHeart
+missingAnchor.heartRateRecovery = [
+    SeriesPoint(second: 40, value: 150),
+    SeriesPoint(second: 120, value: 140)
+]
+let anchoredDisplay = HealthSeries.Recovery.displayPoints(for: missingAnchor)
+check(anchoredDisplay.contains { $0.second == 0 && $0.value == 172 }, "a stored series without an anchor gains the chart finish")
+near(HealthSeries.Recovery.reading(anchoredDisplay).drop ?? -1, 32, tolerance: 0.01, "drop uses the chart finish")
+let minuteLine = [
+    SeriesPoint(second: 0, value: 170),
+    SeriesPoint(second: 30, value: 160),
+    SeriesPoint(second: 90, value: 140),
+    SeriesPoint(second: 120, value: 130)
+]
+let minutes = HealthSeries.Recovery.minuteValues(in: minuteLine)
+check(minutes.map(\.second) == [60.0, 120.0], "both minutes are marked when the line covers them, got \(minutes)")
+near(minutes[0].value, 150, tolerance: 0.01, "1:00 is the straight segment between 30s and 90s")
+near(minutes[1].value, 130, tolerance: 0.01, "2:00 uses the sample on that second")
+let exactMinute = HealthSeries.Recovery.minuteValues(in: [
+    SeriesPoint(second: 0, value: 180),
+    SeriesPoint(second: 59.7, value: 151),
+    SeriesPoint(second: 90, value: 140),
+    SeriesPoint(second: 120, value: 128)
+])
+near(exactMinute[0].value, 151, tolerance: 0.01, "a sample within half a second of 1:00 wins")
+let oneMinuteOnly = HealthSeries.Recovery.minuteValues(in: [
+    SeriesPoint(second: 0, value: 160),
+    SeriesPoint(second: 60, value: 142)
+])
+check(oneMinuteOnly.map(\.second) == [60.0], "a line that stops at 1:00 does not invent 2:00, got \(oneMinuteOnly)")
+check(oneMinuteOnly.count == 1, "the 1:00 sample is not labeled a second time")
+let shortLine = HealthSeries.Recovery.minuteValues(in: [
+    SeriesPoint(second: 0, value: 160),
+    SeriesPoint(second: 40, value: 150)
+])
+check(shortLine.map(\.second) == [40.0], "a line shorter than a minute labels the last sample, got \(shortLine)")
+near(shortLine.first?.value ?? 0, 150, tolerance: 0.01, "the early last sample keeps its heart rate")
+let almostOneMinute = HealthSeries.Recovery.minuteValues(in: [
+    SeriesPoint(second: 0, value: 160),
+    SeriesPoint(second: 59.6, value: 148)
+])
+check(almostOneMinute.map(\.second) == [59.6], "a sample just before 1:00 is labeled on that sample, got \(almostOneMinute)")
+near(almostOneMinute.first?.value ?? 0, 148, tolerance: 0.01, "the sample before 1:00 keeps its own heart rate")
+let endsBeforeTwoMinutes = HealthSeries.Recovery.minuteValues(in: [
+    SeriesPoint(second: 0, value: 170),
+    SeriesPoint(second: 30, value: 160),
+    SeriesPoint(second: 90, value: 140)
+])
+check(endsBeforeTwoMinutes.map(\.second) == [60.0, 90.0], "a line that stops at 1:30 keeps 1:00 and the last sample, got \(endsBeforeTwoMinutes)")
+near(endsBeforeTwoMinutes.first?.value ?? -1, 150, tolerance: 0.01, "1:00 is still the segment when a later sample exists")
+near(endsBeforeTwoMinutes.dropFirst().first?.value ?? -1, 140, tolerance: 0.01, "the last sample is the stand-in for 2:00")
+let justAfterOneMinute = HealthSeries.Recovery.minuteValues(in: [
+    SeriesPoint(second: 0, value: 160),
+    SeriesPoint(second: 30, value: 150),
+    SeriesPoint(second: 70, value: 142)
+])
+check(justAfterOneMinute.map(\.second) == [70.0], "a last sample near 1:00 keeps one label, on the sample, got \(justAfterOneMinute)")
+near(justAfterOneMinute.first?.value ?? 0, 142, tolerance: 0.01, "the nearby last sample keeps its measured heart rate")
+let nearTwoMinutes = HealthSeries.Recovery.minuteValues(in: [
+    SeriesPoint(second: 0, value: 160),
+    SeriesPoint(second: 119.4, value: 133)
+])
+check(nearTwoMinutes.map(\.second) == [60.0, 119.4], "a sample just before 2:00 is labeled there, not at 2:00, got \(nearTwoMinutes)")
+near(nearTwoMinutes.dropFirst().first?.value ?? -1, 133, tolerance: 0.01, "the last sample before 2:00 keeps its heart rate")
+let repeatedEnd = HealthSeries.Recovery.minuteValues(in: [
+    SeriesPoint(second: 0, value: 160),
+    SeriesPoint(second: 90, value: 140),
+    SeriesPoint(second: 90, value: 136)
+])
+check(repeatedEnd.map(\.second) == [60.0, 90.0], "repeated end samples collapse to one label, got \(repeatedEnd)")
+near(repeatedEnd.dropFirst().first?.value ?? -1, 136, tolerance: 0.01, "the later sample at the same second wins")
+let lateStart = HealthSeries.Recovery.minuteValues(in: [
+    SeriesPoint(second: 60.4, value: 150),
+    SeriesPoint(second: 120, value: 130)
+])
+check(lateStart.map(\.second) == [120.0], "a sample just after 1:00 does not label a minute before the line starts, got \(lateStart)")
+let seeded = SampleLibrary.workouts().first { !$0.heartRate.isEmpty }
+check(seeded?.heartRateRecovery.first?.second == 0, "sample recovery starts at the finish")
+check(seeded?.heartRateRecovery.last?.second == 120, "sample recovery covers two minutes")
+if let seeded, let finish = seeded.heartRate.last?.value, let recovered = seeded.heartRateRecovery.last?.value {
+    check(abs((seeded.heartRateRecovery.first?.value ?? 0) - finish) < 0.01, "sample recovery continues the heart series")
+    check(recovered < finish, "sample recovery falls after the workout")
+}
+do {
+    var record = makeWorkout()
+    record.heartRateRecovery = [
+        SeriesPoint(second: 0, value: 160),
+        SeriesPoint(second: 120, value: 132)
+    ]
+    let data = try JSONEncoder().encode(record)
+    let decoded = try JSONDecoder().decode(WorkoutRecord.self, from: data)
+    check(decoded.heartRateRecovery == record.heartRateRecovery, "recovery series round-trips")
+    var object = try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
+    object.removeValue(forKey: "heartRateRecovery")
+    let stripped = try JSONSerialization.data(withJSONObject: object)
+    let legacy = try JSONDecoder().decode(WorkoutRecord.self, from: stripped)
+    check(legacy.heartRateRecovery.isEmpty, "older files without recovery decode as empty")
+} catch {
+    check(false, "recovery coding failed: \(error)")
+}
 
 if failures.isEmpty {
     print("health-series-check ok")

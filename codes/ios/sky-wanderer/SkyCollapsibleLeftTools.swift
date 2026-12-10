@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// Left-edge tool chrome that starts expanded, collapses to a 5pt vertical rail
-/// after the host page scrolls, and expands again on a tap of that rail.
+/// after the user scrolls the host page by hand, and expands again on a tap of
+/// that rail. Programmatic `scrollTo` from tool buttons does not collapse it.
 /// Collapsed height is the shared detail-page standard (`StartMapChrome.collapsedRailHeight`).
 struct SkyCollapsibleLeftTools<Content: View>: View {
     var expanded: Bool
@@ -38,18 +39,41 @@ struct SkyCollapsibleLeftTools<Content: View>: View {
 }
 
 extension View {
-    /// Collapses left tools once vertical scroll passes the shared threshold.
+    /// Collapses left tools once the user drags past the shared threshold.
+    /// Animated jumps from tool buttons use scroll phase `.animating`, so they
+    /// leave the column expanded until a finger scroll starts.
     func skyCollapseLeftTools(
         expanded: Binding<Bool>,
         threshold: CGFloat = CGFloat(StartMapChrome.collapseScrollThreshold)
     ) -> some View {
-        onScrollGeometryChange(for: CGFloat.self) { geometry in
-            geometry.contentOffset.y
-        } action: { _, newOffset in
-            guard expanded.wrappedValue, newOffset > threshold else { return }
-            withAnimation(.easeInOut(duration: 0.22)) {
-                expanded.wrappedValue = false
+        modifier(SkyCollapseLeftToolsModifier(expanded: expanded, threshold: threshold))
+    }
+}
+
+private struct SkyCollapseLeftToolsModifier: ViewModifier {
+    @Binding var expanded: Bool
+    var threshold: CGFloat
+    @State private var userScrolling = false
+
+    func body(content: Content) -> some View {
+        content
+            .onScrollPhaseChange { _, phase in
+                switch phase {
+                case .tracking, .interacting, .decelerating:
+                    userScrolling = true
+                case .idle, .animating:
+                    userScrolling = false
+                @unknown default:
+                    userScrolling = false
+                }
             }
-        }
+            .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                geometry.contentOffset.y
+            } action: { _, newOffset in
+                guard expanded, userScrolling, newOffset > threshold else { return }
+                withAnimation(.easeInOut(duration: 0.22)) {
+                    expanded = false
+                }
+            }
     }
 }

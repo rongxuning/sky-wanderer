@@ -9,6 +9,10 @@ struct GPXTrack: Hashable {
     var points: [GeoPoint]
     /// Waypoints for this track, in route order. Empty names are already CP1, CP2, …
     var waypoints: [RouteWaypoint] = []
+    /// Root `<extensions>` stats from outdoor-app exports. Nil when the file has none.
+    var declaredDistanceMeters: Double? = nil
+    var declaredAscentMeters: Double? = nil
+    var declaredDescentMeters: Double? = nil
 }
 
 enum GPXFile {
@@ -27,6 +31,13 @@ private final class GPXParser: NSObject, XMLParserDelegate {
     private var gpxCreator = ""
     private var metadataName = ""
     private var authorName = ""
+    /// Root `<extensions><name>` used when the file has no track / metadata title.
+    private var extensionName = ""
+    /// Root `<extensions><CreaterName>` (common on Chinese outdoor exports).
+    private var extensionCreator = ""
+    private var extensionDistanceMeters: Double?
+    private var extensionAscentMeters: Double?
+    private var extensionDescentMeters: Double?
     private var trackPoints: [GeoPoint] = []
     private var trackName = ""
     private var trackNamed: [RouteWaypoint] = []
@@ -59,6 +70,8 @@ private final class GPXParser: NSObject, XMLParserDelegate {
         parser.shouldResolveExternalEntities = false
         parser.delegate = self
         _ = parser.parse()
+        // Root `<extensions>` often comes after `</trk>`, so titles land too late for `commit`.
+        applyRootExtensionFallback()
         distributeWaypoints()
     }
 
@@ -142,9 +155,23 @@ private final class GPXParser: NSObject, XMLParserDelegate {
                 if routeName.isEmpty { routeName = text }
             case "trkpt", "rtept", "wpt":
                 if openPointName.isEmpty { openPointName = text }
+            case "extensions":
+                captureExtensionName(text, insidePoint: insidePoint)
             default:
                 break
             }
+        case "creatername", "creatorname":
+            guard !text.isEmpty, parent == "extensions", !insidePoint else { return }
+            if extensionCreator.isEmpty { extensionCreator = text }
+        case "distance":
+            guard parent == "extensions" else { return }
+            captureExtensionMeters(text, insidePoint: insidePoint, into: &extensionDistanceMeters)
+        case "elevationgain":
+            guard parent == "extensions" else { return }
+            captureExtensionMeters(text, insidePoint: insidePoint, into: &extensionAscentMeters)
+        case "elevationloss":
+            guard parent == "extensions" else { return }
+            captureExtensionMeters(text, insidePoint: insidePoint, into: &extensionDescentMeters)
         case "trkpt":
             if let openPoint {
                 trackPoints.append(openPoint)
@@ -247,6 +274,54 @@ private final class GPXParser: NSObject, XMLParserDelegate {
         let title = trimmed.isEmpty ? (metadataName.isEmpty ? "导入路线" : metadataName) : trimmed
         let person = authorName.isEmpty ? gpxCreator : authorName
         tracks.append(GPXTrack(name: title, creator: person, points: points, waypoints: named))
+    }
+
+    /// Root-level extension fields often follow the track in the file. Fill gaps only.
+    /// File-level Distance / ElevationGain / ElevationLoss describe one published route, so
+    /// they attach only when this file yielded a single track.
+    private func applyRootExtensionFallback() {
+        let title = extensionName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let creator = extensionCreator.trimmingCharacters(in: .whitespacesAndNewlines)
+        let attachDeclaredStats = tracks.count == 1
+        for index in tracks.indices {
+            if !title.isEmpty, tracks[index].name == "导入路线" {
+                tracks[index].name = title
+            }
+            if !creator.isEmpty {
+                let current = tracks[index].creator.trimmingCharacters(in: .whitespacesAndNewlines)
+                if current.isEmpty || current == gpxCreator {
+                    tracks[index].creator = creator
+                }
+            }
+            guard attachDeclaredStats else { continue }
+            if tracks[index].declaredDistanceMeters == nil {
+                tracks[index].declaredDistanceMeters = extensionDistanceMeters
+            }
+            if tracks[index].declaredAscentMeters == nil {
+                tracks[index].declaredAscentMeters = extensionAscentMeters
+            }
+            if tracks[index].declaredDescentMeters == nil {
+                tracks[index].declaredDescentMeters = extensionDescentMeters
+            }
+        }
+    }
+
+    /// `<extensions><name>` on the file root — not inside a point, track, or route.
+    private func captureExtensionName(_ text: String, insidePoint: Bool) {
+        guard !insidePoint else { return }
+        guard !stack.contains("trk"), !stack.contains("rte") else { return }
+        if extensionName.isEmpty { extensionName = text }
+    }
+
+    private func captureExtensionMeters(
+        _ text: String,
+        insidePoint: Bool,
+        into slot: inout Double?
+    ) {
+        guard !insidePoint, slot == nil else { return }
+        guard !stack.contains("trk"), !stack.contains("rte") else { return }
+        guard let value = Double(text), value.isFinite, value >= 0 else { return }
+        slot = value
     }
 
     /// `<wpt>` elements are not inside a track. One track keeps all of them.
