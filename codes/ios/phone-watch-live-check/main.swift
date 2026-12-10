@@ -165,11 +165,21 @@ near(fixDecoded?.locationTrail?.first?[0] ?? -1, 31.239, 0.0001, "trail lat")
 
 let finishRequest = PhoneWatchHealthFinish.requestData(
     sport: .trailRunning,
-    startPin: GeoPoint(latitude: 31.2, longitude: 121.5, altitude: 4, timestamp: nil)
+    startPin: GeoPoint(latitude: 31.2, longitude: 121.5, altitude: 4, timestamp: nil),
+    hasRoute: false
 )
 let parsedRequest = PhoneWatchHealthFinish.parseRequest(finishRequest)
 check(parsedRequest?.sport == .trailRunning, "finish request carries the sport")
+check(parsedRequest?.hasRoute == false, "finish request records a missing route")
 near(parsedRequest?.startPin?.latitude ?? 0, 31.2, 0.000001, "finish request pin latitude")
+let routedRequest = PhoneWatchHealthFinish.requestData(
+    sport: .outdoorRunning,
+    startPin: nil,
+    hasRoute: true
+)
+check(PhoneWatchHealthFinish.parseRequest(routedRequest)?.hasRoute == true, "finish request records a route")
+let legacyRequest = #"{"sky.health.finish":"1","sport":"running"}"#.data(using: .utf8) ?? Data()
+check(PhoneWatchHealthFinish.parseRequest(legacyRequest)?.hasRoute == true, "an older finish request without the flag still counts as a route")
 check(PhoneWatchHealthFinish.parseResult(finishRequest) == nil, "a finish request is not a result")
 let finishResult = PhoneWatchHealthFinish.resultData(uuid: "ABC-1")
 check(PhoneWatchHealthFinish.parseResult(finishResult) == "ABC-1", "finish result carries the Health UUID")

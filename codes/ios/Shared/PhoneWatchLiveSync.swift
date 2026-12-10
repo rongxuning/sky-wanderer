@@ -339,17 +339,22 @@ enum PhoneWatchHealthFinish {
     static let busyToken = "sky.health.busy"
     private static let sportKey = "sport"
     private static let pinKey = "pin"
+    private static let routeKey = "route"
     private static let uuidKey = "uuid"
 
     struct Request: Equatable {
         var sport: SportKind
         var startPin: GeoPoint?
+        /// False when the phone has fewer than two track points. The watch then
+        /// stamps the Fitness glyph so a routeless row still draws the app icon.
+        var hasRoute: Bool
     }
 
-    static func requestData(sport: SportKind, startPin: GeoPoint?) -> Data {
+    static func requestData(sport: SportKind, startPin: GeoPoint?, hasRoute: Bool) -> Data {
         var body: [String: String] = [
             requestMark: "1",
-            sportKey: sport.rawValue
+            sportKey: sport.rawValue,
+            routeKey: hasRoute ? "1" : "0"
         ]
         if let pin = startPin.flatMap({
             GeoPoint.valid(latitude: $0.latitude, longitude: $0.longitude, altitude: $0.altitude, timestamp: $0.timestamp)
@@ -368,7 +373,10 @@ enum PhoneWatchHealthFinish {
     static func parseRequest(_ data: Data) -> Request? {
         guard let body = json(data), body[requestMark] == "1" else { return nil }
         let sport = SportKind(rawValue: body[sportKey] ?? "") ?? .other
-        return Request(sport: sport, startPin: pin(body[pinKey]))
+        // A request from an older phone omits the flag. Treat that as a route so
+        // an outdoor session is not relabeled just because the key is missing.
+        let hasRoute = body[routeKey] != "0"
+        return Request(sport: sport, startPin: pin(body[pinKey]), hasRoute: hasRoute)
     }
 
     static func resultData(uuid: String) -> Data {

@@ -1244,34 +1244,45 @@ extension SportKind {
     /// HealthKit has no trail-run activity type. A trail run is saved as `.running`
     /// and tagged with this key so the app can tell it from an outdoor run.
     static let trailRunMetadataKey = "SkyWandererTrailRun"
+    /// Set when an outdoor session forced `HKMetadataKeyIndoorWorkout` on so a
+    /// routeless row still draws the app icon. Import treats this as outdoors.
+    /// Stored as true — a false custom flag can be dropped and would look indoor.
+    static let outdoorGlyphMetadataKey = "SkyWandererOutdoor"
     /// Lat/lon dictionary for the list start-pin when a session has no polyline.
     /// Written beside the indoor/outdoor flags so a later import can rebuild the map.
     static let startLocationMetadataKey = "SkyWandererStartLocation"
 
-    /// Metadata the live builder must carry so Fitness can resolve the list glyph.
-    /// Without `HKMetadataKeyIndoorWorkout`, a third-party outdoor run keeps the
-    /// title and shows a blank icon in 训练与练习 while 摘要 still draws the App Icon.
-    /// `HKMetadataKeyWorkoutBrandName` labels the row as Sky. The list glyph is
-    /// this app's App Icon. A 1024-only catalog leaves 训练与练习 on the blue
-    /// placeholder; the iPhone 20/29/40/60pt slots and the watch companion-settings
-    /// slots have to be in the catalogs, because the watch is usually the source.
+    /// Metadata stamped before collection, before the route is known.
+    /// A later finish stamp overwrites this with the real route flag.
     var healthKitFinishMetadata: [String: Any] {
-        let flags = healthKitFinishFlags
-        var metadata: [String: Any] = [
-            HKMetadataKeyIndoorWorkout: flags.indoor,
-            HKMetadataKeyWorkoutBrandName: "Sky"
-        ]
-        if flags.trailRun {
-            metadata[Self.trailRunMetadataKey] = true
-        }
-        return metadata
+        healthKitFinishMetadata(startPin: nil, hasRoute: true)
     }
 
     /// Finish metadata plus an optional start pin for strength / mixed / indoor.
     /// The pin is a property-list string (`lat,lon,alt`) — HealthKit rejects nested
     /// dictionaries and `CLLocation` in workout metadata.
-    func healthKitFinishMetadata(startPin: GeoPoint?) -> [String: Any] {
-        var metadata = healthKitFinishMetadata
+    ///
+    /// `HKMetadataKeyWorkoutBrandName` is the row title in 训练与练习, so it is the
+    /// Sky sport name (户外跑步, 越野跑, …), not the app name.
+    /// The list glyph is this app's App Icon. Those slots have to be assigned
+    /// sizes in the catalog (iPhone 20/29/40/60pt, watch companion settings and
+    /// launchers). A single 1024 leaves the row on the blue placeholder, because
+    /// Fitness does not slice that image. The watch is usually the source.
+    /// An outdoor workout with no route leaves the glyph blank unless
+    /// `HKMetadataKeyIndoorWorkout` is true. That forced flag is not the real place;
+    /// `outdoorGlyphMetadataKey` says the session is still outdoors.
+    func healthKitFinishMetadata(startPin: GeoPoint?, hasRoute: Bool = true) -> [String: Any] {
+        let mark = fitnessWorkoutMark(hasRoute: hasRoute)
+        var metadata: [String: Any] = [
+            HKMetadataKeyIndoorWorkout: mark.indoor,
+            HKMetadataKeyWorkoutBrandName: mark.brandName
+        ]
+        if mark.trailRun {
+            metadata[Self.trailRunMetadataKey] = true
+        }
+        if mark.outdoorGlyph {
+            metadata[Self.outdoorGlyphMetadataKey] = true
+        }
         guard let startPin,
               let pin = GeoPoint.valid(
                 latitude: startPin.latitude,
@@ -1296,7 +1307,8 @@ extension SportKind {
     }
 
     private static func isIndoor(_ workout: HKWorkout) -> Bool {
-        flag(workout.metadata?[HKMetadataKeyIndoorWorkout])
+        if flag(workout.metadata?[outdoorGlyphMetadataKey]) { return false }
+        return flag(workout.metadata?[HKMetadataKeyIndoorWorkout])
     }
 
     /// HealthKit metadata booleans arrive as `NSNumber` or `Bool`.
@@ -1508,7 +1520,7 @@ final class AppleWorkoutRecorder: NSObject, HKWorkoutSessionDelegate, HKLiveWork
         sport: SportKind,
         route: [GeoPoint]
     ) async -> FinishOutcome {
-        let stamped = await stamp(builder, sport: sport, startPin: route.first)
+        let stamped = await stamp(builder, sport: sport, startPin: route.first, hasRoute: route.count >= 2)
         session.end()
         guard stamped else {
             return abandonStuckFinish(session: session, builder: builder)
@@ -1602,7 +1614,11 @@ final class AppleWorkoutRecorder: NSObject, HKWorkoutSessionDelegate, HKLiveWork
         sport: SportKind,
         route: [GeoPoint]
     ) async -> FinishOutcome {
-        let request = PhoneWatchHealthFinish.requestData(sport: sport, startPin: route.first)
+        let request = PhoneWatchHealthFinish.requestData(
+            sport: sport,
+            startPin: route.first,
+            hasRoute: route.count >= 2
+        )
         session.sendToRemoteWorkoutSession(data: request) { _, _ in }
         let first = await waitForWatch(nanoseconds: 12_000_000_000)
         if let decided = await outcome(for: first, session: session, builder: builder, sport: sport, route: route) {
@@ -1733,8 +1749,13 @@ final class AppleWorkoutRecorder: NSObject, HKWorkoutSessionDelegate, HKLiveWork
 
     /// Indoor / outdoor / brand / trail. Retried once — a missed stamp leaves a blank Fitness icon.
     /// Returns false when HealthKit never calls back, so finish can drop the builder.
-    private func stamp(_ builder: HKLiveWorkoutBuilder, sport: SportKind, startPin: GeoPoint?) async -> Bool {
-        let metadata = sport.healthKitFinishMetadata(startPin: startPin)
+    private func stamp(
+        _ builder: HKLiveWorkoutBuilder,
+        sport: SportKind,
+        startPin: GeoPoint?,
+        hasRoute: Bool
+    ) async -> Bool {
+        let metadata = sport.healthKitFinishMetadata(startPin: startPin, hasRoute: hasRoute)
         let first: Bool? = await waitForCallback(nanoseconds: Self.healthCallbackTimeout, fallback: nil) { resume in
             builder.addMetadata(metadata) { success, _ in
                 resume(success)
