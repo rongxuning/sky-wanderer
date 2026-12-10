@@ -749,6 +749,19 @@ func (s *Service) requireSession(ctx context.Context, store Repository, token st
 	return Session{Token: token, UserID: found.UserID, CreatedAt: found.CreatedAt}, nil
 }
 
+func (s *Service) CurrentUser(ctx context.Context, sessionToken string) (User, error) {
+	var out User
+	err := s.repo.InTx(ctx, func(tx Repository) error {
+		user, err := s.sessionUser(ctx, tx, sessionToken)
+		if err != nil {
+			return err
+		}
+		out = user
+		return nil
+	})
+	return out, err
+}
+
 func (s *Service) activeUser(ctx context.Context, store Repository, userID string) (User, error) {
 	seen := map[string]struct{}{}
 	current := userID
