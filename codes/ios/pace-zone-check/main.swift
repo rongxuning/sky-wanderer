@@ -4,6 +4,7 @@ import Foundation
 //   codes/ios/Shared/ZoneDwell.swift \
 //   codes/ios/Shared/HeartRateZoneProfile.swift \
 //   codes/ios/Shared/PaceZoneMath.swift \
+//   codes/ios/Shared/PaceAnchorMath.swift \
 //   codes/ios/pace-zone-check/main.swift \
 //   -o /tmp/pace-zone-check && /tmp/pace-zone-check
 
@@ -15,6 +16,29 @@ struct SeriesPoint {
 
 enum TrainingSeriesMath {
     static let pauseGapSeconds = 30.0
+}
+
+enum SportKind {
+    case outdoorRunning
+    var isRunFamily: Bool { self == .outdoorRunning }
+}
+
+enum HeartRateAnchorMath {
+    static let lthrWindowDays = 180
+}
+
+struct WorkoutRecord {
+    var id: UUID
+    var sport: SportKind
+    var start: Date
+    var trainingDuration: TimeInterval
+    var distanceMeters: Double
+    var thresholdPaceMarked: Bool = false
+
+    var averagePaceSecPerKm: Double {
+        guard distanceMeters > 1, trainingDuration > 0 else { return 0 }
+        return trainingDuration / (distanceMeters / 1000)
+    }
 }
 
 var failures: [String] = []
@@ -92,6 +116,22 @@ check(z5a.contains(ftpa * 0.99), "0.99×FTPa also in Z5a band bounds")
 check(z5a.contains(ftpa * 0.98), "0.98×FTPa is Z5a")
 let overlapIndex = seven.firstIndex(where: { $0.contains(ftpa * 0.99) })
 check(overlapIndex == 3, "slow→fast first match assigns 0.99×FTPa to Z4")
+
+near(PaceAnchorMath.ftpaFromHalfMarathonPace(366), 355, 1, "HM 6'06\" → FTPa 5'55\"")
+
+let legacyJSON = """
+{"method":"maxHR","resting":{"auto":true,"manual":null,"computed":null,"note":""},"max":{"auto":true,"manual":null,"computed":null,"note":""},"lactateThreshold":{"auto":true,"manual":null,"computed":null,"note":""},"updatedAt":0}
+""".data(using: .utf8)!
+let legacyProfile = try JSONDecoder().decode(HeartRateZoneProfile.self, from: legacyJSON)
+check(legacyProfile.thresholdPace.auto, "legacy profile defaults thresholdPace to auto")
+check(legacyProfile.thresholdPace.effective == nil, "legacy profile has no computed FTPa")
+
+var withFtpa = HeartRateZoneProfile.draft
+withFtpa.method = .maxHR
+withFtpa.thresholdPace.computed = 355
+let profileBands = PaceZoneMath.bands(withFtpa)
+check(profileBands.count == 5, "profile with FTPa yields five bands")
+near(profileBands[0].lower, 458, 2, "profile FTPa Z1 lower")
 
 if failures.isEmpty {
     print("pace-zone-check ok")

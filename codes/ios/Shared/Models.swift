@@ -542,6 +542,8 @@ struct WorkoutRecord: Codable, Hashable, Identifiable {
     /// `SeriesPoint.second` is seconds after `end`. Empty when HealthKit had no
     /// samples in that window, or this file was saved before the series existed.
     var heartRateRecovery: [SeriesPoint] = []
+    /// User-marked threshold-pace test (30-minute style). P1 UI will set this when saving edits.
+    var thresholdPaceMarked: Bool = false
 
     /// Wall-clock span from `start` to `end`, including any pauses.
     var elapsedDuration: TimeInterval { end.timeIntervalSince(start) }
@@ -797,7 +799,7 @@ extension WorkoutRecord {
         case stride, elevation, groundContact, power, verticalOscillation
         case origin, healthKitUUID, trainingDurationSeconds, conditions, startPlace
         case distanceProgress, pauseIntervals, lapMarks, motivationLine, plannedRouteID
-        case aerobicRecoveryHeartRate, vo2Max, heartRateRecovery
+        case aerobicRecoveryHeartRate, vo2Max, heartRateRecovery, thresholdPaceMarked
     }
 
     init(from decoder: Decoder) throws {
@@ -846,6 +848,7 @@ extension WorkoutRecord {
         aerobicRecoveryHeartRate = try container.decodeIfPresent(Double.self, forKey: .aerobicRecoveryHeartRate) ?? 0
         vo2Max = try container.decodeIfPresent(Double.self, forKey: .vo2Max) ?? 0
         heartRateRecovery = try container.decodeIfPresent([SeriesPoint].self, forKey: .heartRateRecovery) ?? []
+        thresholdPaceMarked = try container.decodeIfPresent(Bool.self, forKey: .thresholdPaceMarked) ?? false
     }
 
     func encode(to encoder: Encoder) throws {
@@ -884,6 +887,9 @@ extension WorkoutRecord {
         try container.encode(aerobicRecoveryHeartRate, forKey: .aerobicRecoveryHeartRate)
         try container.encode(vo2Max, forKey: .vo2Max)
         try container.encode(heartRateRecovery, forKey: .heartRateRecovery)
+        if thresholdPaceMarked {
+            try container.encode(thresholdPaceMarked, forKey: .thresholdPaceMarked)
+        }
     }
 }
 

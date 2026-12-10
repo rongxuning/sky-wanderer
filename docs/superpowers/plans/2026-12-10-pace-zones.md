@@ -133,9 +133,9 @@ swiftc -swift-version 5 \
 - Extend: `pace-zone-check` for ×0.97 and draft fallback
 - Wire: `PaceZoneMath.bands(_ profile)` uses `profile.thresholdPace.effective`
 
-- [ ] Failing checks for HM 366 → 355 and nil → draft
-- [ ] Implement
-- [ ] Commit: `iOS: FTPa anchor from half-marathon pace × 0.97`
+- [x] Failing checks for HM 366 → 355 and nil → draft
+- [x] Implement
+- [x] Commit: `iOS: FTPa anchor from half-marathon pace × 0.97`
 
 ---
 

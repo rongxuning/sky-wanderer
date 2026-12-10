@@ -29,7 +29,7 @@ enum PaceZoneMath {
   }
 
   static func bands(_ profile: HeartRateZoneProfile) -> [ZoneBand] {
-    bands(method: profile.method, ftpaSecPerKm: nil)
+    bands(method: profile.method, ftpaSecPerKm: profile.thresholdPace.effective)
   }
 
   private static func fiveBands(ftpa: Double) -> [ZoneBand] {
