@@ -262,15 +262,13 @@ func (r *memoryRepo) ListMembers(_ context.Context, teamID string) ([]TeamMember
 
 func (r *memoryRepo) ListTeamsForUser(_ context.Context, userID string) ([]Team, error) {
 	teamIDs := map[string]struct{}{}
+	var out []Team
 	r.withLock(func() {
 		for _, m := range r.members {
 			if m.UserID == userID {
 				teamIDs[m.TeamID] = struct{}{}
 			}
 		}
-	})
-	var out []Team
-	r.withLock(func() {
 		for _, team := range r.teams {
 			if _, ok := teamIDs[team.ID]; ok {
 				out = append(out, cloneTeam(team))
