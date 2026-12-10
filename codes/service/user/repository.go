@@ -24,10 +24,12 @@ type NewSession struct {
 }
 
 // Repository is the account store. InTx runs fn on the same store bound to one
-// transaction. A nested InTx joins the outer transaction instead of beginning
-// another one.
+// transaction and passes a context that carries it. Postgres puts the pgx.Tx
+// on that context (dbtx.WithTx) so other packages can join the same commit.
+// The memory store installs an undo scope for the same reason. A nested InTx
+// joins the outer transaction instead of beginning another one.
 type Repository interface {
-	InTx(ctx context.Context, fn func(Repository) error) error
+	InTx(ctx context.Context, fn func(context.Context, Repository) error) error
 	Ping(ctx context.Context) error
 	FindUser(ctx context.Context, id string) (*User, error)
 	InsertUser(ctx context.Context, user User) error

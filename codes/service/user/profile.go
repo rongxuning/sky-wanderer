@@ -42,7 +42,7 @@ func (s *Service) UpdateProfile(ctx context.Context, sessionToken, displayName s
 		return User{}, err
 	}
 	var updated User
-	err = s.repo.InTx(ctx, func(tx Repository) error {
+	err = s.repo.InTx(ctx, func(ctx context.Context, tx Repository) error {
 		session, err := s.requireSession(ctx, tx, sessionToken)
 		if err != nil {
 			return err
@@ -65,7 +65,7 @@ func (s *Service) ChangePassword(ctx context.Context, input ChangePasswordInput)
 	if err := validatePassword(input.NewPassword); err != nil {
 		return err
 	}
-	return s.repo.InTx(ctx, func(tx Repository) error {
+	return s.repo.InTx(ctx, func(ctx context.Context, tx Repository) error {
 		session, err := s.requireSession(ctx, tx, input.SessionToken)
 		if err != nil {
 			return err
@@ -107,7 +107,7 @@ func (s *Service) ChangePassword(ctx context.Context, input ChangePasswordInput)
 
 func (s *Service) GetAvatar(ctx context.Context, sessionToken string) (*AvatarPayload, error) {
 	var avatar *AvatarPayload
-	err := s.repo.InTx(ctx, func(tx Repository) error {
+	err := s.repo.InTx(ctx, func(ctx context.Context, tx Repository) error {
 		user, err := s.sessionUser(ctx, tx, sessionToken)
 		if err != nil {
 			return err
@@ -152,7 +152,7 @@ func (s *Service) SetAvatar(ctx context.Context, sessionToken, imageBase64, cont
 		return &AuthError{Code: "invalid_avatar", Message: "avatar content type is not supported"}
 	}
 	encoded := base64.StdEncoding.EncodeToString(raw)
-	return s.repo.InTx(ctx, func(tx Repository) error {
+	return s.repo.InTx(ctx, func(ctx context.Context, tx Repository) error {
 		user, err := s.sessionUser(ctx, tx, sessionToken)
 		if err != nil {
 			return err
@@ -170,7 +170,7 @@ func (s *Service) SetAvatar(ctx context.Context, sessionToken, imageBase64, cont
 }
 
 func (s *Service) ClearAvatar(ctx context.Context, sessionToken string) error {
-	return s.repo.InTx(ctx, func(tx Repository) error {
+	return s.repo.InTx(ctx, func(ctx context.Context, tx Repository) error {
 		user, err := s.sessionUser(ctx, tx, sessionToken)
 		if err != nil {
 			return err
@@ -185,7 +185,7 @@ func (s *Service) GetConfig(ctx context.Context, sessionToken, kind string) (map
 		return nil, err
 	}
 	var payload map[string]any
-	err = s.repo.InTx(ctx, func(tx Repository) error {
+	err = s.repo.InTx(ctx, func(ctx context.Context, tx Repository) error {
 		user, err := s.sessionUser(ctx, tx, sessionToken)
 		if err != nil {
 			return err
@@ -221,7 +221,7 @@ func (s *Service) PutConfig(ctx context.Context, sessionToken, kind string, payl
 	if kind == "avatar" {
 		return &AuthError{Code: "invalid_config", Message: "avatar uses the avatar routes"}
 	}
-	return s.repo.InTx(ctx, func(tx Repository) error {
+	return s.repo.InTx(ctx, func(ctx context.Context, tx Repository) error {
 		user, err := s.sessionUser(ctx, tx, sessionToken)
 		if err != nil {
 			return err

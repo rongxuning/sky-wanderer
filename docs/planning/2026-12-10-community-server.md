@@ -187,7 +187,7 @@ CREATE TABLE events (
 4. `friendships`：不能直接改一边 id。对每条含 `from` 的边：删旧行；若 `to` 与另一端不是同一人，按 `Pair(to, other)` 再 upsert；若合并后自环则丢弃。
 5. 合并完成前社区查询只认未 `retired` 的 `users.id`（与 `CurrentUser` / `activeUser` 一致）。
 
-P1 实现计划须包含该 hook；未挂 hook 前不要在生产打开可合并身份 + 社区写库。实现落地见 PR #270。
+P1 实现计划须包含该 hook；未挂 hook 前不要在生产打开可合并身份 + 社区写库。**已发货：** 网关已设置 `OnUserDataReassigned` → `community.ReassignUserData`（见 `codes/service/core/gateway/server.go`）；实现见 PR #270。
 
 ### 5.6 隐私
 
