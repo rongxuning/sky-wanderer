@@ -116,12 +116,14 @@ enum RouteTrackStore {
                     changed = true
                 }
             } else if route.trackDistanceMeters <= 0, let loaded = load(filename: filename), !loaded.isEmpty {
-                applyMetrics(&route, full: loaded)
-                changed = true
+                if applyMetrics(&route, full: loaded) {
+                    changed = true
+                }
             }
             if route.climbMethod == nil, let loaded = load(filename: filename), loaded.count >= 2 {
-                applyMetrics(&route, full: loaded)
-                changed = true
+                if applyMetrics(&route, full: loaded) {
+                    changed = true
+                }
             }
             return changed
         }
@@ -210,18 +212,27 @@ enum RouteTrackStore {
         return changed
     }
 
-    private static func applyMetrics(_ route: inout SavedRoute, full: [GeoPoint]) {
+    /// Writes list caches. Returns whether distance, ascent, or the climb method changed.
+    /// A non-zero published total stays. A zero cache is filled, including after a preset
+    /// replace clears it while an override is still present.
+    @discardableResult
+    private static func applyMetrics(_ route: inout SavedRoute, full: [GeoPoint]) -> Bool {
+        let beforeDistance = route.trackDistanceMeters
+        let beforeAscent = route.trackAscentMeters
+        let beforeMethod = route.climbMethod
         if route.climbMethod == nil {
             route.climbMethod = RouteClimb.choose(along: full)
         }
-        if route.factOverrides?.totals?.distanceMeters == nil {
+        let method = route.climbMethod ?? .step
+        if route.trackDistanceMeters <= 0 || route.factOverrides?.totals?.distanceMeters == nil {
             route.trackDistanceMeters = RouteStats.distance(full)
         }
-        let method = route.climbMethod ?? .step
-        // A published or hand-edited total stays on the list card. Segments still use `method`.
-        if route.factOverrides?.totals?.ascentMeters == nil {
+        if route.trackAscentMeters <= 0 || route.factOverrides?.totals?.ascentMeters == nil {
             route.trackAscentMeters = RouteStats.ascent(full, method: method)
         }
+        return route.trackDistanceMeters != beforeDistance
+            || route.trackAscentMeters != beforeAscent
+            || route.climbMethod != beforeMethod
     }
 
     private static func url(forRelative name: String?) throws -> URL {

@@ -96,26 +96,24 @@ enum RouteClimb {
         let total = traveled[count - 1]
         guard total > 0 else { return (gain, loss) }
 
+        // Stations on the 10 m grid, then the real end. A route shorter than one step
+        // still has a start and a finish, so its rise is not dropped.
+        var sampleDistances: [Double] = []
         var samples: [Double] = []
         var cursor = 0.0
-        var index = 0
-        while cursor <= total + 0.000_001 {
-            while index < count - 1, traveled[index + 1] < cursor {
-                index += 1
-            }
-            if index >= count - 1 {
-                samples.append(points[count - 1].altitude)
-                break
-            }
-            let span = traveled[index + 1] - traveled[index]
-            let fraction = span == 0 ? 0 : (cursor - traveled[index]) / span
-            let altitude = points[index].altitude + fraction * (points[index + 1].altitude - points[index].altitude)
-            samples.append(altitude)
+        while cursor < total - 0.000_001 {
+            sampleDistances.append(cursor)
+            samples.append(altitude(at: cursor, traveled: traveled, points: points))
             cursor += sampleMeters
         }
+        sampleDistances.append(total)
+        samples.append(points[count - 1].altitude)
         guard samples.count >= 2 else { return (gain, loss) }
 
-        let window = max(1, Int((smoothMeters / sampleMeters).rounded()) + 1)
+        // Shorter than the average: keep the resampled rise. A 100 m window would flatten it to zero.
+        let window = total < smoothMeters
+            ? 1
+            : max(1, Int((smoothMeters / sampleMeters).rounded()) + 1)
         let half = window / 2
         var cumulative = [0.0]
         cumulative.reserveCapacity(samples.count + 1)
@@ -140,16 +138,32 @@ enum RouteClimb {
                 sampleLoss[slot] = sampleLoss[slot - 1] - delta
             }
         }
-        let lastSlot = smooth.count - 1
+        var slot = 0
         for pointIndex in 0..<count {
-            let raw = traveled[pointIndex] / sampleMeters
-            let lower = min(lastSlot, max(0, Int(raw)))
-            let upper = min(lastSlot, lower + 1)
-            let fraction = min(1, max(0, raw - Double(lower)))
-            gain[pointIndex] = sampleGain[lower] + (sampleGain[upper] - sampleGain[lower]) * fraction
-            loss[pointIndex] = sampleLoss[lower] + (sampleLoss[upper] - sampleLoss[lower]) * fraction
+            let distance = traveled[pointIndex]
+            while slot < sampleDistances.count - 1, sampleDistances[slot + 1] < distance {
+                slot += 1
+            }
+            let upper = min(sampleDistances.count - 1, slot + 1)
+            let span = sampleDistances[upper] - sampleDistances[slot]
+            let fraction = span == 0 ? 0 : min(1, max(0, (distance - sampleDistances[slot]) / span))
+            gain[pointIndex] = sampleGain[slot] + (sampleGain[upper] - sampleGain[slot]) * fraction
+            loss[pointIndex] = sampleLoss[slot] + (sampleLoss[upper] - sampleLoss[slot]) * fraction
         }
         return (gain, loss)
+    }
+
+    private static func altitude(at distance: Double, traveled: [Double], points: [GeoPoint]) -> Double {
+        var index = 0
+        while index < traveled.count - 1, traveled[index + 1] < distance {
+            index += 1
+        }
+        if index >= traveled.count - 1 {
+            return points[points.count - 1].altitude
+        }
+        let span = traveled[index + 1] - traveled[index]
+        let fraction = span == 0 ? 0 : (distance - traveled[index]) / span
+        return points[index].altitude + fraction * (points[index + 1].altitude - points[index].altitude)
     }
 }
 

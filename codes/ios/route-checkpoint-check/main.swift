@@ -2264,6 +2264,18 @@ for index in 0..<240 {
     let spike = index % 2 == 0 ? 18.0 : -18.0
     spikedHill.append(east(index, rise + spike))
 }
+let shortRise = [
+    point(0, 0, 10),
+    point(0, 6 / 111_320, 50)
+]
+near(RouteStats.ascent(shortRise, method: .smoothed), 40, 0.5, "a route under 10 m still counts its rise")
+var tail: [GeoPoint] = []
+for index in 0...20 {
+    tail.append(point(0, Double(index) * 10 / 111_320, 20))
+}
+tail.append(point(0, 205 / 111_320, 60))
+check(RouteStats.ascent(tail, method: .smoothed) > 1, "the last partial slice is still climb")
+
 check(RouteClimb.choose(along: smoothHill) == .step, "a smooth hill keeps the 3m step")
 check(RouteClimb.choose(along: spikedHill) == .smoothed, "altitude spikes choose the smoothed profile")
 let spikedStep = RouteStats.ascent(spikedHill)

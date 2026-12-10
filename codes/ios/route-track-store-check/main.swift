@@ -214,6 +214,13 @@ noisyRoute.trackAscentMeters = 1600
 check(RouteTrackStore.detach(&noisyRoute), "a published total still resolves the method")
 check(noisyRoute.climbMethod == .smoothed, "published total still classifies the track")
 near(noisyRoute.trackAscentMeters, 1600, 0.01, "published total stays on the list card")
+noisyRoute.trackDistanceMeters = 0
+noisyRoute.trackAscentMeters = 0
+noisyRoute.climbMethod = nil
+check(RouteTrackStore.detach(&noisyRoute), "a cleared list cache is filled again")
+check(noisyRoute.trackDistanceMeters > 1, "cleared distance does not stay at 0")
+check(noisyRoute.trackAscentMeters > 1, "cleared climb does not stay at 0 while an override exists")
+check(!RouteTrackStore.detach(&noisyRoute), "a filled cache is not rewritten on the next launch")
 RouteTrackStore.delete(routeID: noisyID)
 
 RouteTrackStore.delete(routeID: routeID)
