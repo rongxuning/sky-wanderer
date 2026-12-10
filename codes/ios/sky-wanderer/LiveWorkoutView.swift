@@ -819,14 +819,14 @@ private struct LiveDetailModules: View {
                             LiveMetricHeadline(
                                 value: Format.integer(average),
                                 label: "平均",
-                                color: SkyTheme.Color.chartTrack
+                                color: SkyTheme.Color.nickname
                             )
                         }
                         LiveTimeChart(
                             samples: samples,
                             accent: SkyTheme.Color.Metric.heartRate,
                             average: LiveSeriesPlot.samples(TrainingSeriesMath.runningAverage(session.heartSeries)),
-                            averageColor: SkyTheme.Color.chartTrack
+                            averageColor: SkyTheme.Color.nickname
                         )
                         .frame(height: 188)
                         .accessibilityHidden(true)
