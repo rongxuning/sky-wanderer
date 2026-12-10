@@ -4,9 +4,9 @@
 
 | 目录 | 现在做什么 | 以后 |
 | --- | --- | --- |
-| `codes/service/core` | 进程入口 `codes/service/core/cmd/api`。监听 `PORT`（没设则 `8787`）。`GET /health`。把 `codes/service/user` 的登录路由挂上来。 | `sport` 增加运动、轨迹、路线；挂载 `community.Routes()`。 |
+| `codes/service/core` | 进程入口 `codes/service/core/cmd/api`。监听 `PORT`（没设则 `8787`）。`GET /health`。挂载 `user` 登录路由与 `community.Routes()`。 | `sport` 增加运动、轨迹、路线。 |
 | `codes/service/user` | 手机号、微信、Google、邮箱密码；资料、改密、头像、配置记录。同一个用户可以有多种身份。绑定一个已经属于别人的身份时，合并进**更早创建**的账号，较新的账号作废（`retiredAt`），不物理删除。邮箱密码只存 bcrypt 哈希。头像和配置写在 `owned_records`。 | 保持账号边界。不放分析任务。 |
-| `codes/service/community` | 规划占位（README / doc.go）。 | 好友、团队、脱敏训练摘要、榜单、赛事。设计见 [planning/2026-12-10-community-server.md](planning/2026-12-10-community-server.md)。 |
+| `codes/service/community` | P1：好友申请/列表、团队与邀请码加入；`Routes()` 已由网关挂载。无 `DATABASE_URL` 时用内存仓库，有则用 Postgres（`migrations/001_community.sql`）。账号合并走 `OnUserDataReassigned` → `ReassignUserData`。 | P2 摘要与榜单、P3 赛事。见 [planning/2026-12-10-community-server.md](planning/2026-12-10-community-server.md)。 |
 | `codes/service/analytics` | 只有说明。 | AI 与数据分析。由 core 在进程内调用，不单独对 iOS 暴露第二套登录。 |
 
 临时部署是 Vercel + Neon，不是同机 `/opt/sky-wanderer`。同机 compose 和 Nginx 暂缓，见 [deploy-sky.md](deploy-sky.md)。
@@ -64,6 +64,27 @@ iPhone 的 `SKY_API_BASE_URL` 临时指向 `https://sky-wanderer.vercel.app`。`
 
 Postgres 里的会话 token 只存 SHA-256。合并规则的单测在 `codes/service/user`。
 
-## 社区接口
+## 社区接口（P1 已挂载）
 
-路径与表结构见 [planning/2026-12-10-community-server.md](planning/2026-12-10-community-server.md)。实现代码只放在 `codes/service/community`；前缀草案为 `/v1/community/*`，鉴权复用账号 Bearer 会话。P0 仅目录占位，尚未挂路由。
+路径前缀 `/v1/community`。除另有说明外均需 `Authorization: Bearer`；缺 token 或会话无效时 `401`，`{"error":{"code":"not_authenticated",…}}`（与网关中 community 路由一致）。业务错误同为 `{"error":{"code","message"}}`。
+
+持久化：未设 `DATABASE_URL` 时社区用 `community.NewMemory()`（与 user 演示存储并列）；设了则用 `community.OpenPostgres`（`DATABASE_URL` 查询、`DATABASE_URL_UNPOOLED` 跑迁移，文件名记在共用 `schema_migrations`）。账号合并时网关把 `user.ServiceOptions.OnUserDataReassigned` 接到 `community.ReassignUserData`，与 user 行在同一事务里改写好友/团队数据。
+
+规划中的 P2/P3 路由（用户搜索、单独发邀请、移除成员、摘要、榜单、赛事等）**未**在本版实现。下列为当前已注册的 handler（`codes/service/community/http.go`）：
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| `GET` | `/v1/community/friends` | `{"friends":["userId",…]}` |
+| `POST` | `/v1/community/friends/requests` | body `{"toUserId"}`；返回申请对象 |
+| `GET` | `/v1/community/friends/requests` | query `box=inbox` 或 `outbox` |
+| `POST` | `/v1/community/friends/requests/{id}/accept` | 同意并写入好友关系 |
+| `POST` | `/v1/community/friends/requests/{id}/reject` | 拒绝 |
+| `DELETE` | `/v1/community/friends/{userId}` | 解除好友 |
+| `GET` | `/v1/community/teams` | 我加入的团队列表 |
+| `POST` | `/v1/community/teams` | body `{"name"}`；响应含 `team` 与首条 `invite`（含 `code`） |
+| `GET` | `/v1/community/teams/{id}` | 成员可见的团队详情与 `members` |
+| `POST` | `/v1/community/teams/join` | body `{"code"}` |
+| `POST` | `/v1/community/teams/{id}/leave` | 非 owner 退出 |
+| `POST` | `/v1/community/teams/{id}/dissolve` | owner 解散 |
+
+表结构与分期见 [planning/2026-12-10-community-server.md](planning/2026-12-10-community-server.md)；包内说明见 `codes/service/community/README.md`。

@@ -1,6 +1,6 @@
 # 社区服务端规划
 
-> 状态：规划稿。配合 [2026-11-29-community-module.md](2026-11-29-community-module.md)。  
+> 状态：规划稿；**P1（好友 + 团队邀请码）已于仓库实现并挂载网关**（2026-12-10）。P2 起仍按下文分期。配合 [2026-11-29-community-module.md](2026-11-29-community-module.md)。  
 > 日期：2026-12-10（Asia/Shanghai）
 
 ## 1. 目标
@@ -51,8 +51,8 @@ codes/service/community/
 
 | 产品阶段 | 服务端交付 |
 | --- | --- |
-| **P0** | 仅目录与文档；可不挂路由 |
-| **P1** | 好友申请/列表、团队 CRUD、成员邀请与角色；需登录 |
+| **P0** | 仅目录与文档；可不挂路由 — **已完成** |
+| **P1** | 好友申请/列表、团队 CRUD、成员邀请与角色；需登录 — **已完成**（见 §6 已发货标注；实现清单以 `docs/architecture-backend.md` 为准） |
 | **P2** | 好友训练摘要、团队跑量榜 / 训练时间榜（脱敏汇总） |
 | **P3** | 赛事日程 CRUD 与可见性 |
 | **P4** | 真组队实时通道（可另包或本包 `live` 子域；本规划只留接口边界） |
@@ -185,7 +185,7 @@ CREATE TABLE events (
 2. `friendships`：不能直接改一边 id。对每条含 `from` 的边：删旧行；若 `to` 与另一端不是同一人，按 `Pair(to, other)` 再 upsert；若合并后自环则丢弃。
 3. 合并完成前社区查询只认未 `retired` 的 `users.id`（与 `CurrentUser` / `activeUser` 一致）。
 
-P1 实现计划须包含该 hook；未挂 hook 前不要在生产打开可合并身份 + 社区写库。
+P1 实现计划须包含该 hook；未挂 hook 前不要在生产打开可合并身份 + 社区写库。**已发货：** 网关已设置 `OnUserDataReassigned` → `community.ReassignUserData`（见 `codes/service/core/gateway/server.go`）。
 
 ### 5.6 隐私
 
@@ -207,28 +207,32 @@ CREATE TABLE community_privacy (
 
 ### 6.1 好友（P1）
 
-| 方法 | 路径 | 说明 |
-| --- | --- | --- |
-| `GET` | `/v1/community/friends` | 好友列表（含可选近期副文案字段，P2 再填） |
-| `POST` | `/v1/community/friends/requests` | 发起申请 `{toUserId}` 或搜索结果 id |
-| `GET` | `/v1/community/friends/requests` | 发出 / 收到（query `box=inbox\|outbox`） |
-| `POST` | `/v1/community/friends/requests/{id}/accept` | 同意 → 写 `friendships` |
-| `POST` | `/v1/community/friends/requests/{id}/reject` | 忽略 |
-| `DELETE` | `/v1/community/friends/{userId}` | 解除好友 |
-| `GET` | `/v1/community/users/search` | 按昵称/手机号策略搜索（隐私与限流另定） |
+**已发货（12 条路由中的 6 条）：**
+
+| 方法 | 路径 | 说明 | 发货 |
+| --- | --- | --- | --- |
+| `GET` | `/v1/community/friends` | 好友 user id 列表（近期副文案 P2） | ✅ |
+| `POST` | `/v1/community/friends/requests` | `{toUserId}` | ✅ |
+| `GET` | `/v1/community/friends/requests` | `box=inbox\|outbox` | ✅ |
+| `POST` | `/v1/community/friends/requests/{id}/accept` | 同意 → `friendships` | ✅ |
+| `POST` | `/v1/community/friends/requests/{id}/reject` | 忽略 | ✅ |
+| `DELETE` | `/v1/community/friends/{userId}` | 解除好友 | ✅ |
+| `GET` | `/v1/community/users/search` | 昵称/手机号搜索 | — P1 未做 |
 
 ### 6.2 团队（P1）
 
-| 方法 | 路径 | 说明 |
-| --- | --- | --- |
-| `GET` | `/v1/community/teams` | 我加入的团队 |
-| `POST` | `/v1/community/teams` | 创建 `{name}`；创建者为 owner |
-| `GET` | `/v1/community/teams/{id}` | 团队详情 + 成员摘要 |
-| `POST` | `/v1/community/teams/{id}/invites` | 生成邀请码或定向邀请 |
-| `POST` | `/v1/community/teams/join` | `{code}` 或 `{inviteId}` |
-| `POST` | `/v1/community/teams/{id}/leave` | 退出（owner 需先转让或解散） |
-| `DELETE` | `/v1/community/teams/{id}/members/{userId}` | admin/owner 移除 |
-| `POST` | `/v1/community/teams/{id}/dissolve` | owner 解散 |
+**已发货：** 创建团队时返回首条邀请码（无单独 `…/invites` 路由）；加入 body 仅 `code`（无 `inviteId`）。
+
+| 方法 | 路径 | 说明 | 发货 |
+| --- | --- | --- | --- |
+| `GET` | `/v1/community/teams` | 我加入的团队 | ✅ |
+| `POST` | `/v1/community/teams` | `{name}`；owner + 首条 `invite.code` | ✅ |
+| `GET` | `/v1/community/teams/{id}` | 详情 + 成员（须为成员） | ✅ |
+| `POST` | `/v1/community/teams/{id}/invites` | 额外邀请 | — P1 未做 |
+| `POST` | `/v1/community/teams/join` | `{code}` | ✅ |
+| `POST` | `/v1/community/teams/{id}/leave` | 非 owner 退出 | ✅ |
+| `DELETE` | `/v1/community/teams/{id}/members/{userId}` | admin/owner 移除 | — P1 未做 |
+| `POST` | `/v1/community/teams/{id}/dissolve` | owner 解散 | ✅ |
 
 ### 6.3 摘要与榜单（P2）
 
@@ -250,13 +254,9 @@ CREATE TABLE community_privacy (
 
 ## 7. 网关挂载
 
-仿照 `sport.Routes()`：
-
-1. `community` 导出 `Routes(deps) []Route` 或 `Register(mux, deps)`。
-2. `core/gateway` 在构造 handler 时注入：已鉴权的 `userID` 解析函数、community repository、clock。
-3. community **不**再开独立进程或端口；仍由根 `cmd/api` / `codes/service/core` 监听 `PORT`。
-
-演示模式：无 `DATABASE_URL` 时 community 可用内存仓库（与 user file store 并列），便于本地联调。
+- [x] `community.Routes(HTTPDeps{Service, UserID})` 已由 `core/gateway` 在 `NewHandler` 中注册；`UserID` 闭包 `CurrentUser`，未登录返回 `not_authenticated`。
+- [x] `ListenAndServe` 按 `DATABASE_URL` 选择 `OpenPostgres` 或 `NewMemory()`，并注入 `OnUserDataReassigned`。
+- [x] 仍由 `codes/service/core/cmd/api` 单独监听 `PORT`，community 不另开端口。
 
 ## 8. 非目标（服务端）
 
@@ -273,14 +273,15 @@ CREATE TABLE community_privacy (
 
 概要顺序：
 
-1. 修复 `codes/service` import 路径，恢复 `go build ./cmd/api`。  
-2. 导出 `user.CurrentUser`；建 community domain / memory / service（好友 + 团队邀请码）。  
-3. `Routes()` + gateway 挂载。  
-4. `001_community.sql` + pg 仓库。  
-5. P2 起另开计划：`activity_summaries`、榜单、赛事。
+1. [x] 修复 `codes/service` import 路径，恢复 `go build ./cmd/api`。  
+2. [x] 导出 `user.CurrentUser`；建 community domain / memory / service（好友 + 团队邀请码）。  
+3. [x] `Routes()` + gateway 挂载。  
+4. [x] `001_community.sql` + pg 仓库。  
+5. [ ] P2 起另开计划：`activity_summaries`、榜单、赛事。
 
 ## 10. 验收（规划层）
 
-- 约定实现只落在 `codes/service/community`。  
-- P1 表与 API 清单足够开工；P2 明确「只汇总、不下发 GPS」。  
-- 鉴权边界挂在现有 user 会话上，不新建登录体系。
+- [x] 约定实现只落在 `codes/service/community`。  
+- [x] P1 表与 API 已落地（发货路由见 §6.1–6.2 ✅ 与 `docs/architecture-backend.md`）。  
+- [x] 鉴权边界挂在现有 user 会话上，不新建登录体系。  
+- [ ] P2：「只汇总、不下发 GPS」— 未开始。

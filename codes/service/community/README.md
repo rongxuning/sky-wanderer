@@ -11,11 +11,31 @@
 - 完整运动轨迹：以后的 `codes/service/core/sport`。脱敏 `activity_summaries` 放到 P2，这一版不存。
 - 不单独监听端口，不另起登录。
 
-## 状态
+## 状态（P1 已交付）
 
-P1 包含好友、团队的内存仓库和 Postgres 仓库，以及 `migrations/001_community.sql`。这版不建 `activity_summaries`、`events`。
+- **已实现：** 好友申请/列表/解除、团队创建/列表/详情、创建时生成邀请码、`POST …/teams/join` 凭码加入、退出与 owner 解散；`Routes()` 由 `codes/service/core/gateway` 挂载到同一 `PORT`。
+- **仓库：** `NewMemory()` 或 `OpenPostgres`（`migrations/001_community.sql`）。不建 `activity_summaries`、`events`、`community_privacy`。
+- **鉴权：** 网关 `Bearer` → `user.CurrentUser`；失败码 `not_authenticated`（401）。
+- **未做（留在规划 P2+）：** `GET …/users/search`、单独 `POST …/teams/{id}/invites`、`DELETE …/members/{userId}`、摘要/榜单/赛事 HTTP。
 
-网关在 `DATABASE_URL` 有值时调用 `OpenPostgres`（迁移文件名记在和 user 共用的 `schema_migrations` 里；有 `DATABASE_URL_UNPOOLED` 时迁移走 direct URL）。用户表要先迁好，社区表用外键指向 `users(id)`。没有数据库时用 `NewMemory()`。
+### P1 HTTP（`/v1/community`）
+
+| 方法 | 路径 |
+| --- | --- |
+| GET | `/friends` |
+| POST | `/friends/requests` |
+| GET | `/friends/requests?box=inbox\|outbox` |
+| POST | `/friends/requests/{id}/accept` |
+| POST | `/friends/requests/{id}/reject` |
+| DELETE | `/friends/{userId}` |
+| GET | `/teams` |
+| POST | `/teams` |
+| GET | `/teams/{id}` |
+| POST | `/teams/join` |
+| POST | `/teams/{id}/leave` |
+| POST | `/teams/{id}/dissolve` |
+
+存储：`DATABASE_URL` 有值 → `OpenPostgres`（迁移记在共用 `schema_migrations`；`DATABASE_URL_UNPOOLED` 用于迁移 direct 连接）。否则 `NewMemory()`。须先迁 user 表（外键 `users(id)`）。
 
 ## 账号合并
 
