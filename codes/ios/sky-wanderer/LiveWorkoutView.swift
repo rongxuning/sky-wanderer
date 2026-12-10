@@ -738,7 +738,7 @@ private struct LiveDetailModules: View {
         let current = session.paceSecPerKm
         let average = averagePaceSecPerKm
         let elapsed = max(session.elapsed, 0)
-        let realtimeLine = LivePaceZones.holdTail(realtime, to: elapsed)
+        let realtimeLine = LivePaceZones.holdTail(realtime, to: elapsed, tail: current)
         let averageLine = LivePaceZones.span(averaged, from: 0, to: elapsed, tail: average)
         let realtimePlot = LiveSeriesPlot.paced(realtimeLine)
         let averagePlot = LiveSeriesPlot.paced(averageLine)
@@ -766,7 +766,7 @@ private struct LiveDetailModules: View {
                             samples: showRealtime ? realtimePlot : [],
                             accent: SkyTheme.Color.Metric.pace,
                             average: showAverage ? averagePlot : [],
-                            averageColor: SkyTheme.Color.chartTrack,
+                            averageColor: SkyTheme.Color.chartNeutral,
                             bands: LivePaceZones.bands,
                             invert: true,
                             yDomainOverride: WorkoutChartMath.paceScale(realtimeLine + averageLine).domain,
@@ -805,6 +805,13 @@ private struct LiveDetailModules: View {
     private var heartCard: some View {
         let samples = LiveSeriesPlot.samples(session.heartSeries)
         let average = TrainingSeriesMath.displayAverage(stored: 0, points: session.heartSeries)
+        let elapsed = max(session.elapsed, 0)
+        let averageSeries = LivePaceZones.span(
+            TrainingSeriesMath.runningAverage(session.heartSeries),
+            from: 0,
+            to: elapsed,
+            tail: average
+        )
         return VStack(alignment: .leading, spacing: 12) {
             LiveSectionTitle(title: "心率（次/分）")
             Group {
@@ -819,14 +826,15 @@ private struct LiveDetailModules: View {
                             LiveMetricHeadline(
                                 value: Format.integer(average),
                                 label: "平均",
-                                color: SkyTheme.Color.chartTrack
+                                color: SkyTheme.Color.nickname
                             )
                         }
                         LiveTimeChart(
                             samples: samples,
                             accent: SkyTheme.Color.Metric.heartRate,
-                            average: LiveSeriesPlot.samples(TrainingSeriesMath.runningAverage(session.heartSeries)),
-                            averageColor: SkyTheme.Color.chartTrack
+                            average: LiveSeriesPlot.samples(averageSeries),
+                            averageColor: SkyTheme.Color.nickname,
+                            xDomainOverride: 0...max(elapsed, 1)
                         )
                         .frame(height: 188)
                         .accessibilityHidden(true)
@@ -1176,43 +1184,7 @@ private struct LiveTimeChart: View {
 
     private var chart: some View {
         Chart {
-            if showsAverage {
-                ForEach(averageMarks) { point in
-                    LineMark(
-                        x: .value("秒", point.x),
-                        y: .value("值", plotted(point.y)),
-                        series: .value("曲线", "平均")
-                    )
-                    .interpolationMethod(.linear)
-                    .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
-                    .foregroundStyle(averageColor)
-                }
-                if let bands, !bands.isEmpty, samples.count >= 2 {
-                    ForEach(Self.segments(samples, bands: bands)) { segment in
-                        ForEach(segment.points) { point in
-                            LineMark(
-                                x: .value("秒", point.x),
-                                y: .value("值", plotted(point.y)),
-                                series: .value("段", segment.id)
-                            )
-                            .interpolationMethod(.linear)
-                            .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
-                            .foregroundStyle(Self.zoneColor(segment.zone, fallback: accent))
-                        }
-                    }
-                } else {
-                    ForEach(samples) { sample in
-                        LineMark(
-                            x: .value("秒", sample.x),
-                            y: .value("值", plotted(sample.y)),
-                            series: .value("曲线", "实时")
-                        )
-                        .interpolationMethod(.linear)
-                        .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
-                        .foregroundStyle(accent)
-                    }
-                }
-            } else if let bands, !bands.isEmpty {
+            if let bands, !bands.isEmpty, samples.count >= 2 {
                 ForEach(Self.segments(samples, bands: bands)) { segment in
                     ForEach(segment.points) { point in
                         LineMark(
@@ -1225,15 +1197,28 @@ private struct LiveTimeChart: View {
                         .foregroundStyle(Self.zoneColor(segment.zone, fallback: accent))
                     }
                 }
-            } else {
+            } else if samples.count >= 2 {
                 ForEach(samples) { sample in
                     LineMark(
                         x: .value("秒", sample.x),
-                        y: .value("值", plotted(sample.y))
+                        y: .value("值", plotted(sample.y)),
+                        series: .value("曲线", "实时")
                     )
                     .interpolationMethod(.linear)
                     .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
                     .foregroundStyle(accent)
+                }
+            }
+            if showsAverage {
+                ForEach(averageMarks) { point in
+                    LineMark(
+                        x: .value("秒", point.x),
+                        y: .value("值", plotted(point.y)),
+                        series: .value("曲线", "平均")
+                    )
+                    .interpolationMethod(.linear)
+                    .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+                    .foregroundStyle(averageColor)
                 }
             }
         }
@@ -1595,10 +1580,12 @@ private enum LivePaceZones {
         bands.firstIndex { $0.contains(pace) } ?? 0
     }
 
-    /// Holds the last sample out to `end` so the line reaches the training clock.
-    static func holdTail(_ points: [SeriesPoint], to end: Double) -> [SeriesPoint] {
+    /// Holds the live pace out to `end` so the line finishes on the 当前 number.
+    /// `tail` is that pace. Without it the last stored sample is kept.
+    static func holdTail(_ points: [SeriesPoint], to end: Double, tail: Double = 0) -> [SeriesPoint] {
         guard let last = points.last, end - last.second > 0.05, last.value > 0 else { return points }
-        return points + [SeriesPoint(second: end, value: last.value)]
+        let value = (tail > 0 && tail < 3_600) ? tail : last.value
+        return points + [SeriesPoint(second: end, value: value)]
     }
 
     /// Average line runs the whole workout. The tail is the headline pace.

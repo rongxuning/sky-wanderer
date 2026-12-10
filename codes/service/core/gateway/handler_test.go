@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"skywanderer/codes/user"
+	"skywanderer/codes/service/user"
 )
 
 func TestAuthHTTP(t *testing.T) {
