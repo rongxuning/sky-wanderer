@@ -148,8 +148,8 @@ swiftc -swift-version 5 \
 - Modify: `RouteStats` pace zone palette if it duplicates draft edges
 - Keep `ZoneDwell.shares` API; only pass new bands
 
-- [ ] Grep for `420,` / `≥7'00` draft literals in production paths; replace with `PaceZoneMath`
-- [ ] Commit: `iOS: detail and live pace zones follow FTPa profile`
+- [x] Grep for `420,` / `≥7'00` draft literals in production paths; replace with `PaceZoneMath`
+- [x] Commit: `iOS: detail and live pace zones follow FTPa profile`
 
 ---
 

@@ -1207,7 +1207,7 @@ struct WorkoutDetailView: View {
             trailingRaw: fastest,
             trailingLabel: "最快",
             accent: SkyTheme.Color.Metric.pace,
-            bands: WorkoutDetailMath.paceBands,
+            bands: WorkoutDetailMath.paceBands(),
             invert: true,
             paintCrossings: true,
             coverSeconds: workout.trainingDuration
@@ -2542,14 +2542,10 @@ private struct ChartSample: Identifiable {
 }
 
 private enum WorkoutDetailMath {
-    /// Same draft cutoffs as `ZoneScale.pace`. Names are the shared zone language.
-    static let paceBands: [ZoneBand] = [
-        ZoneBand(name: "有氧基础", range: "≥7'00\"", lower: 420, upper: .infinity),
-        ZoneBand(name: "有氧耐力", range: "6'00\"–6'59\"", lower: 360, upper: 420),
-        ZoneBand(name: "乳酸阈值", range: "5'30\"–5'59\"", lower: 330, upper: 360),
-        ZoneBand(name: "速度耐力", range: "5'00\"–5'29\"", lower: 300, upper: 330),
-        ZoneBand(name: "冲刺能力", range: "<5'00\"", lower: 0.001, upper: 300)
-    ]
+    /// Pace zones from the saved FTPa profile; draft cutoffs when FTPa is unset (`PaceZoneMath`).
+    static func paceBands(profile: HeartRateZoneProfile = HeartRateZoneStore.persisted()) -> [ZoneBand] {
+        PaceZoneMath.bands(profile)
+    }
 
     /// Same draft cutoffs as `ZoneScale.heart` (190 bpm reference, not a lab test).
     /// Defined on `ZoneDwell` so session load counts these same bands.

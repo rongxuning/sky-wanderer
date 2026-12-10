@@ -43,15 +43,31 @@ enum ZoneScale {
         }
     }
 
-    /// Draft pace bands in seconds per kilometer. Faster pace maps to a higher zone.
-    /// Z5 < 300 (faster than 5'00"), Z4 300–329, Z3 330–359, Z2 360–419, Z1 ≥ 420.
-    static func pace(_ secondsPerKm: Double) -> TrainingZone {
-        switch secondsPerKm {
-        case ..<300: return .z5
-        case ..<330: return .z4
-        case ..<360: return .z3
-        case ..<420: return .z2
-        default: return .z1
+    /// Pace bands in seconds per kilometer. Faster pace maps to a higher zone.
+    /// Uses `PaceZoneMath` from the saved profile; draft cutoffs when FTPa is unset.
+    /// Seven Friel bands map onto five chart zones (Z5a–Z5c → Z5).
+    static func pace(
+        _ secondsPerKm: Double,
+        profile: HeartRateZoneProfile = HeartRateZoneStore.persisted()
+    ) -> TrainingZone {
+        let bands = PaceZoneMath.bands(profile)
+        if let index = bands.firstIndex(where: { $0.contains(secondsPerKm) }) {
+            return paceTrainingZone(bandIndex: index, bandCount: bands.count)
+        }
+        if secondsPerKm >= bands[0].lower { return .z1 }
+        return .z5
+    }
+
+    private static func paceTrainingZone(bandIndex: Int, bandCount: Int) -> TrainingZone {
+        if bandCount <= 5 {
+            return TrainingZone(rawValue: min(4, bandIndex) + 1) ?? .z5
+        }
+        switch bandIndex {
+        case 0: return .z1
+        case 1: return .z2
+        case 2: return .z3
+        case 3: return .z4
+        default: return .z5
         }
     }
 
