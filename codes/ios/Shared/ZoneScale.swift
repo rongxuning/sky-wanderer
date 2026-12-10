@@ -14,13 +14,9 @@ enum TrainingZone: Int, CaseIterable, Identifiable {
 }
 
 enum ZoneScale {
-    /// Draft heart-rate bands for chart marks. Not a medical standard.
-    /// Reference max heart rate is fixed at 190 bpm because this app does not collect age.
-    /// Z1 < 60% (< 114 bpm)
-    /// Z2 60–69% (114–132 bpm)
-    /// Z3 70–79% (133–151 bpm)
-    /// Z4 80–89% (152–170 bpm)
-    /// Z5 ≥ 90% (≥ 171 bpm)
+    /// Draft five-zone chart marks against `ZoneDwell.heartBands` (fixed 190 bpm).
+    /// Production detail / live / Edwards paths use `HeartRateZoneMath.bands(profile)` instead.
+    /// Not a medical standard; cannot express Friel Z5a/Z5b/Z5c.
     static func heart(_ bpm: Double) -> TrainingZone {
         switch ZoneDwell.heartZone(bpm) {
         case 1: return .z1

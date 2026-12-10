@@ -2551,9 +2551,11 @@ private enum WorkoutDetailMath {
         ZoneBand(name: "冲刺能力", range: "<5'00\"", lower: 0.001, upper: 300)
     ]
 
-    /// Same draft cutoffs as `ZoneScale.heart` (190 bpm reference, not a lab test).
-    /// Defined on `ZoneDwell` so session load counts these same bands.
-    static var heartBands: [ZoneBand] { ZoneDwell.heartBands }
+    /// Heart-rate bands from the saved profile (maxHR / HRR five zones or Friel seven).
+    /// Same source as list load and the live heart-zone list.
+    static var heartBands: [ZoneBand] {
+        HeartRateZoneMath.bands(HeartRateZoneStore.persisted())
+    }
 
     struct ElevationProfile {
         var points: [SeriesPoint]

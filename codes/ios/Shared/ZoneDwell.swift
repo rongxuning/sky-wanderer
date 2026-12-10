@@ -25,8 +25,9 @@ struct ZoneShare: Identifiable {
 /// `WorkoutDetailMath.shares` and Edwards session load both call `shares`, so the
 /// heart-rate zone card and the list-card load count the same seconds.
 enum ZoneDwell {
-    /// Same draft cutoffs as `ZoneScale.heart` (190 bpm reference, not a lab test).
-    /// Order is Z1…Z5. Edwards weights are that order: 1, 2, 3, 4, 5.
+    /// Draft five-zone cutoffs at a fixed 190 bpm reference (not a lab test).
+    /// Production UI and Edwards load use `HeartRateZoneMath.bands(profile)` instead.
+    /// Kept for checks and `ZoneScale.heart` draft marks. Order is Z1…Z5.
     static let heartBands: [ZoneBand] = [
         ZoneBand(name: "有氧基础", range: "<114", lower: 0.001, upper: 114),
         ZoneBand(name: "有氧耐力", range: "114–132", lower: 114, upper: 133),

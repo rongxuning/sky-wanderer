@@ -840,6 +840,7 @@ private struct LiveDetailModules: View {
                             accent: SkyTheme.Color.Metric.heartRate,
                             average: LiveSeriesPlot.samples(averageSeries),
                             averageColor: SkyTheme.Color.nickname,
+                            bands: LiveHeartZones.bands,
                             xDomainOverride: 0...max(elapsed, 1)
                         )
                         .frame(height: 188)
@@ -1527,50 +1528,20 @@ private struct LiveElevationChart: View {
     }
 }
 
-/// Same draft heart-rate cutoffs as `ZoneScale.heart` and the detail page.
-/// The detail page names these five bands 有氧基础 through 冲刺能力.
+/// Live heart-zone rows and stroke colors follow the saved profile bands
+/// (same as the detail heart card and Edwards load).
 private enum LiveHeartZones {
-    struct Share: Identifiable {
-        var name: String
-        var range: String
-        var seconds: Double
-        var fraction: Double
-        var id: String { name }
+    static var bands: [ZoneBand] {
+        HeartRateZoneMath.bands(HeartRateZoneStore.persisted())
     }
-
-    private static let bands: [(name: String, range: String, lower: Double, upper: Double)] = [
-        ("区间 1", "<114", 0.001, 114),
-        ("区间 2", "114–132", 114, 133),
-        ("区间 3", "133–151", 133, 152),
-        ("区间 4", "152–170", 152, 171),
-        ("区间 5", "≥171", 171, .infinity)
-    ]
 
     static var zoneCount: Int { bands.count }
 
-    static func shares(_ points: [SeriesPoint]) -> [Share] {
-        let ordered = points
-            .filter { $0.second.isFinite && $0.value.isFinite && $0.value > 0 }
-            .sorted { $0.second < $1.second }
-        var seconds = Array(repeating: 0.0, count: bands.count)
-        if ordered.count >= 2 {
-            for index in 1..<ordered.count {
-                let dt = ordered[index].second - ordered[index - 1].second
-                guard dt > 0, dt <= TrainingSeriesMath.pauseGapSeconds else { continue }
-                let value = ordered[index - 1].value
-                guard let band = bands.firstIndex(where: { value >= $0.lower && value < $0.upper }) else { continue }
-                seconds[band] += dt
-            }
-        }
-        let total = seconds.reduce(0, +)
-        return zip(bands, seconds).map { band, time in
-            Share(
-                name: band.name,
-                range: band.range,
-                seconds: time,
-                fraction: total > 0 ? time / total : 0
-            )
-        }
+    static func shares(_ points: [SeriesPoint]) -> [ZoneShare] {
+        ZoneDwell.shares(
+            points: ZoneDwell.positiveSamples(points),
+            bands: bands
+        )
     }
 }
 
@@ -1666,7 +1637,9 @@ private struct LivePaceZoneList: View {
 private struct LiveHeartZoneList: View {
     var points: [SeriesPoint]
 
-    private var shares: [LiveHeartZones.Share] {
+    private var bands: [ZoneBand] { LiveHeartZones.bands }
+
+    private var shares: [ZoneShare] {
         LiveHeartZones.shares(points)
     }
 
@@ -1687,13 +1660,13 @@ private struct LiveHeartZoneList: View {
     }
 
     private func zoneMark(_ index: Int) -> Color {
-        let colors = SkyTheme.Color.Zone.marks(forZoneCount: LiveHeartZones.zoneCount)
+        let colors = SkyTheme.Color.Zone.marks(forZoneCount: bands.count)
         guard colors.indices.contains(index) else { return SkyTheme.Color.Zone.base }
         return colors[index]
     }
 
     private func zoneLabel(_ index: Int) -> Color {
-        let colors = SkyTheme.Color.Zone.Label.marks(forZoneCount: LiveHeartZones.zoneCount)
+        let colors = SkyTheme.Color.Zone.Label.marks(forZoneCount: bands.count)
         guard colors.indices.contains(index) else { return SkyTheme.Color.Zone.Label.base }
         return colors[index]
     }

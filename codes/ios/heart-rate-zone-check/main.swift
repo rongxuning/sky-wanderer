@@ -90,6 +90,16 @@ check(friel[1].contains(148.75), "148.75 is Z2 exact lower")
 check(!friel[1].contains(148.74), "just under Z2 stays out")
 check(friel[1].range == "149–157" || friel[1].range.hasPrefix("149"), "Z2 label starts at 149 not 148")
 
+// Detail/live heart cards read HeartRateZoneMath.bands(HeartRateZoneStore.persisted()).
+let storedSuite = UserDefaults(suiteName: "sky.hr.detail-live.\(UUID().uuidString)")!
+var stored = p
+stored.method = .lactateThreshold
+HeartRateZoneStore(defaults: storedSuite).save(stored)
+let fromStore = HeartRateZoneMath.bands(HeartRateZoneStore.persisted(defaults: storedSuite))
+check(fromStore.count == 7, "persisted Friel profile yields seven bands for detail/live")
+check(fromStore.map(\.name) == friel.map(\.name), "detail/live band names match math bands")
+
+
 // MARK: - Anchor auto-calc
 
 let anchorNow = Date(timeIntervalSince1970: 1_800_000_000)
