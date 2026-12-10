@@ -1,7 +1,7 @@
 import Foundation
 
 /// Local rules for the Me screens. Remote password, profile, avatar, and config
-/// go through `codes/user` when `SkyAuthConfig` points at the account service.
+/// go through `codes/service/user` when `SkyAuthConfig` points at the account service.
 /// `codes/ios/me-profile-check` exercises the on-device checks.
 enum MeProfileRules {
     static let maxNameLength = 24

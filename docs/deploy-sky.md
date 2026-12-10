@@ -8,11 +8,11 @@
 
 | 目录 | 职责 |
 | --- | --- |
-| `codes/core` | HTTP 网关。`GET /health`，挂载账号路由，监听 `PORT`。运动、轨迹以后加在 `codes/core/sport`。 |
-| `codes/user` | 手机号、微信、Google 登录和账号合并。Postgres 迁移在 `codes/user/migrations`。 |
-| `codes/analytics` | 数据分析和 AI。由 core 以后在进程内调用。本阶段只有说明，没有实现。 |
+| `codes/service/core` | HTTP 网关。`GET /health`，挂载账号路由，监听 `PORT`。运动、轨迹以后加在 `codes/service/core/sport`。 |
+| `codes/service/user` | 手机号、微信、Google 登录和账号合并。Postgres 迁移在 `codes/service/user/migrations`。 |
+| `codes/service/analytics` | 数据分析和 AI。由 core 以后在进程内调用。本阶段只有说明，没有实现。 |
 
-模块根在仓库根的 `go.mod`（Vercel 的 Go preset 从这里读版本）。Preset 找入口时不看 `buildCommand`，只认仓库根的 `main.go`、`cmd/api/main.go`、`cmd/server/main.go` 之一。根上的 `cmd/api/main.go` 是薄封装，只调用 `gateway.ListenAndServe()`。服务实现仍在 `codes/core`，本地继续 `go run ./codes/core/cmd/api`。找到入口之后，`vercel.json` 的 `buildCommand` 把 `./cmd/api` 编到 `$VERCEL_OUTPUT_FILE`（本地没有这个变量时落到被 gitignore 的 `./server`）。
+模块根在仓库根的 `go.mod`（Vercel 的 Go preset 从这里读版本）。Preset 找入口时不看 `buildCommand`，只认仓库根的 `main.go`、`cmd/api/main.go`、`cmd/server/main.go` 之一。根上的 `cmd/api/main.go` 是薄封装，只调用 `gateway.ListenAndServe()`。服务实现仍在 `codes/service/core`，本地继续 `go run ./codes/service/core/cmd/api`。找到入口之后，`vercel.json` 的 `buildCommand` 把 `./cmd/api` 编到 `$VERCEL_OUTPUT_FILE`（本地没有这个变量时落到被 gitignore 的 `./server`）。
 
 ## Neon
 
@@ -23,14 +23,14 @@
 | `DATABASE_URL` | **Pooled** URL。主机名里有 `-pooler`。运行中的查询走这条。 |
 | `DATABASE_URL_UNPOOLED` | **Direct** URL。启动时做迁移。不填则迁移也用 `DATABASE_URL`。 |
 
-两条都要带 `sslmode=require`。示例在 `codes/env.sample` 和 `deploy/env.sample`。
+两条都要带 `sslmode=require`。示例在 `codes/service/env.sample` 和 `deploy/env.sample`。
 
 进程对 Neon pooler 使用简单查询协议，避免事务模式下的 prepared statement 被拆掉。
 
 ## Vercel
 
 1. 新建项目，Root Directory 用仓库根（不要改成 `codes/server`，那个目录已经删除）。
-2. Framework Preset 选 Go，Root Directory 保持仓库根。Preset 先确认根上有 `go.mod` 和 `cmd/api/main.go`（另外两个合法路径是 `main.go`、`cmd/server/main.go`），通过之后才跑 `vercel.json` 里的 `buildCommand`：`go build -o "$VERCEL_OUTPUT_FILE" ./cmd/api`。编出来的二进制监听 `PORT`。不要把 Root Directory 改成 `codes/core`，那里没有 `go.mod`。
+2. Framework Preset 选 Go，Root Directory 保持仓库根。Preset 先确认根上有 `go.mod` 和 `cmd/api/main.go`（另外两个合法路径是 `main.go`、`cmd/server/main.go`），通过之后才跑 `vercel.json` 里的 `buildCommand`：`go build -o "$VERCEL_OUTPUT_FILE" ./cmd/api`。编出来的二进制监听 `PORT`。不要把 Root Directory 改成 `codes/service/core`，那里没有 `go.mod`。
 3. 把 `deploy/env.sample` 里的变量填进项目的 Environment Variables。生产把 `AUTH_DEMO` 设为 `0`。
 4. 部署完成后，用项目域名检查：`curl -sS https://<project>.vercel.app/health`，数据库通的时候是 `{"ok":true}`。
 
@@ -47,7 +47,7 @@ SKY_API_BASE_URL = https:$(SKY_URL_SLASH)$(SKY_URL_SLASH)sky-wanderer.vercel.app
 没有数据库时：
 
 ```bash
-AUTH_DEMO=1 PORT=8787 go run ./codes/core/cmd/api
+AUTH_DEMO=1 PORT=8787 go run ./codes/service/core/cmd/api
 ```
 
 这时手机号接受 `SKY-LOCAL`，数据写在 `data/auth-store.json`。不设 `AUTH_DEMO` 又不设 `DATABASE_URL` 时，进程会退出并说明原因。
@@ -55,7 +55,7 @@ AUTH_DEMO=1 PORT=8787 go run ./codes/core/cmd/api
 有 Neon（或别的 Postgres）时，导出 `DATABASE_URL`，把 `AUTH_DEMO` 设为 `0`，再跑同一条命令。测试：
 
 ```bash
-go test ./codes/user/ ./codes/core/...
+go test ./codes/service/user/ ./codes/service/core/...
 ```
 
 ## 要人填的密钥

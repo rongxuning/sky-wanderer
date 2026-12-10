@@ -1,8 +1,8 @@
 # 同机 Docker 暂缓。不要用这个文件启动容器，也不要把它接到 Timia 的 compose 上。
 # 后端已改为 Go，不再构建 Node：
-#   codes/core       HTTP 网关（健康检查、账号路由；运动 / 轨迹的扩展点）
-#   codes/user       登录与账号
-#   codes/analytics  数据分析与 AI（本阶段只有说明）
+#   codes/service/core       HTTP 网关（健康检查、账号路由；运动 / 轨迹的扩展点）
+#   codes/service/user       登录与账号
+#   codes/service/analytics  数据分析与 AI（本阶段只有说明）
 # 临时部署是 Vercel + Neon。见 docs/deploy-sky.md 与 docs/architecture-backend.md。
 
 name: sky-wanderer

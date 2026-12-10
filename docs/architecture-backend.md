@@ -4,9 +4,9 @@
 
 | 目录 | 现在做什么 | 以后 |
 | --- | --- | --- |
-| `codes/core` | 进程入口 `codes/core/cmd/api`。监听 `PORT`（没设则 `8787`）。`GET /health`。把 `codes/user` 的登录路由挂上来。 | `codes/core/sport` 增加运动、轨迹、路线。网关启动时读取 `sport.Routes()`。 |
-| `codes/user` | 手机号、微信、Google、邮箱密码；资料、改密、头像、配置记录。同一个用户可以有多种身份。绑定一个已经属于别人的身份时，合并进**更早创建**的账号，较新的账号作废（`retiredAt`），不物理删除。邮箱密码只存 bcrypt 哈希。头像和配置写在 `owned_records`。 | 保持账号边界。不放分析任务。 |
-| `codes/analytics` | 只有说明。 | AI 与数据分析。由 core 在进程内调用，不单独对 iOS 暴露第二套登录。 |
+| `codes/service/core` | 进程入口 `codes/service/core/cmd/api`。监听 `PORT`（没设则 `8787`）。`GET /health`。把 `codes/service/user` 的登录路由挂上来。 | `codes/service/core/sport` 增加运动、轨迹、路线。网关启动时读取 `sport.Routes()`。 |
+| `codes/service/user` | 手机号、微信、Google、邮箱密码；资料、改密、头像、配置记录。同一个用户可以有多种身份。绑定一个已经属于别人的身份时，合并进**更早创建**的账号，较新的账号作废（`retiredAt`），不物理删除。邮箱密码只存 bcrypt 哈希。头像和配置写在 `owned_records`。 | 保持账号边界。不放分析任务。 |
+| `codes/service/analytics` | 只有说明。 | AI 与数据分析。由 core 在进程内调用，不单独对 iOS 暴露第二套登录。 |
 
 临时部署是 Vercel + Neon，不是同机 `/opt/sky-wanderer`。同机 compose 和 Nginx 暂缓，见 [deploy-sky.md](deploy-sky.md)。
 
@@ -15,8 +15,8 @@
 仓库根：
 
 ```bash
-go test ./codes/user/ ./codes/core/...
-AUTH_DEMO=1 PORT=8787 go run ./codes/core/cmd/api
+go test ./codes/service/user/ ./codes/service/core/...
+AUTH_DEMO=1 PORT=8787 go run ./codes/service/core/cmd/api
 curl -sS localhost:8787/health
 ```
 
@@ -25,9 +25,9 @@ curl -sS localhost:8787/health
 接 Neon 时：
 
 1. `DATABASE_URL` 用 **pooled** URL（主机名含 `-pooler`），给普通查询。
-2. `DATABASE_URL_UNPOOLED` 用 **direct** URL，给启动时的 SQL 迁移。表结构在 `codes/user/migrations/001_auth.sql`，已执行过的文件名记在 `schema_migrations`。
+2. `DATABASE_URL_UNPOOLED` 用 **direct** URL，给启动时的 SQL 迁移。表结构在 `codes/service/user/migrations/001_auth.sql`，已执行过的文件名记在 `schema_migrations`。
 3. `AUTH_DEMO=0`。
-4. 短信、微信、Google 的变量见 `codes/env.sample`。
+4. 短信、微信、Google 的变量见 `codes/service/env.sample`。
 
 Vercel 项目根就是本仓库。Go preset 从根上的 `cmd/api/main.go` 找到入口，再按 `vercel.json` 编译，步骤见 [deploy-sky.md](deploy-sky.md)。环境变量与 `deploy/env.sample` 相同。部署本身不在这个改动里做。
 
@@ -61,4 +61,4 @@ iPhone 的 `SKY_API_BASE_URL` 临时指向 `https://sky-wanderer.vercel.app`。`
 
 成功的登录 / 绑定响应包含 `user`、`session`、`created`、`merged`、`identities`。`user.mergedFromUserIds` 始终是数组。`retiredAt` 和 `mergedIntoUserId` 没有时为 `null`。错误是 `{"error":{"code","message"}}`。
 
-Postgres 里的会话 token 只存 SHA-256。合并规则的单测在 `codes/user`。
+Postgres 里的会话 token 只存 SHA-256。合并规则的单测在 `codes/service/user`。

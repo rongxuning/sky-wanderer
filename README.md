@@ -5,10 +5,9 @@ iPhone 和 Apple Watch 上的徒步、跑步应用。用 Xcode 16 或更新版�
 ## 目录
 
 - `codes/ios`：iPhone、Apple Watch 和共用代码
+- `codes/android`：Android
 - `codes/web`：Web 端
-- `codes/core`：Go HTTP 网关（健康检查、登录路由；运动和轨迹的扩展点）
-- `codes/user`：登录与账号（手机号、微信、Google、邮箱密码）
-- `codes/analytics`：数据分析与 AI（本阶段只有说明）
+- `codes/service`：后端。`core` 是 Go HTTP 网关，`user` 是登录与账号，`analytics` 是数据分析与 AI（本阶段只有说明）
 - `deploy`：发布流程和脚本
 - `docs/planning`、`docs/proposals`、`docs/design`：规划、方案、设计
 
@@ -20,7 +19,7 @@ Bundle ID：`com.rongxuning.sky-wanderer`，手表是 `com.rongxuning.sky-wander
 
 ## 真实和模拟
 
-真实路径：HealthKit 授权后读取心率、睡眠、步数，并记录徒步和跑步；地图用 MapKit 和系统定位。手机号、微信、Google、邮箱密码请求临时地址 `https://sky-wanderer.vercel.app`（`api.sky-wanderer.online` 仍是以后的自定义域名，Nginx 先不动）：短信验证码、微信授权码、Google ID token 和邮箱密码都在服务端核对。密码只存 bcrypt 哈希。同一个身份再次登录回到同一个用户；把已经属于别人的身份绑过来时，合并进更早创建的账号。服务在 `codes/core` 和 `codes/user`，部署说明在 [docs/deploy-sky.md](docs/deploy-sky.md)。临时环境是 Vercel + Neon；同机 `/opt/sky-wanderer` 暂缓。`Config/Sky.xcconfig` 里的 `SKY_API_BASE_URL` 已指向该 Vercel 域名；留空或把 `SKY_AUTH_DEMO` 设为 `1` 时，仍用本机目录。登录页调用 `PhoneAppState` 上的 `signInPhone`、`signInWeChat`、`signInGoogle`，邮箱注册和登录调用 `registerEmail`、`signInEmail`。
+真实路径：HealthKit 授权后读取心率、睡眠、步数，并记录徒步和跑步；地图用 MapKit 和系统定位。手机号、微信、Google、邮箱密码请求临时地址 `https://sky-wanderer.vercel.app`（`api.sky-wanderer.online` 仍是以后的自定义域名，Nginx 先不动）：短信验证码、微信授权码、Google ID token 和邮箱密码都在服务端核对。密码只存 bcrypt 哈希。同一个身份再次登录回到同一个用户；把已经属于别人的身份绑过来时，合并进更早创建的账号。服务在 `codes/service/core` 和 `codes/service/user`，部署说明在 [docs/deploy-sky.md](docs/deploy-sky.md)。临时环境是 Vercel + Neon；同机 `/opt/sky-wanderer` 暂缓。`Config/Sky.xcconfig` 里的 `SKY_API_BASE_URL` 已指向该 Vercel 域名；留空或把 `SKY_AUTH_DEMO` 设为 `1` 时，仍用本机目录。登录页调用 `PhoneAppState` 上的 `signInPhone`、`signInWeChat`、`signInGoogle`，邮箱注册和登录调用 `registerEmail`、`signInEmail`。
 
 iPhone 打开即进入首页，不强制登录。首页底部是磨砂玻璃胶囊标签，从左到右是记录、分析、训练、路线，默认停在记录。没有会话时这四页仍可使用。未登录时点左下角浮动头像，会打开全屏登录页；关闭后回到当前页。已登录时点头像进入「我」。头像在磨砂玻璃标签左侧，与标签分开。登录成功后会话写在本机 `phone.json`，同时把 session token 和账号标识放进 Keychain。冷启动先读这两处：有效会话则首页已是登录态，没有会话则停在未登录的首页。退出登录回到记录页，不会再被挡回登录页。导入 GPX 后，原始文件按路线 id 留在本机 Application Support，航点和带名字的轨迹点会标在路线地图和海拔图上；这次之前已经导入、没有留下文件的路线没有检查点，需要重新导入。
 

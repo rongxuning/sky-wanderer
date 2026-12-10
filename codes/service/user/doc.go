@@ -5,5 +5,5 @@
 //
 // Postgres is the store when DATABASE_URL is set. AUTH_DEMO=1 without a
 // database keeps a JSON file for local login. SMS, WeChat, and Google are
-// checked here; the HTTP routes are mounted by codes/core.
+// checked here; the HTTP routes are mounted by codes/service/core.
 package user

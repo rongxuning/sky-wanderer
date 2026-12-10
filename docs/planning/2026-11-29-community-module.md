@@ -16,7 +16,7 @@
 | 本地社交帖 | `SocialFeedView` + `SocialPost` | 设置里入口；本机种子数据，不是好友关系 |
 | 组队动态通知开关 | `MeNotificationPreference.team` | UI 已有，无真实推送源 |
 | 训练评分 / 跑量 / 训练时间 | 分析页、`TrainingEstimate`、`RecordStats` | 好友/榜单应复用同一套指标定义 |
-| 账号 | `codes/user` | 好友与团队必须以登录用户为边界；运动云同步尚未落地 |
+| 账号 | `codes/service/user` | 好友与团队必须以登录用户为边界；运动云同步尚未落地 |
 
 本规划先定信息架构、实体、页面职责与分期，不写具体 UI 像素与接口字段。
 
@@ -211,7 +211,7 @@
 
 ## 7. 数据与后端分期
 
-运动与轨迹云端尚未在 `codes/core/sport` 落地；社区模块不能假设已有全量云端 workout。
+运动与轨迹云端尚未在 `codes/service/core/sport` 落地；社区模块不能假设已有全量云端 workout。
 
 | 阶段 | 客户端 | 服务端 |
 | --- | --- | --- |
