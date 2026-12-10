@@ -57,20 +57,21 @@ type PhoneCodeResult struct {
 }
 
 type Service struct {
-	repo        Repository
-	now         func() time.Time
-	newID       func() string
-	demo        bool
-	sms         SMSSender
-	fetch       Fetcher
-	pepper      string
-	sessionTTL  time.Duration
-	codeTTL     time.Duration
-	resendAfter time.Duration
-	maxAttempts int
-	randomCode  func() string
-	wechat      *WeChatApp
-	google      *googleChecker
+	repo                 Repository
+	now                  func() time.Time
+	newID                func() string
+	demo                 bool
+	sms                  SMSSender
+	fetch                Fetcher
+	pepper               string
+	sessionTTL           time.Duration
+	codeTTL              time.Duration
+	resendAfter          time.Duration
+	maxAttempts          int
+	randomCode           func() string
+	wechat               *WeChatApp
+	google               *googleChecker
+	onUserDataReassigned func(ctx context.Context, fromUserID, toUserID string) error
 }
 
 type ServiceOptions struct {
@@ -91,6 +92,10 @@ type ServiceOptions struct {
 	GoogleClientSecret string
 	GoogleRedirectURIs []string
 	LoadGoogleCerts    func(context.Context) ([]JWK, error)
+	// OnUserDataReassigned runs inside mergeUsers after this store's rows move
+	// and before the loser is retired. The gateway points it at
+	// community.ReassignUserData. Leave it nil only when community writes are off.
+	OnUserDataReassigned func(ctx context.Context, fromUserID, toUserID string) error
 }
 
 func NewService(options ServiceOptions) *Service {
@@ -127,19 +132,20 @@ func NewService(options ServiceOptions) *Service {
 		randomCode = defaultRandomCode
 	}
 	return &Service{
-		repo:        options.Repo,
-		now:         now,
-		newID:       newIdentifier,
-		demo:        options.Demo,
-		sms:         options.SMS,
-		fetch:       fetch,
-		pepper:      options.CodePepper,
-		sessionTTL:  sessionTTL,
-		codeTTL:     codeTTL,
-		resendAfter: resendAfter,
-		maxAttempts: maxAttempts,
-		randomCode:  randomCode,
-		wechat:      options.WeChat,
+		repo:                 options.Repo,
+		now:                  now,
+		newID:                newIdentifier,
+		demo:                 options.Demo,
+		sms:                  options.SMS,
+		fetch:                fetch,
+		pepper:               options.CodePepper,
+		sessionTTL:           sessionTTL,
+		codeTTL:              codeTTL,
+		resendAfter:          resendAfter,
+		maxAttempts:          maxAttempts,
+		randomCode:           randomCode,
+		wechat:               options.WeChat,
+		onUserDataReassigned: options.OnUserDataReassigned,
 		google: &googleChecker{
 			clientIDs:    options.GoogleClientIDs,
 			clientSecret: options.GoogleClientSecret,
@@ -715,6 +721,11 @@ func (s *Service) mergeUsers(ctx context.Context, store Repository, leftID, righ
 	}
 	if err := store.ReassignUserData(ctx, loser.ID, master.ID); err != nil {
 		return User{}, err
+	}
+	if s.onUserDataReassigned != nil {
+		if err := s.onUserDataReassigned(ctx, loser.ID, master.ID); err != nil {
+			return User{}, err
+		}
 	}
 	if strings.TrimSpace(master.DisplayName) == "" && strings.TrimSpace(loser.DisplayName) != "" {
 		master.DisplayName = loser.DisplayName

@@ -35,6 +35,17 @@ func ListenAndServe() error {
 	if closeRepo != nil {
 		defer closeRepo()
 	}
+	var communityRepo community.Repository = community.NewMemory()
+	var closeCommunity func()
+	if cfg.DatabaseURL != "" {
+		communityRepo, closeCommunity, err = community.OpenPostgres(ctx, cfg.DatabaseURL, cfg.DatabaseURLUnpooled)
+		if err != nil {
+			return err
+		}
+	}
+	if closeCommunity != nil {
+		defer closeCommunity()
+	}
 	sms := user.NewSMSSender(cfg.SMS, nil, nil, nil)
 	var wechat *user.WeChatApp
 	if cfg.WeChatAppID != "" || cfg.WeChatAppSecret != "" {
@@ -50,9 +61,11 @@ func ListenAndServe() error {
 		GoogleClientIDs:    cfg.GoogleClientIDs,
 		GoogleClientSecret: cfg.GoogleClientSecret,
 		GoogleRedirectURIs: cfg.GoogleRedirectURIs,
+		OnUserDataReassigned: func(ctx context.Context, fromID, toID string) error {
+			return community.ReassignUserData(ctx, communityRepo, fromID, toID)
+		},
 	})
-	// Task 9 replaces this memory store with Postgres when DATABASE_URL is set.
-	communitySvc := community.NewService(community.NewMemory())
+	communitySvc := community.NewService(communityRepo)
 	handler := NewHandler(auth, func(ctx context.Context) error {
 		if err := repo.Ping(ctx); err != nil {
 			return &user.AuthError{Code: "db_unavailable", Message: "database is unavailable"}
