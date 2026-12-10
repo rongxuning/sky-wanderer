@@ -163,7 +163,12 @@ final class WatchLink: NSObject, WCSessionDelegate, PhoneWatchLiveSink {
 
     /// Ask the watch to finish the workout it still owns. Used when the phone mirror has died.
     @MainActor
-    func requestWatchFinish(sport: SportKind, startPin: GeoPoint?, saveRoute: Bool) async -> String? {
+    func requestWatchFinish(
+        sport: SportKind,
+        startPin: GeoPoint?,
+        hasRoute: Bool,
+        saveRoute: Bool
+    ) async -> String? {
         if let pendingFinishUUID {
             self.pendingFinishUUID = nil
             return pendingFinishUUID
@@ -175,6 +180,7 @@ final class WatchLink: NSObject, WCSessionDelegate, PhoneWatchLiveSink {
             PhoneWatchHealthFinish.wcKey: PhoneWatchHealthFinish.requestData(
                 sport: sport,
                 startPin: startPin,
+                hasRoute: hasRoute,
                 saveRoute: saveRoute
             )
         ]

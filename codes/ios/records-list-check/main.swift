@@ -634,6 +634,32 @@ check(
     SportKind.hiit.healthKitFinishFlags == HealthKitFinishFlags(indoor: true, trailRun: false),
     "hiit finishes as indoor"
 )
+let routedRun = SportKind.outdoorRunning.fitnessWorkoutMark(hasRoute: true)
+check(routedRun.brandName == "户外跑步", "fitness title is the outdoor run name")
+check(!routedRun.indoor && !routedRun.outdoorGlyph, "outdoor run with a route stays outdoor")
+let routelessRun = SportKind.outdoorRunning.fitnessWorkoutMark(hasRoute: false)
+check(routelessRun.indoor && routelessRun.outdoorGlyph, "outdoor run without a route asks Fitness for the app icon and stays outdoor")
+check(routelessRun.brandName == "户外跑步", "routeless outdoor run still uses the sport name")
+let routelessTrail = SportKind.trailRunning.fitnessWorkoutMark(hasRoute: false)
+check(routelessTrail.trailRun, "routeless trail run keeps the trail tag")
+check(routelessTrail.indoor && routelessTrail.outdoorGlyph, "routeless trail run forces the glyph and stays outdoor")
+check(routelessTrail.brandName == "越野跑", "trail run title is Sky's name")
+let indoorRun = SportKind.indoorRunning.fitnessWorkoutMark(hasRoute: false)
+check(indoorRun.indoor && !indoorRun.outdoorGlyph, "indoor run is indoor without an override")
+check(indoorRun.brandName == "室内跑步", "indoor run title")
+check(
+    SportKind.functionalStrength.fitnessWorkoutMark(hasRoute: false).brandName == "力量训练",
+    "strength title is Sky's name"
+)
+check(SportKind.hiit.fitnessWorkoutMark(hasRoute: true).brandName == "综合训练", "mixed training title")
+check(SportKind.hiking.fitnessWorkoutMark(hasRoute: false).brandName == "徒步", "hike title")
+check(SportKind.hiking.fitnessWorkoutMark(hasRoute: false).outdoorGlyph, "routeless hike stays a hike outdoors")
+check(SportKind.outdoorWalking.fitnessWorkoutMark(hasRoute: true).brandName == "户外步行", "walk title")
+check(SportKind.other.fitnessWorkoutMark(hasRoute: false).brandName == "其他", "other title")
+check(
+    SportKind.allCases.allSatisfy { $0.fitnessWorkoutMark(hasRoute: true).brandName == $0.title },
+    "every sport uses its Sky name as the Fitness title"
+)
 
 let withHeart = listedWorkout(sport: .outdoorRunning, start: saturday)
 let heartScore = AnalysisScore.session(withHeart)

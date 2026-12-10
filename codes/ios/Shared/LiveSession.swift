@@ -867,6 +867,7 @@ final class LiveSession: ObservableObject {
         let id = await WatchLink.shared.requestWatchFinish(
             sport: sport,
             startPin: route.first,
+            hasRoute: route.count >= 2,
             saveRoute: true
         )
         return id

@@ -416,24 +416,36 @@ enum PhoneWatchHealthFinish {
     static let busyToken = "sky.health.busy"
     private static let sportKey = "sport"
     private static let pinKey = "pin"
+    /// Phone already has a track. `"0"` means it does not, so the watch stamps the
+    /// Fitness glyph. Missing means an older phone, which still counts as a route.
+    private static let routeKey = "route"
+    /// Watch should write its own GPS log into Health. Independent of `routeKey`.
+    private static let saveKey = "save"
     private static let uuidKey = "uuid"
 
     struct Request: Equatable {
         var sport: SportKind
         var startPin: GeoPoint?
+        /// False when the phone has fewer than two track points. The watch then
+        /// stamps the Fitness glyph so a routeless row still draws the app icon.
+        var hasRoute: Bool
         /// Watch writes its GPS log into Health. Set when the phone has no track of its own.
         var saveRoute: Bool = false
     }
 
-    private static let routeKey = "route"
-
-    static func requestData(sport: SportKind, startPin: GeoPoint?, saveRoute: Bool = false) -> Data {
+    static func requestData(
+        sport: SportKind,
+        startPin: GeoPoint?,
+        hasRoute: Bool,
+        saveRoute: Bool = false
+    ) -> Data {
         var body: [String: String] = [
             requestMark: "1",
-            sportKey: sport.rawValue
+            sportKey: sport.rawValue,
+            routeKey: hasRoute ? "1" : "0"
         ]
         if saveRoute {
-            body[routeKey] = "1"
+            body[saveKey] = "1"
         }
         if let pin = startPin.flatMap({
             GeoPoint.valid(latitude: $0.latitude, longitude: $0.longitude, altitude: $0.altitude, timestamp: $0.timestamp)
@@ -452,7 +464,15 @@ enum PhoneWatchHealthFinish {
     static func parseRequest(_ data: Data) -> Request? {
         guard let body = json(data), body[requestMark] == "1" else { return nil }
         let sport = SportKind(rawValue: body[sportKey] ?? "") ?? .other
-        return Request(sport: sport, startPin: pin(body[pinKey]), saveRoute: body[routeKey] == "1")
+        // A request from an older phone omits the flag. Treat that as a route so
+        // an outdoor session is not relabeled just because the key is missing.
+        let hasRoute = body[routeKey] != "0"
+        return Request(
+            sport: sport,
+            startPin: pin(body[pinKey]),
+            hasRoute: hasRoute,
+            saveRoute: body[saveKey] == "1"
+        )
     }
 
 #if canImport(HealthKit)
