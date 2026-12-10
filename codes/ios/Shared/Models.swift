@@ -128,12 +128,37 @@ enum SportKind: String, Codable, Hashable, CaseIterable, Identifiable {
     var healthKitFinishFlags: HealthKitFinishFlags {
         HealthKitFinishFlags(indoor: !usesOutdoorLocation, trailRun: self == .trailRunning)
     }
+
+    /// Fitness list title and glyph for one saved session.
+    /// The row title is this sport's name. An outdoor session with no route
+    /// otherwise leaves the glyph blank, so `indoor` is turned on for that row
+    /// and `outdoorGlyph` records that the real place is still outdoors.
+    func fitnessWorkoutMark(hasRoute: Bool) -> FitnessWorkoutMark {
+        let place = healthKitFinishFlags
+        let needsGlyph = !hasRoute && !place.indoor
+        return FitnessWorkoutMark(
+            indoor: needsGlyph || place.indoor,
+            trailRun: place.trailRun,
+            brandName: title,
+            outdoorGlyph: needsGlyph
+        )
+    }
 }
 
 /// Pure flags for the HealthKit finish metadata. Kept free of HealthKit so checks can compile it.
 struct HealthKitFinishFlags: Equatable {
     var indoor: Bool
     var trailRun: Bool
+}
+
+/// Title and glyph Fitness should show. Kept free of HealthKit so checks can compile it.
+struct FitnessWorkoutMark: Equatable {
+    var indoor: Bool
+    var trailRun: Bool
+    /// Sky sport name. Fitness uses this as the workout row title.
+    var brandName: String
+    /// Outdoor session whose Fitness indoor flag was forced on so the list still draws the app icon.
+    var outdoorGlyph: Bool
 }
 
 struct GeoPoint: Codable, Hashable {

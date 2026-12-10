@@ -402,7 +402,8 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
             // Stamp before collection. A workout saved without IndoorWorkout shows a
             // blank icon in 健身「训练与练习」 even when 摘要 already has the App Icon.
             // The glyph itself is the watch App Icon; the phone reads the companion-settings size.
-            await stamp(builder, sport: SportKind.from(configuration), startPin: nil)
+            // The route is not known yet. Finish stamps again with the phone's flag.
+            await stamp(builder, sport: SportKind.from(configuration), startPin: nil, hasRoute: true)
             // Warm sensors, then mirror before beginCollection so the phone
             // adopts this session without waiting on the collection handshake.
             session.prepare()
@@ -476,7 +477,7 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
 
     /// Session ended. Discard only when this primary never saved.
     /// `endCollection` alone lets watchOS write a second workout (户外跑步, activity icon)
-    /// beside the phone's finish (Sky, blank list icon).
+    /// beside the phone's finish (sport title, blank list icon).
     /// An end that arrives during `finishWorkout` is remembered. Ignoring it left the
     /// session installed when `finishWorkout` then failed, so the next workout could not start.
     @MainActor
@@ -536,7 +537,7 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
     /// Phone asked this primary to be the only saver. Stamp the real sport (trail / indoor)
     /// and finish once, then send the UUID back so the phone can discard its mirror.
     @MainActor
-    private func finishPrimary(sport: SportKind, startPin: GeoPoint?) async {
+    private func finishPrimary(sport: SportKind, startPin: GeoPoint?, hasRoute: Bool) async {
         if let savedHealthID, let target = session ?? savedSession {
             sendFinished(uuid: savedHealthID, session: target)
             return
@@ -544,7 +545,7 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
         if finishing || abortRequested { return }
         guard let session, let builder else { return }
         finishing = true
-        await stamp(builder, sport: sport, startPin: startPin)
+        await stamp(builder, sport: sport, startPin: startPin, hasRoute: hasRoute)
         if abortRequested {
             discard()
             return
@@ -595,8 +596,13 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
 
     /// Retried once. A missed indoor / brand stamp leaves a blank glyph in 健身「训练与练习」.
     @MainActor
-    private func stamp(_ builder: HKLiveWorkoutBuilder, sport: SportKind, startPin: GeoPoint?) async {
-        let metadata = sport.healthKitFinishMetadata(startPin: startPin)
+    private func stamp(
+        _ builder: HKLiveWorkoutBuilder,
+        sport: SportKind,
+        startPin: GeoPoint?,
+        hasRoute: Bool
+    ) async {
+        let metadata = sport.healthKitFinishMetadata(startPin: startPin, hasRoute: hasRoute)
         let stamped = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
             builder.addMetadata(metadata) { success, _ in
                 continuation.resume(returning: success)
@@ -626,7 +632,11 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
             guard let request = PhoneWatchHealthFinish.parseRequest(blob) else { continue }
             Task { @MainActor in
                 guard workoutSession === self.session else { return }
-                await self.finishPrimary(sport: request.sport, startPin: request.startPin)
+                await self.finishPrimary(
+                    sport: request.sport,
+                    startPin: request.startPin,
+                    hasRoute: request.hasRoute
+                )
             }
             return
         }
