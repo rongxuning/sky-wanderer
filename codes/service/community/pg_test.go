@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"skywanderer/codes/service/core/dbtx"
 	"skywanderer/codes/service/user"
 )
 
@@ -50,6 +51,92 @@ func TestPostgresReassignUserData(t *testing.T) {
 		}
 	}
 	assertReassignUserData(t, ctx, repo, ids)
+}
+
+func TestPostgresReassignRollsBackWithCallerTx(t *testing.T) {
+	rawURL := os.Getenv("DATABASE_URL")
+	if rawURL == "" {
+		t.Skip("DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	migrateURL := os.Getenv("DATABASE_URL_UNPOOLED")
+	_, userClose, err := user.OpenPostgres(ctx, rawURL, migrateURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(userClose)
+	repo, closeRepo, err := OpenPostgres(ctx, rawURL, migrateURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(closeRepo)
+
+	pool, err := newPool(ctx, rawURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+
+	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
+	from := "tx-from-" + suffix
+	to := "tx-to-" + suffix
+	other := "tx-other-" + suffix
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	// Users and the original edge stay uncommitted on this transaction.
+	// A second connection cannot see them, so a nested commit fails the
+	// friendship foreign key instead of surviving this rollback.
+	created := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for _, id := range []string{from, to, other} {
+		if _, err := tx.Exec(ctx, `INSERT INTO users (id, created_at, display_name) VALUES ($1, $2, $1)`, id, created); err != nil {
+			t.Fatal(err)
+		}
+	}
+	left, right := Pair(from, other)
+	if _, err := tx.Exec(ctx, `INSERT INTO friendships (user_a, user_b, created_at) VALUES ($1, $2, $3)`, left, right, created); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := ReassignUserData(dbtx.WithTx(ctx, tx), repo, from, to); err != nil {
+		t.Fatal(err)
+	}
+	movedA, movedB := Pair(to, other)
+	var moved int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM friendships WHERE user_a = $1 AND user_b = $2`, movedA, movedB).Scan(&moved); err != nil {
+		t.Fatal(err)
+	}
+	if moved != 1 {
+		t.Fatalf("rewritten friendship on caller tx = %d", moved)
+	}
+	var stillFrom int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM friendships WHERE user_a = $1 OR user_b = $1`, from).Scan(&stillFrom); err != nil {
+		t.Fatal(err)
+	}
+	if stillFrom != 0 {
+		t.Fatalf("loser edges still on caller tx = %d", stillFrom)
+	}
+
+	if err := tx.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var leftRows int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM friendships WHERE user_a IN ($1, $2, $3) OR user_b IN ($1, $2, $3)`, from, to, other).Scan(&leftRows); err != nil {
+		t.Fatal(err)
+	}
+	if leftRows != 0 {
+		t.Fatalf("friendships survived caller rollback: %d", leftRows)
+	}
+	var leftUsers int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM users WHERE id IN ($1, $2, $3)`, from, to, other).Scan(&leftUsers); err != nil {
+		t.Fatal(err)
+	}
+	if leftUsers != 0 {
+		t.Fatalf("users survived caller rollback: %d", leftUsers)
+	}
 }
 
 func TestPostgresServiceRoundTrip(t *testing.T) {

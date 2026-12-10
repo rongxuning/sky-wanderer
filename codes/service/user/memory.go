@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"sort"
 	"sync"
+
+	"skywanderer/codes/service/core/dbtx"
 )
 
 type MemorySession struct {
@@ -47,20 +49,22 @@ func NewMemoryRepository(data *MemoryData) Repository {
 	return &memoryRepo{data: data}
 }
 
-func (r *memoryRepo) InTx(ctx context.Context, fn func(Repository) error) error {
+func (r *memoryRepo) InTx(ctx context.Context, fn func(context.Context, Repository) error) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if r.depth > 0 {
-		return fn(r)
+		return fn(ctx, r)
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	snap := cloneMemory(r.data)
+	txCtx := dbtx.WithUndo(ctx)
 	r.depth++
-	err := fn(r)
+	err := fn(txCtx, r)
 	r.depth--
 	if err != nil {
+		dbtx.Undo(txCtx)
 		*r.data = *snap
 		return err
 	}

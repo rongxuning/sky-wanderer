@@ -93,8 +93,10 @@ type ServiceOptions struct {
 	GoogleRedirectURIs []string
 	LoadGoogleCerts    func(context.Context) ([]JWK, error)
 	// OnUserDataReassigned runs inside mergeUsers after this store's rows move
-	// and before the loser is retired. The gateway points it at
-	// community.ReassignUserData. Leave it nil only when community writes are off.
+	// and before the loser is retired. The context is the one InTx passed to
+	// its callback, so a Postgres merge carries the open pgx.Tx. The gateway
+	// points the hook at community.ReassignUserData. Leave it nil only when
+	// community writes are off.
 	OnUserDataReassigned func(ctx context.Context, fromUserID, toUserID string) error
 }
 
@@ -171,7 +173,7 @@ func (s *Service) SendPhoneCode(ctx context.Context, phone string) (PhoneCodeRes
 		return PhoneCodeResult{}, &AuthError{Code: "sms_not_configured", Message: "SMS is not configured. Set SMS_PROVIDER and its credentials."}
 	}
 	var existing *PhoneCode
-	err = s.repo.InTx(ctx, func(tx Repository) error {
+	err = s.repo.InTx(ctx, func(ctx context.Context, tx Repository) error {
 		var findErr error
 		existing, findErr = tx.FindPhoneCode(ctx, subject)
 		return findErr
@@ -190,7 +192,7 @@ func (s *Service) SendPhoneCode(ctx context.Context, phone string) (PhoneCodeRes
 		return PhoneCodeResult{}, err
 	}
 	sentAt := FormatTime(s.now())
-	err = s.repo.InTx(ctx, func(tx Repository) error {
+	err = s.repo.InTx(ctx, func(ctx context.Context, tx Repository) error {
 		return tx.SavePhoneCode(ctx, PhoneCode{
 			Phone:     subject,
 			CodeHash:  codeHash(s.pepper, code),
@@ -218,7 +220,7 @@ func (s *Service) RegisterEmail(ctx context.Context, input LoginInput) (LoginRes
 	prepared.PasswordHash = hashed
 	prepared.Password = ""
 	var result LoginResult
-	err = s.run(ctx, func(tx Repository) error {
+	err = s.run(ctx, func(ctx context.Context, tx Repository) error {
 		existing, err := tx.FindIdentity(ctx, prepared.Type, prepared.Subject)
 		if err != nil {
 			return err
@@ -245,7 +247,7 @@ func (s *Service) LoginOrRegister(ctx context.Context, input LoginInput) (LoginR
 		return s.loginEmail(ctx, prepared)
 	}
 	var result LoginResult
-	err = s.run(ctx, func(tx Repository) error {
+	err = s.run(ctx, func(ctx context.Context, tx Repository) error {
 		if err := s.withCode(ctx, tx, prepared); err != nil {
 			return err
 		}
@@ -262,7 +264,7 @@ func (s *Service) BindIdentity(ctx context.Context, input BindInput) (BindResult
 		return BindResult{}, err
 	}
 	var result BindResult
-	err = s.run(ctx, func(tx Repository) error {
+	err = s.run(ctx, func(ctx context.Context, tx Repository) error {
 		session, err := s.requireSession(ctx, tx, input.SessionToken)
 		if err != nil {
 			return err
@@ -288,7 +290,7 @@ func (s *Service) BindIdentity(ctx context.Context, input BindInput) (BindResult
 
 func (s *Service) ListIdentities(ctx context.Context, sessionToken string) ([]Identity, error) {
 	var identities []Identity
-	err := s.repo.InTx(ctx, func(tx Repository) error {
+	err := s.repo.InTx(ctx, func(ctx context.Context, tx Repository) error {
 		session, err := s.requireSession(ctx, tx, sessionToken)
 		if err != nil {
 			return err
@@ -310,7 +312,7 @@ func (s *Service) ListIdentities(ctx context.Context, sessionToken string) ([]Id
 }
 
 func (s *Service) UnbindIdentity(ctx context.Context, input UnbindInput) error {
-	return s.repo.InTx(ctx, func(tx Repository) error {
+	return s.repo.InTx(ctx, func(ctx context.Context, tx Repository) error {
 		session, err := s.requireSession(ctx, tx, input.SessionToken)
 		if err != nil {
 			return err
@@ -528,7 +530,7 @@ func prepareEmail(input LoginInput) (prepared, error) {
 
 func (s *Service) loginEmail(ctx context.Context, item prepared) (LoginResult, error) {
 	var result LoginResult
-	err := s.run(ctx, func(tx Repository) error {
+	err := s.run(ctx, func(ctx context.Context, tx Repository) error {
 		existing, err := tx.FindIdentity(ctx, item.Type, item.Subject)
 		if err != nil {
 			return err
@@ -762,7 +764,7 @@ func (s *Service) requireSession(ctx context.Context, store Repository, token st
 
 func (s *Service) CurrentUser(ctx context.Context, sessionToken string) (User, error) {
 	var out User
-	err := s.repo.InTx(ctx, func(tx Repository) error {
+	err := s.repo.InTx(ctx, func(ctx context.Context, tx Repository) error {
 		user, err := s.sessionUser(ctx, tx, sessionToken)
 		if err != nil {
 			return err
@@ -816,7 +818,7 @@ func (s *Service) openSession(ctx context.Context, store Repository, userID stri
 	return session, nil
 }
 
-func (s *Service) run(ctx context.Context, fn func(Repository) error) error {
+func (s *Service) run(ctx context.Context, fn func(context.Context, Repository) error) error {
 	err := s.repo.InTx(ctx, fn)
 	if err == nil || !IsConflict(err) {
 		return err

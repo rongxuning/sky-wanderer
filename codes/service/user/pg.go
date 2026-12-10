@@ -10,6 +10,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"skywanderer/codes/service/core/dbtx"
 )
 
 func OpenPostgres(ctx context.Context, queryURL, migrateURL string) (Repository, func(), error) {
@@ -70,16 +72,20 @@ type pgRepo struct {
 	q    pgQuery
 }
 
-func (r *pgRepo) InTx(ctx context.Context, fn func(Repository) error) error {
+func (r *pgRepo) InTx(ctx context.Context, fn func(context.Context, Repository) error) error {
 	if r.pool == nil {
-		return fn(r)
+		return fn(ctx, r)
+	}
+	if existing, ok := dbtx.Tx(ctx); ok {
+		return fn(ctx, &pgRepo{q: existing})
 	}
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	if err := fn(&pgRepo{q: tx}); err != nil {
+	txCtx := dbtx.WithTx(ctx, tx)
+	if err := fn(txCtx, &pgRepo{q: tx}); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)

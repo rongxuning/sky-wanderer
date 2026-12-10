@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"strings"
+
+	"skywanderer/codes/service/core/dbtx"
 )
 
 // ReassignUserData rewrites community rows from one user id to another.
@@ -11,16 +13,23 @@ import (
 // Friendships are deleted and rebuilt with Pair so a merge cannot leave a self-loop.
 // Call this from user.ServiceOptions.OnUserDataReassigned. The gateway does that.
 // A process that can merge accounts and also write community rows must set the hook.
+//
+// When ctx carries the caller's pgx.Tx, the rewrite runs on that transaction and
+// this function does not begin or commit. The user merge commits both stores
+// together. Without that transaction, the repository opens its own.
 func ReassignUserData(ctx context.Context, repo Repository, fromUserID, toUserID string) error {
 	fromUserID = strings.TrimSpace(fromUserID)
 	toUserID = strings.TrimSpace(toUserID)
 	if fromUserID == "" || toUserID == "" || fromUserID == toUserID {
 		return nil
 	}
+	if tx, ok := dbtx.Tx(ctx); ok {
+		return (&pgRepo{q: tx}).reassignUserData(ctx, fromUserID, toUserID)
+	}
 	return repo.InTx(ctx, func(tx Repository) error {
 		switch store := tx.(type) {
 		case *memoryRepo:
-			store.reassignUserData(fromUserID, toUserID)
+			store.reassignUserData(ctx, fromUserID, toUserID)
 			return nil
 		case *pgRepo:
 			return store.reassignUserData(ctx, fromUserID, toUserID)
@@ -30,13 +39,41 @@ func ReassignUserData(ctx context.Context, repo Repository, fromUserID, toUserID
 	})
 }
 
-func (r *memoryRepo) reassignUserData(from, to string) {
+func (r *memoryRepo) reassignUserData(ctx context.Context, from, to string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	prevRequests := cloneFriendRequests(r.friendRequests)
+	prevFriends := append([]Friendship(nil), r.friendships...)
+	prevMembers := append([]TeamMember(nil), r.members...)
+	prevInvites := cloneInvites(r.invites)
 	r.friendRequests = rewriteFriendRequests(r.friendRequests, from, to)
 	r.friendships = rewriteFriendships(r.friendships, from, to)
 	r.members = rewriteMembers(r.members, from, to)
 	rewriteInvites(r.invites, from, to)
+	dbtx.OnUndo(ctx, func() {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		r.friendRequests = prevRequests
+		r.friendships = prevFriends
+		r.members = prevMembers
+		r.invites = prevInvites
+	})
+}
+
+func cloneFriendRequests(reqs []FriendRequest) []FriendRequest {
+	out := make([]FriendRequest, len(reqs))
+	for i := range reqs {
+		out[i] = cloneFriendRequest(reqs[i])
+	}
+	return out
+}
+
+func cloneInvites(invites []TeamInvite) []TeamInvite {
+	out := make([]TeamInvite, len(invites))
+	for i := range invites {
+		out[i] = cloneTeamInvite(invites[i])
+	}
+	return out
 }
 
 func rewriteFriendRequests(reqs []FriendRequest, from, to string) []FriendRequest {

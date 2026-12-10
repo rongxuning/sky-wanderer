@@ -2,8 +2,11 @@ package community
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
+
+	"skywanderer/codes/service/user"
 )
 
 func TestReassignUserDataRebuildsFriendshipsAndDropsConflictingMembers(t *testing.T) {
@@ -170,6 +173,72 @@ func assertReassignUserData(t *testing.T, ctx context.Context, repo Repository, 
 	if err != nil || inv == nil || inv.CreatedBy != ids.to || inv.InvitedUserID == nil || *inv.InvitedUserID != ids.to {
 		t.Fatalf("invite %#v %v", inv, err)
 	}
+}
+
+func TestMemoryReassignJoinsUserTx(t *testing.T) {
+	ctx := context.Background()
+	created := "2026-01-01T00:00:00.000Z"
+
+	t.Run("rollback", func(t *testing.T) {
+		repo := NewMemory()
+		accounts := user.NewMemoryRepository(nil)
+		if err := repo.UpsertFriendship(ctx, Friendship{UserA: "a", UserB: "b", CreatedAt: created}); err != nil {
+			t.Fatal(err)
+		}
+		invited := "a"
+		if err := repo.InsertInvite(ctx, TeamInvite{
+			ID: "inv", TeamID: "team", Code: "code", InvitedUserID: &invited, CreatedBy: "a", CreatedAt: created,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		err := accounts.InTx(ctx, func(ctx context.Context, _ user.Repository) error {
+			if err := ReassignUserData(ctx, repo, "a", "c"); err != nil {
+				return err
+			}
+			ok, err := repo.AreFriends(ctx, "c", "b")
+			if err != nil || !ok {
+				t.Fatalf("inside tx friends=%v err=%v", ok, err)
+			}
+			return errors.New("update failed")
+		})
+		if err == nil || err.Error() != "update failed" {
+			t.Fatal(err)
+		}
+		ok, err := repo.AreFriends(ctx, "a", "b")
+		if err != nil || !ok {
+			t.Fatalf("original friendship = %v %v", ok, err)
+		}
+		ok, err = repo.AreFriends(ctx, "c", "b")
+		if err != nil || ok {
+			t.Fatalf("rewritten friendship survived: %v %v", ok, err)
+		}
+		inv, err := repo.FindInviteByCode(ctx, "code")
+		if err != nil || inv == nil || inv.CreatedBy != "a" || inv.InvitedUserID == nil || *inv.InvitedUserID != "a" {
+			t.Fatalf("invite %#v %v", inv, err)
+		}
+	})
+
+	t.Run("commit", func(t *testing.T) {
+		repo := NewMemory()
+		accounts := user.NewMemoryRepository(nil)
+		if err := repo.UpsertFriendship(ctx, Friendship{UserA: "a", UserB: "b", CreatedAt: created}); err != nil {
+			t.Fatal(err)
+		}
+		err := accounts.InTx(ctx, func(ctx context.Context, _ user.Repository) error {
+			return ReassignUserData(ctx, repo, "a", "c")
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ok, err := repo.AreFriends(ctx, "c", "b")
+		if err != nil || !ok {
+			t.Fatalf("committed friendship = %v %v", ok, err)
+		}
+		ok, err = repo.AreFriends(ctx, "a", "b")
+		if err != nil || ok {
+			t.Fatalf("old friendship remained: %v %v", ok, err)
+		}
+	})
 }
 
 func sameIDs(got, want []string) bool {
