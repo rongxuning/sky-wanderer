@@ -7,6 +7,7 @@ import (
 	"os"
 	"strconv"
 
+	"skywanderer/codes/service/community"
 	"skywanderer/codes/service/user"
 )
 
@@ -50,12 +51,14 @@ func ListenAndServe() error {
 		GoogleClientSecret: cfg.GoogleClientSecret,
 		GoogleRedirectURIs: cfg.GoogleRedirectURIs,
 	})
+	// Task 9 replaces this memory store with Postgres when DATABASE_URL is set.
+	communitySvc := community.NewService(community.NewMemory())
 	handler := NewHandler(auth, func(ctx context.Context) error {
 		if err := repo.Ping(ctx); err != nil {
 			return &user.AuthError{Code: "db_unavailable", Message: "database is unavailable"}
 		}
 		return nil
-	})
+	}, communitySvc)
 	smsName := cfg.SMS.Provider
 	if smsName == "" {
 		smsName = "unset"
