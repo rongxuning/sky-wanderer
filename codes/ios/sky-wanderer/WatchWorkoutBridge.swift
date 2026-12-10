@@ -53,6 +53,14 @@ final class WatchLink: NSObject, WCSessionDelegate, PhoneWatchLiveSink {
     /// Live sensor samples pushed by the watch builder over WatchConnectivity.
     @MainActor var onSensorReading: ((PhoneWatchSensorPush.Reading) -> Void)?
 
+    /// Lightweight WC reachability for LiveSession stale banner. Unreachable ≠ workout failure.
+    @MainActor
+    var isWatchReachable: Bool {
+        guard WCSession.isSupported() else { return false }
+        let session = WCSession.default
+        return session.activationState == .activated && session.isReachable
+    }
+
     func canLaunchWatchApp() async -> Bool {
         guard await activateIfNeeded() else { return false }
         let session = WCSession.default

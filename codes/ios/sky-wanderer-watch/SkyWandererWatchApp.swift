@@ -1,3 +1,4 @@
+import CoreLocation
 import HealthKit
 import SwiftUI
 import WatchKit
@@ -411,6 +412,9 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
                     self?.discard()
                 }
             }
+            // Start live GPS before beginCollection so early builder samples
+            // already carry a fix. Warmup cancel must not stop this path.
+            WatchCompanionMirror.shared.beginLiveLocation()
             let start = Date()
             session.startActivity(with: start)
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
@@ -446,6 +450,7 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
         self.builder = nil
         self.session = nil
         lastPushed = PhoneWatchSensorPush.Reading()
+        WatchCompanionMirror.shared.endLiveLocation()
         WatchCompanionMirror.shared.apply(.idle())
         // A saved primary must not be discarded — that deletes the one Health workout.
         if wasCollecting, !saved {
@@ -504,6 +509,7 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
         // Keep `savedHealthID` and `savedSession`. The phone's abort often arrives after
         // these live refs are gone, and it still needs the UUID resent.
         lastPushed = PhoneWatchSensorPush.Reading()
+        WatchCompanionMirror.shared.endLiveLocation()
         WatchCompanionMirror.shared.apply(.idle())
     }
 
@@ -637,7 +643,7 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
         // statistics on the phone can lag or coalesce; WCSession sendMessage is
         // the low-latency path for the live training UI.
         let reading = AppleWorkoutRecorder.liveReading(from: workoutBuilder)
-        let push = PhoneWatchSensorPush.Reading(
+        var push = PhoneWatchSensorPush.Reading(
             heartRate: reading.heartRate,
             distance: reading.distance,
             steps: reading.steps,
@@ -654,6 +660,7 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
             // with collecting still false, but early samples should already push.
             // discard / release nil `builder`, so ended-session callbacks drop.
             guard self.builder === workoutBuilder else { return }
+            WatchCompanionMirror.shared.attachLocation(to: &push)
             guard push != self.lastPushed else { return }
             self.lastPushed = push
             WatchCompanionMirror.shared.pushSensors(push)
