@@ -58,6 +58,41 @@ enum HeartRateAnchorMath {
         return computeRestingFromNight(nightHeartRates)
     }
 
+    /// Unions overlapping or touching date intervals so the same stretch of sleep
+    /// is not scanned twice when Watch stages and another asleep source overlap.
+    static func mergeTimeIntervals(
+        _ intervals: [(start: Date, end: Date)]
+    ) -> [(start: Date, end: Date)] {
+        let sorted = intervals
+            .filter { $0.end > $0.start }
+            .sorted { lhs, rhs in
+                if lhs.start != rhs.start { return lhs.start < rhs.start }
+                return lhs.end < rhs.end
+            }
+        guard var current = sorted.first else { return [] }
+        var merged: [(start: Date, end: Date)] = []
+        for next in sorted.dropFirst() {
+            if next.start <= current.end {
+                if next.end > current.end {
+                    current.end = next.end
+                }
+            } else {
+                merged.append(current)
+                current = next
+            }
+        }
+        merged.append(current)
+        return merged
+    }
+
+    /// True when `instant` falls inside any merged interval (`start ≤ instant < end`).
+    static func instant(
+        _ instant: Date,
+        isInside intervals: [(start: Date, end: Date)]
+    ) -> Bool {
+        intervals.contains { instant >= $0.start && instant < $0.end }
+    }
+
     static func computeMax(
         workouts: [WorkoutRecord],
         now: Date

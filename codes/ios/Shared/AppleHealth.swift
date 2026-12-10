@@ -1208,18 +1208,55 @@ enum AppleHealth {
             }
             store.execute(query)
         }
-        guard !intervals.isEmpty else { return [] }
-        var values: [Double] = []
-        for interval in intervals {
-            let samples = await quantitySamples(
-                .heartRate,
-                unit: beatsPerMinute,
-                start: interval.start,
-                end: interval.end
-            )
-            values.append(contentsOf: samples.map(\.value).filter { $0.isFinite && $0 > 0 })
+        let merged = HeartRateAnchorMath.mergeTimeIntervals(intervals)
+        guard !merged.isEmpty else { return [] }
+        // One wide query, then keep samples that fall in the union. UUID dedupe
+        // so overlapping sources cannot count the same beat twice.
+        let rangeStart = merged.map(\.start).min() ?? start
+        let rangeEnd = merged.map(\.end).max() ?? end
+        return await heartRates(
+            start: rangeStart,
+            end: rangeEnd,
+            matching: merged
+        )
+    }
+
+    /// Heart-rate bpm values in `[start, end)` that also fall inside `matching`.
+    /// Dedupes by HealthKit sample UUID (falls back to start+value if UUID missing).
+    private static func heartRates(
+        start: Date,
+        end: Date,
+        matching intervals: [(start: Date, end: Date)]
+    ) async -> [Double] {
+        guard let type = HKQuantityType.quantityType(forIdentifier: .heartRate) else { return [] }
+        let unit = beatsPerMinute
+        let predicate = HKQuery.predicateForSamples(withStart: start, end: end, options: .strictStartDate)
+        return await withCheckedContinuation { continuation in
+            let sort = NSSortDescriptor(key: HKSampleSortIdentifierStartDate, ascending: true)
+            let query = HKSampleQuery(
+                sampleType: type,
+                predicate: predicate,
+                limit: HKObjectQueryNoLimit,
+                sortDescriptors: [sort]
+            ) { _, samples, _ in
+                callbackHop.async {
+                    var seen = Set<String>()
+                    var values: [Double] = []
+                    for sample in samples as? [HKQuantitySample] ?? [] {
+                        let bpm = sample.quantity.doubleValue(for: unit)
+                        guard bpm.isFinite, bpm > 0 else { continue }
+                        guard HeartRateAnchorMath.instant(sample.startDate, isInside: intervals) else {
+                            continue
+                        }
+                        let key = sample.uuid.uuidString
+                        guard seen.insert(key).inserted else { continue }
+                        values.append(bpm)
+                    }
+                    continuation.resume(returning: values)
+                }
+            }
+            execute(query)
         }
-        return values
     }
 
     private static func heartRatesDuringLocalNight(days: Int) async -> [Double] {

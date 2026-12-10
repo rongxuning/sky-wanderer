@@ -375,6 +375,33 @@ check(
     "resolveResting is nil when both daily and night are empty"
 )
 
+let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+let t1 = t0.addingTimeInterval(3600)
+let t2 = t0.addingTimeInterval(7200)
+let t3 = t0.addingTimeInterval(10_800)
+let overlapped = HeartRateAnchorMath.mergeTimeIntervals([
+    (start: t0, end: t2),
+    (start: t1, end: t3),
+    (start: t0.addingTimeInterval(20_000), end: t0.addingTimeInterval(21_000))
+])
+check(overlapped.count == 2, "overlapping sleep intervals merge to two unions")
+check(overlapped[0].start == t0 && overlapped[0].end == t3, "first union spans both overlapping windows")
+check(
+    HeartRateAnchorMath.mergeTimeIntervals([
+        (start: t0, end: t1),
+        (start: t1, end: t2)
+    ]).count == 1,
+    "touching sleep intervals merge"
+)
+check(
+    HeartRateAnchorMath.instant(t1, isInside: overlapped),
+    "instant inside merged sleep window"
+)
+check(
+    !HeartRateAnchorMath.instant(t3, isInside: overlapped),
+    "instant at open end of merged window is outside"
+)
+
 let at25 = workout(
     minutes: 25,
     averageHeartRate: 170,
