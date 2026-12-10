@@ -246,11 +246,29 @@ check(
 let afterDump = TrackNoise.rollingPaceSecPerKilometer([
     TrackNoise.PaceSample(elapsed: 0, distanceMeters: 800),
     TrackNoise.PaceSample(elapsed: 10, distanceMeters: 1050),
-    TrackNoise.PaceSample(elapsed: 18, distanceMeters: 1060.4)
-], now: 18)
+    TrackNoise.PaceSample(elapsed: 18, distanceMeters: 1060.4),
+    TrackNoise.PaceSample(elapsed: 25, distanceMeters: 1060.4)
+], now: 25)
 check(afterDump != nil, "movement after a distance dump is a live pace")
 if let afterDump {
     check(abs(afterDump - (1000 / 1.3)) < 0.01, "the dump is left out of the pace")
+}
+check(
+    TrackNoise.rollingPaceSecPerKilometer([
+        TrackNoise.PaceSample(elapsed: 0, distanceMeters: 100),
+        TrackNoise.PaceSample(elapsed: 2, distanceMeters: 106),
+        TrackNoise.PaceSample(elapsed: 10, distanceMeters: 106)
+    ], now: 10) == nil,
+    "flat seconds after one short update are not a slow pace"
+)
+let batchedTail = (0...19).map { second -> TrackNoise.PaceSample in
+    let chunk = (second / 5) * 5
+    return TrackNoise.PaceSample(elapsed: TimeInterval(second), distanceMeters: 800 + Double(chunk) * (1000 / 240))
+}
+let batchedTailPace = TrackNoise.rollingPaceSecPerKilometer(batchedTail, now: 19)
+check(batchedTailPace != nil, "a flat tail after a distance batch is still a live pace")
+if let batchedTailPace {
+    check(abs(batchedTailPace - 240) < 0.01, "flat seconds after the last report stay out of the pace")
 }
 
 if failures.isEmpty {

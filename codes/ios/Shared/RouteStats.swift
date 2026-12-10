@@ -165,7 +165,8 @@ enum TrackNoise {
     /// Distance often arrives in a batch after several unchanged samples.
     /// Time that batch from the previous increase, so it is not a one-second sprint.
     /// An increase that is still faster than a sprint across that gap is a dump:
-    /// pace restarts after it.
+    /// pace restarts after it. Seconds after the last increase, while distance
+    /// is unchanged, are not part of the pace.
     static func rollingPaceSecPerKilometer(
         _ samples: [PaceSample],
         now: TimeInterval,
@@ -174,7 +175,7 @@ enum TrackNoise {
         let recent = samples.filter {
             $0.elapsed.isFinite && $0.distanceMeters.isFinite && now - $0.elapsed <= window && now >= $0.elapsed
         }.sorted { $0.elapsed < $1.elapsed }
-        guard let newest = recent.last, recent.count >= 2 else { return nil }
+        guard recent.count >= 2 else { return nil }
         var start = recent[0]
         var lastMove = recent[0]
         for sample in recent.dropFirst() {
@@ -187,8 +188,8 @@ enum TrackNoise {
             lastMove = sample
         }
         return paceSecPerKilometer(
-            movedMeters: newest.distanceMeters - start.distanceMeters,
-            seconds: newest.elapsed - start.elapsed,
+            movedMeters: lastMove.distanceMeters - start.distanceMeters,
+            seconds: lastMove.elapsed - start.elapsed,
             maxSeconds: window,
             minSeconds: minRollingPaceSeconds
         )
