@@ -132,6 +132,12 @@ enum TrackNoise {
     static let maxHorizontalAccuracyMeters = 20.0
     /// Valid Core Location speeds below this mean the person is standing.
     static let minSpeedMetersPerSecond = 0.45
+    /// Watch GPS is often coarser than the phone's 20 m phone-track gate.
+    static let maxWatchHorizontalAccuracyMeters = 80.0
+    /// A watch fix can arrive tens of seconds late. Still a real step when the
+    /// implied speed is a run, not a teleport.
+    static let maxImpliedSpeedMetersPerSecond = 7.5
+    static let maxImpliedGapMeters = 400.0
     /// Faster than a 100 m sprint. A larger step is a delayed distance catch-up.
     static let maxSpeedMetersPerSecond = 12.0
     /// Rolling pace needs this much movement. A shorter span is one lagged tick.
@@ -214,20 +220,33 @@ enum TrackNoise {
             minSeconds: minRollingPaceSeconds
         )
     }
+
     /// Saved scribbles: path shorter than this and footprint smaller than `maxStationaryDiameterMeters`.
     static let maxStationaryPathMeters = 80.0
     static let maxStationaryDiameterMeters = 30.0
+
+    /// Step gate. Phone fixes stay at `maxStepMeters`. Watch backlog gaps may be longer.
+    static func stepLimit(movedMeters: Double, elapsed: TimeInterval, fromWatch: Bool) -> Double {
+        guard fromWatch, elapsed >= 1, movedMeters > maxStepMeters else { return maxStepMeters }
+        let speed = movedMeters / elapsed
+        guard speed >= minSpeedMetersPerSecond, speed <= maxImpliedSpeedMetersPerSecond else {
+            return maxStepMeters
+        }
+        return maxImpliedGapMeters
+    }
 
     /// Whether this fix may extend the recorded track (map follow still uses every fix).
     static func acceptsTrackFix(
         horizontalAccuracy: Double,
         speedMetersPerSecond: Double,
         movedMeters: Double,
-        isFirst: Bool
+        isFirst: Bool,
+        accuracyLimit: Double = maxHorizontalAccuracyMeters,
+        maxStep: Double = maxStepMeters
     ) -> Bool {
-        guard horizontalAccuracy >= 0, horizontalAccuracy < maxHorizontalAccuracyMeters else { return false }
+        guard horizontalAccuracy >= 0, horizontalAccuracy < accuracyLimit else { return false }
         if isFirst { return true }
-        guard movedMeters > minStepMeters, movedMeters < maxStepMeters else { return false }
+        guard movedMeters > minStepMeters, movedMeters < maxStep else { return false }
         // Negative speed means "unknown". Only reject when CL explicitly says nearly still.
         if speedMetersPerSecond >= 0, speedMetersPerSecond < minSpeedMetersPerSecond {
             return false

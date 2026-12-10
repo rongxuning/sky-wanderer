@@ -20,10 +20,11 @@ final class WatchCompanionMirror: NSObject, ObservableObject {
     private var liveCollecting = false
     /// Latest fix from warmup or live training GPS. Consumed by sensor pushes.
     private(set) var lastLocation: CLLocation?
-    /// Live fixes buffered while collecting — drained into `locationTrail` on push.
-    private var pendingLocationTrail: [CLLocation] = []
-    private let locationTrailCap = 400
-    private let locationTrailBatchLimit = 40
+    /// Every live fix for this workout. Unsent points stay until the phone acks them.
+    private var routeLog: [CLLocation] = []
+    private var ackedRouteCount = 0
+    /// Bumped when the log is cleared so a late sendMessage reply cannot ack the next workout.
+    private var routeEpoch = 0
     /// Bumps on every sensor push so a late sendMessage error cannot write a stale HR sample.
     private var sensorPushGeneration = 0
 
@@ -69,13 +70,28 @@ final class WatchCompanionMirror: NSObject, ObservableObject {
 
     func endLiveLocation() {
         liveCollecting = false
-        pendingLocationTrail.removeAll(keepingCapacity: false)
+        routeEpoch += 1
+        routeLog.removeAll(keepingCapacity: false)
+        ackedRouteCount = 0
         stopLocationIfIdle()
     }
 
-    /// Attach the latest GPS fix plus a short backlog trail for leave-phone-behind reconnect.
-    func attachLocation(to reading: inout PhoneWatchSensorPush.Reading) {
-        guard let fix = lastLocation, fix.horizontalAccuracy >= 0 else { return }
+    /// GPS log for the Health route. Valid until `endLiveLocation`.
+    func routePoints() -> [GeoPoint] {
+        routeLog.compactMap { fix in
+            GeoPoint.valid(
+                latitude: fix.coordinate.latitude,
+                longitude: fix.coordinate.longitude,
+                altitude: fix.altitude,
+                timestamp: fix.timestamp
+            )
+        }
+    }
+
+    /// Attach the latest GPS fix plus unsent older fixes.
+    /// The returned token is how far to advance the ack after the phone receives this payload.
+    func attachLocation(to reading: inout PhoneWatchSensorPush.Reading) -> Int? {
+        guard let fix = lastLocation, fix.horizontalAccuracy >= 0 else { return nil }
         reading.latitude = fix.coordinate.latitude
         reading.longitude = fix.coordinate.longitude
         reading.altitude = fix.altitude
@@ -84,41 +100,35 @@ final class WatchCompanionMirror: NSObject, ObservableObject {
             reading.courseDegrees = fix.course
         }
         reading.locationTimestamp = fix.timestamp.timeIntervalSince1970
-        let trail = drainLocationTrail(keepingLatest: fix)
-        if !trail.isEmpty {
-            reading.locationTrail = trail
+        let range = WatchLocationBacklog.trailRange(count: routeLog.count, acknowledged: ackedRouteCount)
+        guard !range.isEmpty else { return nil }
+        reading.locationTrail = range.map { index in
+            let sample = routeLog[index]
+            return [
+                sample.coordinate.latitude,
+                sample.coordinate.longitude,
+                sample.altitude,
+                sample.horizontalAccuracy,
+                sample.course >= 0 ? sample.course : -1,
+                sample.timestamp.timeIntervalSince1970
+            ]
         }
+        return range.upperBound
+    }
+
+    func acknowledgeRoute(upTo token: Int) {
+        ackedRouteCount = max(ackedRouteCount, min(token, routeLog.count))
+    }
+
+    /// Phone process was killed after acking. Send the log again; the phone drops duplicates.
+    func replayRoute() {
+        ackedRouteCount = 0
     }
 
     private func noteLiveFix(_ fix: CLLocation) {
         lastLocation = fix
         guard liveCollecting, fix.horizontalAccuracy >= 0 else { return }
-        pendingLocationTrail.append(fix)
-        if pendingLocationTrail.count > locationTrailCap {
-            pendingLocationTrail.removeFirst(pendingLocationTrail.count - locationTrailCap)
-        }
-    }
-
-    /// Oldest-first backlog rows `[lat, lon, alt, acc, course, ts]`, excluding the latest fix.
-    private func drainLocationTrail(keepingLatest latest: CLLocation) -> [[Double]] {
-        guard pendingLocationTrail.count > 1 else {
-            pendingLocationTrail = [latest]
-            return []
-        }
-        let older = Array(pendingLocationTrail.dropLast())
-        let batch = Array(older.prefix(locationTrailBatchLimit))
-        let remainingOlder = Array(older.dropFirst(batch.count))
-        pendingLocationTrail = remainingOlder + [latest]
-        return batch.map { fix in
-            [
-                fix.coordinate.latitude,
-                fix.coordinate.longitude,
-                fix.altitude,
-                fix.horizontalAccuracy,
-                fix.course >= 0 ? fix.course : -1,
-                fix.timestamp.timeIntervalSince1970
-            ]
-        }
+        routeLog.append(fix)
     }
 
     private func stopLocationIfIdle() {
@@ -140,28 +150,47 @@ final class WatchCompanionMirror: NSObject, ObservableObject {
     }
 
     /// Live HR / steps / running dynamics from the watch workout builder.
-    func pushSensors(_ reading: PhoneWatchSensorPush.Reading) {
+    func pushSensors(_ reading: PhoneWatchSensorPush.Reading, ackToken: Int? = nil) {
         let payload = PhoneWatchSensorPush.message(reading)
         guard !payload.isEmpty else { return }
         sensorPushGeneration += 1
         let generation = sensorPushGeneration
+        let epoch = routeEpoch
         // Prefer reachable sendMessage; fall back to application context so a
         // briefly unreachable phone still sees the latest sample when it wakes.
-        sendToPhone(payload, alsoUpdateContext: false, sensorGeneration: generation)
+        // Ack on any successful reply for this log. A newer push must not cancel
+        // the ack, or the trail stays on the first batch for the whole workout.
+        sendToPhone(payload, alsoUpdateContext: false, sensorGeneration: generation) {
+            guard epoch == self.routeEpoch else { return }
+            if let ackToken {
+                self.acknowledgeRoute(upTo: ackToken)
+            }
+        }
+    }
+
+    func sendHealthPayload(_ data: Data) {
+        sendToPhone([PhoneWatchHealthFinish.wcKey: data], alsoUpdateContext: true, sensorGeneration: nil, onSuccess: nil)
     }
 
     private func sendToPhone(
         _ payload: [String: Any],
         alsoUpdateContext: Bool,
-        sensorGeneration: Int?
+        sensorGeneration: Int?,
+        onSuccess: (@MainActor () -> Void)? = nil
     ) {
         guard WCSession.isSupported() else { return }
         let session = WCSession.default
         guard session.activationState == .activated else { return }
         if session.isReachable {
-            session.sendMessage(payload, replyHandler: nil) { [weak self] _ in
+            session.sendMessage(payload, replyHandler: { [weak self] _ in
+                Task { @MainActor in
+                    guard let self else { return }
+                    onSuccess?()
+                }
+            }, errorHandler: { [weak self] _ in
                 // sendMessage can fail while isReachable is still true (radio blip).
                 // Fall back only when this is still the newest sensor push.
+                // Do not ack: the phone has not applied this trail yet.
                 Task { @MainActor in
                     guard let self else { return }
                     if let sensorGeneration, sensorGeneration != self.sensorPushGeneration {
@@ -169,7 +198,7 @@ final class WatchCompanionMirror: NSObject, ObservableObject {
                     }
                     try? session.updateApplicationContext(payload)
                 }
-            }
+            })
             if alsoUpdateContext {
                 try? session.updateApplicationContext(payload)
             }
@@ -201,6 +230,9 @@ final class WatchCompanionMirror: NSObject, ObservableObject {
     func apply(_ next: PhoneWatchLiveSnapshot) {
         snapshot = next
         if next.active {
+            WatchMirroredWorkout.shared.notePhoneJoinedLive()
+        }
+        if next.active {
             showingPhoneWorkout = true
         } else if showingPhoneWorkout {
             showingPhoneWorkout = false
@@ -225,6 +257,16 @@ final class WatchCompanionMirror: NSObject, ObservableObject {
         }
         if let name = dictionary[PhoneWatchLiveSnapshot.nameContextKey] as? String {
             userName = name
+        }
+        if dictionary[PhoneWatchHealthFinish.replayKey] != nil {
+            replayRoute()
+        }
+        if let data = dictionary[PhoneWatchHealthFinish.wcKey] as? Data {
+            if PhoneWatchHealthFinish.isAbort(data) {
+                WatchMirroredWorkout.shared.abortFromPhone()
+            } else if let request = PhoneWatchHealthFinish.parseRequest(data) {
+                Task { await WatchMirroredWorkout.shared.finishFromPhone(request) }
+            }
         }
         guard let next = PhoneWatchLiveSnapshot.decode(from: dictionary) else { return }
         apply(next)

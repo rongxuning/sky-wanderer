@@ -1,6 +1,6 @@
 -- P1 friends and teams. Training summaries and competitions are later migrations.
 
-CREATE TABLE friendships (
+CREATE TABLE IF NOT EXISTS friendships (
   user_a text NOT NULL REFERENCES users (id),
   user_b text NOT NULL REFERENCES users (id),
   created_at timestamptz NOT NULL,
@@ -8,7 +8,7 @@ CREATE TABLE friendships (
   CHECK (user_a < user_b)
 );
 
-CREATE TABLE friend_requests (
+CREATE TABLE IF NOT EXISTS friend_requests (
   id text PRIMARY KEY,
   from_user_id text NOT NULL REFERENCES users (id),
   to_user_id text NOT NULL REFERENCES users (id),
@@ -17,11 +17,11 @@ CREATE TABLE friend_requests (
   resolved_at timestamptz
 );
 
-CREATE UNIQUE INDEX friend_requests_pending_pair_idx
+CREATE UNIQUE INDEX IF NOT EXISTS friend_requests_pending_pair_idx
   ON friend_requests (from_user_id, to_user_id)
   WHERE status = 'pending';
 
-CREATE TABLE teams (
+CREATE TABLE IF NOT EXISTS teams (
   id text PRIMARY KEY,
   name text NOT NULL,
   avatar_url text,
@@ -31,7 +31,7 @@ CREATE TABLE teams (
   join_mode text NOT NULL DEFAULT 'invite' CHECK (join_mode IN ('invite', 'code'))
 );
 
-CREATE TABLE team_members (
+CREATE TABLE IF NOT EXISTS team_members (
   team_id text NOT NULL REFERENCES teams (id) ON DELETE CASCADE,
   user_id text NOT NULL REFERENCES users (id),
   role text NOT NULL CHECK (role IN ('owner', 'admin', 'member')),
@@ -39,7 +39,7 @@ CREATE TABLE team_members (
   PRIMARY KEY (team_id, user_id)
 );
 
-CREATE TABLE team_invites (
+CREATE TABLE IF NOT EXISTS team_invites (
   id text PRIMARY KEY,
   team_id text NOT NULL REFERENCES teams (id) ON DELETE CASCADE,
   code text UNIQUE,
@@ -49,8 +49,8 @@ CREATE TABLE team_invites (
   created_at timestamptz NOT NULL
 );
 
-CREATE INDEX friendships_user_b_idx ON friendships (user_b);
-CREATE INDEX friend_requests_from_user_idx ON friend_requests (from_user_id);
-CREATE INDEX friend_requests_to_user_idx ON friend_requests (to_user_id);
-CREATE INDEX team_members_user_idx ON team_members (user_id);
-CREATE INDEX team_invites_team_idx ON team_invites (team_id);
+CREATE INDEX IF NOT EXISTS friendships_user_b_idx ON friendships (user_b);
+CREATE INDEX IF NOT EXISTS friend_requests_from_user_idx ON friend_requests (from_user_id);
+CREATE INDEX IF NOT EXISTS friend_requests_to_user_idx ON friend_requests (to_user_id);
+CREATE INDEX IF NOT EXISTS team_members_user_idx ON team_members (user_id);
+CREATE INDEX IF NOT EXISTS team_invites_team_idx ON team_invites (team_id);

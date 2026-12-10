@@ -12,6 +12,9 @@ struct LiveWorkoutView: View {
     @State private var showEndReview = false
     @State private var completing = false
     @State private var started = false
+    /// Pop the live screen only after the end sheet has left, so UIKit is not
+    /// asked to dismiss a sheet whose host was just destroyed.
+    @State private var popWhenEndSheetDismisses = false
 
     var body: some View {
         ZStack {
@@ -45,7 +48,11 @@ struct LiveWorkoutView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { session?.catchUp() }
         }
-        .sheet(isPresented: $showEndReview) {
+        .sheet(isPresented: $showEndReview, onDismiss: {
+            guard popWhenEndSheetDismisses else { return }
+            popWhenEndSheetDismisses = false
+            app.noteFinished()
+        }) {
             endReviewSheet
         }
     }
@@ -111,12 +118,11 @@ struct LiveWorkoutView: View {
         app.markPendingHealthWrite(workoutID: saved.id)
         let finishing = session
         let workoutID = saved.id
-        showEndReview = false
-        completing = false
         // Hold the HealthKit session before the live view goes away, so GO cannot
         // open a second workout while a mirrored finish is still waiting on the watch.
         app.reconcileHealthWrite(session: finishing, workoutID: workoutID)
-        app.noteFinished()
+        popWhenEndSheetDismisses = true
+        showEndReview = false
     }
 
     private func averagePaceSecPerKm(_ session: LiveSession) -> Double {

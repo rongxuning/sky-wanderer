@@ -20,6 +20,8 @@ final class PhoneAppState: ObservableObject {
     @Published var banner = ""
     @Published var activeSession: LiveSession?
     @Published var finishedToken = 0
+    /// Bumps when a watch workout is still running after this process was killed.
+    @Published var resumeWorkoutToken = 0
     /// The workout whose HealthKit session is still inside `finishWorkout`.
     /// A new live session must wait; a mirrored watch can hold this for tens of seconds.
     @Published private(set) var isClosingHealthSession = false
@@ -71,8 +73,52 @@ final class PhoneAppState: ObservableObject {
             RouteGPXStore.delete(filename: name)
         }
         SessionKeychain.store(SessionContinuity.credential(in: loaded))
+        WatchLink.shared.onUnownedWatchWorkout = { [weak self] reading in
+            self?.resumeWatchWorkout(from: reading)
+        }
+        WatchLink.shared.onWatchWorkoutEnded = { [weak self] startedAt in
+            self?.watchEndedRemotely(startedAt: startedAt)
+        }
         Task { await self.confirmRemoteSession() }
         Task { await WorkoutLiveActivityCenter.shared.endLingering() }
+    }
+
+    /// Watch kept recording after this process died. Open the live screen on that session.
+    private func resumeWatchWorkout(from reading: PhoneWatchSensorPush.Reading) {
+        guard reading.sessionActive == true else { return }
+        if activeSession?.phase == .running { return }
+        if isClosingHealthSession { return }
+        let sport = SportKind(rawValue: reading.sessionSportRaw ?? "") ?? .outdoorRunning
+        let started = reading.sessionStartedAt.map { Date(timeIntervalSince1970: $0) } ?? Date()
+        let live = session(for: sport, route: [], teammates: [], sensorSource: .watch)
+        guard live.phase == .idle else { return }
+        live.joinRunningWatch(startedAt: started)
+        live.ingestWatchReading(reading)
+        resumeWorkoutToken += 1
+    }
+
+    /// Watch finished the workout. Save whatever track has arrived and leave the live screen.
+    private func watchEndedRemotely(startedAt: TimeInterval?) {
+        guard let startedAt, let live = activeSession, live.phase == .running else { return }
+        guard watchEndMatches(live, startedAt: startedAt) else { return }
+        // The end sheet is up. Popping now destroys the view that owns the sheet.
+        // 完成 still saves this session.
+        guard !live.reviewHold else { return }
+        let record = live.stopLocal()
+        addWorkout(record)
+        markPendingHealthWrite(workoutID: record.id)
+        reconcileHealthWrite(session: live, workoutID: record.id)
+        noteFinished()
+    }
+
+    /// The watch stamps its session at `startActivity`, after the phone has already
+    /// stamped GO. Match the start the watch has been sending, not the phone clock.
+    private func watchEndMatches(_ live: LiveSession, startedAt: TimeInterval) -> Bool {
+        if let known = live.watchSessionStartedAt {
+            return abs(known - startedAt) < 2
+        }
+        let phoneStart = live.workoutStartedAt.timeIntervalSince1970
+        return startedAt >= phoneStart - 30 && startedAt <= Date().timeIntervalSince1970 + 5
     }
 
     /// Full GPS track for detail, export, and planned-route reuse.

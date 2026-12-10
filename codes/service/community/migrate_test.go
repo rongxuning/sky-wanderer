@@ -12,8 +12,8 @@ func TestCommunityMigrationIsP1Only(t *testing.T) {
 	}
 	body := strings.ToLower(string(script))
 	for _, table := range []string{"friendships", "friend_requests", "teams", "team_members", "team_invites"} {
-		if !strings.Contains(body, "create table "+table) {
-			t.Fatalf("missing %s", table)
+		if !strings.Contains(body, "create table if not exists "+table) {
+			t.Fatalf("missing idempotent %s", table)
 		}
 	}
 	if strings.Contains(body, "activity_summaries") || strings.Contains(body, "create table events") || strings.Contains(body, "create table community_privacy") {

@@ -1334,6 +1334,8 @@ final class AppleWorkoutRecorder: NSObject, HKWorkoutSessionDelegate, HKLiveWork
 
     var onReading: ((Reading) -> Void)?
     var onFailure: ((String) -> Void)?
+    /// Mirrored session already left `.running`. The phone must not call `finishWorkout` on it.
+    var onEnded: (() -> Void)?
 
     private var session: HKWorkoutSession?
     private var builder: HKLiveWorkoutBuilder?
@@ -1468,6 +1470,28 @@ final class AppleWorkoutRecorder: NSObject, HKWorkoutSessionDelegate, HKLiveWork
 
     var isSessionOpen: Bool { session != nil }
 
+    /// Phone mirror already ended. `finishWorkout` on it throws and kills the app.
+    var needsRemoteWatchFinish: Bool {
+        guard let session, session.type == .mirrored else { return false }
+        switch session.state {
+        case .ended, .stopped:
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// Drops a mirror that HealthKit already ended. Does not call `discardWorkout` or `end`.
+    func releaseEndedMirror() {
+        collecting = false
+        session = nil
+        builder = nil
+        recordedSport = .other
+        tagsTrailRun = false
+        mirroredFinishWait = nil
+        heldWatchToken = nil
+    }
+
     /// Ends the session without `finishWorkout`, so Health does not keep a workout or route.
     func discard() {
         guard let session, let builder else { return }
@@ -1478,9 +1502,10 @@ final class AppleWorkoutRecorder: NSObject, HKWorkoutSessionDelegate, HKLiveWork
         recordedSport = .other
         tagsTrailRun = false
         if wasCollecting {
-            builder.discardWorkout()
+            safeDiscard(builder: builder, session: session)
+        } else {
+            PhoneWatchHealthFinish.stopRemote(session)
         }
-        session.end()
     }
 
     struct FinishOutcome {
@@ -1500,6 +1525,10 @@ final class AppleWorkoutRecorder: NSObject, HKWorkoutSessionDelegate, HKLiveWork
     /// the watch does not answer — then the phone saves the mirror and the watch discards.
     func finish(route: [GeoPoint]) async -> FinishOutcome {
         guard let session, let builder else { return FinishOutcome(healthID: nil, routeError: nil) }
+        if session.state == .ended || session.state == .stopped {
+            releaseEndedMirror()
+            return FinishOutcome(healthID: nil, routeError: nil)
+        }
         collecting = false
         var sport = recordedSport
         if tagsTrailRun {
@@ -1521,7 +1550,6 @@ final class AppleWorkoutRecorder: NSObject, HKWorkoutSessionDelegate, HKLiveWork
         route: [GeoPoint]
     ) async -> FinishOutcome {
         let stamped = await stamp(builder, sport: sport, startPin: route.first, hasRoute: route.count >= 2)
-        session.end()
         guard stamped else {
             return abandonStuckFinish(session: session, builder: builder)
         }
@@ -1541,6 +1569,7 @@ final class AppleWorkoutRecorder: NSObject, HKWorkoutSessionDelegate, HKLiveWork
         guard let workout else {
             return abandonStuckFinish(session: session, builder: builder)
         }
+        safeEnd(session)
         self.session = nil
         self.builder = nil
         recordedSport = .other
@@ -1602,9 +1631,31 @@ final class AppleWorkoutRecorder: NSObject, HKWorkoutSessionDelegate, HKLiveWork
         self.builder = nil
         recordedSport = .other
         tagsTrailRun = false
-        builder.discardWorkout()
-        session.end()
+        safeDiscard(builder: builder, session: session)
         return FinishOutcome(healthID: nil, routeError: "健康写入超时")
+    }
+
+    /// `finishWorkout` / `discardWorkout` after `end` raises an ObjC exception the app cannot catch.
+    private func safeEnd(_ session: HKWorkoutSession) {
+        switch session.state {
+        case .ended, .stopped:
+            return
+        default:
+            session.end()
+        }
+    }
+
+    private func safeDiscard(builder: HKLiveWorkoutBuilder, session: HKWorkoutSession) {
+        switch session.state {
+        case .ended, .stopped:
+            return
+        default:
+            if session.type == .mirrored {
+                session.sendToRemoteWorkoutSession(data: PhoneWatchHealthFinish.abortData()) { _, _ in }
+            }
+            builder.discardWorkout()
+            safeEnd(session)
+        }
     }
 
     /// Ask the watch to finish the primary, then discard this mirror so it cannot save a twin.
@@ -1676,8 +1727,15 @@ final class AppleWorkoutRecorder: NSObject, HKWorkoutSessionDelegate, HKLiveWork
         tagsTrailRun = false
         self.session = nil
         self.builder = nil
-        builder.discardWorkout()
-        session.end()
+        // Drop the phone mirror without an abort. The watch may still be saving,
+        // and an abort here would delete that workout.
+        switch session.state {
+        case .ended, .stopped:
+            break
+        default:
+            builder.discardWorkout()
+            safeEnd(session)
+        }
         return FinishOutcome(healthID: nil, routeError: nil)
     }
 
@@ -1721,8 +1779,7 @@ final class AppleWorkoutRecorder: NSObject, HKWorkoutSessionDelegate, HKLiveWork
         tagsTrailRun = false
         self.session = nil
         self.builder = nil
-        builder.discardWorkout()
-        session.end()
+        safeDiscard(builder: builder, session: session)
         let routeError = await attachMirroredRoute(uuid: healthID, route: route)
         return FinishOutcome(healthID: healthID, routeError: routeError)
     }
@@ -1771,7 +1828,11 @@ final class AppleWorkoutRecorder: NSObject, HKWorkoutSessionDelegate, HKLiveWork
         return second == true
     }
 
-    func workoutSession(_ workoutSession: HKWorkoutSession, didChangeTo toState: HKWorkoutSessionState, from fromState: HKWorkoutSessionState, date: Date) {}
+    func workoutSession(_ workoutSession: HKWorkoutSession, didChangeTo toState: HKWorkoutSessionState, from fromState: HKWorkoutSessionState, date: Date) {
+        guard workoutSession === session else { return }
+        guard toState == .ended || toState == .stopped else { return }
+        onEnded?()
+    }
 
     func workoutSession(_ workoutSession: HKWorkoutSession, didReceiveDataFromRemoteWorkoutSession data: [Data]) {
         for blob in data {
