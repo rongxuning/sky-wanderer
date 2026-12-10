@@ -555,12 +555,15 @@ struct StartMapView: View {
             // Keep parked mirror + recognized BPM for LiveSession recording after GO.
             gps.cancel(notifyWatch: false)
             WatchLink.shared.endGPSWarmup()
-            _ = app.session(
+            let live = app.session(
                 for: draft.sport,
                 route: draft.plannedRoute(saved: app.savedRoutes, workouts: app.workouts).points,
                 teammates: draft.members,
                 sensorSource: source
             )
+            if live.phase == .idle {
+                live.adoptOpeningFix(location.latestFix)
+            }
             path.append(TrainRoute.live)
         }
     }

@@ -98,6 +98,11 @@ final class LiveSession: ObservableObject {
     private var banked: TimeInterval = 0
     private var gpsDistance = 0.0
     private var healthDistance = 0.0
+    /// HealthKit totals include a cached-to-live snap. The baseline absorbs that jump.
+    private var healthDistanceCounter = TrackNoise.CumulativeCounter()
+    private var healthEnergyCounter = TrackNoise.CumulativeCounter()
+    /// Fresh fix from GPS prep. The workout starts here instead of on a cached point.
+    private var openingFix: CLLocation?
     private var lastLocation: CLLocation?
     private var lastAltitude: Double?
     /// Thresholded climb/drop. Raw GPS altitude still updates `altitudeMeters` for display.
@@ -238,6 +243,7 @@ final class LiveSession: ObservableObject {
         phase = .running
         startedAt = Date()
         runningSince = Date()
+        seedOpeningAnchor()
         wireCallbacks()
         startTimer()
         publishLive()
@@ -377,7 +383,7 @@ final class LiveSession: ObservableObject {
             metricsTouched = true
         }
         if let energy = reading.energy, energy > 0 {
-            energyKilocalories = energy
+            noteHealthEnergy(energy)
             metricsTouched = true
         }
         if let power = reading.power, power > 0 {
@@ -396,8 +402,8 @@ final class LiveSession: ObservableObject {
             latestOscillation = oscillation
             metricsTouched = true
         }
-        if let distance = reading.distance, distance > healthDistance {
-            healthDistance = distance
+        if let distance = reading.distance {
+            noteHealthDistance(distance)
             refreshDistance()
         }
         if watchSessionStartedAt == nil, let started = reading.sessionStartedAt, started > 0 {
@@ -1423,15 +1429,15 @@ final class LiveSession: ObservableObject {
         }
         // Cumulative distance only moves up. A lagged phone sample must not
         // replace a larger distance the watch already pushed.
-        if let distance = reading.distance, distance > healthDistance {
-            healthDistance = distance
+        if let distance = reading.distance {
+            noteHealthDistance(distance)
         }
         let holdMetrics = metricsPushIsFresh
         if !holdMetrics, preferWatchMetrics, let steps = reading.steps {
             noteWatchSteps(steps)
         }
         if !holdMetrics, let energy = reading.energy, energy > 0 {
-            energyKilocalories = energy
+            noteHealthEnergy(energy)
         }
         if !holdMetrics, let power = reading.power, power > 0 { latestPower = power }
         if !holdMetrics, let stride = reading.stride, stride > 0 { latestStride = stride }
@@ -1481,6 +1487,11 @@ final class LiveSession: ObservableObject {
     private func applyTrainingFix(_ location: CLLocation, fromWatch: Bool = false) {
         guard phase == .running, !paused, !simulating, !leavingApple else { return }
         guard location.horizontalAccuracy >= 0 else { return }
+        // Points from before GO are the cached fix GPS prep already replaced.
+        // A watch backlog taken during this workout is older than a few seconds and still counts.
+        if sport.usesOutdoorLocation, location.timestamp < startedAt.addingTimeInterval(-5) {
+            return
+        }
         if let previous = lastLocation,
            location.timestamp.timeIntervalSince(previous.timestamp) < -0.05 {
             return
@@ -1620,6 +1631,8 @@ final class LiveSession: ObservableObject {
         route = []
         gpsDistance = 0
         healthDistance = 0
+        healthDistanceCounter = TrackNoise.CumulativeCounter()
+        healthEnergyCounter = TrackNoise.CumulativeCounter()
         distanceMeters = 0
         paceSecPerKm = 0
         heartRate = 0
@@ -1674,6 +1687,53 @@ final class LiveSession: ObservableObject {
         runningSince = Date()
         banked = 0
         elapsed = 0
+    }
+
+    /// GPS prep already showed this position. Distance starts at zero here.
+    func adoptOpeningFix(_ fix: CLLocation?) {
+        openingFix = fix
+    }
+
+    /// Anchor the track on the position the start map just confirmed.
+    /// The fix is not a distance sample. A later cached point cannot become the origin.
+    private func seedOpeningAnchor() {
+        guard sensorSource == .phone, sport.usesOutdoorLocation, let fix = openingFix else { return }
+        guard fix.horizontalAccuracy >= 0,
+              fix.horizontalAccuracy <= StartGPSGate.outdoorReadyMeters,
+              TrackNoise.isFreshFix(timestamp: fix.timestamp) else { return }
+        lastLocation = fix
+        userFix = GeoPoint(
+            latitude: fix.coordinate.latitude,
+            longitude: fix.coordinate.longitude,
+            altitude: fix.altitude,
+            timestamp: fix.timestamp
+        )
+        accuracyMeters = fix.horizontalAccuracy
+    }
+
+    /// HealthKit's sum can jump by kilometers when a cached fix snaps to the live one.
+    /// That jump is removed; meters after it still accumulate.
+    private func noteHealthDistance(_ raw: Double) {
+        healthDistanceCounter.adopt(
+            raw,
+            now: Date(),
+            startedAt: startedAt,
+            accepts: TrackNoise.acceptsCumulativeDistanceDelta
+        )
+        healthDistance = healthDistanceCounter.displayed
+    }
+
+    private func noteHealthEnergy(_ raw: Double) {
+        healthEnergyCounter.adopt(
+            raw,
+            now: Date(),
+            startedAt: startedAt,
+            accepts: TrackNoise.acceptsCumulativeEnergyDelta
+        )
+        let shown = healthEnergyCounter.displayed
+        if shown > 0 {
+            energyKilocalories = shown
+        }
     }
 
     private func refreshDistance() {

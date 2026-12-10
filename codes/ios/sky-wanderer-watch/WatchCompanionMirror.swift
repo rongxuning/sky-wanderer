@@ -45,10 +45,12 @@ final class WatchCompanionMirror: NSObject, ObservableObject {
         location.requestWhenInUseAuthorization()
         location.desiredAccuracy = kCLLocationAccuracyBest
         location.startUpdatingLocation()
-        if let cached = location.location {
-            lastLocation = cached
-        }
-        reportGPSWarmup(location.location)
+        // `location.location` is often a cached fix: good accuracy, old timestamp,
+        // kilometers from here. Publishing it arms GO, then the live correction
+        // is counted as distance. Only a fix from the last few seconds counts.
+        let fresh = location.location.flatMap { Self.freshFix($0) }
+        lastLocation = fresh
+        reportGPSWarmup(fresh)
     }
 
     func endGPSWarmup() {
@@ -63,8 +65,8 @@ final class WatchCompanionMirror: NSObject, ObservableObject {
         location.requestWhenInUseAuthorization()
         location.desiredAccuracy = kCLLocationAccuracyBest
         location.startUpdatingLocation()
-        if let cached = location.location {
-            lastLocation = cached
+        if let fresh = location.location.flatMap({ Self.freshFix($0) }) {
+            lastLocation = fresh
         }
     }
 
@@ -126,9 +128,16 @@ final class WatchCompanionMirror: NSObject, ObservableObject {
     }
 
     private func noteLiveFix(_ fix: CLLocation) {
+        guard Self.freshFix(fix) != nil else { return }
         lastLocation = fix
-        guard liveCollecting, fix.horizontalAccuracy >= 0 else { return }
+        guard liveCollecting else { return }
         routeLog.append(fix)
+    }
+
+    /// A cached Core Location fix keeps its original timestamp. Accuracy alone is not enough.
+    private static func freshFix(_ fix: CLLocation) -> CLLocation? {
+        guard fix.horizontalAccuracy >= 0, TrackNoise.isFreshFix(timestamp: fix.timestamp) else { return nil }
+        return fix
     }
 
     private func stopLocationIfIdle() {
@@ -138,7 +147,8 @@ final class WatchCompanionMirror: NSObject, ObservableObject {
 
     private func reportGPSWarmup(_ fix: CLLocation?) {
         guard warmingGPS else { return }
-        let accuracy = fix.flatMap { $0.horizontalAccuracy >= 0 ? $0.horizontalAccuracy : nil }
+        let fresh = fix.flatMap { Self.freshFix($0) }
+        let accuracy = fresh?.horizontalAccuracy
         let ready = StartGPSGate.isReady(
             accuracyMeters: accuracy,
             readyMeters: StartGPSGate.outdoorReadyMeters
@@ -314,16 +324,19 @@ extension WatchCompanionMirror: WCSessionDelegate {
 
 extension WatchCompanionMirror: CLLocationManagerDelegate {
     nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        guard let fix = locations.last else { return }
+        let fresh = locations.filter {
+            $0.horizontalAccuracy >= 0 && TrackNoise.isFreshFix(timestamp: $0.timestamp)
+        }
+        guard let latest = fresh.last else { return }
         Task { @MainActor in
             if self.liveCollecting {
-                for sample in locations where sample.horizontalAccuracy >= 0 {
+                for sample in fresh {
                     self.noteLiveFix(sample)
                 }
             } else {
-                self.lastLocation = fix
+                self.lastLocation = latest
             }
-            self.reportGPSWarmup(fix)
+            self.reportGPSWarmup(latest)
         }
     }
 
