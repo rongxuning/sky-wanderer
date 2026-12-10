@@ -48,6 +48,16 @@ enum HeartRateAnchorMath {
         return (raw, "夜间或睡眠心率第 10 百分位，样本 \(finite.count) 个")
     }
 
+    /// Daily resting median when valid; otherwise the night/sleep 10th percentile.
+    static func resolveResting(
+        dailyResting: [Double],
+        nightHeartRates: [Double]
+    ) -> (value: Double?, note: String) {
+        let daily = computeResting(dailyResting: dailyResting)
+        if daily.value != nil { return daily }
+        return computeRestingFromNight(nightHeartRates)
+    }
+
     static func computeMax(
         workouts: [WorkoutRecord],
         now: Date
@@ -131,21 +141,15 @@ enum HeartRateAnchorMath {
         now: Date,
         nightHeartRates: [Double] = []
     ) -> HeartRateAnchorSources {
-        let daily = computeResting(dailyResting: dailyResting)
-        let restingNote: String
+        let resting = resolveResting(dailyResting: dailyResting, nightHeartRates: nightHeartRates)
+        let restingNote = resting.note
         let restingCount: Int
-        if daily.value != nil {
-            restingNote = daily.note
+        if computeResting(dailyResting: dailyResting).value != nil {
             restingCount = legalRestingSamples(dailyResting).count
+        } else if resting.value != nil {
+            restingCount = nightHeartRates.filter { $0.isFinite && $0 > 0 }.count
         } else {
-            let night = computeRestingFromNight(nightHeartRates)
-            if night.value != nil {
-                restingNote = night.note
-                restingCount = nightHeartRates.filter { $0.isFinite && $0 > 0 }.count
-            } else {
-                restingNote = daily.note
-                restingCount = 0
-            }
+            restingCount = 0
         }
         let maxResult = computeMax(workouts: workouts, now: now)
         let lthr = computeLTHR(workouts: workouts, now: now)

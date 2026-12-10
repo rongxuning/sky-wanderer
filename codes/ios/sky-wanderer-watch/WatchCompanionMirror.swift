@@ -252,6 +252,11 @@ final class WatchCompanionMirror: NSObject, ObservableObject {
     }
 
     private func ingest(_ dictionary: [String: Any]) {
+        // Zone-only payloads (transferUserInfo / sendMessage) carry just the profile key.
+        // Apply that first; training-event handlers below no-op when their keys are absent.
+        if let profile = PhoneWatchHeartRateZone.parse(dictionary) {
+            _ = HeartRateZoneStore().applyRemote(profile)
+        }
         if let command = PhoneWatchGPSWarmup.parseCommand(dictionary) {
             switch command {
             case .acquire:
@@ -318,6 +323,12 @@ extension WatchCompanionMirror: WCSessionDelegate {
         Task { @MainActor in
             self.ingest(message)
             replyHandler([:])
+        }
+    }
+
+    nonisolated func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any] = [:]) {
+        Task { @MainActor in
+            self.ingest(userInfo)
         }
     }
 }

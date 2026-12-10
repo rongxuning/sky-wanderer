@@ -81,6 +81,12 @@ final class PhoneAppState: ObservableObject {
         WatchLink.shared.onWatchWorkoutEnded = { [weak self] startedAt in
             self?.watchEndedRemotely(startedAt: startedAt)
         }
+        WatchLink.shared.onHeartRateZoneProfile = { [weak self] remote in
+            guard let self else { return }
+            if self.heartRateZones.applyRemote(remote) {
+                self.objectWillChange.send()
+            }
+        }
         Task { await self.confirmRemoteSession() }
         Task { await WorkoutLiveActivityCenter.shared.endLingering() }
     }
@@ -820,7 +826,8 @@ final class PhoneAppState: ObservableObject {
         )
     }
 
-    /// Stamps `updatedAt`, writes UserDefaults, refreshes observers, and pushes the profile on the watch application context when WatchConnectivity is available.
+    /// Stamps `updatedAt`, writes UserDefaults, refreshes observers, and pushes a
+    /// zone-only WatchConnectivity payload (`transferUserInfo` / `sendMessage`).
     @discardableResult
     func saveHeartRateZoneProfile(_ profile: HeartRateZoneProfile) -> HeartRateZoneProfile {
         var stamped = profile
@@ -832,13 +839,19 @@ final class PhoneAppState: ObservableObject {
     }
 
     /// Recomputes automatic anchors from HealthKit resting samples and saved workouts, then saves.
-    /// Manual values stay. `HeartRateAnchorMath.constrain` drops values that break the legal ranges.
+    /// Manual values stay. When daily resting samples are missing, falls back to
+    /// night/sleep heart rates via `computeRestingFromNight`. `constrain` drops illegal values.
     func recalculateHeartRateZones(keeping profile: HeartRateZoneProfile) async -> HeartRateZoneProfile {
         try? await AppleHealth.authorize()
-        let daily = await AppleHealth.recentRestingHeartRates(days: HeartRateAnchorMath.restingWindowDays)
+        let days = HeartRateAnchorMath.restingWindowDays
+        let daily = await AppleHealth.recentRestingHeartRates(days: days)
+        var night: [Double] = []
+        if HeartRateAnchorMath.computeResting(dailyResting: daily).value == nil {
+            night = await AppleHealth.recentNightHeartRates(days: days)
+        }
         let now = Date()
         let workouts = self.workouts
-        let resting = HeartRateAnchorMath.computeResting(dailyResting: daily)
+        let resting = HeartRateAnchorMath.resolveResting(dailyResting: daily, nightHeartRates: night)
         let maxResult = HeartRateAnchorMath.computeMax(workouts: workouts, now: now)
         let lthr = HeartRateAnchorMath.computeLTHR(workouts: workouts, now: now)
         let constrained = HeartRateAnchorMath.constrain(

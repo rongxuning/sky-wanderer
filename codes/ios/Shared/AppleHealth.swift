@@ -1170,6 +1170,78 @@ enum AppleHealth {
         return latest.keys.sorted().compactMap { latest[$0]?.value }
     }
 
+    /// Heart-rate samples for the overnight resting fallback (last `days` days).
+    /// Prefers samples that fall inside HealthKit asleep sleep-analysis windows;
+    /// if those are empty, uses local calendar 00:00–05:00. Callers pass the
+    /// result to `HeartRateAnchorMath.computeRestingFromNight`.
+    static func recentNightHeartRates(days: Int) async -> [Double] {
+        guard days > 0, available else { return [] }
+        let sleep = await heartRatesDuringSleep(days: days)
+        if !sleep.isEmpty { return sleep }
+        return await heartRatesDuringLocalNight(days: days)
+    }
+
+    private static func heartRatesDuringSleep(days: Int) async -> [Double] {
+        guard let type = HKObjectType.categoryType(forIdentifier: .sleepAnalysis) else { return [] }
+        let end = Date()
+        guard let start = Calendar.current.date(byAdding: .day, value: -days, to: end) else { return [] }
+        let asleep: Set<Int> = [
+            HKCategoryValueSleepAnalysis.asleepUnspecified.rawValue,
+            HKCategoryValueSleepAnalysis.asleepCore.rawValue,
+            HKCategoryValueSleepAnalysis.asleepDeep.rawValue,
+            HKCategoryValueSleepAnalysis.asleepREM.rawValue,
+            1
+        ]
+        let intervals: [(start: Date, end: Date)] = await withCheckedContinuation { continuation in
+            let predicate = HKQuery.predicateForSamples(withStart: start, end: end, options: .strictStartDate)
+            let query = HKSampleQuery(
+                sampleType: type,
+                predicate: predicate,
+                limit: HKObjectQueryNoLimit,
+                sortDescriptors: nil
+            ) { _, samples, _ in
+                let mapped = (samples as? [HKCategorySample] ?? []).compactMap { sample -> (Date, Date)? in
+                    guard asleep.contains(sample.value) else { return nil }
+                    return (sample.startDate, sample.endDate)
+                }
+                continuation.resume(returning: mapped)
+            }
+            store.execute(query)
+        }
+        guard !intervals.isEmpty else { return [] }
+        var values: [Double] = []
+        for interval in intervals {
+            let samples = await quantitySamples(
+                .heartRate,
+                unit: beatsPerMinute,
+                start: interval.start,
+                end: interval.end
+            )
+            values.append(contentsOf: samples.map(\.value).filter { $0.isFinite && $0 > 0 })
+        }
+        return values
+    }
+
+    private static func heartRatesDuringLocalNight(days: Int) async -> [Double] {
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: Date())
+        var values: [Double] = []
+        for offset in 0..<days {
+            guard let day = calendar.date(byAdding: .day, value: -offset, to: today),
+                  let windowStart = calendar.date(bySettingHour: 0, minute: 0, second: 0, of: day),
+                  let windowEnd = calendar.date(bySettingHour: 5, minute: 0, second: 0, of: day)
+            else { continue }
+            let samples = await quantitySamples(
+                .heartRate,
+                unit: beatsPerMinute,
+                start: windowStart,
+                end: windowEnd
+            )
+            values.append(contentsOf: samples.map(\.value).filter { $0.isFinite && $0 > 0 })
+        }
+        return values
+    }
+
     private static var shareTypes: Set<HKSampleType> {
         // save(route:) writes an HKWorkoutRoute, so share permission has to include the series type.
         var types: Set<HKSampleType> = [HKObjectType.workoutType(), HKSeriesType.workoutRoute()]

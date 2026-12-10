@@ -360,6 +360,20 @@ check(
     HeartRateAnchorMath.computeRestingFromNight([10, 20, 30, 40, 50, 60, 70, 80, 90, 100]).value == nil,
     "night P10 outside 35–100 is dropped"
 )
+let preferDaily = HeartRateAnchorMath.resolveResting(
+    dailyResting: [48, 54, 60],
+    nightHeartRates: [40, 50, 60, 70, 80, 90, 100, 110, 120, 130]
+)
+near(preferDaily.value ?? 0, 54, 0.6, "resolveResting prefers daily median over night")
+let fallToNight = HeartRateAnchorMath.resolveResting(
+    dailyResting: [],
+    nightHeartRates: [40, 50, 60, 70, 80, 90, 100, 110, 120, 130]
+)
+near(fallToNight.value ?? 0, 49, 0.6, "resolveResting falls back to night when daily is empty")
+check(
+    HeartRateAnchorMath.resolveResting(dailyResting: [], nightHeartRates: []).value == nil,
+    "resolveResting is nil when both daily and night are empty"
+)
 
 let at25 = workout(
     minutes: 25,
