@@ -349,9 +349,14 @@ near(batched.displayed, 80, 0.001, "a 60m batch is timed from the last increase,
 
 var pausedJump = TrackNoise.CumulativeCounter()
 pausedJump.adopt(20, now: gpsNow.addingTimeInterval(10), startedAt: gpsNow, accepts: TrackNoise.acceptsCumulativeDistanceDelta)
-pausedJump.catchUpClock(now: gpsNow.addingTimeInterval(600))
+pausedJump.allowLateBatch(now: gpsNow.addingTimeInterval(600))
 pausedJump.adopt(6_020, now: gpsNow.addingTimeInterval(601), startedAt: gpsNow, accepts: TrackNoise.acceptsCumulativeDistanceDelta)
 near(pausedJump.displayed, 20, 0.001, "a cached jump across a pause is not distance")
+var lateBatch = TrackNoise.CumulativeCounter()
+lateBatch.adopt(100, now: gpsNow.addingTimeInterval(10), startedAt: gpsNow, accepts: TrackNoise.acceptsCumulativeDistanceDelta)
+lateBatch.allowLateBatch(now: gpsNow.addingTimeInterval(600))
+lateBatch.adopt(180, now: gpsNow.addingTimeInterval(601), startedAt: gpsNow, accepts: TrackNoise.acceptsCumulativeDistanceDelta)
+near(lateBatch.displayed, 180, 0.001, "an in-flight batch after resume still counts")
 
 // In-place nest: ~40m of path inside a ~15m footprint, like the 0.04km scribble.
 var nest = [point(31.22357, 121.41233, 5)]

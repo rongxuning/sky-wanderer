@@ -432,10 +432,13 @@ enum TrackNoise {
             markedAt = now
         }
 
-        /// Pause does not poll. Bring the clock up to resume so the stopped minutes
-        /// cannot turn a cached jump into a plausible speed.
-        mutating func catchUpClock(now: Date) {
-            markedAt = now
+        /// Pause does not poll. The next sample is one batch that was already on the way,
+        /// timed over the longest gap the track still treats as a step — not over the
+        /// whole pause, and not over a fraction of a second.
+        /// A multi-kilometer snap still fails the speed check. A few hundred meters do not.
+        mutating func allowLateBatch(now: Date) {
+            let grace = TrackNoise.maxImpliedGapMeters / TrackNoise.maxSpeedMetersPerSecond
+            markedAt = now.addingTimeInterval(-grace)
         }
     }
 
