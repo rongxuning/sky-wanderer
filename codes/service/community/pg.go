@@ -115,12 +115,24 @@ func (r *pgRepo) lockFriendPair(ctx context.Context, a, b string) error {
 	return err
 }
 
+func (r *pgRepo) lockTeam(ctx context.Context, teamID string) error {
+	_, err := r.q.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, teamLockKey(teamID))
+	return err
+}
+
 func friendPairLockKey(a, b string) int64 {
 	left, right := Pair(a, b)
 	h := fnv.New64a()
 	_, _ = h.Write([]byte(left))
 	_, _ = h.Write([]byte{0})
 	_, _ = h.Write([]byte(right))
+	return int64(h.Sum64())
+}
+
+func teamLockKey(teamID string) int64 {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte("team:"))
+	_, _ = h.Write([]byte(teamID))
 	return int64(h.Sum64())
 }
 
@@ -186,6 +198,23 @@ func (r *pgRepo) UpdateFriendRequest(ctx context.Context, req FriendRequest) err
 	resolved, err := nullableTime(req.ResolvedAt)
 	if err != nil {
 		return err
+	}
+	if req.Status == FriendRequestStatusAccepted || req.Status == FriendRequestStatusRejected {
+		tag, err := r.q.Exec(ctx, `UPDATE friend_requests SET
+			from_user_id = $2,
+			to_user_id = $3,
+			status = $4,
+			created_at = $5,
+			resolved_at = $6
+			WHERE id = $1 AND status = 'pending'`,
+			req.ID, req.FromUserID, req.ToUserID, req.Status, created, resolved)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return errf("forbidden", "friend request is not pending")
+		}
+		return nil
 	}
 	_, err = r.q.Exec(ctx, `UPDATE friend_requests SET
 		from_user_id = $2,
@@ -418,16 +447,17 @@ func (r *pgRepo) reassignUserData(ctx context.Context, from, to string) error {
 	if _, err := r.q.Exec(ctx, `UPDATE friend_requests SET to_user_id = $2 WHERE to_user_id = $1`, from, to); err != nil {
 		return err
 	}
-	// Collapse opposite pending pairs left after rewrite (one-pending-per-unordered-pair).
+	// Collapse opposite pending pairs that involve the survivor only.
 	if _, err := r.q.Exec(ctx, `DELETE FROM friend_requests AS a
 		WHERE a.status = 'pending'
+		  AND (a.from_user_id = $1 OR a.to_user_id = $1)
 		  AND EXISTS (
 		    SELECT 1 FROM friend_requests AS b
 		    WHERE b.status = 'pending'
 		      AND b.from_user_id = a.to_user_id
 		      AND b.to_user_id = a.from_user_id
 		      AND b.id < a.id
-		  )`); err != nil {
+		  )`, to); err != nil {
 		return err
 	}
 	if _, err := r.q.Exec(ctx, `WITH moved AS (

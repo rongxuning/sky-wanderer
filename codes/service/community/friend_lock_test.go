@@ -20,6 +20,12 @@ func TestFriendPairLockKeyIsSymmetric(t *testing.T) {
 	}
 }
 
+func TestTeamLockKeyStable(t *testing.T) {
+	if teamLockKey("t1") != teamLockKey("t1") || teamLockKey("t1") == teamLockKey("t2") {
+		t.Fatal("team lock key unstable")
+	}
+}
+
 func TestRequestFriendLocksPairBeforeInsert(t *testing.T) {
 	q := &scriptQuery{
 		scans: []func(dest ...any) error{

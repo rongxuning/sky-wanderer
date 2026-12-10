@@ -96,6 +96,18 @@ func (s *Service) AcceptFriend(ctx context.Context, actorID, requestID string) e
 		if req.ToUserID != actorID {
 			return errf("forbidden", "only the recipient can accept a friend request")
 		}
+		unlock, err := lockFriendPair(ctx, repo, req.FromUserID, req.ToUserID)
+		if err != nil {
+			return err
+		}
+		defer unlock()
+		req, err = repo.FindFriendRequest(ctx, requestID)
+		if err != nil {
+			return err
+		}
+		if req == nil {
+			return errf("not_found", "friend request not found")
+		}
 		if req.Status != FriendRequestStatusPending {
 			return errf("forbidden", "friend request is not pending")
 		}
@@ -129,6 +141,18 @@ func (s *Service) RejectFriend(ctx context.Context, actorID, requestID string) e
 		}
 		if req.ToUserID != actorID {
 			return errf("forbidden", "only the recipient can reject a friend request")
+		}
+		unlock, err := lockFriendPair(ctx, repo, req.FromUserID, req.ToUserID)
+		if err != nil {
+			return err
+		}
+		defer unlock()
+		req, err = repo.FindFriendRequest(ctx, requestID)
+		if err != nil {
+			return err
+		}
+		if req == nil {
+			return errf("not_found", "friend request not found")
 		}
 		if req.Status != FriendRequestStatusPending {
 			return errf("forbidden", "friend request is not pending")
@@ -248,6 +272,11 @@ func (s *Service) JoinTeamByCode(ctx context.Context, userID, code string) (Team
 		if inv == nil {
 			return errf("invalid_invite", "invite code is invalid")
 		}
+		unlock, err := lockTeam(ctx, repo, inv.TeamID)
+		if err != nil {
+			return err
+		}
+		defer unlock()
 		found, err := repo.FindTeam(ctx, inv.TeamID)
 		if err != nil {
 			return err
@@ -276,6 +305,10 @@ func (s *Service) JoinTeamByCode(ctx context.Context, userID, code string) (Team
 			Role:     TeamRoleMember,
 			JoinedAt: formatTime(s.now()),
 		}); err != nil {
+			if again, findErr := repo.FindMember(ctx, found.ID, userID); findErr == nil && again != nil {
+				team = *found
+				return nil
+			}
 			return err
 		}
 		team = *found
@@ -391,6 +424,21 @@ func lockFriendPair(ctx context.Context, repo Repository, a, b string) (func(), 
 	case *memoryRepo:
 		store.friendMu.Lock()
 		return store.friendMu.Unlock, nil
+	default:
+		return func() {}, nil
+	}
+}
+
+func lockTeam(ctx context.Context, repo Repository, teamID string) (func(), error) {
+	switch store := repo.(type) {
+	case *pgRepo:
+		if err := store.lockTeam(ctx, teamID); err != nil {
+			return nil, err
+		}
+		return func() {}, nil
+	case *memoryRepo:
+		store.teamMu.Lock()
+		return store.teamMu.Unlock, nil
 	default:
 		return func() {}, nil
 	}

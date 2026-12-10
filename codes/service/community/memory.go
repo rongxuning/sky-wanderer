@@ -8,6 +8,7 @@ import (
 type memoryRepo struct {
 	mu       sync.Mutex
 	friendMu sync.Mutex
+	teamMu   sync.Mutex
 
 	friendRequests []FriendRequest
 	friendships    []Friendship
@@ -128,15 +129,22 @@ func (r *memoryRepo) ListFriendRequestsFrom(_ context.Context, userID string) ([
 }
 
 func (r *memoryRepo) UpdateFriendRequest(_ context.Context, req FriendRequest) error {
+	var err error
 	r.withLock(func() {
 		for i := range r.friendRequests {
-			if r.friendRequests[i].ID == req.ID {
-				r.friendRequests[i] = cloneFriendRequest(req)
+			if r.friendRequests[i].ID != req.ID {
+				continue
+			}
+			if (req.Status == FriendRequestStatusAccepted || req.Status == FriendRequestStatusRejected) &&
+				r.friendRequests[i].Status != FriendRequestStatusPending {
+				err = errf("forbidden", "friend request is not pending")
 				return
 			}
+			r.friendRequests[i] = cloneFriendRequest(req)
+			return
 		}
 	})
-	return nil
+	return err
 }
 
 func (r *memoryRepo) UpsertFriendship(_ context.Context, row Friendship) error {
