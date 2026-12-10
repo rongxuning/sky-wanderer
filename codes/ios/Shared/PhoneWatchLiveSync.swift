@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(HealthKit)
+import HealthKit
+#endif
 
 /// Phone → Watch live workout snapshot. Kept small for WatchConnectivity.
 struct PhoneWatchLiveSnapshot: Codable, Equatable {
@@ -183,6 +186,9 @@ enum PhoneWatchSensorPush {
     static let locationTimestampKey = "locTs"
     /// Compact backlog of older fixes: [[lat, lon, alt, acc, course, ts], ...]
     static let locationTrailKey = "locTrail"
+    static let sessionActiveKey = "live"
+    static let sessionSportKey = "sport"
+    static let sessionStartedAtKey = "t0"
 
     struct Reading: Equatable {
         var heartRate: Double? = nil
@@ -203,6 +209,12 @@ enum PhoneWatchSensorPush {
         var locationTimestamp: TimeInterval? = nil
         /// Older watch fixes queued while the phone was unreachable (oldest first).
         var locationTrail: [[Double]]? = nil
+        /// Watch workout still collecting. `false` means that session has ended.
+        /// Nil on older payloads that only carry metrics.
+        var sessionActive: Bool? = nil
+        var sessionSportRaw: String? = nil
+        /// Unix seconds when the watch workout started. Pairs with `sessionActive`.
+        var sessionStartedAt: TimeInterval? = nil
 
         var hasLocation: Bool {
             guard let latitude, let longitude,
@@ -258,6 +270,15 @@ enum PhoneWatchSensorPush {
         if let trail = reading.locationTrail, !trail.isEmpty {
             body[locationTrailKey] = trail
         }
+        if let sessionActive = reading.sessionActive {
+            body[sessionActiveKey] = sessionActive ? 1 : 0
+        }
+        if let sport = reading.sessionSportRaw, !sport.isEmpty {
+            body[sessionSportKey] = sport
+        }
+        if let started = reading.sessionStartedAt, started.isFinite, started > 0 {
+            body[sessionStartedAtKey] = started
+        }
         guard !body.isEmpty else { return [:] }
         return [key: body]
     }
@@ -280,7 +301,10 @@ enum PhoneWatchSensorPush {
             horizontalAccuracy: finite(body[accuracyKey]),
             courseDegrees: finite(body[courseKey]),
             locationTimestamp: finite(body[locationTimestampKey]),
-            locationTrail: trail
+            locationTrail: trail,
+            sessionActive: flag(body[sessionActiveKey]),
+            sessionSportRaw: body[sessionSportKey] as? String,
+            sessionStartedAt: finite(body[sessionStartedAtKey])
         )
         if reading.heartRate == nil,
            reading.distance == nil,
@@ -296,10 +320,21 @@ enum PhoneWatchSensorPush {
            reading.horizontalAccuracy == nil,
            reading.courseDegrees == nil,
            reading.locationTimestamp == nil,
-           reading.locationTrail == nil {
+           reading.locationTrail == nil,
+           reading.sessionActive == nil,
+           reading.sessionSportRaw == nil,
+           reading.sessionStartedAt == nil {
             return nil
         }
         return reading
+    }
+
+    private static func flag(_ value: Any?) -> Bool? {
+        if let number = value as? NSNumber { return number.boolValue }
+        if let bool = value as? Bool { return bool }
+        if let int = value as? Int { return int != 0 }
+        if let double = value as? Double { return double != 0 }
+        return nil
     }
 
     private static func positive(_ value: Any?) -> Double? {
@@ -324,6 +359,44 @@ enum PhoneWatchSensorPush {
     }
 }
 
+/// Unsent watch fixes. The newest sample is sent as the live coordinate, not in the trail.
+enum WatchLocationBacklog {
+    static let batchLimit = 40
+
+    /// Indexes of stored fixes to attach as `locationTrail`, excluding the newest.
+    static func trailRange(count: Int, acknowledged: Int, limit: Int = batchLimit) -> Range<Int> {
+        guard count >= 2, limit > 0 else { return 0..<0 }
+        let start = min(max(0, acknowledged), count - 1)
+        let end = min(count - 1, start + limit)
+        guard end > start else { return 0..<0 }
+        return start..<end
+    }
+}
+
+/// What the watch does when the phone mirror session ends.
+/// A phone crash ends the mirror without an abort. That must not discard the run.
+enum WatchRemoteEndPolicy {
+    enum Decision: Equatable {
+        /// User finish or an already-saved primary. Leave that path alone.
+        case finishInProgress
+        /// Explicit abort, or the phone never joined the live workout (prewarm cancel).
+        case discard
+        /// Phone had joined, then the mirror vanished. Keep GPS and start a local session.
+        case keep
+    }
+
+    static func decide(
+        phoneJoinedLive: Bool,
+        finishing: Bool,
+        alreadySaved: Bool,
+        explicitAbort: Bool
+    ) -> Decision {
+        if finishing || alreadySaved { return .finishInProgress }
+        if explicitAbort || !phoneJoinedLive { return .discard }
+        return .keep
+    }
+}
+
 /// Phone → watch "save this mirrored session once" and the UUID the watch sends back.
 /// The watch is the primary session. Only that side calls `finishWorkout`, unless the
 /// phone times out and sends `abort` so it can save the mirror itself.
@@ -333,6 +406,10 @@ enum PhoneWatchHealthFinish {
     static let abortMark = "sky.health.abort"
     static let abortedMark = "sky.health.aborted"
     static let busyMark = "sky.health.busy"
+    /// WCSession payload whose value is `requestData` / `resultData` / `abortData`.
+    static let wcKey = "sky.health.wc"
+    /// Phone came back without the track it had already acked. Watch resends from the start.
+    static let replayKey = "sky.loc.replay"
     /// `MirroredFinishWait` resume value when the watch discarded and did not save.
     static let abortedToken = "sky.health.aborted"
     /// Watch is inside `finishWorkout`. The phone must not save its mirror yet.
@@ -344,13 +421,20 @@ enum PhoneWatchHealthFinish {
     struct Request: Equatable {
         var sport: SportKind
         var startPin: GeoPoint?
+        /// Watch writes its GPS log into Health. Set when the phone has no track of its own.
+        var saveRoute: Bool = false
     }
 
-    static func requestData(sport: SportKind, startPin: GeoPoint?) -> Data {
+    private static let routeKey = "route"
+
+    static func requestData(sport: SportKind, startPin: GeoPoint?, saveRoute: Bool = false) -> Data {
         var body: [String: String] = [
             requestMark: "1",
             sportKey: sport.rawValue
         ]
+        if saveRoute {
+            body[routeKey] = "1"
+        }
         if let pin = startPin.flatMap({
             GeoPoint.valid(latitude: $0.latitude, longitude: $0.longitude, altitude: $0.altitude, timestamp: $0.timestamp)
         }) {
@@ -368,8 +452,26 @@ enum PhoneWatchHealthFinish {
     static func parseRequest(_ data: Data) -> Request? {
         guard let body = json(data), body[requestMark] == "1" else { return nil }
         let sport = SportKind(rawValue: body[sportKey] ?? "") ?? .other
-        return Request(sport: sport, startPin: pin(body[pinKey]))
+        return Request(sport: sport, startPin: pin(body[pinKey]), saveRoute: body[routeKey] == "1")
     }
+
+#if canImport(HealthKit)
+    /// Ends a phone-side mirror and tells the watch this was intentional.
+    /// A mirror that dies without this abort is a phone crash, not a user stop.
+    static func stopRemote(_ session: HKWorkoutSession) {
+        #if os(iOS)
+        if session.type == .mirrored {
+            session.sendToRemoteWorkoutSession(data: abortData()) { _, _ in }
+        }
+        #endif
+        switch session.state {
+        case .ended, .stopped:
+            return
+        default:
+            session.end()
+        }
+    }
+#endif
 
     static func resultData(uuid: String) -> Data {
         let body = [resultMark: "1", uuidKey: uuid]

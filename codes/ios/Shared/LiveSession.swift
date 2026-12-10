@@ -163,6 +163,16 @@ final class LiveSession: ObservableObject {
     /// Set when the mirrored session fails while a promote confirm window is open.
     private var promotionAborted = false
     private static let watchPromoteConfirmSeconds: TimeInterval = 8
+    /// Phone GPS radio kept on only so iOS does not suspend a watch-sourced workout.
+    /// Fixes from this manager are not written into the track.
+    private var keepingAlive = false
+    /// Mirrored Health session already ended. Finish goes to the watch over WatchConnectivity.
+    private var shouldFinishWatchOverConnectivity = false
+    /// Watch `didFail` while the watch may still be recording. Demote only if pushes stop.
+    private var watchFailureTask: Task<Void, Never>?
+    private var lastWatchPushAt = Date.distantPast
+    /// Second `stopLocal` (watch end racing the complete button) returns this row.
+    private var stoppedRecord: WorkoutRecord?
     private var teammatesStarted = false
     /// Every accepted point. Display uses a downsample of this.
     private var recordedRoute: [GeoPoint] = []
@@ -190,6 +200,9 @@ final class LiveSession: ObservableObject {
         self.sensorSource = sensorSource
         simPoint = MapOrigin.fallback
     }
+
+    /// Wall-clock start. The phone uses it to ignore a stale "workout ended" push.
+    var workoutStartedAt: Date { startedAt }
 
     var currentSplit: KilometerSplit {
         let deltaDistance = max(0, distanceMeters - splitStartDistance)
@@ -297,7 +310,9 @@ final class LiveSession: ObservableObject {
 
     /// After GO arming settles: start phone→watch upgrade polling when still phone-sourced.
     private func finishStartArming() {
-        if sensorSource == .phone {
+        if sensorSource == .watch {
+            startWatchKeepAlive()
+        } else if sensorSource == .phone {
             startWatchUpgradeMonitor()
         }
         scheduleTeammates()
@@ -380,6 +395,9 @@ final class LiveSession: ObservableObject {
             refreshDistance()
         }
         if sensorSource == .watch {
+            lastWatchPushAt = Date()
+            watchFailureTask?.cancel()
+            watchFailureTask = nil
             applyWatchLocationPush(reading)
         }
         if metricsTouched {
@@ -392,7 +410,7 @@ final class LiveSession: ObservableObject {
         if let trail = reading.locationTrail {
             for row in trail {
                 if let fix = Self.location(fromTrailRow: row) {
-                    applyTrainingFix(fix)
+                    applyTrainingFix(fix, fromWatch: true)
                 }
             }
         }
@@ -410,7 +428,7 @@ final class LiveSession: ObservableObject {
             speed: -1,
             timestamp: timestamp
         )
-        applyTrainingFix(fix)
+        applyTrainingFix(fix, fromWatch: true)
         watchSyncStale = false
     }
 
@@ -473,18 +491,18 @@ final class LiveSession: ObservableObject {
         WatchMirrorGate.shared.onLateMirror = { [weak self] session in
             Task { @MainActor in
                 guard let self else {
-                    session.end()
+                    PhoneWatchHealthFinish.stopRemote(session)
                     return
                 }
                 guard self.phase == .running, !self.leavingApple else {
-                    session.end()
+                    PhoneWatchHealthFinish.stopRemote(session)
                     return
                 }
                 if self.recorderBusy {
                     if self.pendingMirror == nil {
                         self.pendingMirror = session
                     } else {
-                        session.end()
+                        PhoneWatchHealthFinish.stopRemote(session)
                     }
                     return
                 }
@@ -502,7 +520,9 @@ final class LiveSession: ObservableObject {
     }
 
     private func dropPendingMirror() {
-        pendingMirror?.end()
+        if let pending = pendingMirror {
+            PhoneWatchHealthFinish.stopRemote(pending)
+        }
         pendingMirror = nil
     }
 
@@ -532,7 +552,7 @@ final class LiveSession: ObservableObject {
     private func promoteToWatch(session: HKWorkoutSession) async {
         #if os(iOS)
         guard phase == .running, !leavingApple, sensorSource == .phone else {
-            session.end()
+            PhoneWatchHealthFinish.stopRemote(session)
             return
         }
         promotionConfirmed = false
@@ -557,13 +577,14 @@ final class LiveSession: ObservableObject {
         while Date() < deadline {
             if leavingApple || phase != .running || promotionAborted { return }
             if promotionConfirmed {
-                sensorSource = .watch
                 stopLocationUpdates()
+                sensorSource = .watch
                 pedometer.stopUpdates()
                 preferWatchMetrics = true
                 watchSyncStale = false
                 statusText = ""
                 cancelWatchPromoteMonitor()
+                startWatchKeepAlive()
                 return
             }
             try? await Task.sleep(nanoseconds: 200_000_000)
@@ -645,7 +666,7 @@ final class LiveSession: ObservableObject {
         recorderBusy = true
         defer { recorderBusy = false }
         guard phase == .running, !leavingApple, !simulating else {
-            mirrored.end()
+            PhoneWatchHealthFinish.stopRemote(mirrored)
             return false
         }
         if preferWatchMetrics {
@@ -715,7 +736,9 @@ final class LiveSession: ObservableObject {
         banked = elapsed
         runningSince = nil
         paused = true
-        stopLocationUpdates()
+        if sensorSource == .phone {
+            stopLocationUpdates()
+        }
         lastLocation = nil
         lastAltitude = nil
         // Drop the altitude baseline so resume does not credit pause-time GPS
@@ -760,9 +783,12 @@ final class LiveSession: ObservableObject {
     /// Stops sensors and builds the local record. Keeps the HealthKit builder open so the
     /// caller can save to Sky first, then `commitHealthWrite()` or `abandonHealthWrite()`.
     func stopLocal() -> WorkoutRecord {
+        if let stoppedRecord { return stoppedRecord }
         // Mark leaving / finished before tearing down the recorder so an onFailure
         // during discard / finish cannot demote watch→phone.
         leavingApple = true
+        watchFailureTask?.cancel()
+        watchFailureTask = nil
         cancelWatchPromoteMonitor()
         awaitingPromoteConfirm = false
         let stoppedAt: Date
@@ -779,6 +805,7 @@ final class LiveSession: ObservableObject {
         timer?.invalidate()
         pedometer.stopUpdates()
         seedIndoorStartPinIfNeeded()
+        stopKeepAlive()
         stopLocationUpdates()
         stopAltimeter()
         heartProbe.stop()
@@ -796,12 +823,23 @@ final class LiveSession: ObservableObject {
         sync.stop()
         liveActivity?.endLive()
         watchMirror?.endLive()
-        return makeRecord(healthID: nil, stoppedAt: stoppedAt)
+        let record = makeRecord(healthID: nil, stoppedAt: stoppedAt)
+        stoppedRecord = record
+        return record
     }
 
     /// Writes the open builder into Health / Fitness. Call only after the local Sky row is saved.
     @discardableResult
     func commitHealthWrite() async -> String? {
+        #if os(iOS)
+        if sensorSource == .watch, shouldFinishWatchOverConnectivity || recorder.needsRemoteWatchFinish {
+            shouldFinishWatchOverConnectivity = false
+            healthCommitPending = false
+            usedApple = false
+            recorder.releaseEndedMirror()
+            return await finishWatchOverConnectivity()
+        }
+        #endif
         guard healthCommitPending else { return nil }
         healthCommitPending = false
         usedApple = false
@@ -811,6 +849,45 @@ final class LiveSession: ObservableObject {
             statusText = routeSaveWarning ?? ""
         }
         return outcome.healthID
+    }
+
+    #if os(iOS)
+    /// The phone mirror is already dead. The watch still holds the workout.
+    private func finishWatchOverConnectivity() async -> String? {
+        let route = recordedRoute
+        let id = await WatchLink.shared.requestWatchFinish(
+            sport: sport,
+            startPin: route.first,
+            saveRoute: true
+        )
+        return id
+    }
+    #endif
+
+    /// Phone was killed and came back while the watch was still recording.
+    func joinRunningWatch(startedAt start: Date) {
+        guard phase == .idle else { return }
+        phase = .running
+        startedAt = start
+        runningSince = start
+        banked = 0
+        elapsed = movingTime(at: Date())
+        shouldFinishWatchOverConnectivity = true
+        preferWatchMetrics = true
+        heartSource = .watch
+        simulating = false
+        wireCallbacks()
+        startTimer()
+        startHeartProbe()
+        startWatchKeepAlive()
+        #if os(iOS)
+        WatchLink.shared.requestTrailReplay()
+        #endif
+        publishLive()
+    }
+
+    func ingestWatchReading(_ reading: PhoneWatchSensorPush.Reading) {
+        applySensorPush(reading)
     }
 
     /// Drops the open builder without writing to Health. No-op when already committed.
@@ -899,9 +976,31 @@ final class LiveSession: ObservableObject {
         startTeammates(at: MapOrigin.fallback)
     }
 
+    /// Watch pushes kept arriving, so this was a dropped mirror rather than a dead watch.
+    /// If they stop, the watch workout itself failed and the phone takes over.
+    private func scheduleWatchFailureDemotion() {
+        watchFailureTask?.cancel()
+        let mark = Date()
+        watchFailureTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 20_000_000_000)
+            guard let self, !Task.isCancelled else { return }
+            guard self.phase == .running, !self.leavingApple, self.sensorSource == .watch else { return }
+            if self.lastWatchPushAt > mark {
+                if self.recorder.needsRemoteWatchFinish {
+                    self.shouldFinishWatchOverConnectivity = true
+                    self.usedApple = false
+                }
+                return
+            }
+            self.demoteWatchToPhone(status: "手表锻炼中断，已改用手机")
+        }
+    }
+
     /// Watch → phone demotion after abnormal mirrored workout failure while still running.
     private func demoteWatchToPhone(status: String) {
         guard phase == .running, !leavingApple, sensorSource == .watch else { return }
+        stopKeepAlive()
+        stopLocationUpdates()
         sensorSource = .phone
         preferWatchMetrics = false
         watchSyncStale = false
@@ -945,7 +1044,7 @@ final class LiveSession: ObservableObject {
                 guard let self, self.phase == .running, !self.simulating, !self.leavingApple else { return }
                 // Abnormal watch workout failure only — never demote on user stop / teardown.
                 if self.sensorSource == .watch {
-                    self.demoteWatchToPhone(status: "手表锻炼中断，已改用手机")
+                    self.scheduleWatchFailureDemotion()
                     return
                 }
                 // Promote confirm window (still phone-sourced, watch metrics preferred).
@@ -974,20 +1073,33 @@ final class LiveSession: ObservableObject {
                 self.beginSimulation("锻炼中断（\(message)），已改用本地模拟")
             }
         }
+        recorder.onEnded = { [weak self] in
+            Task { @MainActor in
+                guard let self, self.phase == .running, !self.leavingApple, self.sensorSource == .watch else { return }
+                // The watch keeps the workout. Do not open phone GPS over the hole.
+                self.shouldFinishWatchOverConnectivity = true
+                self.usedApple = false
+                self.watchFailureTask?.cancel()
+                self.watchFailureTask = nil
+            }
+        }
         locationProxy.onLocation = { [weak self] location in
             Task { @MainActor in
                 guard let self else { return }
-                // Watch-sourced track comes only from sensor push; stop any leftover phone GPS.
-                if self.sensorSource != .phone {
-                    self.stopLocationUpdates()
-                    return
-                }
+                // Watch-sourced track comes only from sensor push. The manager may
+                // still be running so the phone process is not suspended.
+                guard self.sensorSource == .phone else { return }
                 self.apply(location)
             }
         }
         locationProxy.onAuthorization = { [weak self] manager in
             Task { @MainActor in
-                guard let self, self.sensorSource == .phone else { return }
+                guard let self else { return }
+                if self.sensorSource == .watch, self.keepingAlive {
+                    self.startWatchKeepAlive()
+                    return
+                }
+                guard self.sensorSource == .phone else { return }
                 if self.sport.usesOutdoorLocation {
                     self.enableBackgroundLocation(manager)
                 } else {
@@ -1157,7 +1269,33 @@ final class LiveSession: ObservableObject {
         ) != nil
     }
 
+    /// Keeps the phone process alive while the watch owns the track.
+    /// `location` is the only background mode iOS App Store allows here, and it
+    /// does nothing unless this manager is actually updating.
+    private func startWatchKeepAlive() {
+        #if os(iOS)
+        guard sensorSource == .watch, phase == .running, !leavingApple else { return }
+        keepingAlive = true
+        location.delegate = locationProxy
+        location.activityType = .fitness
+        location.pausesLocationUpdatesAutomatically = false
+        location.desiredAccuracy = kCLLocationAccuracyHundredMeters
+        location.distanceFilter = 50
+        location.requestWhenInUseAuthorization()
+        let status = location.authorizationStatus
+        guard status == .authorizedAlways || status == .authorizedWhenInUse else { return }
+        location.allowsBackgroundLocationUpdates = true
+        location.showsBackgroundLocationIndicator = true
+        location.startUpdatingLocation()
+        #endif
+    }
+
+    private func stopKeepAlive() {
+        keepingAlive = false
+    }
+
     private func stopLocationUpdates() {
+        guard !keepingAlive else { return }
         location.stopUpdatingLocation()
         #if os(iOS)
         location.allowsBackgroundLocationUpdates = false
@@ -1329,9 +1467,13 @@ final class LiveSession: ObservableObject {
     }
 
     /// Shared outdoor/indoor track filter for phone GPS and watch-pushed fixes.
-    private func applyTrainingFix(_ location: CLLocation) {
+    private func applyTrainingFix(_ location: CLLocation, fromWatch: Bool = false) {
         guard phase == .running, !paused, !simulating, !leavingApple else { return }
         guard location.horizontalAccuracy >= 0 else { return }
+        if let previous = lastLocation,
+           location.timestamp.timeIntervalSince(previous.timestamp) < -0.05 {
+            return
+        }
         let fix = GeoPoint(
             latitude: location.coordinate.latitude,
             longitude: location.coordinate.longitude,
@@ -1365,11 +1507,18 @@ final class LiveSession: ObservableObject {
         accuracyMeters = location.horizontalAccuracy
         let firstFix = lastLocation == nil
         let moved = lastLocation.map { location.distance(from: $0) } ?? 0
+        let elapsedGap = lastLocation.map { location.timestamp.timeIntervalSince($0.timestamp) } ?? 0
+        let accuracyLimit = fromWatch
+            ? TrackNoise.maxWatchHorizontalAccuracyMeters
+            : TrackNoise.maxHorizontalAccuracyMeters
+        let stepLimit = TrackNoise.stepLimit(movedMeters: moved, elapsed: elapsedGap, fromWatch: fromWatch)
         let advancesTrack = TrackNoise.acceptsTrackFix(
             horizontalAccuracy: location.horizontalAccuracy,
             speedMetersPerSecond: location.speed,
             movedMeters: moved,
-            isFirst: firstFix
+            isFirst: firstFix,
+            accuracyLimit: accuracyLimit,
+            maxStep: stepLimit
         )
         guard advancesTrack else {
             if location.altitude.isFinite {
@@ -1378,9 +1527,9 @@ final class LiveSession: ObservableObject {
             // Gap / teleport: re-anchor so the next real step can be accepted.
             // Without this, every later fix stays ≥ maxStep from a stale lastLocation
             // and the track freezes for the rest of the session.
-            if moved >= TrackNoise.maxStepMeters,
+            if moved >= stepLimit,
                location.horizontalAccuracy >= 0,
-               location.horizontalAccuracy < TrackNoise.maxHorizontalAccuracyMeters {
+               location.horizontalAccuracy < accuracyLimit {
                 lastLocation = location
                 noteCourse(from: nil, to: location, moved: moved)
             }

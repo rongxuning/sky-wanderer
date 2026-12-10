@@ -137,7 +137,18 @@ struct WatchPhoneLiveView: View {
                 cadence: snap.cadence,
                 altitudeMeters: snap.altitudeMeters,
                 paused: snap.paused,
-                status: "手机同步"
+                status: "手机同步",
+                onEnd: {
+                    Task {
+                        await WatchMirroredWorkout.shared.finishFromPhone(
+                            PhoneWatchHealthFinish.Request(
+                                sport: mirror.snapshot.sport,
+                                startPin: nil,
+                                saveRoute: true
+                            )
+                        )
+                    }
+                }
             )
             .background(CanvasBackground())
             WatchLiveMapPage(

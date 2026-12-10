@@ -163,12 +163,108 @@ near(fixDecoded?.locationTimestamp ?? -1, 1_700_000_000, 0.001, "location timest
 check(fixDecoded?.locationTrail?.count == 1, "location trail round-trip")
 near(fixDecoded?.locationTrail?.first?[0] ?? -1, 31.239, 0.0001, "trail lat")
 
+var withSession = PhoneWatchSensorPush.Reading(
+    heartRate: 149,
+    sessionActive: true,
+    sessionSportRaw: SportKind.outdoorRunning.rawValue,
+    sessionStartedAt: 1_765_000_000
+)
+let sessionDecoded = PhoneWatchSensorPush.parse(PhoneWatchSensorPush.message(withSession))
+check(sessionDecoded?.sessionActive == true, "watch session stays active")
+check(sessionDecoded?.sessionSportRaw == SportKind.outdoorRunning.rawValue, "watch session sport")
+near(sessionDecoded?.sessionStartedAt ?? -1, 1_765_000_000, 0.001, "watch session start")
+var ended = PhoneWatchSensorPush.Reading(sessionActive: false, sessionStartedAt: 1_765_000_000)
+let endedDecoded = PhoneWatchSensorPush.parse(PhoneWatchSensorPush.message(ended))
+check(endedDecoded?.sessionActive == false, "ended watch session is explicit")
+
+check(WatchLocationBacklog.trailRange(count: 1, acknowledged: 0) == 0..<0, "one fix is the live point, not a trail")
+check(WatchLocationBacklog.trailRange(count: 3, acknowledged: 0) == 0..<2, "trail excludes the newest fix")
+check(WatchLocationBacklog.trailRange(count: 100, acknowledged: 0) == 0..<40, "trail batch is capped")
+check(WatchLocationBacklog.trailRange(count: 100, acknowledged: 40) == 40..<80, "next trail starts at the ack")
+check(WatchLocationBacklog.trailRange(count: 50, acknowledged: 49) == 0..<0, "nothing older than the newest remains")
+
+check(
+    WatchRemoteEndPolicy.decide(phoneJoinedLive: true, finishing: false, alreadySaved: false, explicitAbort: false) == .keep,
+    "phone crash after GO keeps the watch workout"
+)
+check(
+    WatchRemoteEndPolicy.decide(phoneJoinedLive: false, finishing: false, alreadySaved: false, explicitAbort: false) == .discard,
+    "prewarm cancel discards"
+)
+check(
+    WatchRemoteEndPolicy.decide(phoneJoinedLive: true, finishing: false, alreadySaved: false, explicitAbort: true) == .discard,
+    "explicit abort discards"
+)
+check(
+    WatchRemoteEndPolicy.decide(phoneJoinedLive: true, finishing: true, alreadySaved: false, explicitAbort: false) == .finishInProgress,
+    "remote end during finish does not discard"
+)
+check(
+    WatchRemoteEndPolicy.decide(phoneJoinedLive: true, finishing: false, alreadySaved: true, explicitAbort: true) == .finishInProgress,
+    "saved primary is not discarded"
+)
+
+check(
+    TrackNoise.acceptsTrackFix(
+        horizontalAccuracy: 40,
+        speedMetersPerSecond: -1,
+        movedMeters: 0,
+        isFirst: true,
+        accuracyLimit: TrackNoise.maxWatchHorizontalAccuracyMeters
+    ),
+    "watch fix coarser than 20m still starts a track"
+)
+check(
+    !TrackNoise.acceptsTrackFix(horizontalAccuracy: 40, speedMetersPerSecond: -1, movedMeters: 0, isFirst: true),
+    "phone track still rejects a 40m fix"
+)
+let watchGap = TrackNoise.stepLimit(movedMeters: 50, elapsed: 10, fromWatch: true)
+check(
+    TrackNoise.acceptsTrackFix(
+        horizontalAccuracy: 12,
+        speedMetersPerSecond: -1,
+        movedMeters: 50,
+        isFirst: false,
+        accuracyLimit: TrackNoise.maxWatchHorizontalAccuracyMeters,
+        maxStep: watchGap
+    ),
+    "a 50m watch gap at running speed is kept"
+)
+check(
+    !TrackNoise.acceptsTrackFix(
+        horizontalAccuracy: 12,
+        speedMetersPerSecond: 3,
+        movedMeters: 50,
+        isFirst: false,
+        maxStep: TrackNoise.stepLimit(movedMeters: 50, elapsed: 10, fromWatch: false)
+    ),
+    "phone GPS still rejects a 50m jump"
+)
+check(
+    !TrackNoise.acceptsTrackFix(
+        horizontalAccuracy: 12,
+        speedMetersPerSecond: -1,
+        movedMeters: 500,
+        isFirst: false,
+        maxStep: TrackNoise.stepLimit(movedMeters: 500, elapsed: 10, fromWatch: true)
+    ),
+    "a teleport is not a watch gap"
+)
+
+let routeRequest = PhoneWatchHealthFinish.requestData(
+    sport: .outdoorRunning,
+    startPin: nil,
+    saveRoute: true
+)
+check(PhoneWatchHealthFinish.parseRequest(routeRequest)?.saveRoute == true, "finish request can ask the watch to save the route")
+
 let finishRequest = PhoneWatchHealthFinish.requestData(
     sport: .trailRunning,
     startPin: GeoPoint(latitude: 31.2, longitude: 121.5, altitude: 4, timestamp: nil)
 )
 let parsedRequest = PhoneWatchHealthFinish.parseRequest(finishRequest)
 check(parsedRequest?.sport == .trailRunning, "finish request carries the sport")
+check(parsedRequest?.saveRoute == false, "existing finish request does not save the watch route")
 near(parsedRequest?.startPin?.latitude ?? 0, 31.2, 0.000001, "finish request pin latitude")
 check(PhoneWatchHealthFinish.parseResult(finishRequest) == nil, "a finish request is not a result")
 let finishResult = PhoneWatchHealthFinish.resultData(uuid: "ABC-1")

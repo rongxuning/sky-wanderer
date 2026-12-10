@@ -169,6 +169,12 @@ struct SkyHome: View {
             guard token > 0 else { return }
             returnToRecords()
         }
+        .onChange(of: app.resumeWorkoutToken) { _, token in
+            guard token > 0 else { return }
+            tab = .training
+            trainingPath = NavigationPath()
+            trainingPath.append(TrainRoute.live)
+        }
         .onChange(of: app.isLoggedIn) { _, loggedIn in
             showLogin = false
             guard !loggedIn else { return }
