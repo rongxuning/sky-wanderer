@@ -10,6 +10,149 @@ struct ElevationSample: Identifiable {
     var changeMeters: Double
 }
 
+/// Which climb total a saved route uses. Live GPS always stays on `step`.
+enum RouteClimbMethod: String, Codable, Hashable {
+    /// A 3 m step from a baseline. Phone GPS flutter and tracks whose altitude changes smoothly.
+    case step
+    /// Samples every 10 m and averages across 100 m. Imported tracks whose altitude jumps between neighbors.
+    case smoothed
+}
+
+/// Climb and descent for a stored route. `step` matches live GPS. `smoothed` drops DEM spikes
+/// that a 3 m gate still counts, because those spikes are taller than the gate.
+enum RouteClimb {
+    static let sampleMeters = 10.0
+    static let smoothMeters = 100.0
+    /// Grade steeper than this between neighboring points is a spike, not a trail.
+    static let spikeGrade = 0.45
+    /// Share of compared steps that must be spikes before smoothing is considered.
+    static let spikeShare = 0.03
+    /// Step totals must exceed the smoothed total by this ratio, plus `inflationGapMeters`.
+    static let inflationRatio = 1.35
+    static let inflationGapMeters = 40.0
+
+    static func totals(along points: [GeoPoint], method: RouteClimbMethod) -> (gain: Double, loss: Double) {
+        let prefix = prefix(along: points, method: method)
+        return (prefix.gain.last ?? 0, prefix.loss.last ?? 0)
+    }
+
+    /// Running climb and descent. Index `i` is the total from the route start to that point
+    /// on one profile of the whole track. A segment is the difference of two indexes.
+    static func prefix(along points: [GeoPoint], method: RouteClimbMethod) -> (gain: [Double], loss: [Double]) {
+        switch method {
+        case .step:
+            return stepPrefix(points)
+        case .smoothed:
+            return smoothedPrefix(points)
+        }
+    }
+
+    /// `smoothed` when neighboring altitudes spike and that inflates the 3 m total.
+    /// Short or smooth tracks stay on `step`.
+    static func choose(along points: [GeoPoint]) -> RouteClimbMethod {
+        guard points.count >= 8 else { return .step }
+        var steep = 0
+        var compared = 0
+        for index in 1..<points.count {
+            let distance = RouteStats.metersBetween(points[index - 1], points[index])
+            guard distance >= 0.5 else { continue }
+            compared += 1
+            let grade = abs(points[index].altitude - points[index - 1].altitude) / distance
+            if grade > spikeGrade { steep += 1 }
+        }
+        guard compared >= 20 else { return .step }
+        guard Double(steep) / Double(compared) >= spikeShare else { return .step }
+        let stepped = totals(along: points, method: .step)
+        let smoothed = totals(along: points, method: .smoothed)
+        let gainInflated = stepped.gain > smoothed.gain * inflationRatio + inflationGapMeters
+        let lossInflated = stepped.loss > smoothed.loss * inflationRatio + inflationGapMeters
+        return (gainInflated || lossInflated) ? .smoothed : .step
+    }
+
+    private static func stepPrefix(_ points: [GeoPoint]) -> (gain: [Double], loss: [Double]) {
+        var gain = Array(repeating: 0.0, count: points.count)
+        var loss = Array(repeating: 0.0, count: points.count)
+        guard points.count >= 2 else { return (gain, loss) }
+        var totals = ElevationNoise.Totals()
+        ElevationNoise.note(altitude: points[0].altitude, verticalAccuracy: 0, into: &totals)
+        for index in 1..<points.count {
+            ElevationNoise.note(altitude: points[index].altitude, verticalAccuracy: 0, into: &totals)
+            gain[index] = totals.gainMeters
+            loss[index] = totals.lossMeters
+        }
+        return (gain, loss)
+    }
+
+    /// Elevation every 10 m, then a centered 100 m average, then the rise and fall of that curve.
+    private static func smoothedPrefix(_ points: [GeoPoint]) -> (gain: [Double], loss: [Double]) {
+        let count = points.count
+        var gain = Array(repeating: 0.0, count: count)
+        var loss = Array(repeating: 0.0, count: count)
+        guard count >= 2 else { return (gain, loss) }
+        var traveled = Array(repeating: 0.0, count: count)
+        for index in 1..<count {
+            traveled[index] = traveled[index - 1] + RouteStats.metersBetween(points[index - 1], points[index])
+        }
+        let total = traveled[count - 1]
+        guard total > 0 else { return (gain, loss) }
+
+        var samples: [Double] = []
+        var cursor = 0.0
+        var index = 0
+        while cursor <= total + 0.000_001 {
+            while index < count - 1, traveled[index + 1] < cursor {
+                index += 1
+            }
+            if index >= count - 1 {
+                samples.append(points[count - 1].altitude)
+                break
+            }
+            let span = traveled[index + 1] - traveled[index]
+            let fraction = span == 0 ? 0 : (cursor - traveled[index]) / span
+            let altitude = points[index].altitude + fraction * (points[index + 1].altitude - points[index].altitude)
+            samples.append(altitude)
+            cursor += sampleMeters
+        }
+        guard samples.count >= 2 else { return (gain, loss) }
+
+        let window = max(1, Int((smoothMeters / sampleMeters).rounded()) + 1)
+        let half = window / 2
+        var cumulative = [0.0]
+        cumulative.reserveCapacity(samples.count + 1)
+        for sample in samples {
+            cumulative.append(cumulative[cumulative.count - 1] + sample)
+        }
+        var smooth = Array(repeating: 0.0, count: samples.count)
+        for slot in samples.indices {
+            let start = max(0, slot - half)
+            let end = min(samples.count, slot + half + 1)
+            smooth[slot] = (cumulative[end] - cumulative[start]) / Double(end - start)
+        }
+        var sampleGain = Array(repeating: 0.0, count: smooth.count)
+        var sampleLoss = Array(repeating: 0.0, count: smooth.count)
+        for slot in 1..<smooth.count {
+            let delta = smooth[slot] - smooth[slot - 1]
+            if delta > 0 {
+                sampleGain[slot] = sampleGain[slot - 1] + delta
+                sampleLoss[slot] = sampleLoss[slot - 1]
+            } else {
+                sampleGain[slot] = sampleGain[slot - 1]
+                sampleLoss[slot] = sampleLoss[slot - 1] - delta
+            }
+        }
+        let lastSlot = smooth.count - 1
+        for pointIndex in 0..<count {
+            let raw = traveled[pointIndex] / sampleMeters
+            let lower = min(lastSlot, max(0, Int(raw)))
+            let upper = min(lastSlot, lower + 1)
+            let fraction = min(1, max(0, raw - Double(lower)))
+            gain[pointIndex] = sampleGain[lower] + (sampleGain[upper] - sampleGain[lower]) * fraction
+            loss[pointIndex] = sampleLoss[lower] + (sampleLoss[upper] - sampleLoss[lower]) * fraction
+        }
+        return (gain, loss)
+    }
+}
+
 /// Phone GPS and GPX altitudes both flutter. Climb/descent waits for a real step
 /// past this gap from a baseline before counting meters.
 enum ElevationNoise {
@@ -300,15 +443,15 @@ enum RouteStats {
         return total
     }
 
-    static func ascent(_ points: [GeoPoint]) -> Double {
+    static func ascent(_ points: [GeoPoint], method: RouteClimbMethod = .step) -> Double {
         guard points.count >= 2 else { return 0 }
-        return ElevationNoise.totals(along: points).gainMeters
+        return RouteClimb.totals(along: points, method: method).gain
     }
 
-    /// Meters of elevation lost. The same step rule as `ascent`, in the other direction.
-    static func descent(_ points: [GeoPoint]) -> Double {
+    /// Meters of elevation lost. The same rule as `ascent`, in the other direction.
+    static func descent(_ points: [GeoPoint], method: RouteClimbMethod = .step) -> Double {
         guard points.count >= 2 else { return 0 }
-        return ElevationNoise.totals(along: points).lossMeters
+        return RouteClimb.totals(along: points, method: method).loss
     }
 
     static func metersBetween(_ start: GeoPoint, _ end: GeoPoint) -> Double {
@@ -731,7 +874,11 @@ enum RouteCheckpoints {
     /// Cumulative figures run from the first track point to the point this waypoint snaps to.
     /// Segment figures run from the previous waypoint's snapped point. The first row uses the
     /// route start as that previous point, so its segment is start → this waypoint.
-    static func progress(waypoints: [RouteWaypoint], points: [GeoPoint]) -> [RouteWaypointProgress] {
+    static func progress(
+        waypoints: [RouteWaypoint],
+        points: [GeoPoint],
+        method: RouteClimbMethod = .step
+    ) -> [RouteWaypointProgress] {
         let placed: [(offset: Int, index: Int, waypoint: RouteWaypoint)] = waypoints.enumerated().compactMap { offset, waypoint in
             guard isValid(waypoint) else { return nil }
             let index = points.isEmpty ? 0 : nearestPointIndex(waypoint, points: points)
@@ -741,8 +888,8 @@ enum RouteCheckpoints {
             return lhs.offset < rhs.offset
         }
         let traveled = cumulative(points)
-        let climbed = prefixElevation(points, loss: false)
-        let dropped = prefixElevation(points, loss: true)
+        let climbed = prefixElevation(points, loss: false, method: method)
+        let dropped = prefixElevation(points, loss: true, method: method)
         return placed.enumerated().map { order, item in
             let index = traveled.indices.contains(item.index) ? item.index : 0
             let previousIndex: Int
@@ -781,17 +928,21 @@ enum RouteCheckpoints {
     /// so the pager can show 起点 and 终点 as two pages.
     /// Segment figures are that last snapped point to the track end.
     /// Cumulative figures are the whole track from `RouteStats`, not the totals card.
-    static func finish(waypoints: [RouteWaypoint], points: [GeoPoint]) -> RouteFinishProgress? {
+    static func finish(
+        waypoints: [RouteWaypoint],
+        points: [GeoPoint],
+        method: RouteClimbMethod = .step
+    ) -> RouteFinishProgress? {
         guard points.count >= 2 else { return nil }
-        let rows = progress(waypoints: waypoints, points: points)
+        let rows = progress(waypoints: waypoints, points: points, method: method)
         guard let last = rows.last else { return nil }
-        let drawn = layout(waypoints: waypoints, points: points)
+        let drawn = layout(waypoints: waypoints, points: points, method: method)
         let syntheticEnd = drawn.marks.last.map { $0.synthetic && $0.id == "end" } ?? false
         let combinedOnEnd = isCombinedStartFinish(name: last.name)
         guard syntheticEnd || combinedOnEnd else { return nil }
         let distance = RouteStats.distance(points)
-        let ascent = RouteStats.ascent(points)
-        let descent = RouteStats.descent(points)
+        let ascent = RouteStats.ascent(points, method: method)
+        let descent = RouteStats.descent(points, method: method)
         // Combined 起终点 on the end already owns the full cumulative; the finish segment
         // starts after the previous real card (or the route start when it is alone).
         let prior = combinedOnEnd ? rows.dropLast().last : last
@@ -827,10 +978,14 @@ enum RouteCheckpoints {
 
     /// Real checkpoints, plus 起点 / 终点 when those ends are not already waypoints.
     /// No marks at all when the route has no checkpoints.
-    static func layout(waypoints: [RouteWaypoint], points: [GeoPoint]) -> RouteCheckpointLayout {
-        let key = memoKey(waypoints: waypoints, points: points)
+    static func layout(
+        waypoints: [RouteWaypoint],
+        points: [GeoPoint],
+        method: RouteClimbMethod = .step
+    ) -> RouteCheckpointLayout {
+        let key = memoKey(waypoints: waypoints, points: points, method: method)
         if let memo, memo.key == key { return memo.layout }
-        let built = build(waypoints: waypoints, points: points)
+        let built = build(waypoints: waypoints, points: points, method: method)
         memo = Memo(key: key, layout: built)
         return built
     }
@@ -842,7 +997,11 @@ enum RouteCheckpoints {
 
     private static var memo: Memo?
 
-    private static func build(waypoints: [RouteWaypoint], points: [GeoPoint]) -> RouteCheckpointLayout {
+    private static func build(
+        waypoints: [RouteWaypoint],
+        points: [GeoPoint],
+        method: RouteClimbMethod
+    ) -> RouteCheckpointLayout {
         guard points.count >= 2 else { return .empty }
         let traveled = cumulative(points)
         let origin = points[0].altitude
@@ -876,7 +1035,7 @@ enum RouteCheckpoints {
         if real[real.count - 1].snappedIndex != last {
             real.append(endpoint(name: "终点", point: points[last], index: last, traveled: traveled, origin: origin, id: "end"))
         }
-        return RouteCheckpointLayout(marks: real, segments: segments(marks: real, points: points))
+        return RouteCheckpointLayout(marks: real, segments: segments(marks: real, points: points, method: method))
     }
 
     static func nearestPointIndex(_ waypoint: RouteWaypoint, points: [GeoPoint]) -> Int {
@@ -933,13 +1092,17 @@ enum RouteCheckpoints {
         }
     }
 
-    private static func segments(marks: [RouteCheckpointMark], points: [GeoPoint]) -> [RouteSegmentSummary] {
+    private static func segments(
+        marks: [RouteCheckpointMark],
+        points: [GeoPoint],
+        method: RouteClimbMethod
+    ) -> [RouteSegmentSummary] {
         guard marks.count >= 2 else { return [] }
         // Same running totals as `progress`, so map segments and pager cards stay aligned
         // under the 3m baseline rule (a fresh slice ascent would disagree at boundaries).
         let traveled = cumulative(points)
-        let climbed = prefixElevation(points, loss: false)
-        let dropped = prefixElevation(points, loss: true)
+        let climbed = prefixElevation(points, loss: false, method: method)
+        let dropped = prefixElevation(points, loss: true, method: method)
         var rows: [RouteSegmentSummary] = []
         for index in 1..<marks.count {
             let start = marks[index - 1].snappedIndex
@@ -972,27 +1135,18 @@ enum RouteCheckpoints {
         return values
     }
 
-    /// Running climb or descent with one baseline for the whole track.
-    /// Index `i` matches `RouteStats.ascent` / `descent` on `points[0...i]`.
-    /// Segment climb is the difference of these values, not a fresh slice ascent.
-    private static func prefixElevation(_ points: [GeoPoint], loss: Bool) -> [Double] {
-        var values = Array(repeating: 0.0, count: points.count)
-        guard points.count >= 2 else { return values }
-        var totals = ElevationNoise.Totals()
-        ElevationNoise.note(
-            altitude: points[0].altitude,
-            verticalAccuracy: 0,
-            into: &totals
-        )
-        for index in 1..<points.count {
-            ElevationNoise.note(
-                altitude: points[index].altitude,
-                verticalAccuracy: 0,
-                into: &totals
-            )
-            values[index] = loss ? totals.lossMeters : totals.gainMeters
-        }
-        return values
+    /// Running climb or descent for one method on the whole track.
+    /// Index `i` matches `RouteStats.ascent` / `descent` on the same method.
+    /// For `step`, that is the 3 m baseline walked through `points[0...i]`.
+    /// For `smoothed`, the average looks past `i`, so a fresh slice would disagree.
+    /// Segment climb is the difference of these values.
+    private static func prefixElevation(
+        _ points: [GeoPoint],
+        loss: Bool,
+        method: RouteClimbMethod
+    ) -> [Double] {
+        let prefix = RouteClimb.prefix(along: points, method: method)
+        return loss ? prefix.loss : prefix.gain
     }
 
     private static func progressName(_ name: String, number: Int) -> String {
@@ -1018,6 +1172,22 @@ enum RouteCheckpoints {
 
     /// Moves checkpoints in track order and pins each one to the track slot that order owned.
     /// Fact overrides that matched the old coordinates follow the same identity to the new point.
+#if os(Linux)
+    /// `Array.move(fromOffsets:toOffset:)` is in the Apple Swift overlay. The command-line
+    /// checks compile this file on Linux, so the same reorder is provided here.
+    private static func moveOffsets(_ order: inout [Int], fromOffsets: IndexSet, toOffset: Int) {
+        let indexes = fromOffsets.filter { $0 >= 0 && $0 < order.count }.sorted()
+        let moving = indexes.map { order[$0] }
+        var insertion = toOffset
+        for removal in indexes.reversed() {
+            if removal < insertion { insertion -= 1 }
+            order.remove(at: removal)
+        }
+        let clamped = min(max(insertion, 0), order.count)
+        order.insert(contentsOf: moving, at: clamped)
+    }
+#endif
+
     static func reorder(
         _ route: inout SavedRoute,
         fromOffsets: IndexSet,
@@ -1026,7 +1196,11 @@ enum RouteCheckpoints {
         let rankedItems = ranked(route.waypoints, along: RouteTrackStore.points(for: route))
         guard !rankedItems.isEmpty else { return }
         var order = Array(rankedItems.indices)
+        #if os(Linux)
+        moveOffsets(&order, fromOffsets: fromOffsets, toOffset: toOffset)
+        #else
         order.move(fromOffsets: fromOffsets, toOffset: toOffset)
+        #endif
         applyTrackOrder(&route, rankedItems: rankedItems, order: order)
     }
 
@@ -1172,8 +1346,13 @@ enum RouteCheckpoints {
         }
     }
 
-    private static func memoKey(waypoints: [RouteWaypoint], points: [GeoPoint]) -> Int {
+    private static func memoKey(
+        waypoints: [RouteWaypoint],
+        points: [GeoPoint],
+        method: RouteClimbMethod
+    ) -> Int {
         var hasher = Hasher()
+        hasher.combine(method.rawValue)
         hasher.combine(points.count)
         hasher.combine(waypoints.count)
         let step = max(points.count / 16, 1)
@@ -1263,7 +1442,8 @@ enum RouteFacts {
     static func cards(for route: SavedRoute) -> [RouteDetailCard] {
         var cards: [RouteDetailCard] = [.totals]
         let track = RouteTrackStore.points(for: route)
-        let rows = RouteCheckpoints.progress(waypoints: route.waypoints, points: track)
+        let method = route.climbMethod ?? .step
+        let rows = RouteCheckpoints.progress(waypoints: route.waypoints, points: track, method: method)
         if let combined = rows.first(where: { RouteCheckpoints.isCombinedStartFinish(name: $0.name) }) {
             cards.append(.waypoint(startProgress(from: combined)))
             for row in rows where row.id != combined.id {
@@ -1272,7 +1452,7 @@ enum RouteFacts {
         } else {
             cards.append(contentsOf: rows.map { .waypoint($0) })
         }
-        if let finish = RouteCheckpoints.finish(waypoints: route.waypoints, points: track) {
+        if let finish = RouteCheckpoints.finish(waypoints: route.waypoints, points: track, method: method) {
             cards.append(.finish(finish))
         }
         return cards
@@ -1281,7 +1461,11 @@ enum RouteFacts {
     /// The waypoint row the pager shows for `id`. A combined 起终点 is the zeroed 起点 card, so the
     /// editor and `applyWaypoint` compare against the same figures the card paints.
     static func waypointCard(id: Int, route: SavedRoute) -> RouteWaypointProgress? {
-        let rows = RouteCheckpoints.progress(waypoints: route.waypoints, points: RouteTrackStore.points(for: route))
+        let rows = RouteCheckpoints.progress(
+            waypoints: route.waypoints,
+            points: RouteTrackStore.points(for: route),
+            method: route.climbMethod ?? .step
+        )
         guard let row = rows.first(where: { $0.id == id }) else { return nil }
         if RouteCheckpoints.isCombinedStartFinish(name: row.name) {
             return startProgress(from: row)
@@ -1317,10 +1501,11 @@ enum RouteFacts {
     static func displayTotals(_ route: SavedRoute) -> Totals {
         let totals = route.factOverrides?.totals
         let track = RouteTrackStore.points(for: route)
+        let method = route.climbMethod ?? .step
         return Totals(
             distanceMeters: totals?.distanceMeters ?? RouteStats.distance(track),
-            ascentMeters: totals?.ascentMeters ?? RouteStats.ascent(track),
-            descentMeters: totals?.descentMeters ?? RouteStats.descent(track),
+            ascentMeters: totals?.ascentMeters ?? RouteStats.ascent(track, method: method),
+            descentMeters: totals?.descentMeters ?? RouteStats.descent(track, method: method),
             maxElevationMeters: totals?.maxElevationMeters ?? RouteStats.maxElevation(track)
         )
     }
@@ -1388,9 +1573,10 @@ enum RouteFacts {
         var overrides = route.factOverrides ?? RouteFactOverrides()
         var totals = overrides.totals ?? RouteTotalOverrides()
         let track = RouteTrackStore.points(for: route)
+        let method = route.climbMethod ?? .step
         assign(distance, computed: RouteStats.distance(track), kilometers: true, to: &totals.distanceMeters)
-        assign(ascent, computed: RouteStats.ascent(track), kilometers: false, to: &totals.ascentMeters)
-        assign(descent, computed: RouteStats.descent(track), kilometers: false, to: &totals.descentMeters)
+        assign(ascent, computed: RouteStats.ascent(track, method: method), kilometers: false, to: &totals.ascentMeters)
+        assign(descent, computed: RouteStats.descent(track, method: method), kilometers: false, to: &totals.descentMeters)
         assign(maxElevation, computed: RouteStats.maxElevation(track), kilometers: false, to: &totals.maxElevationMeters)
         overrides.totals = totals
         commit(overrides, to: &route)
@@ -1450,7 +1636,11 @@ enum RouteFacts {
         cumulativeAscent: RouteFactFieldChange,
         cumulativeDescent: RouteFactFieldChange
     ) {
-        guard let finish = RouteCheckpoints.finish(waypoints: route.waypoints, points: RouteTrackStore.points(for: route)) else { return }
+        guard let finish = RouteCheckpoints.finish(
+            waypoints: route.waypoints,
+            points: RouteTrackStore.points(for: route),
+            method: route.climbMethod ?? .step
+        ) else { return }
         var overrides = route.factOverrides ?? RouteFactOverrides()
         var row = overrides.finish ?? RouteFinishFactOverride()
         assign(cutoff, computed: nil, to: &row.cutoff)
@@ -1648,13 +1838,14 @@ enum ElevationProfileAxis {
         let total = RouteStats.distance(points)
         guard total > 0 else { return [] }
         let samples = RouteStats.altitudeProfile(points, limit: max(points.count, 2))
-        let rows = RouteCheckpoints.progress(waypoints: route.waypoints, points: points)
+        let method = route.climbMethod ?? .step
+        let rows = RouteCheckpoints.progress(waypoints: route.waypoints, points: points, method: method)
         var stations: [(id: String, name: String, meters: Double)] = []
         for row in rows {
             let shown = RouteFacts.displayWaypoint(row, route: route)
             stations.append(("w\(row.id)", shown.name, shown.cumulativeDistanceMeters))
         }
-        if let finish = RouteCheckpoints.finish(waypoints: route.waypoints, points: points) {
+        if let finish = RouteCheckpoints.finish(waypoints: route.waypoints, points: points, method: method) {
             let shown = RouteFacts.displayFinish(finish, route: route)
             stations.append(("finish", shown.name, shown.cumulativeDistanceMeters))
         }

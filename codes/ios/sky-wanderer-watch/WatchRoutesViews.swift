@@ -43,7 +43,7 @@ struct WatchRoutesView: View {
             : RouteStats.distance(RouteTrackStore.points(for: route))
         let ascentMeters = route.trackAscentMeters > 0
             ? route.trackAscentMeters
-            : RouteStats.ascent(RouteTrackStore.points(for: route))
+            : RouteStats.ascent(RouteTrackStore.points(for: route), method: route.climbMethod ?? .step)
         let distance = Format.kilometers(distanceMeters)
         let climb = Int(ascentMeters.rounded())
         return "\(distance) 公里 · 爬升 \(climb) 米"
@@ -70,7 +70,7 @@ struct WatchRouteDetailView: View {
     private var ascentMeters: Double {
         route.trackAscentMeters > 0
             ? route.trackAscentMeters
-            : RouteStats.ascent(fullPoints)
+            : RouteStats.ascent(fullPoints, method: route.climbMethod ?? .step)
     }
 
     var body: some View {

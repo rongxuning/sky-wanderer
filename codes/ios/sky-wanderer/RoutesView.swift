@@ -1045,7 +1045,11 @@ struct RouteDetailView: View {
 
     private func displayedLayout(_ route: SavedRoute) -> RouteCheckpointLayout {
         let points = RouteTrackStore.points(for: route)
-        let layout = RouteCheckpoints.layout(waypoints: route.waypoints, points: points)
+        let layout = RouteCheckpoints.layout(
+            waypoints: route.waypoints,
+            points: points,
+            method: route.climbMethod ?? .step
+        )
         let marks = layout.marks.map { mark in
             var copy = mark
             copy.name = RouteFacts.markName(mark, route: route)

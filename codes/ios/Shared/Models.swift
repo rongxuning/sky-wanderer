@@ -1091,6 +1091,9 @@ struct SavedRoute: Codable, Hashable, Identifiable {
     var trackDistanceMeters: Double
     /// Ascent from the full track at detach time. List cards must not recompute from summary `points`.
     var trackAscentMeters: Double
+    /// Which climb rule produced `trackAscentMeters` and the detail segments.
+    /// Nil on saves from before the choice existed; the next detach picks one and stores it.
+    var climbMethod: RouteClimbMethod?
 
     enum Kind: String, Codable {
         /// The one running route the phone editor can change.
@@ -1117,7 +1120,8 @@ struct SavedRoute: Codable, Hashable, Identifiable {
         trackFilename: String? = nil,
         pointCount: Int = 0,
         trackDistanceMeters: Double = 0,
-        trackAscentMeters: Double = 0
+        trackAscentMeters: Double = 0,
+        climbMethod: RouteClimbMethod? = nil
     ) {
         self.id = id
         self.name = name
@@ -1135,6 +1139,7 @@ struct SavedRoute: Codable, Hashable, Identifiable {
         self.pointCount = pointCount > 0 ? pointCount : points.count
         self.trackDistanceMeters = trackDistanceMeters
         self.trackAscentMeters = trackAscentMeters
+        self.climbMethod = climbMethod
     }
 
     var creatorLabel: String {
@@ -1151,7 +1156,7 @@ struct SavedRoute: Codable, Hashable, Identifiable {
 
     private enum CodingKeys: String, CodingKey {
         case id, name, points, kind, importedAt, creator, waypoints, gpxFilename, cutoffResolved, factOverrides, startRegion, favoritedAt
-        case trackFilename, pointCount, trackDistanceMeters, trackAscentMeters
+        case trackFilename, pointCount, trackDistanceMeters, trackAscentMeters, climbMethod
     }
 
     init(from decoder: Decoder) throws {
@@ -1173,6 +1178,7 @@ struct SavedRoute: Codable, Hashable, Identifiable {
         pointCount = decodedCount > 0 ? decodedCount : points.count
         trackDistanceMeters = try container.decodeIfPresent(Double.self, forKey: .trackDistanceMeters) ?? 0
         trackAscentMeters = try container.decodeIfPresent(Double.self, forKey: .trackAscentMeters) ?? 0
+        climbMethod = try container.decodeIfPresent(RouteClimbMethod.self, forKey: .climbMethod)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -1193,6 +1199,7 @@ struct SavedRoute: Codable, Hashable, Identifiable {
         try container.encode(pointCount, forKey: .pointCount)
         try container.encode(trackDistanceMeters, forKey: .trackDistanceMeters)
         try container.encode(trackAscentMeters, forKey: .trackAscentMeters)
+        try container.encodeIfPresent(climbMethod, forKey: .climbMethod)
     }
 }
 

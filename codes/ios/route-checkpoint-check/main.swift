@@ -56,6 +56,7 @@ check(oldRoute.trackFilename == nil, "old saves have no route track file")
 check(oldRoute.pointCount == oldRoute.points.count, "old saves default pointCount to embedded length")
 check(oldRoute.trackDistanceMeters == 0, "old saves have no cached track distance")
 check(oldRoute.trackAscentMeters == 0, "old saves have no cached track ascent")
+check(oldRoute.climbMethod == nil, "old saves have no climb method")
 
 check(
     RouteStartRegionText.label(province: "浙江省", city: "杭州市") == "浙江省杭州市",
@@ -293,14 +294,14 @@ let scrubbed = TrackNoise.scrubStationaryDrift(nest)
 check(scrubbed.count == 1, "stationary nest collapses to one point, got \(scrubbed.count)")
 
 // A straight 200m line must survive scrubbing.
-let leg = [
+let straight = [
     point(31.22, 121.41, 5),
     point(31.2205, 121.41, 5),
     point(31.2210, 121.41, 5),
     point(31.2215, 121.41, 5),
     point(31.2220, 121.41, 5)
 ]
-check(TrackNoise.scrubStationaryDrift(leg).count == leg.count, "a real out-and-back footprint is kept")
+check(TrackNoise.scrubStationaryDrift(straight).count == straight.count, "a real out-and-back footprint is kept")
 
 let preserved = parse("""
 <gpx creator="Sky" xmlns="http://www.topografix.com/GPX/1/1">
@@ -2241,6 +2242,67 @@ let loopCreated = RouteCheckpoints.insert(&looped, name: "新点", cutoff: nil)
 check(loopCreated?.name == "新点", "insert returns the new row, not the checkpoint at the same place \(loopCreated?.name ?? "nil")")
 let duplicateName = RouteCheckpoints.insert(&looped, name: "A", cutoff: nil)
 check(duplicateName?.name == "A 2", "a repeated name gets a suffix so overrides stay separate \(duplicateName?.name ?? "nil")")
+
+let methodRoute = SavedRoute(
+    id: "method",
+    name: "法",
+    points: [point(0, 0, 1), point(0, 0.01, 2)],
+    kind: .gpx,
+    climbMethod: .smoothed
+)
+let methodAgain = try! JSONDecoder().decode(SavedRoute.self, from: JSONEncoder().encode(methodRoute))
+check(methodAgain.climbMethod == .smoothed, "climb method round-trips")
+
+func east(_ index: Int, _ altitude: Double) -> GeoPoint {
+    point(30.25, 120.10 + Double(index) * 0.00005, altitude)
+}
+var smoothHill: [GeoPoint] = []
+var spikedHill: [GeoPoint] = []
+for index in 0..<240 {
+    let rise = index <= 120 ? Double(index) : Double(240 - index)
+    smoothHill.append(east(index, rise))
+    let spike = index % 2 == 0 ? 18.0 : -18.0
+    spikedHill.append(east(index, rise + spike))
+}
+check(RouteClimb.choose(along: smoothHill) == .step, "a smooth hill keeps the 3m step")
+check(RouteClimb.choose(along: spikedHill) == .smoothed, "altitude spikes choose the smoothed profile")
+let spikedStep = RouteStats.ascent(spikedHill)
+let spikedSmooth = RouteStats.ascent(spikedHill, method: .smoothed)
+check(spikedStep > spikedSmooth * 2, "the 3m gate counts the spikes \(spikedStep) vs \(spikedSmooth)")
+near(spikedSmooth, 120, 30, "smoothed climb follows the hill")
+near(RouteStats.descent(spikedHill, method: .smoothed), 120, 30, "smoothed descent follows the hill")
+let crest = RouteWaypoint(
+    name: "顶",
+    latitude: 30.25,
+    longitude: 120.10 + 120 * 0.00005,
+    elevation: nil
+)
+let spikedRoute = SavedRoute(
+    id: "spike",
+    name: "刺",
+    points: spikedHill,
+    kind: .gpx,
+    waypoints: [crest],
+    climbMethod: .smoothed
+)
+let spikedRows = RouteCheckpoints.progress(
+    waypoints: spikedRoute.waypoints,
+    points: spikedHill,
+    method: .smoothed
+)
+check(spikedRows.count == 1, "spiked hill has one checkpoint")
+near(RouteFacts.displayTotals(spikedRoute).ascentMeters, spikedSmooth, 0.001, "detail totals use the route method")
+if let finish = RouteCheckpoints.finish(waypoints: spikedRoute.waypoints, points: spikedHill, method: .smoothed) {
+    near(
+        spikedRows[0].segmentAscentMeters + finish.segmentAscentMeters,
+        spikedSmooth,
+        0.001,
+        "segment climbs add to the smoothed total"
+    )
+    near(finish.ascentMeters, spikedSmooth, 0.001, "finish cumulative climb is the smoothed total")
+} else {
+    check(false, "spiked hill has a finish segment")
+}
 
 if failures.isEmpty {
     print("route-checkpoint-check ok")
