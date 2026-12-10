@@ -181,11 +181,13 @@ CREATE TABLE events (
 
 `user.ReassignUserData` 今天只搬 identities / sessions / owned_records。社区上线后，账号合并必须在同一事务内调用 **`community.ReassignUserData(fromUserID, toUserID)`**（由 `mergeUsers` 注入或 gateway 组装的 hook），规则：
 
-1. `friend_requests` / `team_members` / `team_invites` / `activity_summaries` / `events`：把 `from` 上的 `user_id`（及 from/to 列）改写成 `to`；冲突行（如已是同一团队成员）删 loser 侧。
-2. `friendships`：不能直接改一边 id。对每条含 `from` 的边：删旧行；若 `to` 与另一端不是同一人，按 `Pair(to, other)` 再 upsert；若合并后自环则丢弃。
-3. 合并完成前社区查询只认未 `retired` 的 `users.id`（与 `CurrentUser` / `activeUser` 一致）。
+1. `friend_requests`：把 `from` / `to` 列上的 loser 改写成 survivor。改写后若 `from_user_id = to_user_id`（两人之间原有 pending/历史申请），**删除**该行，勿留下自环申请。同向 pending 冲突时删 loser 侧、保留 survivor 侧。
+2. `team_members`：把 loser 改写成 survivor。同一 `team_id` 两边都在时：在 survivor 行上保留**更强角色**（`owner` > `admin` > `member`），再删 loser 行，避免合并后团队无 owner 导致 leave/dissolve 死锁。
+3. `team_invites` / `teams.created_by` /（P2+）`activity_summaries` / `events`：把相关 user 列改写成 survivor；冲突行删 loser 侧。
+4. `friendships`：不能直接改一边 id。对每条含 `from` 的边：删旧行；若 `to` 与另一端不是同一人，按 `Pair(to, other)` 再 upsert；若合并后自环则丢弃。
+5. 合并完成前社区查询只认未 `retired` 的 `users.id`（与 `CurrentUser` / `activeUser` 一致）。
 
-P1 实现计划须包含该 hook；未挂 hook 前不要在生产打开可合并身份 + 社区写库。
+P1 实现计划须包含该 hook；未挂 hook 前不要在生产打开可合并身份 + 社区写库。实现落地见 PR #270。
 
 ### 5.6 隐私
 
