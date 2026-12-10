@@ -181,7 +181,7 @@ CREATE TABLE events (
 
 `user.ReassignUserData` 今天只搬 identities / sessions / owned_records。社区上线后，账号合并必须在同一事务内调用 **`community.ReassignUserData(fromUserID, toUserID)`**（由 `mergeUsers` 注入或 gateway 组装的 hook），规则：
 
-1. `friend_requests`：把 `from` / `to` 列上的 loser 改写成 survivor。改写后若 `from_user_id = to_user_id`（两人之间原有 pending/历史申请），**删除**该行，勿留下自环申请。同向 pending 冲突时删 loser 侧、保留 survivor 侧。
+1. `friend_requests`：把 `from` / `to` 列上的 loser 改写成 survivor。改写后若 `from_user_id = to_user_id`（两人之间原有 pending/历史申请），**删除**该行，勿留下自环申请。改写后同一无序用户对上若仍有多条 `pending`（同向或反向），只保留一条：优先保留未改写（survivor 侧）的行，再删其余，与「任一方已有 pending → `request_pending`」一致。
 2. `team_members`：把 loser 改写成 survivor。同一 `team_id` 两边都在时：在 survivor 行上保留**更强角色**（`owner` > `admin` > `member`），再删 loser 行，避免合并后团队无 owner 导致 leave/dissolve 死锁。
 3. `team_invites` / `teams.created_by` /（P2+）`activity_summaries` / `events`：把相关 user 列改写成 survivor；冲突行删 loser 侧。
 4. `friendships`：不能直接改一边 id。对每条含 `from` 的边：删旧行；若 `to` 与另一端不是同一人，按 `Pair(to, other)` 再 upsert；若合并后自环则丢弃。

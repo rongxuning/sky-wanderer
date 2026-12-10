@@ -9,6 +9,7 @@ import (
 )
 
 // ReassignUserData rewrites community rows from one user id to another.
+// Pending friend requests are collapsed to one per unordered pair after rewrite.
 // Friend requests, team members, and team invites move with conflict deletes.
 // When both users are already on a team, the survivor keeps the stronger role
 // (owner, then admin, then member) and the loser row is removed.
@@ -112,6 +113,7 @@ func rewriteFriendRequests(reqs []FriendRequest, from, to string) []FriendReques
 		req.ToUserID = nextTo
 		items = append(items, item{req: cloneFriendRequest(req), loser: loser})
 	}
+	// One pending per unordered pair (either direction), matching RequestFriend.
 	pendingAt := map[string]int{}
 	loserAt := map[int]bool{}
 	out := make([]FriendRequest, 0, len(items))
@@ -120,7 +122,8 @@ func rewriteFriendRequests(reqs []FriendRequest, from, to string) []FriendReques
 			out = append(out, item.req)
 			continue
 		}
-		key := item.req.FromUserID + "\x00" + item.req.ToUserID
+		a, b := Pair(item.req.FromUserID, item.req.ToUserID)
+		key := a + "\x00" + b
 		if idx, ok := pendingAt[key]; ok {
 			if item.loser || !loserAt[idx] {
 				continue

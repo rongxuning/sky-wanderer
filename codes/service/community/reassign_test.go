@@ -189,9 +189,9 @@ func assertReassignUserData(t *testing.T, ctx context.Context, repo Repository, 
 	if dropped, err := repo.FindFriendRequest(ctx, ids.reqDrop); err != nil || dropped != nil {
 		t.Fatalf("conflicting request %#v %v", dropped, err)
 	}
-	rewritten, err := repo.FindFriendRequest(ctx, ids.reqRewrite)
-	if err != nil || rewritten == nil || rewritten.FromUserID != ids.other || rewritten.ToUserID != ids.to {
-		t.Fatalf("rewritten request %#v %v", rewritten, err)
+	// other→from rewrites to other→to, opposite of survivor to→other; drop it.
+	if rewritten, err := repo.FindFriendRequest(ctx, ids.reqRewrite); err != nil || rewritten != nil {
+		t.Fatalf("opposite pending after merge %#v %v", rewritten, err)
 	}
 	if self, err := repo.FindFriendRequest(ctx, ids.reqSelf); err != nil || self != nil {
 		t.Fatalf("self request %#v %v", self, err)

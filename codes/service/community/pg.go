@@ -393,8 +393,16 @@ func (r *pgRepo) reassignUserData(ctx context.Context, from, to string) error {
 		    WHERE keeper.id <> loser.id
 		      AND keeper.status = 'pending'
 		      AND NOT (keeper.from_user_id = $1 OR keeper.to_user_id = $1)
-		      AND keeper.from_user_id = (CASE WHEN loser.from_user_id = $1 THEN $2 ELSE loser.from_user_id END)
-		      AND keeper.to_user_id = (CASE WHEN loser.to_user_id = $1 THEN $2 ELSE loser.to_user_id END)
+		      AND (
+		        (
+		          keeper.from_user_id = (CASE WHEN loser.from_user_id = $1 THEN $2 ELSE loser.from_user_id END)
+		          AND keeper.to_user_id = (CASE WHEN loser.to_user_id = $1 THEN $2 ELSE loser.to_user_id END)
+		        )
+		        OR (
+		          keeper.from_user_id = (CASE WHEN loser.to_user_id = $1 THEN $2 ELSE loser.to_user_id END)
+		          AND keeper.to_user_id = (CASE WHEN loser.from_user_id = $1 THEN $2 ELSE loser.from_user_id END)
+		        )
+		      )
 		  )`, from, to); err != nil {
 		return err
 	}
@@ -408,6 +416,18 @@ func (r *pgRepo) reassignUserData(ctx context.Context, from, to string) error {
 		return err
 	}
 	if _, err := r.q.Exec(ctx, `UPDATE friend_requests SET to_user_id = $2 WHERE to_user_id = $1`, from, to); err != nil {
+		return err
+	}
+	// Collapse opposite pending pairs left after rewrite (one-pending-per-unordered-pair).
+	if _, err := r.q.Exec(ctx, `DELETE FROM friend_requests AS a
+		WHERE a.status = 'pending'
+		  AND EXISTS (
+		    SELECT 1 FROM friend_requests AS b
+		    WHERE b.status = 'pending'
+		      AND b.from_user_id = a.to_user_id
+		      AND b.to_user_id = a.from_user_id
+		      AND b.id < a.id
+		  )`); err != nil {
 		return err
 	}
 	if _, err := r.q.Exec(ctx, `WITH moved AS (
