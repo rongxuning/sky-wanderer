@@ -24,7 +24,7 @@
 - [x] 产品算法确认
 - [x] 心率区间合入 main（PR #279）
 - [x] 细任务展开
-- [ ] 实现（本分支 `cursor/pace-zones-impl-db9a`）
+- [x] 实现（本分支 `cursor/pace-zones-impl-db9a`）
 
 ## File map
 
@@ -167,9 +167,9 @@ swiftc -swift-version 5 \
 
 ### Task 5: Design note + self-review + PR
 
-- [ ] Update `docs/design/sky-design-system.md` / tokens note: pace cutoffs from FTPa
-- [ ] Update design spec status: 实现中 → 已实现（本 PR）
-- [ ] Run: `pace-zone-check`, `heart-rate-zone-check`, related checks that compile Shared
+- [x] Update `docs/design/sky-design-system.md` / tokens note: pace cutoffs from FTPa
+- [x] Update design spec status: 实现中 → 已实现（本 PR）
+- [x] Run: `pace-zone-check`, `heart-rate-zone-check`, related checks that compile Shared
 - [ ] Push + update PR body
 
 ---

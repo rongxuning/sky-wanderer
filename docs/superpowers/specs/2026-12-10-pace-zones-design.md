@@ -2,7 +2,7 @@
 
 日期：2026-12-10  
 范围：iOS 配速区间卡、运动中配速区占比、「我的」中与心率方式联动的配速边界；手机与手表与心率 profile 同步  
-状态：产品算法已确认；心率区间已合入 `main`（PR #279）；实现分支 `cursor/pace-zones-impl-db9a`  
+状态：已实现（本 PR / #281）；产品算法已确认；心率区间已合入 `main`（PR #279）  
 依赖：`docs/superpowers/specs/2026-12-10-heart-rate-zones-design.md`（`HeartRateZoneMethod` / `HeartRateZoneProfile`）
 
 ## 背景
