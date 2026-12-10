@@ -79,7 +79,11 @@ Sky 是户外运动数据应用。信息结构参考 Strava：运动动态、活
 
 ### 区间色
 
-心率区间和配速区间共用，从易到难。曲线和占比条用色标。白底上的区间名用标签色：金黄和橘橙太浅，不能当说明文字。分界仍是 `ZoneScale` 里已有的草稿（心率按 190 次/分的百分比，配速按固定的秒/公里），不把某一次运动的截图数字写死。
+从易到难。曲线和占比条用**色标**；白底上的区间名用**标签色**：金黄和橘橙太浅，不能当说明文字。
+
+**分界**：心率区间边界来自用户在「心率区间」里保存的 profile（储备 / Friel 七区、锚点与 manual 值），不在设计稿里写死 bpm。配速区间仍用 `ZoneScale` 草稿（固定秒/公里五区）；配速卡片与轨迹染色始终**五色**，调用 `orderedFive` 或等价的五枚 token，不用七区 sprint 细分色。
+
+**Friel 七区（心率）**：Z1–Z4 与五区同名同色；Z5 拆成三档红色明度。
 
 | Token | 色标 | 标签 | 名称 |
 | --- | --- | --- | --- |
@@ -87,9 +91,11 @@ Sky 是户外运动数据应用。信息结构参考 Strava：运动动态、活
 | `zone.endurance` | `#1B9E4B` | `#15803D` | 有氧耐力 |
 | `zone.threshold` | `#FFCC00` | `#8A6A00` | 乳酸阈值 |
 | `zone.speed` | `#FF8C00` | `#B35A00` | 速度耐力 |
-| `zone.sprint` | `#C62828` | `#C62828` | 冲刺能力 |
+| `zone.sprintA` | `#E53935` | `#C62828` | 超阈 (Z5a) |
+| `zone.sprintB` | `#C62828` | `#B71C1C` | 最大摄氧 (Z5b) |
+| `zone.sprintC` | `#8E0000` | `#6A0000` | 无氧 (Z5c) |
 
-标签 token 是 `zone.label.base` 到 `zone.label.sprint`。
+五区心率或配速的第五档用 `zone.sprint`（等于 `zone.sprintB` 色标）。`SkyTheme.Color.Zone.ordered` 为七色；`orderedFive` 为前五区。标签 token 为 `zone.label.base` … `zone.label.sprintC`（五区标签仍可用 `zone.label.sprint`）。
 
 卡片二选一：`cardBorder` 的极浅蓝边，或第 5 节的单层柔和阴影。不要又描边又叠多层阴影。
 
