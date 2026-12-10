@@ -18,6 +18,54 @@ enum Format {
         return String(format: "%d'%02d\"", total / 60, total % 60)
     }
 
+    /// Allowed manual FTPa entry in sec/km (matches `PaceAnchorMath` legal pace).
+    static let paceManualSecRange = 120...900
+
+    /// Text for a pace manual field (`5'55"` or empty).
+    static func paceInputText(_ secondsPerKm: Double?) -> String {
+        guard let secondsPerKm, secondsPerKm.isFinite else { return "" }
+        return pace(secondsPerKm)
+    }
+
+    /// Parses `5'55"`, `5:55`, or total seconds (e.g. `355`).
+    static func parsePaceInput(_ text: String) -> Double? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        for apostrophe in ["'", "’", "ʼ"] where trimmed.contains(apostrophe) {
+            var work = trimmed
+            for quote in ["\"", "″", "''"] {
+                work = work.replacingOccurrences(of: quote, with: "")
+            }
+            let parts = work.split(separator: Character(apostrophe), maxSplits: 1).map(String.init)
+            guard parts.count == 2,
+                  let minutes = Int(parts[0].filter(\.isNumber)),
+                  let seconds = Int(parts[1].filter(\.isNumber)),
+                  seconds >= 0, seconds < 60
+            else { return nil }
+            return validatedManualPace(minutes * 60 + seconds)
+        }
+
+        if trimmed.contains(":") {
+            let parts = trimmed.split(separator: ":", maxSplits: 1).map(String.init)
+            guard parts.count == 2,
+                  let minutes = Int(parts[0].filter(\.isNumber)),
+                  let seconds = Int(parts[1].filter(\.isNumber)),
+                  seconds >= 0, seconds < 60
+            else { return nil }
+            return validatedManualPace(minutes * 60 + seconds)
+        }
+
+        let digits = trimmed.filter(\.isNumber)
+        guard let total = Int(digits) else { return nil }
+        return validatedManualPace(total)
+    }
+
+    private static func validatedManualPace(_ totalSeconds: Int) -> Double? {
+        guard paceManualSecRange.contains(totalSeconds) else { return nil }
+        return Double(totalSeconds)
+    }
+
     static func duration(_ interval: TimeInterval) -> String {
         let seconds = max(0, Int(interval.rounded()))
         let hours = seconds / 3600

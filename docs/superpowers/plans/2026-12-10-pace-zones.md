@@ -160,8 +160,8 @@ swiftc -swift-version 5 \
 - Modify: watch `WatchMeConfigViews` same surface (compact)
 - Sync: existing phone↔watch profile payload must include `thresholdPace` (Codable on profile)
 
-- [ ] Manual off → edit pace string; auto on → show note from heuristic
-- [ ] Commit: `iOS: Me threshold-pace anchor and pace boundary table`
+- [x] Manual off → edit pace string; auto on → show note from heuristic
+- [x] Commit: `iOS: Me threshold-pace anchor and pace boundary table`
 
 ---
 
