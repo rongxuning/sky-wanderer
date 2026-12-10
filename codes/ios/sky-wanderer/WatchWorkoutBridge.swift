@@ -296,6 +296,28 @@ final class WatchLink: NSObject, WCSessionDelegate, PhoneWatchLiveSink {
         pushLive(.idle())
     }
 
+    /// Merges the heart-rate zone payload into the current application context and pushes it.
+    /// Task 7 receives this. A failed merge falls back to the zone payload alone.
+    @MainActor
+    func pushHeartRateZoneProfile(_ profile: HeartRateZoneProfile) {
+        guard WCSession.isSupported() else { return }
+        Task { @MainActor in
+            guard await self.activateIfNeeded() else { return }
+            let session = WCSession.default
+            guard session.activationState == .activated else { return }
+            let zone = PhoneWatchHeartRateZone.payload(profile)
+            var merged = session.applicationContext
+            for (key, value) in zone {
+                merged[key] = value
+            }
+            do {
+                try session.updateApplicationContext(merged)
+            } catch {
+                try? session.updateApplicationContext(zone)
+            }
+        }
+    }
+
     @discardableResult
     private func activateIfNeeded() async -> Bool {
         guard WCSession.isSupported() else { return false }

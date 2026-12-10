@@ -4,6 +4,7 @@ import Foundation
 //   codes/ios/Shared/TrainingEstimate.swift codes/ios/Shared/ZoneDwell.swift \
 //   codes/ios/Shared/HeartRateZoneProfile.swift \
 //   codes/ios/Shared/HeartRateZoneMath.swift \
+//   codes/ios/Shared/HeartRateZoneStore.swift \
 //   codes/ios/sky-wanderer/WorkoutChartMath.swift \
 //   codes/ios/workout-chart-check/main.swift \
 //   -o /tmp/workout-chart-check && /tmp/workout-chart-check

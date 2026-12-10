@@ -4,6 +4,7 @@ import Foundation
 //   codes/ios/Shared/ZoneDwell.swift \
 //   codes/ios/Shared/HeartRateZoneProfile.swift \
 //   codes/ios/Shared/HeartRateZoneMath.swift \
+//   codes/ios/Shared/HeartRateZoneStore.swift \
 //   codes/ios/Shared/WorkoutTrackStore.swift \
 //   codes/ios/Shared/SampleLibrary.swift \
 //   codes/ios/Shared/AnalysisScorePlaceholder.swift \
@@ -43,6 +44,8 @@ func near(_ actual: Double, _ expected: Double, _ tolerance: Double, _ message: 
 }
 
 let calendar = AnalysisScoreCalendar.shanghai
+// No-argument impulse and session load read UserDefaults.standard. Start from the draft profile.
+UserDefaults.standard.removeObject(forKey: HeartRateZoneStore.storageKey)
 
 func shanghai(_ year: Int, _ month: Int, _ day: Int, _ hour: Int = 0, _ minute: Int = 0) -> Date {
     calendar.date(from: DateComponents(year: year, month: month, day: day, hour: hour, minute: minute))!
@@ -961,6 +964,19 @@ check(
     periodBefore.composite != easySession.composite,
     "the period card and this outing do not share one number"
 )
+
+UserDefaults.standard.removeObject(forKey: HeartRateZoneStore.storageKey)
+let storedLTHR = zoneProfile(method: .lactateThreshold)
+HeartRateZoneStore(defaults: .standard).save(storedLTHR)
+let storedImpulse = AnalysisScore.impulse(of: frielTempo)
+let explicitImpulse = AnalysisScore.impulse(of: frielTempo, profile: storedLTHR)
+near(storedImpulse.aerobic, explicitImpulse.aerobic, 0.001, "impulse with no profile follows the stored profile")
+near(storedImpulse.anaerobic, explicitImpulse.anaerobic, 0.001, "stored impulse anaerobic matches the explicit profile")
+check(
+    frielTempo.sessionLoad == Int((storedImpulse.aerobic + storedImpulse.anaerobic).rounded()),
+    "stored session load matches stored impulse"
+)
+UserDefaults.standard.removeObject(forKey: HeartRateZoneStore.storageKey)
 
 if failures.isEmpty {
     print("analysis-score-check ok")

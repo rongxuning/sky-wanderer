@@ -29,6 +29,12 @@ final class HeartRateZoneStore {
         return true
     }
 
+    /// Last profile saved under `storageKey`, or `.draft` when the key is empty.
+    /// `WorkoutRecord.sessionLoad` and `AnalysisScore.impulse(of:)` read `.standard`.
+    static func persisted(defaults: UserDefaults = .standard) -> HeartRateZoneProfile {
+        decode(from: defaults) ?? .draft
+    }
+
     static func payload(_ profile: HeartRateZoneProfile) -> [String: Any] {
         guard let data = try? JSONEncoder().encode(profile) else { return [:] }
         return [storageKey: data]

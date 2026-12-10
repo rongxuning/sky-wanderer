@@ -640,3 +640,392 @@ struct MeSDKListScreen: View {
         .accessibilityElement(children: .combine)
     }
 }
+
+/// Rows are `HeartRateZoneMath.bands(profile)`.
+/// Max HR and heart-rate reserve are 5 rows. Lactate threshold is 7 when an LTHR anchor is set,
+/// and falls back to the max-HR table (5) when it is missing.
+struct MeHeartRateZonesScreen: View {
+    @EnvironmentObject private var app: PhoneAppState
+    @State private var profile: HeartRateZoneProfile
+    @State private var recalculating = false
+    @State private var notice: String?
+
+    init() {
+        _profile = State(initialValue: HeartRateZoneStore.persisted())
+    }
+
+    var body: some View {
+        MePushScreen(title: "心率区间") {
+            ScrollView {
+                let gap = SkyTheme.Spacing.section / 2
+                let bands = HeartRateZoneMath.bands(profile)
+                VStack(alignment: .leading, spacing: gap) {
+                    methodModule
+                    bandModule(bands)
+                    anchorModule
+                    VStack(alignment: .leading, spacing: SkyTheme.Spacing.related) {
+                        Text("训练估计，不是医疗建议。")
+                        Text("更换计算方式或锚点后，训练负荷和心率区间按当前配置重算。")
+                    }
+                    .font(SkyTheme.Font.footnote)
+                    .foregroundStyle(SkyTheme.Color.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, SkyTheme.Spacing.cardPadding)
+                }
+                .padding(.top, gap)
+                .padding(.bottom, SkyTheme.Spacing.section)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .scrollIndicators(.hidden)
+            .disabled(recalculating)
+        }
+        .onAppear { profile = app.heartRateZones.profile }
+        .task { try? await AppleHealth.authorize() }
+    }
+
+    private var methodModule: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            MeSectionTitle(title: "计算方式")
+            ForEach(HeartRateZoneMethod.allCases, id: \.self) { method in
+                methodRow(method)
+            }
+            let copy = HeartRateZoneMath.methodCopy(profile.method)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(copy.body)
+                Text("用途：\(copy.use)")
+            }
+            .font(SkyTheme.Font.footnote)
+            .foregroundStyle(SkyTheme.Color.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, SkyTheme.Spacing.cardPadding)
+            .padding(.top, SkyTheme.Spacing.related)
+            .padding(.bottom, 4)
+        }
+        .meModule()
+    }
+
+    private func methodRow(_ method: HeartRateZoneMethod) -> some View {
+        let copy = HeartRateZoneMath.methodCopy(method)
+        let selected = profile.method == method
+        return Button {
+            guard profile.method != method else { return }
+            var next = profile
+            next.method = method
+            commit(next)
+        } label: {
+            HStack(alignment: .center, spacing: SkyTheme.Spacing.related) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(copy.title)
+                        .font(SkyTheme.Font.headline)
+                        .foregroundStyle(SkyTheme.Color.ink)
+                    if let requirement = requirement(method) {
+                        Text(requirement)
+                            .font(SkyTheme.Font.footnote)
+                            .foregroundStyle(SkyTheme.Color.secondary)
+                    }
+                }
+                Spacer(minLength: SkyTheme.Spacing.related)
+                if selected {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(SkyTheme.Color.primary)
+                }
+            }
+            .padding(.horizontal, SkyTheme.Spacing.cardPadding)
+            .frame(minHeight: SkyTheme.Spacing.listRowMin)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : AccessibilityTraits())
+    }
+
+    private func bandModule(_ bands: [ZoneBand]) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            MeSectionTitle(title: "当前边界", trailing: "\(bands.count) 区")
+            if let fallback = fallbackNote {
+                Text(fallback)
+                    .font(SkyTheme.Font.footnote)
+                    .foregroundStyle(SkyTheme.Color.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, SkyTheme.Spacing.cardPadding)
+                    .padding(.bottom, 4)
+            }
+            ForEach(Array(bands.enumerated()), id: \.offset) { index, band in
+                bandRow(band, index: index, count: bands.count)
+            }
+        }
+        .meModule()
+    }
+
+    private func bandRow(_ band: ZoneBand, index: Int, count: Int) -> some View {
+        let fills = SkyTheme.Color.Zone.marks(forZoneCount: count)
+        let labels = SkyTheme.Color.Zone.Label.marks(forZoneCount: count)
+        let fill = index < fills.count ? fills[index] : (fills.last ?? SkyTheme.Color.primary)
+        let label = index < labels.count ? labels[index] : SkyTheme.Color.ink
+        return HStack(spacing: SkyTheme.Spacing.related) {
+            Circle()
+                .fill(fill)
+                .frame(width: 8, height: 8)
+            Text(band.name)
+                .font(SkyTheme.Font.subheadline)
+                .foregroundStyle(label)
+            Spacer(minLength: SkyTheme.Spacing.related)
+            Text(band.range)
+                .font(SkyTheme.Font.subheadline)
+                .foregroundStyle(SkyTheme.Color.ink)
+                .monospacedDigit()
+        }
+        .padding(.horizontal, SkyTheme.Spacing.cardPadding)
+        .frame(minHeight: 36)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var anchorModule: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            MeSectionTitle(title: "锚点")
+            ForEach(MeHeartRateAnchorKind.allCases) { kind in
+                MeHeartRateAnchorEditor(kind: kind, anchor: kind.anchor(in: profile)) { updated in
+                    var next = profile
+                    kind.write(updated, to: &next)
+                    commit(next)
+                }
+            }
+            MeCapsuleButton(title: recalculating ? "计算中" : "重新计算", action: recalculate)
+                .disabled(recalculating)
+                .opacity(recalculating ? 0.72 : 1)
+                .padding(.horizontal, SkyTheme.Spacing.cardPadding)
+                .padding(.top, SkyTheme.Spacing.related)
+            if let notice {
+                Text(notice)
+                    .font(SkyTheme.Font.footnote)
+                    .foregroundStyle(SkyTheme.Color.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, SkyTheme.Spacing.cardPadding)
+            }
+        }
+        .meModule()
+    }
+
+    private var fallbackNote: String? {
+        switch profile.method {
+        case .maxHR:
+            return profile.max.effective == nil ? "没有最大心率，边界按 190 显示。" : nil
+        case .heartRateReserve:
+            guard profile.resting.effective != nil, profile.max.effective != nil else {
+                return profile.max.effective == nil
+                    ? "需静息与最大心率。暂时按 190 的最大心率百分比显示。"
+                    : "需静息与最大心率。暂时按最大心率百分比显示。"
+            }
+            return nil
+        case .lactateThreshold:
+            return profile.lactateThreshold.effective == nil
+                ? "需乳酸阈心率。暂时按最大心率百分比显示。"
+                : nil
+        }
+    }
+
+    private func requirement(_ method: HeartRateZoneMethod) -> String? {
+        switch method {
+        case .maxHR:
+            return profile.max.effective == nil ? "补全最大心率" : nil
+        case .heartRateReserve:
+            if profile.resting.effective == nil || profile.max.effective == nil {
+                return "需静息与最大心率"
+            }
+            return nil
+        case .lactateThreshold:
+            return profile.lactateThreshold.effective == nil ? "需乳酸阈心率" : nil
+        }
+    }
+
+    private func commit(_ next: HeartRateZoneProfile) {
+        profile = app.saveHeartRateZoneProfile(next)
+    }
+
+    private func recalculate() {
+        guard !recalculating else { return }
+        recalculating = true
+        notice = nil
+        let baseline = profile
+        Task {
+            let saved = await app.recalculateHeartRateZones(keeping: baseline)
+            profile = saved
+            recalculating = false
+            let any = saved.resting.computed != nil
+                || saved.max.computed != nil
+                || saved.lactateThreshold.computed != nil
+            notice = any ? "已写入自动计算结果。" : "没有算出可用的锚点。说明里写了原因。"
+        }
+    }
+}
+
+private enum MeHeartRateAnchorKind: String, CaseIterable, Identifiable {
+    case resting
+    case max
+    case lactateThreshold
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .resting: return "静息心率"
+        case .max: return "最大心率"
+        case .lactateThreshold: return "乳酸阈心率"
+        }
+    }
+
+    var range: ClosedRange<Int> {
+        switch self {
+        case .resting: return 35...100
+        case .max: return 120...220
+        case .lactateThreshold: return 80...210
+        }
+    }
+
+    func anchor(in profile: HeartRateZoneProfile) -> HeartRateAnchor {
+        switch self {
+        case .resting: return profile.resting
+        case .max: return profile.max
+        case .lactateThreshold: return profile.lactateThreshold
+        }
+    }
+
+    func write(_ anchor: HeartRateAnchor, to profile: inout HeartRateZoneProfile) {
+        switch self {
+        case .resting: profile.resting = anchor
+        case .max: profile.max = anchor
+        case .lactateThreshold: profile.lactateThreshold = anchor
+        }
+    }
+}
+
+private struct MeHeartRateAnchorEditor: View {
+    var kind: MeHeartRateAnchorKind
+    var anchor: HeartRateAnchor
+    var commit: (HeartRateAnchor) -> Void
+
+    @State private var manualText: String
+    @State private var showsNote = false
+
+    init(kind: MeHeartRateAnchorKind, anchor: HeartRateAnchor, commit: @escaping (HeartRateAnchor) -> Void) {
+        self.kind = kind
+        self.anchor = anchor
+        self.commit = commit
+        _manualText = State(initialValue: Self.bpmText(anchor.manual))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: SkyTheme.Spacing.related) {
+                Text(kind.title)
+                    .font(SkyTheme.Font.headline)
+                    .foregroundStyle(SkyTheme.Color.ink)
+                Spacer(minLength: SkyTheme.Spacing.related)
+                if anchor.auto {
+                    Text(readOnlyValue)
+                        .font(SkyTheme.Font.headline)
+                        .foregroundStyle(SkyTheme.Color.primary)
+                        .monospacedDigit()
+                }
+            }
+            .padding(.horizontal, SkyTheme.Spacing.cardPadding)
+            Toggle(isOn: autoBinding) {
+                Text("自动")
+                    .font(SkyTheme.Font.subheadline)
+                    .foregroundStyle(SkyTheme.Color.ink)
+            }
+            .tint(SkyTheme.Color.primary)
+            .padding(.horizontal, SkyTheme.Spacing.cardPadding)
+            if anchor.auto {
+                Button(showsNote ? "收起说明" : "计算说明") {
+                    showsNote.toggle()
+                }
+                .font(SkyTheme.Font.footnote)
+                .foregroundStyle(SkyTheme.Color.primary)
+                .buttonStyle(.plain)
+                .frame(minHeight: SkyTheme.Spacing.touchMin, alignment: .leading)
+                .padding(.horizontal, SkyTheme.Spacing.cardPadding)
+                if showsNote {
+                    Text(anchor.note.isEmpty ? "还没有计算说明。点「重新计算」。" : anchor.note)
+                        .font(SkyTheme.Font.footnote)
+                        .foregroundStyle(SkyTheme.Color.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, SkyTheme.Spacing.cardPadding)
+                }
+            } else {
+                HStack(spacing: SkyTheme.Spacing.related) {
+                    TextField("次/分", text: manualBinding)
+                        .keyboardType(.numberPad)
+                        .font(SkyTheme.Font.headline)
+                        .foregroundStyle(SkyTheme.Color.ink)
+                        .meInputChrome()
+                    Stepper("次/分", value: stepperBinding, in: kind.range)
+                        .labelsHidden()
+                }
+                .padding(.horizontal, SkyTheme.Spacing.cardPadding)
+            }
+        }
+        .padding(.vertical, 4)
+        .onChange(of: anchor.manual) { _, value in
+            let text = Self.bpmText(value)
+            if manualText != text {
+                manualText = text
+            }
+        }
+    }
+
+    private var readOnlyValue: String {
+        guard let bpm = anchor.effective else { return "尚未计算" }
+        return "\(Int(bpm.rounded())) 次/分"
+    }
+
+    private var autoBinding: Binding<Bool> {
+        Binding(
+            get: { anchor.auto },
+            set: { on in
+                var next = anchor
+                next.auto = on
+                if !on, next.manual == nil {
+                    next.manual = next.computed
+                    manualText = Self.bpmText(next.manual)
+                }
+                commit(next)
+            }
+        )
+    }
+
+    private var manualBinding: Binding<String> {
+        Binding(
+            get: { manualText },
+            set: { newValue in
+                let filtered = String(newValue.filter(\.isNumber).prefix(3))
+                manualText = filtered
+                guard let bpm = Int(filtered), kind.range.contains(bpm) else { return }
+                var next = anchor
+                next.manual = Double(bpm)
+                commit(next)
+            }
+        )
+    }
+
+    private var stepperBinding: Binding<Int> {
+        Binding(
+            get: {
+                let current = anchor.manual ?? anchor.computed ?? Double(kind.range.lowerBound)
+                let rounded = Int(current.rounded())
+                return min(kind.range.upperBound, max(kind.range.lowerBound, rounded))
+            },
+            set: { newValue in
+                var next = anchor
+                next.manual = Double(newValue)
+                manualText = String(newValue)
+                commit(next)
+            }
+        )
+    }
+
+    private static func bpmText(_ value: Double?) -> String {
+        guard let value, value.isFinite else { return "" }
+        return "\(Int(value.rounded()))"
+    }
+}

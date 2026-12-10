@@ -5,6 +5,7 @@ import Foundation
 //   codes/ios/Shared/WorkoutTrackStore.swift \
 //   codes/ios/Shared/HeartRateZoneProfile.swift \
 //   codes/ios/Shared/HeartRateZoneMath.swift \
+//   codes/ios/Shared/HeartRateZoneStore.swift \
 //   codes/ios/training-estimate-check/main.swift \
 //   -o /tmp/training-estimate-check && /tmp/training-estimate-check
 
@@ -39,6 +40,8 @@ func near(_ actual: Double, _ expected: Double, _ tolerance: Double, _ message: 
 }
 
 let now = Date(timeIntervalSince1970: 1_800_000_000)
+// No-argument session load reads UserDefaults.standard. Start from the draft profile.
+UserDefaults.standard.removeObject(forKey: HeartRateZoneStore.storageKey)
 
 func workout(
     sport: SportKind = .outdoorRunning,
@@ -403,6 +406,19 @@ let covered = ZoneDwell.shares(points: latePace, bands: paceBands, covering: 280
 near(covered[0].seconds, 280, 0.001, "pace zone time matches the 4:40 workout")
 near(covered[0].fraction, 1, 0.001, "both the slow fallback and the live pace are aerobic base")
 check(covered.dropFirst().allSatisfy { $0.seconds == 0 }, "no other pace band is filled")
+
+UserDefaults.standard.removeObject(forKey: HeartRateZoneStore.storageKey)
+let storedMax = zoneProfile(method: .maxHR)
+HeartRateZoneStore(defaults: .standard).save(storedMax)
+check(
+    workout(minutes: fortyOne, averageHeartRate: 137).sessionLoad == 83,
+    "session load with no profile argument follows the stored profile"
+)
+UserDefaults.standard.removeObject(forKey: HeartRateZoneStore.storageKey)
+check(
+    workout(minutes: fortyOne, averageHeartRate: 137).sessionLoad == 124,
+    "clearing the stored profile returns the draft session load"
+)
 
 if failures.isEmpty {
     print("training-estimate-check ok")

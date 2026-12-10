@@ -331,6 +331,8 @@ private enum SkyDestinations {
             MePasswordScreen()
         case .health:
             MeHealthScreen()
+        case .heartRateZones:
+            MeHeartRateZonesScreen()
         case .trainingAuthorization:
             MeTrainingAuthorizationScreen()
         case .notifications:

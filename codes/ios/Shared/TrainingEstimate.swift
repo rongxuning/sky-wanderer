@@ -12,7 +12,8 @@ enum TrainingEstimate {
     /// 单次负荷是 Edwards TRIMP，各运动类型同一套，不再乘运动系数。
     /// 权重来自 `HeartRateZoneMath.edwardsWeight`：五区 1…5，乳酸阈七区 1、2、3、4、5、5、5。
     /// 分钟可以是小数。有氧（前三区）与无氧（其余区）点数相加后，再四舍五入成整数。
-    /// 区间来自 `profile`。默认 `.draft` 是最大心率百分比，没有锚点时按 190。
+    /// 区间来自 `profile`。这一函数省略 `profile` 时仍用 `.draft`（最大心率百分比，没有锚点时按 190）。
+    /// `WorkoutRecord.sessionLoad` 和 `AnalysisScore.impulse(of:)` 读 `HeartRateZoneStore`。
     /// 草稿例：41 分 23 秒、平均心率 137、没有序列，全部落在 Z3，round((41+23/60)×3) = 124。
     ///
     /// 有可用心率序列时，各区秒数用 `ZoneDwell.shares`（暂停空档不计入，和心率区间卡同一套）。

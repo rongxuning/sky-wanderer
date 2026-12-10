@@ -74,6 +74,18 @@ near(friel[1].lower, 175 * 0.85, 0.6, "Z2 85%")
 near(friel[4].lower, 175 * 1.00, 0.6, "Z5a 100%")
 check(HeartRateZoneMath.edwardsWeight(bandIndex: 6, method: .lactateThreshold) == 5, "Z5c weight 5")
 check(HeartRateZoneMath.edwardsWeight(bandIndex: 4, method: .maxHR) == 5, "Z5 weight 5")
+
+// MeHeartRateZonesScreen lists HeartRateZoneMath.bands(profile). With these anchors,
+// switching method changes that table from 5 rows to 7 and back.
+var settingsTable = p
+settingsTable.method = .maxHR
+check(HeartRateZoneMath.bands(settingsTable).count == 5, "settings band table is 5 rows for maxHR")
+settingsTable.method = .heartRateReserve
+check(HeartRateZoneMath.bands(settingsTable).count == 5, "settings band table is 5 rows for heart-rate reserve")
+settingsTable.method = .lactateThreshold
+check(HeartRateZoneMath.bands(settingsTable).count == 7, "settings band table is 7 rows for Friel")
+settingsTable.method = .maxHR
+check(HeartRateZoneMath.bands(settingsTable).count == 5, "settings band table returns to 5 rows")
 check(friel[1].contains(148.75), "148.75 is Z2 exact lower")
 check(!friel[1].contains(148.74), "just under Z2 stays out")
 check(friel[1].range == "149–157" || friel[1].range.hasPrefix("149"), "Z2 label starts at 149 not 148")
@@ -472,6 +484,14 @@ if let storeSuite = UserDefaults(suiteName: storeSuiteName) {
     let wcParsed = HeartRateZoneStore.parse(wcPayload)
     check(wcParsed == store.profile, "WC payload parse round-trip")
     check(wcPayload["sky.hrZone.profile"] is Data, "payload uses sky.hrZone.profile key")
+    check(HeartRateZoneStore.persisted(defaults: storeSuite) == store.profile, "persisted reads the saved profile")
+    let emptySuiteName = "heart-rate-zone-store-empty"
+    if let emptySuite = UserDefaults(suiteName: emptySuiteName) {
+        emptySuite.removePersistentDomain(forName: emptySuiteName)
+        check(HeartRateZoneStore.persisted(defaults: emptySuite) == .draft, "persisted is draft when unset")
+    } else {
+        check(false, "UserDefaults suite for empty persisted profile")
+    }
 } else {
     check(false, "UserDefaults suite for store check")
 }

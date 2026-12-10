@@ -16,7 +16,7 @@ import Foundation
 /// Five zones: Z1–Z3 aerobic, Z4–Z5 anaerobic. Seven zones: Z1–Z3 aerobic, Z4–Z5c anaerobic.
 /// A workout with an average heart rate but no usable series puts all of its training
 /// minutes in that average's zone. No heart rate means no TRIMP, matching session load.
-/// Callers that omit a profile use `.draft`.
+/// Callers that omit a profile read `HeartRateZoneStore` (`UserDefaults.standard`).
 ///
 /// Chronic and acute load follow the TrainingPeaks / Coggan performance manager:
 /// an exponentially weighted moving average of daily TRIMP, time constants 42
@@ -218,12 +218,18 @@ enum AnalysisScore {
         return clamp(raw)
     }
 
+    /// Aerobic and anaerobic Edwards points for the saved profile.
+    /// Their sum rounds to `WorkoutRecord.sessionLoad` for that same profile.
+    static func impulse(of workout: WorkoutRecord) -> (aerobic: Double, anaerobic: Double) {
+        impulse(of: workout, profile: HeartRateZoneStore.persisted())
+    }
+
     /// Aerobic and anaerobic Edwards points before integer rounding.
     /// Their sum rounds to `TrainingEstimate.sessionLoad` for the same profile.
-    /// `WorkoutRecord.sessionLoad` uses `.draft` until a caller passes another profile.
+    /// Checks pass an explicit profile. The no-argument overload reads the store.
     static func impulse(
         of workout: WorkoutRecord,
-        profile: HeartRateZoneProfile = .draft
+        profile: HeartRateZoneProfile
     ) -> (aerobic: Double, anaerobic: Double) {
         TrainingEstimate.edwardsSplit(
             trainingDuration: workout.trainingDuration,
