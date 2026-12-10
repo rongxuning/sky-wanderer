@@ -31,6 +31,9 @@ extension Array {
 //   codes/ios/Shared/Database.swift \
 //   codes/ios/Shared/TrainingEstimate.swift \
 //   codes/ios/Shared/ZoneDwell.swift \
+//   codes/ios/Shared/HeartRateZoneProfile.swift \
+//   codes/ios/Shared/HeartRateZoneMath.swift \
+//   codes/ios/Shared/HeartRateZoneStore.swift \
 //   codes/ios/Shared/GPXFile.swift \
 //   codes/ios/Shared/Formatting.swift \
 //   codes/ios/Shared/RouteStats.swift \

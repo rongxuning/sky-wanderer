@@ -12,11 +12,11 @@ import Foundation
 /// saturate curve, with scales chosen for a single outing. It does not read
 /// other days, and it is not stored on the record.
 ///
-/// Load is Edwards TRIMP on the same zones as `TrainingEstimate.sessionLoad`
-/// (reference max heart rate 190). Z1–Z3 minutes are aerobic load. Z4–Z5 minutes
-/// are anaerobic load. A workout with an average heart rate but no usable series
-/// puts all of its training minutes in that average's zone. No heart rate means
-/// no TRIMP, matching session load.
+/// Load is Edwards TRIMP on the same profile bands as `TrainingEstimate.sessionLoad`.
+/// Five zones: Z1–Z3 aerobic, Z4–Z5 anaerobic. Seven zones: Z1–Z3 aerobic, Z4–Z5c anaerobic.
+/// A workout with an average heart rate but no usable series puts all of its training
+/// minutes in that average's zone. No heart rate means no TRIMP, matching session load.
+/// Callers that omit a profile use `.draft`.
 ///
 /// Chronic and acute load follow the TrainingPeaks / Coggan performance manager:
 /// an exponentially weighted moving average of daily TRIMP, time constants 42
@@ -219,27 +219,18 @@ enum AnalysisScore {
     }
 
     /// Aerobic and anaerobic Edwards points before integer rounding.
-    /// Their sum rounds to `WorkoutRecord.sessionLoad`.
-    static func impulse(of workout: WorkoutRecord) -> (aerobic: Double, anaerobic: Double) {
-        let shares = ZoneDwell.shares(
-            points: ZoneDwell.positiveSamples(workout.heartRate),
-            bands: ZoneDwell.heartBands
+    /// Their sum rounds to `TrainingEstimate.sessionLoad` for the same profile.
+    /// `WorkoutRecord.sessionLoad` uses `.draft` until a caller passes another profile.
+    static func impulse(
+        of workout: WorkoutRecord,
+        profile: HeartRateZoneProfile = .draft
+    ) -> (aerobic: Double, anaerobic: Double) {
+        TrainingEstimate.edwardsSplit(
+            trainingDuration: workout.trainingDuration,
+            heartRate: workout.heartRate,
+            averageHeartRate: workout.resolvedAverageHeartRate,
+            profile: profile
         )
-        if shares.reduce(0, { $0 + $1.seconds }) > 0 {
-            let aerobic = (0..<3).reduce(0.0) { partial, index in
-                partial + shares[index].seconds / 60 * Double(index + 1)
-            }
-            let anaerobic = (3..<5).reduce(0.0) { partial, index in
-                partial + shares[index].seconds / 60 * Double(index + 1)
-            }
-            return (aerobic, anaerobic)
-        }
-        let minutes = max(0, workout.trainingDuration / 60)
-        guard minutes > 0, workout.resolvedAverageHeartRate > 0 else { return (0, 0) }
-        let zone = ZoneDwell.heartZone(workout.resolvedAverageHeartRate)
-        let points = minutes * Double(zone)
-        if zone <= 3 { return (points, 0) }
-        return (0, points)
     }
 
     // MARK: - Scoring

@@ -2,6 +2,8 @@ import Foundation
 
 // swiftc -swift-version 5 codes/ios/Shared/Models.swift codes/ios/Shared/TrainingEstimate.swift \
 //   codes/ios/Shared/ZoneDwell.swift \
+//   codes/ios/Shared/HeartRateZoneProfile.swift \
+//   codes/ios/Shared/HeartRateZoneMath.swift \
 //   codes/ios/Shared/SampleLibrary.swift codes/ios/Shared/Database.swift \
 //   codes/ios/Shared/AccountIdentity.swift codes/ios/Shared/Formatting.swift \
 //   codes/ios/Shared/RecordFeedList.swift \
@@ -18,6 +20,12 @@ import Foundation
 /// SampleLibrary's preset route names this. The check does not compile LiveSession.
 enum MapOrigin {
     static let fallback = GeoPoint(latitude: 31.24, longitude: 121.49, altitude: 12, timestamp: nil)
+}
+
+/// `SavedRoute.climbMethod` lives in `RouteStats.swift`. This check does not compile that file.
+enum RouteClimbMethod: String, Codable, Hashable {
+    case step
+    case smoothed
 }
 
 var failures: [String] = []
@@ -582,6 +590,9 @@ check(!help.contains("AU"), "help does not call the load AU")
 check(!help.contains("此稿"), "help does not quote the design draft")
 check(!help.contains("任意单位"), "help does not invent an arbitrary unit")
 check(RecordMetricHelp.loadBody.contains("Edwards TRIMP"), "load help names the existing calculation")
+check(RecordMetricHelp.loadBody.contains("区间来自『我的 → 心率区间』"), "load help points at Me heart-rate zones")
+check(!RecordMetricHelp.loadBody.contains("参考最大心率"), "load help does not cite a fixed reference max")
+check(!RecordMetricHelp.loadBody.contains("190"), "load help does not freeze 190 bpm")
 check(RecordMetricHelp.scoreBody.contains("不展示"), "score help says a zero composite is omitted")
 check(RecordMetricHelp.scoreBody.contains("这一次"), "score help describes this workout, not a period")
 check(RecordMetricHelp.missing.contains("不是 0"), "missing values are not zero")

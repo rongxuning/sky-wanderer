@@ -2,6 +2,8 @@ import Foundation
 
 // swiftc -swift-version 5 codes/ios/Shared/Models.swift \
 //   codes/ios/Shared/TrainingEstimate.swift codes/ios/Shared/ZoneDwell.swift \
+//   codes/ios/Shared/HeartRateZoneProfile.swift \
+//   codes/ios/Shared/HeartRateZoneMath.swift \
 //   codes/ios/Shared/Formatting.swift codes/ios/Shared/DetailPrimaryMetrics.swift \
 //   codes/ios/detail-primary-metrics-check/main.swift \
 //   -o /tmp/detail-primary-metrics-check && /tmp/detail-primary-metrics-check

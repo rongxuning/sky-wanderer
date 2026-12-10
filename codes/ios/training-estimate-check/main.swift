@@ -2,12 +2,28 @@ import Foundation
 
 // swiftc -swift-version 5 codes/ios/Shared/Models.swift codes/ios/Shared/SampleLibrary.swift \
 //   codes/ios/Shared/TrainingEstimate.swift codes/ios/Shared/ZoneDwell.swift \
+//   codes/ios/Shared/WorkoutTrackStore.swift \
+//   codes/ios/Shared/HeartRateZoneProfile.swift \
+//   codes/ios/Shared/HeartRateZoneMath.swift \
 //   codes/ios/training-estimate-check/main.swift \
 //   -o /tmp/training-estimate-check && /tmp/training-estimate-check
 
 /// SampleLibrary's preset route names this. The check does not compile LiveSession.
 enum MapOrigin {
     static let fallback = GeoPoint(latitude: 31.24, longitude: 121.49, altitude: 12, timestamp: nil)
+}
+
+/// `SavedRoute.climbMethod` lives in `RouteStats.swift`. This check does not compile that file.
+enum RouteClimbMethod: String, Codable, Hashable {
+    case step
+    case smoothed
+}
+
+/// `WorkoutTrackStore` asks for the app folder. The check never reads a track.
+enum AppFiles {
+    static func directory() throws -> URL {
+        FileManager.default.temporaryDirectory
+    }
 }
 
 var failures: [String] = []
@@ -62,13 +78,29 @@ func workout(
 func load(
     minutes: Double,
     averageHeartRate: Double,
-    heartRate: [SeriesPoint] = []
+    heartRate: [SeriesPoint] = [],
+    profile: HeartRateZoneProfile = .draft
 ) -> Int {
     TrainingEstimate.sessionLoad(
         trainingDuration: minutes * 60,
         heartRate: heartRate,
-        averageHeartRate: averageHeartRate
+        averageHeartRate: averageHeartRate,
+        profile: profile
     )
+}
+
+/// Acceptance fixture: rest 54, max 198, LTHR 175. Not the product default.
+func zoneProfile(method: HeartRateZoneMethod) -> HeartRateZoneProfile {
+    var profile = HeartRateZoneProfile.draft
+    profile.method = method
+    profile.updatedAt = Date(timeIntervalSince1970: 0)
+    profile.resting.auto = false
+    profile.resting.manual = 54
+    profile.max.auto = false
+    profile.max.manual = 198
+    profile.lactateThreshold.auto = false
+    profile.lactateThreshold.manual = 175
+    return profile
 }
 
 func edwards(_ shares: [ZoneShare]) -> Int {
@@ -243,6 +275,68 @@ check(
 let oneSample = workout(minutes: 1, averageHeartRate: 137, heartRate: [SeriesPoint(second: 1, value: 100)])
 check(oneSample.resolvedAverageHeartRate == 100, "one sample replaces the stored average")
 check(oneSample.sessionLoad == 1, "that resolved average is the zone for the training minute")
+
+// MARK: - User profile bands (rest 54, max 198, LTHR 175)
+
+// Draft stays the 190 max-HR chart, so 137 bpm is still Z3 and the 124 example holds.
+// max 198 moves Z2 to [118.8, 138.6), so the same outing is weight 2:
+// round((41 + 23/60) × 2) = 83.
+let maxHR = zoneProfile(method: .maxHR)
+let hrr = zoneProfile(method: .heartRateReserve)
+let lthr = zoneProfile(method: .lactateThreshold)
+check(
+    load(minutes: fortyOne, averageHeartRate: 137, profile: maxHR) == 83,
+    "41m23s at 137 bpm is Edwards 83 at max 198"
+)
+check(
+    workout(minutes: fortyOne, averageHeartRate: 137).sessionLoad(profile: maxHR) == 83,
+    "a record passes the caller's heart-rate zone profile into session load"
+)
+check(
+    load(minutes: 10, averageHeartRate: 175, profile: maxHR) == 40,
+    "175 bpm is Z4 (weight 4) when max is 198"
+)
+check(
+    load(minutes: 10, averageHeartRate: 90, profile: maxHR) == 10,
+    "bpm under the first cutoff still takes Z1's weight"
+)
+check(
+    load(minutes: 10, averageHeartRate: 137, profile: hrr) == 10,
+    "137 bpm is HRR Z1 when rest is 54 and max is 198"
+)
+check(
+    load(minutes: 10, averageHeartRate: 160, profile: lthr) == 30,
+    "160 bpm is Friel Z3 (weight 3) at LTHR 175"
+)
+check(
+    load(minutes: 10, averageHeartRate: 190, profile: lthr) == 50,
+    "Friel Z5c stays weight 5"
+)
+
+// One minute in each Friel zone. Weights 1+2+3+4+5+5+5 = 25, not 1…7.
+let frielSeries: [SeriesPoint] = [
+    SeriesPoint(second: 0, value: 140),
+    SeriesPoint(second: 30, value: 140),
+    SeriesPoint(second: 60, value: 150),
+    SeriesPoint(second: 90, value: 150),
+    SeriesPoint(second: 120, value: 160),
+    SeriesPoint(second: 150, value: 160),
+    SeriesPoint(second: 180, value: 170),
+    SeriesPoint(second: 210, value: 170),
+    SeriesPoint(second: 240, value: 178),
+    SeriesPoint(second: 270, value: 178),
+    SeriesPoint(second: 300, value: 183),
+    SeriesPoint(second: 330, value: 183),
+    SeriesPoint(second: 360, value: 190),
+    SeriesPoint(second: 390, value: 190),
+    SeriesPoint(second: 420, value: 190)
+]
+let frielShares = ZoneDwell.shares(points: frielSeries, bands: HeartRateZoneMath.bands(lthr))
+for index in 0..<7 {
+    near(frielShares[index].seconds, 60, 0.001, "Friel zone \(index + 1) holds one minute")
+}
+let frielLoad = load(minutes: 30, averageHeartRate: 140, heartRate: frielSeries, profile: lthr)
+check(frielLoad == 25, "a minute in each Friel zone is Edwards 25, got \(frielLoad)")
 
 // MARK: - Seven-day rest hints, scaled ×3 for Edwards loads
 

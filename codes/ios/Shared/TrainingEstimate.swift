@@ -9,16 +9,16 @@ struct TrainingEstimateSummary: Equatable {
 enum TrainingEstimate {
     /// 训练估计，不是医疗建议。
     ///
-    /// 单次负荷是 Edwards TRIMP，各运动类型同一套，不再乘运动系数：
-    ///   round(Z1 分钟×1 + Z2 分钟×2 + Z3 分钟×3 + Z4 分钟×4 + Z5 分钟×5)
-    /// 分钟可以是小数，最后再把和四舍五入成整数。
-    /// 区间和详情页「心率区间」一致，参考最大心率固定 190（`ZoneDwell.heartBands`）：
-    /// Z1 <114、Z2 114–132、Z3 133–151、Z4 152–170、Z5 ≥171。
+    /// 单次负荷是 Edwards TRIMP，各运动类型同一套，不再乘运动系数。
+    /// 权重来自 `HeartRateZoneMath.edwardsWeight`：五区 1…5，乳酸阈七区 1、2、3、4、5、5、5。
+    /// 分钟可以是小数。有氧（前三区）与无氧（其余区）点数相加后，再四舍五入成整数。
+    /// 区间来自 `profile`。默认 `.draft` 是最大心率百分比，没有锚点时按 190。
+    /// 草稿例：41 分 23 秒、平均心率 137、没有序列，全部落在 Z3，round((41+23/60)×3) = 124。
     ///
     /// 有可用心率序列时，各区秒数用 `ZoneDwell.shares`（暂停空档不计入，和心率区间卡同一套）。
     /// 序列给不出区时间、但平均心率是正数时，全部训练分钟记进该平均心率所在的区。
+    /// 低于第一档下界的正心率仍按第 1 区的权重计。
     /// 两者都没有时，这一次负荷记为 0。
-    /// 例：41 分 23 秒、平均心率 137、没有序列，全部落在 Z3，round((41+23/60)×3) = 124。
     ///
     /// 近 7 日负荷 = 开始时间落在过去 7×24 小时里的单次负荷之和。
     /// Edwards 负荷大约是旧公式的 3–4 倍，休息门槛和储备除数按 ×3 跟上：
@@ -32,21 +32,69 @@ enum TrainingEstimate {
     static func sessionLoad(
         trainingDuration: TimeInterval,
         heartRate: [SeriesPoint],
-        averageHeartRate: Double
+        averageHeartRate: Double,
+        profile: HeartRateZoneProfile = .draft
     ) -> Int {
+        let split = edwardsSplit(
+            trainingDuration: trainingDuration,
+            heartRate: heartRate,
+            averageHeartRate: averageHeartRate,
+            profile: profile
+        )
+        return Int((split.aerobic + split.anaerobic).rounded())
+    }
+
+    /// Unrounded aerobic and anaerobic Edwards points. Their sum is what `sessionLoad` rounds.
+    /// Five zones: aerobic index 0..<3, anaerobic 3..<5. Seven zones: anaerobic runs through Z5c (3..<7).
+    static func edwardsSplit(
+        trainingDuration: TimeInterval,
+        heartRate: [SeriesPoint],
+        averageHeartRate: Double,
+        profile: HeartRateZoneProfile = .draft
+    ) -> (aerobic: Double, anaerobic: Double) {
+        let bands = HeartRateZoneMath.bands(profile)
         let shares = ZoneDwell.shares(
             points: ZoneDwell.positiveSamples(heartRate),
-            bands: ZoneDwell.heartBands
+            bands: bands
         )
         if shares.reduce(0.0, { $0 + $1.seconds }) > 0 {
-            let raw = shares.enumerated().reduce(0.0) { partial, item in
-                partial + item.element.seconds / 60 * Double(item.offset + 1)
-            }
-            return Int(raw.rounded())
+            return weighted(shares, method: profile.method)
         }
-        guard trainingDuration > 0, averageHeartRate > 0 else { return 0 }
-        let weight = Double(ZoneDwell.heartZone(averageHeartRate))
-        return Int((trainingDuration / 60 * weight).rounded())
+        let minutes = max(0, trainingDuration / 60)
+        guard minutes > 0,
+              let index = bandIndex(of: averageHeartRate, bands: bands) else {
+            return (0, 0)
+        }
+        let points = minutes * HeartRateZoneMath.edwardsWeight(bandIndex: index, method: profile.method)
+        if index < 3 { return (points, 0) }
+        return (0, points)
+    }
+
+    private static func weighted(
+        _ shares: [ZoneShare],
+        method: HeartRateZoneMethod
+    ) -> (aerobic: Double, anaerobic: Double) {
+        var aerobic = 0.0
+        var anaerobic = 0.0
+        for (index, share) in shares.enumerated() {
+            let points = share.seconds / 60 * HeartRateZoneMath.edwardsWeight(bandIndex: index, method: method)
+            if index < 3 {
+                aerobic += points
+            } else {
+                anaerobic += points
+            }
+        }
+        return (aerobic, anaerobic)
+    }
+
+    /// Band that contains `bpm`. A positive reading below the first cutoff is still zone 1.
+    private static func bandIndex(of bpm: Double, bands: [ZoneBand]) -> Int? {
+        guard bpm.isFinite, bpm > 0, let first = bands.first else { return nil }
+        if let index = bands.firstIndex(where: { $0.contains(bpm) }) {
+            return index
+        }
+        if bpm < first.upper { return 0 }
+        return bands.count - 1
     }
 
     static func summarize(workouts: [WorkoutRecord], now: Date = Date()) -> TrainingEstimateSummary {

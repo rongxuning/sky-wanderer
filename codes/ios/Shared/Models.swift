@@ -570,12 +570,18 @@ struct WorkoutRecord: Codable, Hashable, Identifiable {
         return moving / (distanceMeters / 1000)
     }
 
-    var sessionLoad: Int {
+    /// Edwards load for `profile`. The no-argument property uses `.draft` until UI passes the store.
+    func sessionLoad(profile: HeartRateZoneProfile) -> Int {
         TrainingEstimate.sessionLoad(
             trainingDuration: trainingDuration,
             heartRate: heartRate,
-            averageHeartRate: resolvedAverageHeartRate
+            averageHeartRate: resolvedAverageHeartRate,
+            profile: profile
         )
+    }
+
+    var sessionLoad: Int {
+        sessionLoad(profile: .draft)
     }
 
     /// Point count for list chrome (track / start pin / swatch). Prefers the full-track count.
