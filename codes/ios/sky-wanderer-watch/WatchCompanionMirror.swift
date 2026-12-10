@@ -16,6 +16,10 @@ final class WatchCompanionMirror: NSObject, ObservableObject {
     private var activated = false
     private let location = CLLocationManager()
     private var warmingGPS = false
+    /// Mirrored workout is collecting; keep GPS running for phone track pushes.
+    private var liveCollecting = false
+    /// Latest fix from warmup or live training GPS. Consumed by sensor pushes.
+    private(set) var lastLocation: CLLocation?
     /// Bumps on every sensor push so a late sendMessage error cannot write a stale HR sample.
     private var sensorPushGeneration = 0
 
@@ -34,12 +38,38 @@ final class WatchCompanionMirror: NSObject, ObservableObject {
     func beginGPSWarmup() {
         warmingGPS = true
         location.requestWhenInUseAuthorization()
+        location.desiredAccuracy = kCLLocationAccuracyBest
         location.startUpdatingLocation()
+        if let cached = location.location {
+            lastLocation = cached
+        }
         reportGPSWarmup(location.location)
     }
 
     func endGPSWarmup() {
         warmingGPS = false
+        // GO cancels arming warmup; live training GPS must keep running.
+        stopLocationIfIdle()
+    }
+
+    /// Mirrored workout is collecting — push GPS with each sensor reading.
+    func beginLiveLocation() {
+        liveCollecting = true
+        location.requestWhenInUseAuthorization()
+        location.desiredAccuracy = kCLLocationAccuracyBest
+        location.startUpdatingLocation()
+        if let cached = location.location {
+            lastLocation = cached
+        }
+    }
+
+    func endLiveLocation() {
+        liveCollecting = false
+        stopLocationIfIdle()
+    }
+
+    private func stopLocationIfIdle() {
+        guard !warmingGPS, !liveCollecting else { return }
         location.stopUpdatingLocation()
     }
 
@@ -191,13 +221,14 @@ extension WatchCompanionMirror: CLLocationManagerDelegate {
     nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         guard let fix = locations.last else { return }
         Task { @MainActor in
+            self.lastLocation = fix
             self.reportGPSWarmup(fix)
         }
     }
 
     nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         Task { @MainActor in
-            guard self.warmingGPS else { return }
+            guard self.warmingGPS || self.liveCollecting else { return }
             let status = manager.authorizationStatus
             if status == .authorizedWhenInUse || status == .authorizedAlways {
                 manager.startUpdatingLocation()
