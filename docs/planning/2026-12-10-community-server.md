@@ -244,13 +244,17 @@ CREATE TABLE community_privacy (
 
 ## 9. 实现顺序建议
 
-1. 建包骨架 + `001_community.sql`（好友与团队表）+ 内存仓库单测。  
-2. 网关挂载与会话注入。  
-3. 好友申请全流程 API。  
-4. 团队创建 / 邀请码加入 / 成员列表。  
-5. `activity_summaries` 上报与好友 summary、团队 leaderboard。  
-6. 赛事表与 API。  
-7. 更新 [architecture-backend.md](../architecture-backend.md) 路由表与 README。
+**P1 可执行计划（逐步 checkbox + 测试命令）：**  
+[docs/superpowers/plans/2026-12-10-community-server-p1.md](../superpowers/plans/2026-12-10-community-server-p1.md)  
+**P1 设计锁定：** [docs/superpowers/specs/2026-12-10-community-server-p1-design.md](../superpowers/specs/2026-12-10-community-server-p1-design.md)
+
+概要顺序：
+
+1. 修复 `codes/service` import 路径，恢复 `go build ./cmd/api`。  
+2. 导出 `user.CurrentUser`；建 community domain / memory / service（好友 + 团队邀请码）。  
+3. `Routes()` + gateway 挂载。  
+4. `001_community.sql` + pg 仓库。  
+5. P2 起另开计划：`activity_summaries`、榜单、赛事。
 
 ## 10. 验收（规划层）
 
