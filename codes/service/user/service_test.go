@@ -560,6 +560,23 @@ func (f smsFunc) Send(ctx context.Context, phone, code string) error { return f(
 
 func str(value string) *string { return &value }
 
+func newTestService(t *testing.T) *Service {
+	t.Helper()
+	return newMemoryBackend().auth
+}
+
+func TestCurrentUserRequiresSession(t *testing.T) {
+	svc := newTestService(t)
+	_, err := svc.CurrentUser(context.Background(), "")
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	ae, ok := err.(*AuthError)
+	if !ok || ae.Code != "not_authenticated" {
+		t.Fatalf("got %#v", err)
+	}
+}
+
 func codeIs(err error, code string) bool {
 	auth, ok := err.(*AuthError)
 	return ok && auth.Code == code

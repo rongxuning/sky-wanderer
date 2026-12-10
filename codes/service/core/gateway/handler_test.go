@@ -11,7 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"skywanderer/codes/user"
+	"skywanderer/codes/service/community"
+	"skywanderer/codes/service/user"
 )
 
 func TestAuthHTTP(t *testing.T) {
@@ -22,7 +23,7 @@ func TestAuthHTTP(t *testing.T) {
 		Demo: true,
 		Now:  func() time.Time { return now },
 	})
-	handler := NewHandler(auth, func(context.Context) error { return repo.Ping(context.Background()) })
+	handler := NewHandler(auth, func(context.Context) error { return repo.Ping(context.Background()) }, community.NewService(community.NewMemory()))
 
 	t.Run("health", func(t *testing.T) {
 		rec := httptest.NewRecorder()
@@ -118,7 +119,7 @@ func TestAuthHTTP(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		strict := NewHandler(user.NewService(user.ServiceOptions{Repo: repo, Demo: false}), nil)
+		strict := NewHandler(user.NewService(user.ServiceOptions{Repo: repo, Demo: false}), nil, community.NewService(community.NewMemory()))
 		response := postJSON(t, strict, "/v1/auth/login", map[string]any{"type": "wechat", "providerSubject": "client-openid"}, "")
 		if response.Code != 400 || response.JSON["error"].(map[string]any)["code"] != "invalid_subject" {
 			t.Fatalf("%d %#v", response.Code, response.JSON)
@@ -141,7 +142,7 @@ func TestEmailPasswordHTTP(t *testing.T) {
 		Demo: true,
 		Now:  func() time.Time { return now },
 	})
-	handler := NewHandler(auth, nil)
+	handler := NewHandler(auth, nil, community.NewService(community.NewMemory()))
 
 	registered := postJSON(t, handler, "/v1/auth/register", map[string]any{
 		"type": "email", "email": "Walker@Example.com", "password": "correct-horse", "displayName": "Walker",
@@ -262,11 +263,126 @@ func TestEmailPasswordHTTP(t *testing.T) {
 	}
 }
 
+func TestCommunityTeamsHTTP(t *testing.T) {
+	repo := user.NewMemoryRepository(nil)
+	auth := user.NewService(user.ServiceOptions{Repo: repo, Demo: true})
+	handler := NewHandler(auth, nil, community.NewService(community.NewMemory()))
+
+	registered := postJSON(t, handler, "/v1/auth/register", map[string]any{
+		"type": "email", "email": "teams@example.com", "password": "correct-horse", "displayName": "Teams",
+	}, "")
+	if registered.Code != 200 {
+		t.Fatalf("register %d %s", registered.Code, registered.Body)
+	}
+	logged := postJSON(t, handler, "/v1/auth/login", map[string]any{
+		"type": "email", "email": "teams@example.com", "password": "correct-horse",
+	}, "")
+	if logged.Code != 200 {
+		t.Fatalf("login %d %s", logged.Code, logged.Body)
+	}
+	token := logged.JSON["session"].(map[string]any)["token"].(string)
+
+	missing := doJSON(t, handler, http.MethodGet, "/v1/community/teams/not-a-team", nil, "")
+	if missing.Code != http.StatusUnauthorized || missing.JSON["error"].(map[string]any)["code"] != "not_authenticated" {
+		t.Fatalf("unauth %d %#v", missing.Code, missing.JSON)
+	}
+	bad := doJSON(t, handler, http.MethodGet, "/v1/community/teams", nil, "not-a-session")
+	if bad.Code != http.StatusUnauthorized || bad.JSON["error"].(map[string]any)["code"] != "not_authenticated" {
+		t.Fatalf("bad token %d %#v", bad.Code, bad.JSON)
+	}
+
+	created := postJSON(t, handler, "/v1/community/teams", map[string]any{"name": "t"}, token)
+	if created.Code != http.StatusOK {
+		t.Fatalf("create %d %s", created.Code, created.Body)
+	}
+	team := created.JSON["team"].(map[string]any)
+	teamID, _ := team["id"].(string)
+	if teamID == "" || team["name"] != "t" {
+		t.Fatalf("team %#v", created.JSON)
+	}
+
+	listed := doJSON(t, handler, http.MethodGet, "/v1/community/teams", nil, token)
+	teams, _ := listed.JSON["teams"].([]any)
+	if listed.Code != http.StatusOK || len(teams) == 0 {
+		t.Fatalf("list %d %#v", listed.Code, listed.JSON)
+	}
+
+	listedSlash := doJSON(t, handler, http.MethodGet, "/v1/community/teams/", nil, token)
+	if listedSlash.Code != http.StatusOK {
+		t.Fatalf("list trailing slash %d %#v", listedSlash.Code, listedSlash.JSON)
+	}
+
+	detail := doJSON(t, handler, http.MethodGet, "/v1/community/teams/"+teamID, nil, token)
+	if detail.Code != http.StatusOK || detail.JSON["team"].(map[string]any)["id"] != teamID {
+		t.Fatalf("detail %d %#v", detail.Code, detail.JSON)
+	}
+	detailSlash := doJSON(t, handler, http.MethodGet, "/v1/community/teams/"+teamID+"/", nil, token)
+	if detailSlash.Code != http.StatusOK || detailSlash.JSON["team"].(map[string]any)["id"] != teamID {
+		t.Fatalf("detail trailing slash %d %#v", detailSlash.Code, detailSlash.JSON)
+	}
+
+	join := postJSON(t, handler, "/v1/community/teams/join", map[string]any{"code": "nope"}, token)
+	if join.Code != http.StatusBadRequest || join.JSON["error"].(map[string]any)["code"] != "invalid_invite" {
+		t.Fatalf("join %d %#v", join.Code, join.JSON)
+	}
+}
+
+func TestCommunityCurrentUserErrorIsNotLogout(t *testing.T) {
+	repo := user.NewMemoryRepository(nil)
+	auth := user.NewService(user.ServiceOptions{Repo: repo, Demo: true})
+	handler := NewHandler(auth, nil, community.NewService(community.NewMemory()))
+	now := time.Now().UTC()
+	if err := repo.InsertSession(context.Background(), user.NewSession{
+		Token:     "session-missing-user",
+		UserID:    "gone",
+		CreatedAt: user.FormatTime(now),
+		ExpiresAt: user.FormatTime(now.Add(time.Hour)),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	missingUser := doJSON(t, handler, http.MethodGet, "/v1/community/teams", nil, "session-missing-user")
+	if missingUser.Code != http.StatusInternalServerError || missingUser.JSON["error"].(map[string]any)["code"] != "internal" {
+		t.Fatalf("user_missing %d %#v", missingUser.Code, missingUser.JSON)
+	}
+	if strings.Contains(missingUser.Body, "not_authenticated") {
+		t.Fatalf("rewrote logout %s", missingUser.Body)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	req := httptest.NewRequest(http.MethodGet, "/v1/community/teams", nil).WithContext(ctx)
+	req.Header.Set("authorization", "Bearer session-missing-user")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusInternalServerError || strings.Contains(rec.Body.String(), "not_authenticated") {
+		t.Fatalf("canceled %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestMatchCommunityPrefersStaticSegment(t *testing.T) {
+	routes := []community.Route{
+		{Method: http.MethodPost, Pattern: "/v1/community/teams/{id}", Handler: http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})},
+		{Method: http.MethodPost, Pattern: "/v1/community/teams/join", Handler: http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})},
+	}
+	route, ok := matchCommunity(http.MethodPost, "/v1/community/teams/join", routes)
+	if !ok || route.Pattern != "/v1/community/teams/join" {
+		t.Fatalf("matched %v %q", ok, route.Pattern)
+	}
+	first, ok := matchCommunity(http.MethodGet, "/v1/community/teams/abc", []community.Route{
+		{Method: http.MethodGet, Pattern: "/v1/community/teams/{id}", Handler: http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})},
+		{Method: http.MethodGet, Pattern: "/v1/community/teams/{userId}", Handler: http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})},
+	})
+	if !ok || first.Pattern != "/v1/community/teams/{id}" {
+		t.Fatalf("tie %v %q", ok, first.Pattern)
+	}
+}
+
 func TestHealthUnavailable(t *testing.T) {
 	auth := user.NewService(user.ServiceOptions{Repo: user.NewMemoryRepository(nil), Demo: true})
 	handler := NewHandler(auth, func(context.Context) error {
 		return &user.AuthError{Code: "db_unavailable", Message: "database is unavailable"}
-	})
+	}, community.NewService(community.NewMemory()))
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/health", nil))
 	if rec.Code != 503 || !strings.Contains(rec.Body.String(), `"db_unavailable"`) {

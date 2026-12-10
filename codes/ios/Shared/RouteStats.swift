@@ -138,6 +138,89 @@ enum TrackNoise {
     /// implied speed is a run, not a teleport.
     static let maxImpliedSpeedMetersPerSecond = 7.5
     static let maxImpliedGapMeters = 400.0
+    /// Faster than a 100 m sprint. A larger step is a delayed distance catch-up.
+    static let maxSpeedMetersPerSecond = 12.0
+    /// Rolling pace needs this much movement. A shorter span is one lagged tick.
+    static let minRollingPaceSeconds: TimeInterval = 8
+
+    struct PaceSample {
+        var elapsed: TimeInterval
+        var distanceMeters: Double
+    }
+
+    /// Instant pace from a step whose Core Location speed is unknown.
+    /// Watch fixes arrive with speed `-1`. A short step is a current pace;
+    /// a long gap is not, or it collapses into the workout average.
+    static func paceSecPerKilometer(
+        movedMeters: Double,
+        seconds: TimeInterval,
+        maxSeconds: TimeInterval = 30,
+        minSeconds: TimeInterval = 0.5
+    ) -> Double? {
+        guard movedMeters.isFinite, seconds.isFinite, movedMeters > 0 else { return nil }
+        guard seconds >= minSeconds, seconds <= maxSeconds else { return nil }
+        let speed = movedMeters / seconds
+        guard speed > minSpeedMetersPerSecond, speed <= maxSpeedMetersPerSecond else { return nil }
+        let pace = 1000 / speed
+        guard pace.isFinite, pace > 0, pace < 3_600 else { return nil }
+        return pace
+    }
+
+    /// Pace over the recent distance window. Needs a few seconds of movement
+    /// so one stale GPS speed cannot sit on 实时 for the rest of the workout.
+    /// Distance often arrives in a batch after several unchanged samples.
+    /// Time that batch from the previous increase, so it is not a one-second sprint.
+    /// An increase that is still faster than a sprint across that gap is a dump:
+    /// pace restarts after it. Seconds after the last increase, while distance
+    /// is unchanged, are not part of the pace.
+    /// The oldest sample in a slid window is often still the previous batch.
+    /// Timing the next batch from that sample cuts the gap and reads fast,
+    /// so a segment counts only when both ends sit inside the window.
+    /// The workout start (elapsed about 0) is a real baseline.
+    static func rollingPaceSecPerKilometer(
+        _ samples: [PaceSample],
+        now: TimeInterval,
+        window: TimeInterval = 20
+    ) -> Double? {
+        let ordered = samples.filter {
+            $0.elapsed.isFinite && $0.distanceMeters.isFinite && $0.elapsed <= now
+        }.sorted { $0.elapsed < $1.elapsed }
+        guard ordered.count >= 2 else { return nil }
+        let windowStart = now - window
+        var baseline = ordered[0]
+        var trustedBaseline = baseline.elapsed <= 0.5
+        var start: PaceSample?
+        var end = baseline
+        for sample in ordered.dropFirst() {
+            let moved = sample.distanceMeters - baseline.distanceMeters
+            if moved <= 0 { continue }
+            let dt = sample.elapsed - baseline.elapsed
+            let dump = dt > 0 && moved / dt > maxSpeedMetersPerSecond
+            if dump || !trustedBaseline {
+                baseline = sample
+                trustedBaseline = true
+                start = nil
+                continue
+            }
+            let inWindow = sample.elapsed >= windowStart && baseline.elapsed >= windowStart
+            if inWindow {
+                if start == nil { start = baseline }
+                end = sample
+            } else {
+                start = nil
+            }
+            baseline = sample
+            trustedBaseline = true
+        }
+        guard let start else { return nil }
+        return paceSecPerKilometer(
+            movedMeters: end.distanceMeters - start.distanceMeters,
+            seconds: end.elapsed - start.elapsed,
+            maxSeconds: window,
+            minSeconds: minRollingPaceSeconds
+        )
+    }
+
     /// Saved scribbles: path shorter than this and footprint smaller than `maxStationaryDiameterMeters`.
     static let maxStationaryPathMeters = 80.0
     static let maxStationaryDiameterMeters = 30.0

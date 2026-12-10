@@ -10,13 +10,21 @@ import (
 	"net/url"
 	"strings"
 
-	"skywanderer/codes/core/sport"
-	"skywanderer/codes/user"
+	"skywanderer/codes/service/community"
+	"skywanderer/codes/service/core/sport"
+	"skywanderer/codes/service/user"
 )
 
 type Ready func(context.Context) error
 
-func NewHandler(auth *user.Service, ready Ready) http.Handler {
+func NewHandler(auth *user.Service, ready Ready, communitySvc *community.Service) http.Handler {
+	var communityRoutes []community.Route
+	if communitySvc != nil {
+		communityRoutes = community.Routes(community.HTTPDeps{
+			Service: communitySvc,
+			UserID:  communityUserID(auth),
+		})
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := r.URL.Path
 		if len(path) > 1 && strings.HasSuffix(path, "/") {
@@ -28,10 +36,15 @@ func NewHandler(auth *user.Service, ready Ready) http.Handler {
 				writeError(w, 500, "internal", "internal error")
 			}
 		}()
-		if err := dispatch(auth, ready, path, w, r); err != nil {
+		if err := dispatch(auth, ready, communityRoutes, path, w, r); err != nil {
 			var authErr *user.AuthError
 			if errors.As(err, &authErr) {
 				writeError(w, statusFor(authErr.Code), authErr.Code, authErr.Message)
+				return
+			}
+			var communityErr *community.Error
+			if errors.As(err, &communityErr) {
+				writeError(w, statusForCommunity(communityErr.Code), communityErr.Code, communityErr.Message)
 				return
 			}
 			log.Printf("request error: %v", err)
@@ -40,12 +53,43 @@ func NewHandler(auth *user.Service, ready Ready) http.Handler {
 	})
 }
 
-func dispatch(auth *user.Service, ready Ready, path string, w http.ResponseWriter, r *http.Request) error {
+func communityUserID(auth *user.Service) func(*http.Request) (string, error) {
+	return func(req *http.Request) (string, error) {
+		token := bearer(req)
+		if token == "" || auth == nil {
+			return "", &community.Error{Code: "not_authenticated", Message: "session is missing or expired"}
+		}
+		current, err := auth.CurrentUser(req.Context(), token)
+		if err != nil {
+			var authErr *user.AuthError
+			if errors.As(err, &authErr) && authErr.Code == "not_authenticated" {
+				return "", &community.Error{Code: "not_authenticated", Message: "session is missing or expired"}
+			}
+			return "", err
+		}
+		return current.ID, nil
+	}
+}
+
+func dispatch(auth *user.Service, ready Ready, communityRoutes []community.Route, path string, w http.ResponseWriter, r *http.Request) error {
 	for _, route := range sport.Routes() {
 		if r.Method == route.Method && path == route.Pattern && route.Handler != nil {
 			route.Handler.ServeHTTP(w, r)
 			return nil
 		}
+	}
+	if route, ok := matchCommunity(r.Method, path, communityRoutes); ok {
+		// Handlers read r.URL.Path; keep it aligned with the stripped match path.
+		req := r
+		if r.URL.Path != path {
+			cloned := *r
+			urlCopy := *r.URL
+			urlCopy.Path = path
+			cloned.URL = &urlCopy
+			req = &cloned
+		}
+		route.Handler.ServeHTTP(w, req)
+		return nil
 	}
 	if r.Method == http.MethodGet && path == "/health" {
 		if ready != nil {
@@ -485,6 +529,83 @@ func redirectToApp(w http.ResponseWriter, route, rawQuery string) {
 	w.Header().Set("location", target.String())
 	w.Header().Set("cache-control", "no-store")
 	w.WriteHeader(http.StatusFound)
+}
+
+// matchCommunity picks a route by method and segment template. {param} matches one
+// non-empty segment. A pattern with more static segments wins over a wildcard
+// sibling (for example /teams/join over /teams/{id}); equal specificity keeps
+// Routes() order, first match wins.
+func matchCommunity(method, path string, routes []community.Route) (community.Route, bool) {
+	var found community.Route
+	foundScore := -1
+	ok := false
+	for _, route := range routes {
+		if route.Handler == nil || route.Method != method {
+			continue
+		}
+		score, matched := communityPatternScore(route.Pattern, path)
+		if !matched {
+			continue
+		}
+		if !ok || score > foundScore {
+			found = route
+			foundScore = score
+			ok = true
+		}
+	}
+	return found, ok
+}
+
+func communityPatternScore(pattern, path string) (int, bool) {
+	patternSegs := splitPath(pattern)
+	pathSegs := splitPath(path)
+	if len(patternSegs) != len(pathSegs) {
+		return 0, false
+	}
+	score := 0
+	for i := range patternSegs {
+		seg := patternSegs[i]
+		if isCommunityParam(seg) {
+			if pathSegs[i] == "" {
+				return 0, false
+			}
+			continue
+		}
+		if seg != pathSegs[i] {
+			return 0, false
+		}
+		score++
+	}
+	return score, true
+}
+
+func splitPath(path string) []string {
+	path = strings.Trim(path, "/")
+	if path == "" {
+		return []string{}
+	}
+	return strings.Split(path, "/")
+}
+
+func isCommunityParam(seg string) bool {
+	if len(seg) < 3 || seg[0] != '{' || seg[len(seg)-1] != '}' {
+		return false
+	}
+	name := seg[1 : len(seg)-1]
+	return name != "" && !strings.ContainsAny(name, "{}/")
+}
+
+func statusForCommunity(code string) int {
+	switch code {
+	case "not_authenticated":
+		return http.StatusUnauthorized
+	case "forbidden":
+		return http.StatusForbidden
+	case "not_found", "team_not_found":
+		return http.StatusNotFound
+	default:
+		return http.StatusBadRequest
+	}
 }
 
 func statusFor(code string) int {
