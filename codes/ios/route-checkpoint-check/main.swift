@@ -333,6 +333,26 @@ snappedEnergy.adopt(
 )
 near(snappedEnergy.displayed, 3, 0.001, "calories after the snap still count")
 
+var batched = TrackNoise.CumulativeCounter()
+batched.adopt(20, now: gpsNow.addingTimeInterval(10), startedAt: gpsNow, accepts: TrackNoise.acceptsCumulativeDistanceDelta)
+near(batched.displayed, 20, 0.001, "a short opening step is kept")
+for second in 11...17 {
+    batched.adopt(
+        20,
+        now: gpsNow.addingTimeInterval(TimeInterval(second)),
+        startedAt: gpsNow,
+        accepts: TrackNoise.acceptsCumulativeDistanceDelta
+    )
+}
+batched.adopt(80, now: gpsNow.addingTimeInterval(18), startedAt: gpsNow, accepts: TrackNoise.acceptsCumulativeDistanceDelta)
+near(batched.displayed, 80, 0.001, "a 60m batch is timed from the last increase, not the last unchanged poll")
+
+var pausedJump = TrackNoise.CumulativeCounter()
+pausedJump.adopt(20, now: gpsNow.addingTimeInterval(10), startedAt: gpsNow, accepts: TrackNoise.acceptsCumulativeDistanceDelta)
+pausedJump.catchUpClock(now: gpsNow.addingTimeInterval(600))
+pausedJump.adopt(6_020, now: gpsNow.addingTimeInterval(601), startedAt: gpsNow, accepts: TrackNoise.acceptsCumulativeDistanceDelta)
+near(pausedJump.displayed, 20, 0.001, "a cached jump across a pause is not distance")
+
 // In-place nest: ~40m of path inside a ~15m footprint, like the 0.04km scribble.
 var nest = [point(31.22357, 121.41233, 5)]
 for (index, offset) in [0.00004, -0.00005, 0.00006, -0.00003, 0.00005, -0.00004, 0.00002].enumerated() {

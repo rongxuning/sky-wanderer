@@ -780,7 +780,12 @@ final class LiveSession: ObservableObject {
 
     func resume() {
         guard phase == .running, paused, !reviewHold else { return }
-        runningSince = Date()
+        let now = Date()
+        // The distance clock stays on the last real sample through the pause.
+        // Without this, a cached jump during the pause is divided by those minutes.
+        healthDistanceCounter.catchUpClock(now: now)
+        healthEnergyCounter.catchUpClock(now: now)
+        runningSince = now
         paused = false
         if usedApple { recorder.resume() }
         publishLive()
