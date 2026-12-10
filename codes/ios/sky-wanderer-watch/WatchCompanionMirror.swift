@@ -23,6 +23,8 @@ final class WatchCompanionMirror: NSObject, ObservableObject {
     /// Every live fix for this workout. Unsent points stay until the phone acks them.
     private var routeLog: [CLLocation] = []
     private var ackedRouteCount = 0
+    /// Bumped when the log is cleared so a late sendMessage reply cannot ack the next workout.
+    private var routeEpoch = 0
     /// Bumps on every sensor push so a late sendMessage error cannot write a stale HR sample.
     private var sensorPushGeneration = 0
 
@@ -68,6 +70,7 @@ final class WatchCompanionMirror: NSObject, ObservableObject {
 
     func endLiveLocation() {
         liveCollecting = false
+        routeEpoch += 1
         routeLog.removeAll(keepingCapacity: false)
         ackedRouteCount = 0
         stopLocationIfIdle()
@@ -152,9 +155,13 @@ final class WatchCompanionMirror: NSObject, ObservableObject {
         guard !payload.isEmpty else { return }
         sensorPushGeneration += 1
         let generation = sensorPushGeneration
+        let epoch = routeEpoch
         // Prefer reachable sendMessage; fall back to application context so a
         // briefly unreachable phone still sees the latest sample when it wakes.
+        // Ack on any successful reply for this log. A newer push must not cancel
+        // the ack, or the trail stays on the first batch for the whole workout.
         sendToPhone(payload, alsoUpdateContext: false, sensorGeneration: generation) {
+            guard epoch == self.routeEpoch else { return }
             if let ackToken {
                 self.acknowledgeRoute(upTo: ackToken)
             }
@@ -178,9 +185,6 @@ final class WatchCompanionMirror: NSObject, ObservableObject {
             session.sendMessage(payload, replyHandler: { [weak self] _ in
                 Task { @MainActor in
                     guard let self else { return }
-                    if let sensorGeneration, sensorGeneration != self.sensorPushGeneration {
-                        return
-                    }
                     onSuccess?()
                 }
             }, errorHandler: { [weak self] _ in

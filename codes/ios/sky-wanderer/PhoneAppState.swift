@@ -100,7 +100,7 @@ final class PhoneAppState: ObservableObject {
     /// Watch finished the workout. Save whatever track has arrived and leave the live screen.
     private func watchEndedRemotely(startedAt: TimeInterval?) {
         guard let startedAt, let live = activeSession, live.phase == .running else { return }
-        guard abs(live.workoutStartedAt.timeIntervalSince1970 - startedAt) < 2 else { return }
+        guard watchEndMatches(live, startedAt: startedAt) else { return }
         // The end sheet is up. Popping now destroys the view that owns the sheet.
         // 完成 still saves this session.
         guard !live.reviewHold else { return }
@@ -109,6 +109,16 @@ final class PhoneAppState: ObservableObject {
         markPendingHealthWrite(workoutID: record.id)
         reconcileHealthWrite(session: live, workoutID: record.id)
         noteFinished()
+    }
+
+    /// The watch stamps its session at `startActivity`, after the phone has already
+    /// stamped GO. Match the start the watch has been sending, not the phone clock.
+    private func watchEndMatches(_ live: LiveSession, startedAt: TimeInterval) -> Bool {
+        if let known = live.watchSessionStartedAt {
+            return abs(known - startedAt) < 2
+        }
+        let phoneStart = live.workoutStartedAt.timeIntervalSince1970
+        return startedAt >= phoneStart - 30 && startedAt <= Date().timeIntervalSince1970 + 5
     }
 
     /// Full GPS track for detail, export, and planned-route reuse.

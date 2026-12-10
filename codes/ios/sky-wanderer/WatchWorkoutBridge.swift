@@ -60,6 +60,10 @@ final class WatchLink: NSObject, WCSessionDelegate, PhoneWatchLiveSink {
     private var finishWaiter: CheckedContinuation<String?, Never>?
     private var finishWaitOpen = false
     private var pendingFinishUUID: String?
+    /// Bumped for each finish request. A UUID that arrives after that request
+    /// has already resumed must not be handed to the next workout.
+    private var finishWaitGeneration = 0
+    private var finishTimeout: Task<Void, Never>?
 
     /// Lightweight WC reachability for LiveSession stale banner. Unreachable ≠ workout failure.
     @MainActor
@@ -174,18 +178,22 @@ final class WatchLink: NSObject, WCSessionDelegate, PhoneWatchLiveSink {
                 saveRoute: saveRoute
             )
         ]
-        if session.isReachable {
-            session.sendMessage(payload, replyHandler: nil) { _ in
-                try? session.updateApplicationContext(payload)
-            }
-        } else {
-            try? session.updateApplicationContext(payload)
-        }
-        finishWaitOpen = true
+        finishWaitGeneration += 1
+        let generation = finishWaitGeneration
+        finishTimeout?.cancel()
         return await withCheckedContinuation { continuation in
             self.finishWaiter = continuation
-            Task { @MainActor in
+            self.finishWaitOpen = true
+            if session.isReachable {
+                session.sendMessage(payload, replyHandler: nil) { _ in
+                    try? session.updateApplicationContext(payload)
+                }
+            } else {
+                try? session.updateApplicationContext(payload)
+            }
+            self.finishTimeout = Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 20_000_000_000)
+                guard self.finishWaitGeneration == generation else { return }
                 self.deliverFinishUUID(nil)
             }
         }
@@ -194,12 +202,17 @@ final class WatchLink: NSObject, WCSessionDelegate, PhoneWatchLiveSink {
     @MainActor
     func deliverFinishUUID(_ uuid: String?) {
         guard finishWaitOpen else {
-            if let uuid, pendingFinishUUID == nil {
+            // Reply won the race with the waiter being installed. Keep it for
+            // this request. A reply after the waiter closed is a late UUID from
+            // a workout we already gave up on, and must not label the next one.
+            if let uuid, pendingFinishUUID == nil, finishWaiter != nil {
                 pendingFinishUUID = uuid
             }
             return
         }
         finishWaitOpen = false
+        finishTimeout?.cancel()
+        finishTimeout = nil
         let waiter = finishWaiter
         finishWaiter = nil
         waiter?.resume(returning: uuid)

@@ -175,6 +175,8 @@ final class LiveSession: ObservableObject {
     /// Watch `didFail` while the watch may still be recording. Demote only if pushes stop.
     private var watchFailureTask: Task<Void, Never>?
     private var lastWatchPushAt = Date.distantPast
+    /// Watch workout start from the first live push. The phone's GO time is earlier.
+    private(set) var watchSessionStartedAt: TimeInterval?
     /// Second `stopLocal` (watch end racing the complete button) returns this row.
     private var stoppedRecord: WorkoutRecord?
     private var teammatesStarted = false
@@ -397,6 +399,9 @@ final class LiveSession: ObservableObject {
         if let distance = reading.distance, distance > healthDistance {
             healthDistance = distance
             refreshDistance()
+        }
+        if watchSessionStartedAt == nil, let started = reading.sessionStartedAt, started > 0 {
+            watchSessionStartedAt = started
         }
         if sensorSource == .watch {
             lastWatchPushAt = Date()

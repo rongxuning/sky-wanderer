@@ -575,12 +575,69 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
         guard let config else { return }
         do {
             try await beginContinuation(config, start: start)
+            if let builder = self.builder {
+                await carry(prior, onto: builder, start: start)
+            }
         } catch {
             if let distance = prior?.distance { distanceOffset += distance }
             if let steps = prior?.steps { stepsOffset += steps }
             if let energy = prior?.energy { energyOffset += energy }
             try? await beginContinuation(config, start: Date())
         }
+    }
+
+    /// The new builder does not contain the discarded session's totals.
+    /// Write the missing distance, steps, and energy into it so the saved workout
+    /// is the whole run. Skip a stat the new builder already has, so a backfilled
+    /// sample is not counted twice. If the write fails, the phone UI still adds it.
+    @MainActor
+    private func carry(
+        _ prior: AppleWorkoutRecorder.Reading?,
+        onto builder: HKLiveWorkoutBuilder,
+        start: Date
+    ) async {
+        guard let prior else { return }
+        let resumed = AppleWorkoutRecorder.liveReading(from: builder)
+        let distance = max(0, (prior.distance ?? 0) - (resumed.distance ?? 0))
+        let steps = max(0, (prior.steps ?? 0) - (resumed.steps ?? 0))
+        let energy = max(0, (prior.energy ?? 0) - (resumed.energy ?? 0))
+        let end = Date()
+        guard end > start else { return }
+        var samples: [HKSample] = []
+        if distance > 1, let type = HKQuantityType.quantityType(forIdentifier: .distanceWalkingRunning) {
+            samples.append(HKQuantitySample(
+                type: type,
+                quantity: HKQuantity(unit: .meter(), doubleValue: distance),
+                start: start,
+                end: end
+            ))
+        }
+        if steps > 1, let type = HKQuantityType.quantityType(forIdentifier: .stepCount) {
+            samples.append(HKQuantitySample(
+                type: type,
+                quantity: HKQuantity(unit: .count(), doubleValue: steps),
+                start: start,
+                end: end
+            ))
+        }
+        if energy > 0.5, let type = HKQuantityType.quantityType(forIdentifier: .activeEnergyBurned) {
+            samples.append(HKQuantitySample(
+                type: type,
+                quantity: HKQuantity(unit: .kilocalorie(), doubleValue: energy),
+                start: start,
+                end: end
+            ))
+        }
+        guard !samples.isEmpty else { return }
+        let wrote = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+            builder.add(samples) { success, _ in
+                continuation.resume(returning: success)
+            }
+        }
+        guard !wrote else { return }
+        if distance > 1 { distanceOffset += distance }
+        if steps > 1 { stepsOffset += steps }
+        if energy > 0.5 { energyOffset += energy }
     }
 
     @MainActor
@@ -626,7 +683,6 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
         session = nil
         builder = nil
         collecting = false
-        finishing = false
         guard let deadSession else { return }
         switch deadSession.state {
         case .running, .paused, .prepared, .notStarted:
@@ -713,12 +769,18 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
             return
         }
         if finishing || abortRequested { return }
+        finishing = true
         if session == nil || session?.state == .ended || session?.state == .stopped {
             await continueAfterMirrorLoss()
         }
-        guard let session, let builder else { return }
-        guard session.state == .running || session.state == .paused else { return }
-        finishing = true
+        guard let session, let builder else {
+            finishing = false
+            return
+        }
+        guard session.state == .running || session.state == .paused else {
+            finishing = false
+            return
+        }
         await stamp(builder, sport: sport, startPin: startPin)
         if abortRequested {
             discard()
