@@ -775,6 +775,8 @@ private struct RecordSwipeCard: View {
 struct RecordDeletePan: UIGestureRecognizerRepresentable {
     /// Trailing strip (pt) that must not start this pan — used for the revealed 删除 button.
     var excludedTrailingWidth: CGFloat = 0
+    /// When > 0, only the top of the trailing strip is excluded (favorite heart). `0` excludes the full height.
+    var excludedTrailingHeight: CGFloat = 0
     var onBegan: () -> Void
     var onChanged: (CGFloat) -> Void
     var onEnded: (_ translation: CGFloat, _ velocity: CGFloat) -> Void
@@ -792,11 +794,13 @@ struct RecordDeletePan: UIGestureRecognizerRepresentable {
         pan.delaysTouchesBegan = false
         pan.delaysTouchesEnded = false
         context.coordinator.excludedTrailingWidth = excludedTrailingWidth
+        context.coordinator.excludedTrailingHeight = excludedTrailingHeight
         return pan
     }
 
     func updateUIGestureRecognizer(_ recognizer: UIPanGestureRecognizer, context: Context) {
         context.coordinator.excludedTrailingWidth = excludedTrailingWidth
+        context.coordinator.excludedTrailingHeight = excludedTrailingHeight
     }
 
     func gestureRecognizerShouldBegin(_ recognizer: UIPanGestureRecognizer) -> Bool {
@@ -841,6 +845,7 @@ struct RecordDeletePan: UIGestureRecognizerRepresentable {
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         var claimed = false
         var excludedTrailingWidth: CGFloat = 0
+        var excludedTrailingHeight: CGFloat = 0
 
         func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
             guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return false }
@@ -853,7 +858,11 @@ struct RecordDeletePan: UIGestureRecognizerRepresentable {
         ) -> Bool {
             guard excludedTrailingWidth > 0, let view = gestureRecognizer.view else { return true }
             let point = touch.location(in: view)
-            return point.x < view.bounds.maxX - excludedTrailingWidth
+            guard point.x >= view.bounds.maxX - excludedTrailingWidth else { return true }
+            if excludedTrailingHeight > 0, point.y > excludedTrailingHeight {
+                return true
+            }
+            return false
         }
 
         func gestureRecognizer(

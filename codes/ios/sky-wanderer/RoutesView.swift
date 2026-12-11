@@ -453,13 +453,22 @@ private struct RouteSwipeCard: View {
         rowHeight > 0 ? rowHeight : RouteCardLayout.height
     }
 
-    /// Trailing strip kept out of the pan: 删除 when open, otherwise the favorite heart.
+    /// Trailing strip kept out of the pan: 删除 when open (full height), otherwise only the
+    /// top-right favorite heart so a swipe lower on the trailing edge can still reveal delete.
     private var panExcludedTrailingWidth: CGFloat {
         if deleteArmed {
             return RouteSwipeMetrics.buttonWidth
         }
         if offset == 0 {
             return SkyTheme.Spacing.touchMin
+        }
+        return 0
+    }
+
+    private var panExcludedTrailingHeight: CGFloat {
+        if deleteArmed { return 0 }
+        if offset == 0 {
+            return SkyTheme.Spacing.touchMin + 4
         }
         return 0
     }
@@ -572,6 +581,7 @@ private struct RouteSwipeCard: View {
         RecordDeletePan(
             // Keep 删除 / 收藏 taps out of the pan so cancelsTouchesInView cannot eat them.
             excludedTrailingWidth: panExcludedTrailingWidth,
+            excludedTrailingHeight: panExcludedTrailingHeight,
             onBegan: {
                 dragBase = offset
                 gestureToken += 1
