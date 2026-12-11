@@ -40,9 +40,11 @@ func TestPostgresReassignUserData(t *testing.T) {
 		t.Fatal(err)
 	}
 	created := "2026-01-01T00:00:00.000Z"
-	for _, id := range []string{ids.from, ids.to, ids.other, ids.shared} {
+	uidBase := time.Now().UnixNano() % 100_000_000
+	for i, id := range []string{ids.from, ids.to, ids.other, ids.shared} {
 		if err := userRepo.InsertUser(ctx, user.User{
 			ID:                id,
+			UID:               fmt.Sprintf("%010d", uidBase+int64(i)+1),
 			CreatedAt:         created,
 			DisplayName:       id,
 			MergedFromUserIDs: []string{},
@@ -161,9 +163,11 @@ func TestPostgresServiceRoundTrip(t *testing.T) {
 	alice := "round-alice-" + suffix
 	bob := "round-bob-" + suffix
 	created := "2026-01-01T00:00:00.000Z"
-	for _, id := range []string{alice, bob} {
+	uidBase := time.Now().UnixNano() % 100_000_000
+	for i, id := range []string{alice, bob} {
 		if err := userRepo.InsertUser(ctx, user.User{
 			ID:                id,
+			UID:               fmt.Sprintf("%010d", uidBase+int64(i)+11),
 			CreatedAt:         created,
 			DisplayName:       id,
 			MergedFromUserIDs: []string{},

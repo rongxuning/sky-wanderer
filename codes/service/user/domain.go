@@ -9,7 +9,9 @@ import (
 const DemoCode = "SKY-LOCAL"
 
 type User struct {
-	ID                string   `json:"id"`
+	ID string `json:"id"`
+	// UID is the public 10-digit id. ID stays the internal account key.
+	UID               string   `json:"uid"`
 	CreatedAt         string   `json:"createdAt"`
 	DisplayName       string   `json:"displayName"`
 	Email             string   `json:"email"`

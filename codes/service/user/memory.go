@@ -102,12 +102,38 @@ func (r *memoryRepo) FindUser(_ context.Context, id string) (*User, error) {
 	return found, nil
 }
 
-func (r *memoryRepo) InsertUser(_ context.Context, user User) error {
+func (r *memoryRepo) FindUserByUID(_ context.Context, uid string) (*User, error) {
+	if uid == "" {
+		return nil, nil
+	}
+	var found *User
 	r.withLock(func() {
+		for i := range r.data.Users {
+			if r.data.Users[i].UID == uid {
+				user := cloneUser(r.data.Users[i])
+				found = &user
+				return
+			}
+		}
+	})
+	return found, nil
+}
+
+func (r *memoryRepo) InsertUser(_ context.Context, user User) error {
+	var conflict error
+	r.withLock(func() {
+		if user.UID != "" {
+			for _, existing := range r.data.Users {
+				if existing.UID == user.UID {
+					conflict = &AuthError{Code: "uid_conflict", Message: "uid already exists"}
+					return
+				}
+			}
+		}
 		r.data.Users = append(r.data.Users, cloneUser(user))
 		r.touch()
 	})
-	return nil
+	return conflict
 }
 
 func (r *memoryRepo) UpdateUser(_ context.Context, user User) error {

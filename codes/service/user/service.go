@@ -612,6 +612,9 @@ func (s *Service) insertOrLoad(ctx context.Context, store Repository, item prepa
 		Email:             email,
 		MergedFromUserIDs: []string{},
 	}
+	if err := s.insertFreshUser(ctx, store, &user); err != nil {
+		return LoginResult{}, err
+	}
 	identity := Identity{
 		ID:              s.newID(),
 		Type:            item.Type,
@@ -621,9 +624,6 @@ func (s *Service) insertOrLoad(ctx context.Context, store Repository, item prepa
 		UserID:          user.ID,
 		CreatedAt:       createdAt,
 		PasswordHash:    item.PasswordHash,
-	}
-	if err := store.InsertUser(ctx, user); err != nil {
-		return LoginResult{}, err
 	}
 	if err := store.InsertIdentity(ctx, identity); err != nil {
 		return LoginResult{}, err
@@ -882,6 +882,37 @@ func deref(value *string) string {
 		return ""
 	}
 	return *value
+}
+
+func (s *Service) insertFreshUser(ctx context.Context, store Repository, user *User) error {
+	var err error
+	for attempt := 0; attempt < 8; attempt++ {
+		user.UID, err = newUID()
+		if err != nil {
+			return err
+		}
+		err = store.InsertUser(ctx, *user)
+		if err == nil || !uidTaken(err) {
+			return err
+		}
+	}
+	return &AuthError{Code: "uid_unavailable", Message: "could not assign a uid"}
+}
+
+func uidTaken(err error) bool {
+	if isUnique(err) {
+		return true
+	}
+	auth, ok := err.(*AuthError)
+	return ok && auth != nil && auth.Code == "uid_conflict"
+}
+
+func newUID() (string, error) {
+	n, err := rand.Int(rand.Reader, big.NewInt(10_000_000_000))
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%010d", n.Int64()), nil
 }
 
 func newID() string {

@@ -35,6 +35,8 @@ struct SkyHome: View {
     @State private var recordsPeripheralChromeVisible = true
     /// Routes search hides the avatar and this bar while the field is open.
     @State private var routesPeripheralChromeVisible = true
+    /// Community search and the add-friend field hide this bar while the keyboard is up.
+    @State private var communityPeripheralChromeVisible = true
 
     private var showsTabBar: Bool {
         switch tab {
@@ -50,6 +52,7 @@ struct SkyHome: View {
         trainingPeripheralChromeVisible
             && recordsPeripheralChromeVisible
             && routesPeripheralChromeVisible
+            && communityPeripheralChromeVisible
     }
 
     /// Records and routes headers are light under the status bar, so the clock and battery stay dark.
@@ -116,7 +119,10 @@ struct SkyHome: View {
 
             stack(path: $communityPath) {
                 tabScreen {
-                    CommunityView()
+                    CommunityView(
+                        isActive: tab == .community,
+                        peripheralChromeVisible: $communityPeripheralChromeVisible
+                    )
                 }
             }
             .opacity(tab == .community ? 1 : 0)
@@ -153,6 +159,9 @@ struct SkyHome: View {
                     Spacer(minLength: 0)
                 }
                 .padding(.bottom, StartMapChrome.tabBarBottomPadding)
+                // Stay on the screen bottom when a keyboard opens. Hiding is opacity on the
+                // page that owns the field; lifting this inset used to park the pill above the keys.
+                .ignoresSafeArea(.keyboard)
                 // Same fade as companion tools / 开始; keep layout so Start padding does not jump.
                 .opacity(peripheralChromeVisible ? 1 : 0)
                 .allowsHitTesting(peripheralChromeVisible)

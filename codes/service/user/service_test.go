@@ -82,7 +82,7 @@ func registerAuthTests(t *testing.T, open func() *backend) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !first.Created || second.Created || second.User.ID != first.User.ID || second.User.DisplayName != "小林" {
+			if !first.Created || second.Created || second.User.ID != first.User.ID || second.User.UID != first.User.UID || !tenDigitUID(first.User.UID) || second.User.DisplayName != "小林" {
 				t.Fatalf("login %#v %#v", first, second)
 			}
 			identities, err := b.auth.ListIdentities(ctx, second.Session.Token)
@@ -114,7 +114,7 @@ func registerAuthTests(t *testing.T, open func() *backend) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if wechat.User.ID == google.User.ID || google.User.Email != "walker@example.com" || wechat.User.DisplayName != "微信用户" {
+			if wechat.User.ID == google.User.ID || wechat.User.UID == google.User.UID || !tenDigitUID(wechat.User.UID) || !tenDigitUID(google.User.UID) || google.User.Email != "walker@example.com" || wechat.User.DisplayName != "微信用户" {
 				t.Fatalf("wechat %#v google %#v", wechat.User, google.User)
 			}
 		}},

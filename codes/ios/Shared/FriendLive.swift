@@ -46,8 +46,12 @@ struct AvatarBlob: Codable, Equatable {
 
 struct FriendCard: Codable, Equatable, Identifiable {
     var userId: String
+    var uid: String?
     var displayName: String
+    var email: String?
     var phoneMask: String
+    /// Training score for a recent window. Absent until the account service publishes one.
+    var recentScore: Int?
     var avatar: AvatarBlob?
     var id: String { userId }
 }
@@ -55,7 +59,9 @@ struct FriendCard: Codable, Equatable, Identifiable {
 struct FriendRequestCard: Codable, Equatable, Identifiable {
     var requestId: String
     var userId: String
+    var uid: String?
     var displayName: String
+    var email: String?
     var phoneMask: String
     var avatar: AvatarBlob?
     var createdAt: String
@@ -63,11 +69,13 @@ struct FriendRequestCard: Codable, Equatable, Identifiable {
 }
 
 struct FriendBook: Codable, Equatable {
+    /// Public id of the signed-in account. Friend rows keep their own `uid`.
+    var uid: String?
     var friends: [FriendCard]
     var incoming: [FriendRequestCard]
     var outgoing: [FriendRequestCard]
 
-    static let empty = FriendBook(friends: [], incoming: [], outgoing: [])
+    static let empty = FriendBook(uid: nil, friends: [], incoming: [], outgoing: [])
 
     var incomingCount: Int { incoming.count }
 }

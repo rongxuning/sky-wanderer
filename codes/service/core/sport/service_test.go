@@ -25,13 +25,13 @@ func TestFriendsAndLiveSession(t *testing.T) {
 	guest := login(t, auth, "13900139000", "阿宁")
 	other := login(t, auth, "13700137000", "周舟")
 
-	missing := postSport(t, api, "/v1/friends/requests", map[string]any{"phone": "13600136000"}, host.token)
+	missing := postSport(t, api, "/v1/friends/requests", map[string]any{"uid": "0000000099"}, host.token)
 	if missing.Code != 404 || codeOf(missing) != "user_not_found" {
-		t.Fatalf("missing phone %d %s", missing.Code, missing.Body)
+		t.Fatalf("missing user %d %s", missing.Code, missing.Body)
 	}
 
-	asked := postSport(t, api, "/v1/friends/requests", map[string]any{"phone": "13900139000"}, host.token)
-	if asked.Code != 200 || asked.JSON["phoneMask"] != "139****9000" {
+	asked := postSport(t, api, "/v1/friends/requests", map[string]any{"uid": guest.uid}, host.token)
+	if asked.Code != 200 || asked.JSON["userId"] != guest.id || asked.JSON["uid"] != guest.uid || asked.JSON["phoneMask"] != "139****9000" {
 		t.Fatalf("request %d %#v", asked.Code, asked.JSON)
 	}
 	requestID := asked.JSON["requestId"].(string)
@@ -49,7 +49,7 @@ func TestFriendsAndLiveSession(t *testing.T) {
 	}
 	listed := getSport(t, api, "/v1/friends", host.token)
 	friends := listed.JSON["friends"].([]any)
-	if listed.Code != 200 || len(friends) != 1 || friends[0].(map[string]any)["phoneMask"] != "139****9000" {
+	if listed.Code != 200 || listed.JSON["uid"] != host.uid || len(friends) != 1 || friends[0].(map[string]any)["phoneMask"] != "139****9000" || friends[0].(map[string]any)["uid"] != guest.uid {
 		t.Fatalf("friends %#v", listed.JSON)
 	}
 	if len(listed.JSON["incoming"].([]any)) != 0 || len(listed.JSON["outgoing"].([]any)) != 0 {
@@ -176,7 +176,7 @@ func TestFriendFileRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	api := NewAPI(auth, store)
-	asked, err := api.RequestFriend(ctx, host.token, "13900139000")
+	asked, err := api.RequestFriend(ctx, host.token, guest.uid)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -407,7 +407,7 @@ func TestMemoryStoreConcurrentInserts(t *testing.T) {
 
 func befriend(t *testing.T, api *API, from, to account) {
 	t.Helper()
-	asked := postSport(t, api, "/v1/friends/requests", map[string]any{"phone": phoneOf(to)}, from.token)
+	asked := postSport(t, api, "/v1/friends/requests", map[string]any{"uid": to.uid}, from.token)
 	if asked.Code != 200 {
 		t.Fatalf("request %d %s", asked.Code, asked.Body)
 	}
@@ -418,8 +418,86 @@ func befriend(t *testing.T, api *API, from, to account) {
 	}
 }
 
-func phoneOf(person account) string {
-	return person.phone
+func TestRequestFriendByUserIDIncludesEmail(t *testing.T) {
+	auth, api, _ := testAPI(t)
+	host := login(t, auth, "13800138000", "小林")
+	guest, err := auth.RegisterEmail(context.Background(), user.LoginInput{
+		Email:       strPtr("ning@example.com"),
+		Password:    strPtr("correct-horse"),
+		DisplayName: strPtr("阿宁"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !isAccountID(guest.User.ID) {
+		t.Fatalf("user id %q is not a lowercase hex uuid", guest.User.ID)
+	}
+	if !tenDigitUID(guest.User.UID) {
+		t.Fatalf("uid %q is not 10 digits", guest.User.UID)
+	}
+
+	padded := "  " + guest.User.UID + " "
+	asked := postSport(t, api, "/v1/friends/requests", map[string]any{"uid": padded}, host.token)
+	if asked.Code != 200 || asked.JSON["userId"] != guest.User.ID || asked.JSON["uid"] != guest.User.UID || asked.JSON["email"] != "ning@example.com" || asked.JSON["displayName"] != "阿宁" {
+		t.Fatalf("request %d %#v", asked.Code, asked.JSON)
+	}
+	requestID, _ := asked.JSON["requestId"].(string)
+	accept := postSport(t, api, "/v1/friends/requests/"+requestID+"/accept", nil, guest.Session.Token)
+	if accept.Code != 204 {
+		t.Fatalf("accept %d %s", accept.Code, accept.Body)
+	}
+	listed := getSport(t, api, "/v1/friends", host.token)
+	friends, _ := listed.JSON["friends"].([]any)
+	if listed.Code != 200 || len(friends) != 1 || friends[0].(map[string]any)["email"] != "ning@example.com" || friends[0].(map[string]any)["uid"] != guest.User.UID {
+		t.Fatalf("friends %#v", listed.JSON)
+	}
+
+	self := postSport(t, api, "/v1/friends/requests", map[string]any{"uid": host.uid}, host.token)
+	if self.Code != 400 || codeOf(self) != "self_request" {
+		t.Fatalf("self %d %s", self.Code, self.Body)
+	}
+
+	blank := postSport(t, api, "/v1/friends/requests", map[string]any{"uid": "  "}, host.token)
+	if blank.Code != 404 || codeOf(blank) != "user_not_found" {
+		t.Fatalf("blank %d %s", blank.Code, blank.Body)
+	}
+
+	letters := postSport(t, api, "/v1/friends/requests", map[string]any{"uid": guest.User.ID}, host.token)
+	if letters.Code != 404 || codeOf(letters) != "user_not_found" {
+		t.Fatalf("uuid %d %s", letters.Code, letters.Body)
+	}
+}
+
+func tenDigitUID(value string) bool {
+	if len(value) != 10 {
+		return false
+	}
+	for _, r := range value {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// Account ids are UUID text from user.newID: 8-4-4-4-12 lowercase hex, not a decimal integer.
+func isAccountID(id string) bool {
+	parts := strings.Split(id, "-")
+	widths := []int{8, 4, 4, 4, 12}
+	if len(parts) != len(widths) {
+		return false
+	}
+	for i, part := range parts {
+		if len(part) != widths[i] {
+			return false
+		}
+		for _, r := range part {
+			if (r < '0' || r > '9') && (r < 'a' || r > 'f') {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func memberInvited(room map[string]any, userID string) bool {
@@ -456,6 +534,7 @@ func TestFriendListRequiresAuth(t *testing.T) {
 type account struct {
 	token string
 	id    string
+	uid   string
 	phone string
 }
 
@@ -483,7 +562,10 @@ func login(t *testing.T, auth *user.Service, phone, name string) account {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return account{token: result.Session.Token, id: result.User.ID, phone: phone}
+	if !tenDigitUID(result.User.UID) {
+		t.Fatalf("uid %q is not 10 digits", result.User.UID)
+	}
+	return account{token: result.Session.Token, id: result.User.ID, uid: result.User.UID, phone: phone}
 }
 
 func strPtr(value string) *string { return &value }

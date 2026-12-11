@@ -704,13 +704,19 @@ struct Account: Hashable, Identifiable {
     var retiredAt: Date?
     var mergedIntoUserID: UUID?
     var mergedFromUserIDs: [UUID] = []
+    /// Public 10-digit id. The account UUID stays the internal key.
+    var uid: String = ""
 
     var displayName: String { name }
+
+    static func makeUID() -> String {
+        String(format: "%010llu", UInt64.random(in: 0...9_999_999_999))
+    }
 }
 
 extension Account: Codable {
     private enum CodingKeys: String, CodingKey {
-        case id, name, email, passwordHash, avatarFilename, avatarSynced, createdAt, retiredAt, mergedIntoUserID, mergedFromUserIDs
+        case id, name, email, passwordHash, avatarFilename, avatarSynced, createdAt, retiredAt, mergedIntoUserID, mergedFromUserIDs, uid
     }
 
     init(from decoder: Decoder) throws {
@@ -736,6 +742,7 @@ extension Account: Codable {
         }
         mergedIntoUserID = try container.decodeIfPresent(UUID.self, forKey: .mergedIntoUserID)
         mergedFromUserIDs = try container.decodeIfPresent([UUID].self, forKey: .mergedFromUserIDs) ?? []
+        uid = try container.decodeIfPresent(String.self, forKey: .uid) ?? ""
     }
 
     func encode(to encoder: Encoder) throws {
@@ -752,6 +759,7 @@ extension Account: Codable {
         }
         try container.encodeIfPresent(mergedIntoUserID, forKey: .mergedIntoUserID)
         try container.encode(mergedFromUserIDs, forKey: .mergedFromUserIDs)
+        try container.encode(uid, forKey: .uid)
     }
 }
 

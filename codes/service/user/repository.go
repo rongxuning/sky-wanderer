@@ -32,6 +32,7 @@ type Repository interface {
 	InTx(ctx context.Context, fn func(context.Context, Repository) error) error
 	Ping(ctx context.Context) error
 	FindUser(ctx context.Context, id string) (*User, error)
+	FindUserByUID(ctx context.Context, uid string) (*User, error)
 	InsertUser(ctx context.Context, user User) error
 	UpdateUser(ctx context.Context, user User) error
 	ListUsers(ctx context.Context) ([]User, error)
