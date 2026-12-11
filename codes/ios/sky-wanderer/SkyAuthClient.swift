@@ -106,6 +106,7 @@ struct SkyAPIError: Error {
 
 struct RemoteUser: Decodable {
     var id: String
+    var uid: String?
     var createdAt: String
     var displayName: String
     var email: String
@@ -276,8 +277,8 @@ enum SkyAuthClient {
         try await request(path: "v1/friends", method: "GET", json: nil, token: token)
     }
 
-    static func requestFriend(userID: String, token: String) async throws -> FriendRequestCard {
-        try await request(path: "v1/friends/requests", method: "POST", json: ["userId": userID], token: token)
+    static func requestFriend(uid: String, token: String) async throws -> FriendRequestCard {
+        try await request(path: "v1/friends/requests", method: "POST", json: ["uid": uid], token: token)
     }
 
     static func acceptFriend(requestID: String, token: String) async throws {

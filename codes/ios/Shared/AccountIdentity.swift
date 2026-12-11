@@ -112,7 +112,8 @@ struct IdentityDirectory {
             name: defaultDisplayName(type: type, subject: subject, email: normalizedEmail, displayName: displayName),
             email: normalizedEmail,
             passwordHash: "",
-            createdAt: now
+            createdAt: now,
+            uid: Account.makeUID()
         )
         let identity = AuthIdentity(
             id: UUID(),

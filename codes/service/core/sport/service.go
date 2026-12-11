@@ -30,6 +30,7 @@ func NewAPI(accounts *user.Service, store Store) *API {
 
 type person struct {
 	UserID      string              `json:"userId"`
+	UID         string              `json:"uid"`
 	DisplayName string              `json:"displayName"`
 	Email       string              `json:"email,omitempty"`
 	PhoneMask   string              `json:"phoneMask"`
@@ -39,6 +40,7 @@ type person struct {
 type requestCard struct {
 	RequestID   string              `json:"requestId"`
 	UserID      string              `json:"userId"`
+	UID         string              `json:"uid"`
 	DisplayName string              `json:"displayName"`
 	Email       string              `json:"email,omitempty"`
 	PhoneMask   string              `json:"phoneMask"`
@@ -47,6 +49,7 @@ type requestCard struct {
 }
 
 type friendList struct {
+	UID      string        `json:"uid"`
 	Friends  []person      `json:"friends"`
 	Incoming []requestCard `json:"incoming"`
 	Outgoing []requestCard `json:"outgoing"`
@@ -118,12 +121,12 @@ type PresenceInput struct {
 	Cadence      *float64
 }
 
-func (a *API) RequestFriend(ctx context.Context, token, userID string) (requestCard, error) {
+func (a *API) RequestFriend(ctx context.Context, token, uid string) (requestCard, error) {
 	me, err := a.accounts.CurrentUser(ctx, token)
 	if err != nil {
 		return requestCard{}, err
 	}
-	card, err := a.accounts.AccountByID(ctx, userID)
+	card, err := a.accounts.AccountByUID(ctx, uid)
 	if err != nil {
 		return requestCard{}, err
 	}
@@ -295,6 +298,7 @@ func (a *API) ListFriends(ctx context.Context, token string) (friendList, error)
 		}
 		return nil
 	})
+	list.UID = me.UID
 	return list, err
 }
 
@@ -926,6 +930,7 @@ func requestCardFrom(row Request, card user.AccountCard) requestCard {
 	return requestCard{
 		RequestID:   row.ID,
 		UserID:      other,
+		UID:         card.UID,
 		DisplayName: card.DisplayName,
 		Email:       card.Email,
 		PhoneMask:   maskPhone(card.Phone),
@@ -937,6 +942,7 @@ func requestCardFrom(row Request, card user.AccountCard) requestCard {
 func personFrom(card user.AccountCard) person {
 	return person{
 		UserID:      card.ID,
+		UID:         card.UID,
 		DisplayName: card.DisplayName,
 		Email:       card.Email,
 		PhoneMask:   maskPhone(card.Phone),

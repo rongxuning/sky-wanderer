@@ -1,24 +1,25 @@
 import Foundation
 
-/// Filters the community list by user id and display name.
+/// Filters the community list by public uid and display name.
 /// Empty query keeps the incoming order. Matching follows `RouteListSearch`:
 /// case-insensitive substring, then in-order characters when that misses.
 enum FriendListSearch {
     struct Person: Equatable {
         var userId: String
+        var uid: String
         var displayName: String
     }
 
     static func apply(_ query: String, to people: [Person]) -> [Person] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return people }
-        return people.filter { matches(userId: $0.userId, displayName: $0.displayName, query: trimmed) }
+        return people.filter { matches(uid: $0.uid, displayName: $0.displayName, query: trimmed) }
     }
 
-    static func matches(userId: String, displayName: String, query: String) -> Bool {
+    static func matches(uid: String, displayName: String, query: String) -> Bool {
         let needle = normalize(query)
         guard !needle.isEmpty else { return true }
-        return field(userId, contains: needle) || field(displayName, contains: needle)
+        return field(uid, contains: needle) || field(displayName, contains: needle)
     }
 
     private static func field(_ value: String, contains needle: String) -> Bool {

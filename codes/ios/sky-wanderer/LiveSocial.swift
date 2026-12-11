@@ -10,6 +10,9 @@ extension PhoneAppState {
         guard let token = socialToken else { return }
         do {
             friendBook = try await SkyAuthClient.friendBook(token: token)
+            if let uid = friendBook.uid, !uid.isEmpty {
+                rememberUID(uid)
+            }
             clearUnreachableBanner()
         } catch {
             noteSocial(error)
@@ -28,10 +31,18 @@ extension PhoneAppState {
         }
     }
 
-    func requestFriend(userID: String) async throws {
+    func requestFriend(uid: String) async throws {
         guard let token = socialToken else { throw SkyAPIError(code: "not_authenticated", status: 401) }
-        _ = try await SkyAuthClient.requestFriend(userID: userID, token: token)
+        _ = try await SkyAuthClient.requestFriend(uid: uid, token: token)
         await refreshFriends()
+    }
+
+    private func rememberUID(_ uid: String) {
+        guard let accountID = account?.id, account?.uid != uid else { return }
+        mutate { database in
+            guard let index = database.accounts.firstIndex(where: { $0.id == accountID && $0.retiredAt == nil }) else { return }
+            database.accounts[index].uid = uid
+        }
     }
 
     func acceptFriend(_ requestID: String) async {

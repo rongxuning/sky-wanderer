@@ -454,7 +454,7 @@ final class PhoneAppState: ObservableObject {
         if database.accounts.contains(where: { $0.retiredAt == nil && $0.email.lowercased() == mail }) {
             throw AuthFailure(message: "这个邮箱已经注册")
         }
-        let created = Account(id: UUID(), name: accountName, email: mail, passwordHash: Self.hash(password), createdAt: Date())
+        let created = Account(id: UUID(), name: accountName, email: mail, passwordHash: Self.hash(password), createdAt: Date(), uid: Account.makeUID())
         let identity = AuthIdentity(
             id: UUID(),
             type: .email,
@@ -707,6 +707,9 @@ final class PhoneAppState: ObservableObject {
             mutate { database in
                 guard let index = database.accounts.firstIndex(where: { $0.id == account.id && $0.retiredAt == nil }) else { return }
                 database.accounts[index].name = remote.displayName
+                if let uid = remote.uid, !uid.isEmpty {
+                    database.accounts[index].uid = uid
+                }
             }
             return
         }
@@ -1736,7 +1739,8 @@ final class PhoneAppState: ObservableObject {
             name: payload.user.displayName,
             email: payload.user.email,
             passwordHash: database.accounts.first { $0.id == userId }?.passwordHash ?? "",
-            createdAt: created
+            createdAt: created,
+            uid: payload.user.uid ?? ""
         )
         if let retired = payload.user.retiredAt {
             account.retiredAt = SkyTime.parse(retired)

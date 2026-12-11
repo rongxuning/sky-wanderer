@@ -30,12 +30,12 @@ struct CommunityView: View {
     }
 
     private var myUserID: String {
-        app.account?.id.uuidString.lowercased() ?? ""
+        app.account?.uid ?? ""
     }
 
     private var visibleFriends: [FriendCard] {
         let people = app.friendBook.friends.map {
-            FriendListSearch.Person(userId: $0.userId, displayName: $0.displayName)
+            FriendListSearch.Person(userId: $0.userId, uid: $0.uid ?? "", displayName: $0.displayName)
         }
         let matched = Set(FriendListSearch.apply(searchQuery, to: people).map(\.userId))
         return app.friendBook.friends.filter { matched.contains($0.userId) }
@@ -187,8 +187,8 @@ struct CommunityView: View {
             SkyLineField(
                 text: $searchQuery,
                 isFocused: $searchFocused,
-                placeholder: "搜索名称或 ID",
-                accessibilityLabel: "搜索好友的名称或 ID",
+                placeholder: "搜索名称或 UID",
+                accessibilityLabel: "搜索好友的名称或 UID",
                 keyboard: .default,
                 returnKey: .search,
                 onSubmit: nil
@@ -320,14 +320,14 @@ struct CommunityView: View {
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("复制我的用户 ID")
+                        .accessibilityLabel("复制我的 UID")
                     }
                 }
                 SkyLineField(
                     text: $addUserID,
                     isFocused: $addFocused,
-                    placeholder: "对方用户 ID",
-                    accessibilityLabel: "对方用户 ID",
+                    placeholder: "对方 UID",
+                    accessibilityLabel: "对方 UID",
                     keyboard: .asciiCapable,
                     returnKey: .done,
                     onSubmit: { Task { await submit() } }
@@ -367,7 +367,7 @@ struct CommunityView: View {
 
     private func filterRequests(_ rows: [FriendRequestCard]) -> [FriendRequestCard] {
         let people = rows.map {
-            FriendListSearch.Person(userId: $0.userId, displayName: $0.displayName)
+            FriendListSearch.Person(userId: $0.userId, uid: $0.uid ?? "", displayName: $0.displayName)
         }
         let matched = Set(FriendListSearch.apply(searchQuery, to: people).map(\.userId))
         return rows.filter { matched.contains($0.userId) }
@@ -423,16 +423,16 @@ struct CommunityView: View {
     }
 
     private func submit() async {
-        let trimmed = addUserID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !trimmed.isEmpty else {
-            failure = "请填写用户 ID"
+        let trimmed = addUserID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count == 10, trimmed.allSatisfy(\.isNumber) else {
+            failure = "UID 是 10 位数字"
             return
         }
         guard !sending else { return }
         sending = true
         failure = ""
         do {
-            try await app.requestFriend(userID: trimmed)
+            try await app.requestFriend(uid: trimmed)
             closeAdd()
         } catch let error as SkyAPIError {
             failure = SkyAPIError.localMessage(for: error.code)
@@ -664,7 +664,7 @@ private struct FriendSummaryCard: View {
         FriendCardChrome(
             name: friend.displayName,
             email: email,
-            userId: friend.userId,
+            userId: friend.uid ?? "",
             avatar: friend.avatar,
             trailing: Text(scoreText)
                 .font(SkyTheme.Font.headline)
@@ -680,7 +680,9 @@ private struct FriendSummaryCard: View {
         if !email.isEmpty {
             parts.append(email)
         }
-        parts.append(friend.userId)
+        if let uid = friend.uid, !uid.isEmpty {
+            parts.append(uid)
+        }
         parts.append("近期评分 \(scoreText)")
         return parts.joined(separator: "，")
     }
@@ -701,7 +703,7 @@ private struct FriendRequestCardView: View {
             FriendCardChrome(
                 name: row.displayName,
                 email: email,
-                userId: row.userId,
+                userId: row.uid ?? "",
                 avatar: row.avatar,
                 trailing: EmptyView()
             )

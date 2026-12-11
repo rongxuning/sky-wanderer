@@ -100,8 +100,21 @@ func (r *pgRepo) Ping(ctx context.Context) error {
 }
 
 func (r *pgRepo) FindUser(ctx context.Context, id string) (*User, error) {
-	row := r.q.QueryRow(ctx, `SELECT id, created_at, display_name, email, retired_at, merged_into_user_id, merged_from_user_ids
+	row := r.q.QueryRow(ctx, `SELECT id, created_at, display_name, email, uid, retired_at, merged_into_user_id, merged_from_user_ids
 		FROM users WHERE id = $1`, id)
+	user, err := scanUser(row)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &user, nil
+}
+
+func (r *pgRepo) FindUserByUID(ctx context.Context, uid string) (*User, error) {
+	row := r.q.QueryRow(ctx, `SELECT id, created_at, display_name, email, uid, retired_at, merged_into_user_id, merged_from_user_ids
+		FROM users WHERE uid = $1`, uid)
 	user, err := scanUser(row)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
@@ -114,12 +127,13 @@ func (r *pgRepo) FindUser(ctx context.Context, id string) (*User, error) {
 
 func (r *pgRepo) InsertUser(ctx context.Context, user User) error {
 	_, err := r.q.Exec(ctx, `INSERT INTO users (
-		id, created_at, display_name, email, retired_at, merged_into_user_id, merged_from_user_ids
-	) VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb)`,
+		id, created_at, display_name, email, uid, retired_at, merged_into_user_id, merged_from_user_ids
+	) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb)`,
 		user.ID,
 		mustTime(user.CreatedAt),
 		user.DisplayName,
 		user.Email,
+		user.UID,
 		nullableTime(user.RetiredAt),
 		nullableString(user.MergedIntoUserID),
 		mustJSON(user.MergedFromUserIDs),
@@ -152,7 +166,7 @@ func (r *pgRepo) UpdateUser(ctx context.Context, user User) error {
 }
 
 func (r *pgRepo) ListUsers(ctx context.Context) ([]User, error) {
-	rows, err := r.q.Query(ctx, `SELECT id, created_at, display_name, email, retired_at, merged_into_user_id, merged_from_user_ids
+	rows, err := r.q.Query(ctx, `SELECT id, created_at, display_name, email, uid, retired_at, merged_into_user_id, merged_from_user_ids
 		FROM users ORDER BY created_at, id`)
 	if err != nil {
 		return nil, err
@@ -406,7 +420,7 @@ func scanUser(row rowScanner) (User, error) {
 	var retired *time.Time
 	var mergedInto *string
 	var mergedFrom rawJSON
-	if err := row.Scan(&user.ID, &created, &user.DisplayName, &user.Email, &retired, &mergedInto, &mergedFrom); err != nil {
+	if err := row.Scan(&user.ID, &created, &user.DisplayName, &user.Email, &user.UID, &retired, &mergedInto, &mergedFrom); err != nil {
 		return User{}, err
 	}
 	user.CreatedAt = FormatTime(created)
