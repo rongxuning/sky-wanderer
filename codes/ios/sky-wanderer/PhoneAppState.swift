@@ -859,7 +859,11 @@ final class PhoneAppState: ObservableObject {
         let workouts = self.workouts
         let resting = HeartRateAnchorMath.resolveResting(dailyResting: daily, nightHeartRates: night)
         let maxResult = HeartRateAnchorMath.computeMax(workouts: workouts, now: now)
-        let lthr = HeartRateAnchorMath.computeLTHR(workouts: workouts, now: now)
+        let lthr = HeartRateAnchorMath.computeLTHR(
+            workouts: workouts,
+            now: now,
+            maxHR: maxResult.value
+        )
         let constrained = HeartRateAnchorMath.constrain(
             resting: resting.value,
             max: maxResult.value,
