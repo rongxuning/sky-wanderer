@@ -419,7 +419,7 @@ struct CommunityView: View {
 
     private func submit() async {
         let trimmed = addUserID.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.count == 10, trimmed.allSatisfy(\.isNumber) else {
+        guard trimmed.utf8.count == 10, trimmed.utf8.allSatisfy({ $0 >= UInt8(ascii: "0") && $0 <= UInt8(ascii: "9") }) else {
             failure = "UID 是 10 位数字"
             return
         }

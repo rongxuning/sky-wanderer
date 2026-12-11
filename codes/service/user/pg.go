@@ -126,19 +126,37 @@ func (r *pgRepo) FindUserByUID(ctx context.Context, uid string) (*User, error) {
 }
 
 func (r *pgRepo) InsertUser(ctx context.Context, user User) error {
-	_, err := r.q.Exec(ctx, `INSERT INTO users (
-		id, created_at, display_name, email, uid, retired_at, merged_into_user_id, merged_from_user_ids
-	) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb)`,
-		user.ID,
-		mustTime(user.CreatedAt),
-		user.DisplayName,
-		user.Email,
-		user.UID,
-		nullableTime(user.RetiredAt),
-		nullableString(user.MergedIntoUserID),
-		mustJSON(user.MergedFromUserIDs),
-	)
-	return err
+	insert := func(q pgQuery) error {
+		_, err := q.Exec(ctx, `INSERT INTO users (
+			id, created_at, display_name, email, uid, retired_at, merged_into_user_id, merged_from_user_ids
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb)`,
+			user.ID,
+			mustTime(user.CreatedAt),
+			user.DisplayName,
+			user.Email,
+			user.UID,
+			nullableTime(user.RetiredAt),
+			nullableString(user.MergedIntoUserID),
+			mustJSON(user.MergedFromUserIDs),
+		)
+		return err
+	}
+	// Registration already holds this transaction and retries a new uid after a
+	// collision. A unique violation aborts the whole transaction unless the
+	// insert sits in its own savepoint.
+	tx, ok := r.q.(pgx.Tx)
+	if !ok {
+		return insert(r.q)
+	}
+	sp, err := tx.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	if err := insert(sp); err != nil {
+		_ = sp.Rollback(ctx)
+		return err
+	}
+	return sp.Commit(ctx)
 }
 
 func (r *pgRepo) UpdateUser(ctx context.Context, user User) error {
