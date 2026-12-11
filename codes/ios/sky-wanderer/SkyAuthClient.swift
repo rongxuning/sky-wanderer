@@ -44,6 +44,30 @@ struct SkyAPIError: Error {
             return "这个登录方式不在当前账号上"
         case "user_missing":
             return "账号不存在"
+        case "user_not_found":
+            return "这个号码还没有注册"
+        case "self_request":
+            return "不能添加自己"
+        case "already_friends":
+            return "已经是好友"
+        case "incoming_pending":
+            return "对方已经向你发出申请"
+        case "not_friend":
+            return "只能邀请已添加的好友"
+        case "session_busy":
+            return "先结束或拒绝当前这场同训"
+        case "member_busy":
+            return "有好友已经在另一场同训里"
+        case "too_many_members":
+            return "一场最多 8 人"
+        case "forbidden":
+            return "没有这场同训的权限"
+        case "session_closed":
+            return "这场同训已经结束"
+        case "invite_locked":
+            return "已经有人加入，这场邀请不能再改"
+        case "not_found":
+            return "没有找到"
         case "invalid_phone":
             return "请填写有效手机号"
         case "invalid_email":
@@ -246,6 +270,116 @@ enum SkyAuthClient {
             json: ["payload": payload],
             token: token
         )
+    }
+
+    static func friendBook(token: String) async throws -> FriendBook {
+        try await request(path: "v1/friends", method: "GET", json: nil, token: token)
+    }
+
+    static func requestFriend(phone: String, token: String) async throws -> FriendRequestCard {
+        try await request(path: "v1/friends/requests", method: "POST", json: ["phone": phone], token: token)
+    }
+
+    static func acceptFriend(requestID: String, token: String) async throws {
+        _ = try await send(path: "v1/friends/requests/\(requestID)/accept", method: "POST", json: [:], token: token)
+    }
+
+    static func declineFriend(requestID: String, token: String) async throws {
+        _ = try await send(path: "v1/friends/requests/\(requestID)/decline", method: "POST", json: [:], token: token)
+    }
+
+    static func deleteFriend(userID: String, token: String) async throws {
+        _ = try await send(path: "v1/friends/\(userID)", method: "DELETE", json: nil, token: token)
+    }
+
+    static func liveInbox(token: String) async throws -> LiveInbox {
+        try await request(path: "v1/live-sessions/inbox", method: "GET", json: nil, token: token)
+    }
+
+    static func createLiveSession(
+        sport: String,
+        routeName: String,
+        route: [LiveRoutePoint],
+        friendIDs: [String],
+        token: String
+    ) async throws -> LiveRoom {
+        var body: [String: Any] = [
+            "sport": sport,
+            "routeName": routeName,
+            "friendIds": friendIDs
+        ]
+        if !route.isEmpty {
+            body["route"] = route.map { ["latitude": $0.latitude, "longitude": $0.longitude] }
+        }
+        let box: LiveSessionBox = try await request(path: "v1/live-sessions", method: "POST", json: body, token: token)
+        return box.session
+    }
+
+    static func reviseLiveSession(
+        id: String,
+        sport: String,
+        routeName: String,
+        route: [LiveRoutePoint],
+        friendIDs: [String],
+        replaceRoute: Bool,
+        token: String
+    ) async throws -> LiveRoom {
+        var body: [String: Any] = [
+            "sport": sport,
+            "routeName": routeName,
+            "friendIds": friendIDs,
+            "replaceRoute": replaceRoute
+        ]
+        if replaceRoute && !route.isEmpty {
+            body["route"] = route.map { ["latitude": $0.latitude, "longitude": $0.longitude] }
+        }
+        let box: LiveSessionBox = try await request(
+            path: "v1/live-sessions/\(id)/revise",
+            method: "POST",
+            json: body,
+            token: token
+        )
+        return box.session
+    }
+
+    static func joinLiveSession(id: String, acceptRoute: Bool, token: String) async throws -> LiveRoom {
+        let box: LiveSessionBox = try await request(
+            path: "v1/live-sessions/\(id)/join",
+            method: "POST",
+            json: ["acceptRoute": acceptRoute],
+            token: token
+        )
+        return box.session
+    }
+
+    static func declineLiveSession(id: String, token: String) async throws {
+        _ = try await send(path: "v1/live-sessions/\(id)/decline", method: "POST", json: [:], token: token)
+    }
+
+    static func finishLiveSession(id: String, token: String) async {
+        _ = try? await send(path: "v1/live-sessions/\(id)/finish", method: "POST", json: [:], token: token)
+    }
+
+    static func publishPresence(
+        sessionID: String,
+        snapshot: AthleteSnapshot,
+        token: String
+    ) async throws -> [LivePeer] {
+        var body: [String: Any] = [
+            "state": snapshot.paused ? "paused" : "running",
+            "latitude": snapshot.latitude,
+            "longitude": snapshot.longitude
+        ]
+        if snapshot.paceSecPerKm > 0 { body["paceSecPerKm"] = snapshot.paceSecPerKm }
+        if snapshot.heartRate > 0 { body["heartRate"] = snapshot.heartRate }
+        if snapshot.cadence > 0 { body["cadence"] = snapshot.cadence }
+        let box: LivePeerBox = try await request(
+            path: "v1/live-sessions/\(sessionID)/presence",
+            method: "POST",
+            json: body,
+            token: token
+        )
+        return box.peers
     }
 
     private static func request<T: Decodable>(

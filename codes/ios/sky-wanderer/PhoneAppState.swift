@@ -18,6 +18,10 @@ struct AuthFailure: Error, Identifiable {
 final class PhoneAppState: ObservableObject {
     @Published private(set) var database: Database
     @Published var banner = ""
+    /// Last successful friend list. Memory only; not written to phone.json.
+    @Published var friendBook = FriendBook.empty
+    /// Invites and the room the signed-in account still belongs to.
+    @Published var liveInbox = LiveInbox.empty
     @Published var activeSession: LiveSession?
     @Published var finishedToken = 0
     /// Bumps when a watch workout is still running after this process was killed.
@@ -1076,7 +1080,8 @@ final class PhoneAppState: ObservableObject {
         for sport: SportKind,
         route: [GeoPoint],
         teammates: [TeammateProfile],
-        sensorSource: LiveSensorSource = .phone
+        sensorSource: LiveSensorSource = .phone,
+        liveSessionID: String? = nil
     ) -> LiveSession {
         if let activeSession, activeSession.phase != .finished {
             return activeSession
@@ -1085,11 +1090,25 @@ final class PhoneAppState: ObservableObject {
             banner = "上一趟还在写入健康，请稍等再开始"
             return healthFinishSession
         }
+        let sync: TeammateSync?
+        let shares: Bool
+        if let liveSessionID,
+           let token = database.sessionToken?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !token.isEmpty,
+           !SkyAuthConfig.usesLocalDirectory {
+            sync = HTTPTeammateSync(sessionID: liveSessionID, token: token)
+            shares = true
+        } else {
+            sync = nil
+            shares = false
+        }
         let created = LiveSession(
             sport: sport,
             plannedRoute: route,
             teammates: teammates,
-            sensorSource: sensorSource
+            sensorSource: sensorSource,
+            sync: sync,
+            sharesPresence: shares
         )
         activeSession = created
         return created
@@ -1558,6 +1577,8 @@ final class PhoneAppState: ObservableObject {
             database.sessionToken = nil
             database.sessionAccountID = nil
         }
+        friendBook = .empty
+        liveInbox = .empty
         // Only revoke remotely after phone.json and Keychain both committed the logout.
         guard saved,
               remote,
@@ -2026,23 +2047,42 @@ final class WorkoutDraft: ObservableObject {
     @Published var sport: SportKind = .outdoorRunning
     @Published var routeID = "free"
     @Published var memberIDs: [String] = []
+    /// Server room for this start. Nil when training alone.
+    @Published var liveSessionID: String?
+    /// Route snapshot accepted from the host. It is not saved into the route library.
+    @Published var sharedRoutePoints: [GeoPoint]?
+    /// The host changed sport or route after opening this start page.
+    var routeChanged = false
+    @Published var sharedRouteName = ""
     @Published var countdown = false
     @Published var origin = MapOrigin.fallback
 
     func plannedRoute(saved: [SavedRoute], workouts: [WorkoutRecord]) -> PlannedRoute {
-        TrainingRouteDraft.planned(routeID: routeID, saved: saved, workouts: workouts)
+        if let sharedRoutePoints, !sharedRoutePoints.isEmpty {
+            let name = sharedRouteName.isEmpty ? "同训路线" : sharedRouteName
+            return PlannedRoute(id: "shared-live", name: name, points: sharedRoutePoints)
+        }
+        return TrainingRouteDraft.planned(routeID: routeID, saved: saved, workouts: workouts)
     }
 
     func select(route: SavedRoute) {
+        sharedRoutePoints = nil
+        sharedRouteName = ""
         routeID = TrainingRouteDraft.selecting(route)
     }
 
     func selectFreeRun() {
+        sharedRoutePoints = nil
+        sharedRouteName = ""
         routeID = TrainingRouteDraft.freeRunID()
     }
 
-    var members: [TeammateProfile] {
-        SampleLibrary.teammates.filter { memberIDs.contains($0.id) }
+    func members(in book: FriendBook) -> [TeammateProfile] {
+        memberIDs.compactMap { id in
+            guard let friend = book.friends.first(where: { $0.userId == id }) else { return nil }
+            let name = friend.displayName.isEmpty ? "好友" : friend.displayName
+            return TeammateProfile(id: id, name: name)
+        }
     }
 }
 

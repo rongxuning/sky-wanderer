@@ -17,7 +17,7 @@ import (
 
 type Ready func(context.Context) error
 
-func NewHandler(auth *user.Service, ready Ready, communitySvc *community.Service) http.Handler {
+func NewHandler(auth *user.Service, ready Ready, communitySvc *community.Service, social *sport.API) http.Handler {
 	var communityRoutes []community.Route
 	if communitySvc != nil {
 		communityRoutes = community.Routes(community.HTTPDeps{
@@ -36,10 +36,15 @@ func NewHandler(auth *user.Service, ready Ready, communitySvc *community.Service
 				writeError(w, 500, "internal", "internal error")
 			}
 		}()
-		if err := dispatch(auth, ready, communityRoutes, path, w, r); err != nil {
+		if err := dispatch(auth, ready, communityRoutes, social, path, w, r); err != nil {
 			var authErr *user.AuthError
 			if errors.As(err, &authErr) {
 				writeError(w, statusFor(authErr.Code), authErr.Code, authErr.Message)
+				return
+			}
+			var sportErr *sport.Error
+			if errors.As(err, &sportErr) {
+				writeError(w, sport.Status(sportErr.Code), sportErr.Code, sportErr.Message)
 				return
 			}
 			var communityErr *community.Error
@@ -71,7 +76,10 @@ func communityUserID(auth *user.Service) func(*http.Request) (string, error) {
 	}
 }
 
-func dispatch(auth *user.Service, ready Ready, communityRoutes []community.Route, path string, w http.ResponseWriter, r *http.Request) error {
+func dispatch(auth *user.Service, ready Ready, communityRoutes []community.Route, social *sport.API, path string, w http.ResponseWriter, r *http.Request) error {
+	if social != nil && (strings.HasPrefix(path, "/v1/friends") || strings.HasPrefix(path, "/v1/live-sessions")) {
+		return social.Serve(w, r, path)
+	}
 	for _, route := range sport.Routes() {
 		if r.Method == route.Method && path == route.Pattern && route.Handler != nil {
 			route.Handler.ServeHTTP(w, r)
@@ -616,7 +624,7 @@ func statusFor(code string) int {
 		return http.StatusConflict
 	case "invalid_password":
 		return http.StatusUnauthorized
-	case "identity_not_found", "user_missing", "email_not_found", "password_unavailable":
+	case "identity_not_found", "user_missing", "user_not_found", "email_not_found", "password_unavailable":
 		return http.StatusNotFound
 	case "sms_rate_limited":
 		return http.StatusTooManyRequests

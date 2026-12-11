@@ -63,8 +63,6 @@ struct WatchRoot: View {
 }
 
 struct WatchStartView: View {
-    @EnvironmentObject private var app: WatchAppState
-
     var body: some View {
         ScrollView {
             VStack(spacing: 8) {
@@ -72,12 +70,9 @@ struct WatchStartView: View {
                     Label("训练", systemImage: "figure.run")
                         .font(.system(size: 17, weight: .semibold, design: .rounded))
                     Spacer()
-                    NavigationLink(value: WatchPush.team) {
-                        Text(app.members.isEmpty ? "组队" : "组队 \(app.members.count)")
-                            .font(.system(size: 12, weight: .bold, design: .rounded))
-                            .foregroundStyle(Color.omniCobalt)
-                    }
-                    .buttonStyle(.plain)
+                    Text("同训在 iPhone")
+                        .font(.system(size: 12, weight: .bold, design: .rounded))
+                        .foregroundStyle(Color.omniCobalt)
                 }
                 ForEach(SportKind.allCases) { sport in
                     NavigationLink(value: WatchPush.live(sport)) {
@@ -99,33 +94,16 @@ struct WatchStartView: View {
             case .team:
                 WatchTeamView()
             case .live(let sport):
-                WatchLiveView(sport: sport, teammates: app.members)
+                WatchLiveView(sport: sport, teammates: [])
             }
         }
     }
 }
 
 struct WatchTeamView: View {
-    @EnvironmentObject private var app: WatchAppState
-
     var body: some View {
-        List {
-            ForEach(SampleLibrary.teammates) { person in
-                Button {
-                    app.toggleTeammate(person.id)
-                } label: {
-                    HStack {
-                        Text(person.name)
-                        Spacer()
-                        if app.members.contains(where: { $0.id == person.id }) {
-                            Image(systemName: "checkmark")
-                                .foregroundStyle(Color.omniCobalt)
-                        }
-                    }
-                }
-            }
-        }
-        .navigationTitle("组队")
+        Text("同训在 iPhone")
+            .navigationTitle("组队")
     }
 }
 

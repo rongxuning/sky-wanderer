@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 
 	"skywanderer/codes/service/community"
+	"skywanderer/codes/service/core/sport"
 	"skywanderer/codes/service/user"
 )
 
@@ -51,6 +53,17 @@ func ListenAndServe() error {
 	if cfg.WeChatAppID != "" || cfg.WeChatAppSecret != "" {
 		wechat = &user.WeChatApp{AppID: cfg.WeChatAppID, AppSecret: cfg.WeChatAppSecret}
 	}
+	sportFile := "data/sport-store.json"
+	if cfg.DataFile != "" {
+		sportFile = filepath.Join(filepath.Dir(cfg.DataFile), "sport-store.json")
+	}
+	sportStore, closeSport, err := sport.Open(ctx, cfg.DatabaseURL, cfg.DatabaseURLUnpooled, sportFile)
+	if err != nil {
+		return err
+	}
+	if closeSport != nil {
+		defer closeSport()
+	}
 	auth := user.NewService(user.ServiceOptions{
 		Repo:               repo,
 		Demo:               cfg.Demo,
@@ -62,7 +75,10 @@ func ListenAndServe() error {
 		GoogleClientSecret: cfg.GoogleClientSecret,
 		GoogleRedirectURIs: cfg.GoogleRedirectURIs,
 		OnUserDataReassigned: func(ctx context.Context, fromID, toID string) error {
-			return community.ReassignUserData(ctx, communityRepo, fromID, toID)
+			if err := community.ReassignUserData(ctx, communityRepo, fromID, toID); err != nil {
+				return err
+			}
+			return sport.ReassignUserData(ctx, sportStore, fromID, toID)
 		},
 	})
 	communitySvc := community.NewService(communityRepo)
@@ -71,7 +87,7 @@ func ListenAndServe() error {
 			return &user.AuthError{Code: "db_unavailable", Message: "database is unavailable"}
 		}
 		return nil
-	}, communitySvc)
+	}, communitySvc, sport.NewAPI(auth, sportStore))
 	smsName := cfg.SMS.Provider
 	if smsName == "" {
 		smsName = "unset"

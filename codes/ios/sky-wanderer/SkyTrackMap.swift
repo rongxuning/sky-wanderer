@@ -864,7 +864,7 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
             map.removeAnnotations(teammateAnnotations)
         }
         let notes = mates.map { mate in
-            TeammateAnnotation(name: mate.name, coordinate: displayed(mate.coordinate))
+            TeammateAnnotation(label: TeammateMarkerText.label(for: mate), coordinate: displayed(mate.coordinate))
         }
         teammateAnnotations = notes
         map.addAnnotations(notes)
@@ -1243,7 +1243,7 @@ enum TrackAnnotationViews {
             let view = map.dequeueReusableAnnotationView(withIdentifier: TeammateMarkerView.reuseID) as? TeammateMarkerView
                 ?? TeammateMarkerView(annotation: mark, reuseIdentifier: TeammateMarkerView.reuseID)
             view.annotation = mark
-            view.apply(name: mark.title ?? "")
+            view.apply(label: mark.title ?? "")
             return view
         }
         if let mark = annotation as? TrackKilometerAnnotation {
@@ -1694,8 +1694,8 @@ final class TeammateAnnotation: NSObject, MKAnnotation {
     let title: String?
     let coordinate: CLLocationCoordinate2D
 
-    init(name: String, coordinate: CLLocationCoordinate2D) {
-        title = name
+    init(label: String, coordinate: CLLocationCoordinate2D) {
+        title = label
         self.coordinate = coordinate
         super.init()
     }
@@ -1712,6 +1712,7 @@ final class TeammateMarkerView: MKAnnotationView {
         nameLabel.font = .systemFont(ofSize: 10, weight: .bold)
         nameLabel.textColor = UIColor(red: 15 / 255, green: 23 / 255, blue: 42 / 255, alpha: 1)
         nameLabel.textAlignment = .center
+        nameLabel.numberOfLines = 2
         dot.backgroundColor = UIColor(red: 2 / 255, green: 132 / 255, blue: 199 / 255, alpha: 1)
         dot.layer.borderColor = UIColor.white.cgColor
         dot.layer.borderWidth = 2
@@ -1726,16 +1727,17 @@ final class TeammateMarkerView: MKAnnotationView {
         nil
     }
 
-    func apply(name: String) {
-        nameLabel.text = name
-        let text = nameLabel.sizeThatFits(CGSize(width: 120, height: 14))
+    func apply(label: String) {
+        nameLabel.text = label
+        let text = nameLabel.sizeThatFits(CGSize(width: 168, height: 28))
         let width = max(10, ceil(text.width))
-        nameLabel.frame = CGRect(x: 0, y: 0, width: width, height: 12)
-        dot.frame = CGRect(x: (width - 10) / 2, y: 14, width: 10, height: 10)
+        let height = max(12, ceil(text.height))
+        nameLabel.frame = CGRect(x: 0, y: 0, width: width, height: height)
+        dot.frame = CGRect(x: (width - 10) / 2, y: height + 2, width: 10, height: 10)
         dot.layer.cornerRadius = 5
-        bounds = CGRect(x: 0, y: 0, width: width, height: 24)
+        bounds = CGRect(x: 0, y: 0, width: width, height: height + 12)
         centerOffset = CGPoint(x: 0, y: -bounds.midY)
-        accessibilityLabel = name
+        accessibilityLabel = label
         isAccessibilityElement = true
     }
 }

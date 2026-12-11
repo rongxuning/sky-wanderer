@@ -22,6 +22,26 @@ extension EnvironmentValues {
     }
 }
 
+private struct OpenCommunityKey: EnvironmentKey {
+    static let defaultValue: () -> Void = {}
+}
+
+private struct PresentLoginKey: EnvironmentKey {
+    static let defaultValue: () -> Void = {}
+}
+
+extension EnvironmentValues {
+    var openCommunity: () -> Void {
+        get { self[OpenCommunityKey.self] }
+        set { self[OpenCommunityKey.self] = newValue }
+    }
+
+    var presentLogin: () -> Void {
+        get { self[PresentLoginKey.self] }
+        set { self[PresentLoginKey.self] = newValue }
+    }
+}
+
 struct StartMapView: View {
     @EnvironmentObject private var app: PhoneAppState
     @EnvironmentObject private var draft: WorkoutDraft
@@ -60,6 +80,7 @@ struct StartMapView: View {
     /// Locate pins the camera on the user until a pan/pinch or a new route selection.
     @State private var followUser = false
     @State private var locateToken = 0
+    @State private var joiningInvite: LiveInvite?
     /// Global minY of the glass pill. `.unmeasured` until HomeView reads the bar.
     @Environment(\.skyTabBarAnchor) private var tabBarAnchor
 
@@ -68,11 +89,7 @@ struct StartMapView: View {
         // centers on the screen, not on the band above the pill.
         GeometryReader { geo in
             ZStack {
-                let course = TrainingRouteDraft.startMapCourse(
-                    routeID: draft.routeID,
-                    saved: app.savedRoutes,
-                    workouts: app.workouts
-                )
+                let course = startCourse
                 SkyTrackMap(
                     route: course.points,
                     checkpoints: course.checkpoints,
@@ -129,6 +146,13 @@ struct StartMapView: View {
                 // Absolute layout so「类型」can fly between the column and screen center.
                 toolChrome(in: geo)
             }
+            .overlay(alignment: .top) {
+                if isActive, joiningInvite == nil, showsLiveNotice {
+                    inviteStack
+                        .padding(.top, geo.safeAreaInsets.top + (showsBackButton ? 52 : 8))
+                        .padding(.horizontal, SkyTheme.Spacing.related)
+                }
+            }
             .overlay(alignment: .bottom) {
                 // Move the bottom guide down by the clearance. The circle's bottom
                 // edge then sits 16pt above the pill, and taps stay on the circle.
@@ -144,6 +168,18 @@ struct StartMapView: View {
         .ignoresSafeArea()
         .navigationBarHidden(true)
         .tint(SkyTheme.Color.primary)
+        .task(id: isActive && path.isEmpty) {
+            guard isActive, path.isEmpty, app.isLoggedIn, !SkyAuthConfig.usesLocalDirectory else { return }
+            while !Task.isCancelled {
+                if await app.refreshInbox() {
+                    adoptCurrentRoom()
+                }
+                try? await Task.sleep(nanoseconds: 30_000_000_000)
+            }
+        }
+        .sheet(item: $joiningInvite) { invite in
+            joinSheet(invite)
+        }
         .onAppear {
             location.request()
             launching = false
@@ -184,10 +220,15 @@ struct StartMapView: View {
         }
         .onChange(of: draft.sport) { _, _ in
             cancelArming()
+            draft.routeChanged = true
         }
         .onChange(of: draft.routeID) { _, _ in
             cancelArming()
             followUser = false
+            draft.routeChanged = true
+        }
+        .onChange(of: app.liveInbox) { _, _ in
+            adoptCurrentRoom()
         }
         .sheet(isPresented: $pickingRoute, onDismiss: {
             guard pendingCreateRoute else { return }
@@ -437,6 +478,164 @@ struct StartMapView: View {
         }
     }
 
+    private var startCourse: StartMapCourse {
+        if let points = draft.sharedRoutePoints, points.count >= 2 {
+            return StartMapCourse(points: points, checkpoints: [], showsEndpoints: true, paintsElevation: true)
+        }
+        return TrainingRouteDraft.startMapCourse(
+            routeID: draft.routeID,
+            saved: app.savedRoutes,
+            workouts: app.workouts
+        )
+    }
+
+    private var showsLiveNotice: Bool {
+        if !app.liveInbox.invites.isEmpty { return true }
+        return app.liveInbox.current != nil && app.activeSession?.phase != .running
+    }
+
+    private var inviteStack: some View {
+        VStack(spacing: 8) {
+            if let room = app.liveInbox.current, app.activeSession?.phase != .running {
+                HStack(spacing: 8) {
+                    Text("\((SportKind(rawValue: room.sport)?.title ?? room.sport))还在进行")
+                        .font(SkyTheme.Font.headline)
+                        .foregroundStyle(SkyTheme.Color.ink)
+                    Spacer(minLength: 8)
+                    Button("结束") {
+                        Task { await leaveCurrentRoom() }
+                    }
+                    .buttonStyle(.plain)
+                    .font(SkyTheme.Font.subheadline)
+                    .foregroundStyle(SkyTheme.Color.primary)
+                }
+                .padding(SkyTheme.Spacing.cardPadding)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: SkyTheme.Radius.card, style: .continuous))
+            }
+            ForEach(app.liveInbox.invites) { invite in
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("\(invite.hostName) 邀请你 \(invite.sportTitle)")
+                        .font(SkyTheme.Font.headline)
+                        .foregroundStyle(SkyTheme.Color.ink)
+                    if invite.hasRoute {
+                        Text(invite.routeName)
+                            .font(SkyTheme.Font.subheadline)
+                            .foregroundStyle(SkyTheme.Color.secondary)
+                    }
+                    HStack(spacing: 8) {
+                        Button("加入") { joiningInvite = invite }
+                            .buttonStyle(.plain)
+                            .font(SkyTheme.Font.subheadline)
+                            .foregroundStyle(SkyTheme.Color.primary)
+                        Button("不参加") {
+                            Task { await app.declineLiveSession(id: invite.sessionId) }
+                        }
+                        .buttonStyle(.plain)
+                        .font(SkyTheme.Font.subheadline)
+                        .foregroundStyle(SkyTheme.Color.secondary)
+                    }
+                }
+                .padding(SkyTheme.Spacing.cardPadding)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: SkyTheme.Radius.card, style: .continuous))
+            }
+        }
+    }
+
+    private func joinSheet(_ invite: LiveInvite) -> some View {
+        VStack(alignment: .leading, spacing: SkyTheme.Spacing.related) {
+            Text("加入 \(invite.hostName) 的 \(invite.sportTitle)")
+                .font(SkyTheme.Font.title2)
+                .foregroundStyle(SkyTheme.Color.ink)
+            if invite.hasRoute {
+                Button {
+                    Task { await join(invite, acceptRoute: true) }
+                } label: {
+                    Text("使用对方路线")
+                        .font(SkyTheme.Font.headline)
+                        .foregroundStyle(SkyTheme.Color.onPrimary)
+                        .frame(maxWidth: .infinity)
+                        .frame(minHeight: SkyTheme.Spacing.touchMin)
+                        .background(SkyTheme.Color.primary, in: Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+            Button {
+                Task { await join(invite, acceptRoute: false) }
+            } label: {
+                Text(invite.hasRoute ? "自己选路线" : "加入")
+                    .font(SkyTheme.Font.headline)
+                    .foregroundStyle(invite.hasRoute ? SkyTheme.Color.primary : SkyTheme.Color.onPrimary)
+                    .frame(maxWidth: .infinity)
+                    .frame(minHeight: SkyTheme.Spacing.touchMin)
+                    .background(
+                        invite.hasRoute ? AnyShapeStyle(SkyTheme.Color.card) : AnyShapeStyle(SkyTheme.Color.primary),
+                        in: Capsule()
+                    )
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(SkyTheme.Spacing.section)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(SkyTheme.Color.grouped.ignoresSafeArea())
+        .presentationDetents([.medium])
+    }
+
+    private func join(_ invite: LiveInvite, acceptRoute: Bool) async {
+        do {
+            let room = try await app.joinLiveSession(id: invite.sessionId, acceptRoute: acceptRoute)
+            draft.liveSessionID = room.id
+            let mine = app.account?.id.uuidString.lowercased()
+            draft.memberIDs = invitedLiveMemberIDs(in: room, mine: mine)
+            if let kind = SportKind(rawValue: room.sport) {
+                draft.sport = kind
+            }
+            if acceptRoute, room.sharedPoints.count >= 2 {
+                draft.sharedRoutePoints = room.sharedPoints
+                draft.sharedRouteName = room.routeName
+            } else {
+                draft.sharedRoutePoints = nil
+                draft.sharedRouteName = ""
+            }
+            joiningInvite = nil
+        } catch let error as SkyAPIError {
+            app.banner = SkyAPIError.localMessage(for: error.code)
+        } catch {
+            app.banner = "没有加入这场同训"
+        }
+    }
+
+    private func adoptCurrentRoom() {
+        guard let room = app.liveInbox.current else { return }
+        let mine = app.account?.id.uuidString.lowercased()
+        if draft.liveSessionID == nil {
+            draft.liveSessionID = room.id
+            draft.memberIDs = invitedLiveMemberIDs(in: room, mine: mine)
+            if room.hostUserId.lowercased() != mine, room.sharedPoints.count >= 2 {
+                draft.sharedRoutePoints = room.sharedPoints
+                draft.sharedRouteName = room.routeName
+                if let kind = SportKind(rawValue: room.sport) {
+                    draft.sport = kind
+                }
+            }
+            return
+        }
+        guard draft.liveSessionID == room.id else { return }
+        let declined = Set(room.members.filter { $0.inviteStatus == "declined" }.map(\.userId))
+        draft.memberIDs.removeAll { declined.contains($0) }
+    }
+
+    private func leaveCurrentRoom() async {
+        guard let id = app.liveInbox.current?.id ?? draft.liveSessionID else { return }
+        await app.finishLiveSession(id: id)
+        draft.liveSessionID = nil
+        draft.memberIDs = []
+        draft.sharedRoutePoints = nil
+        draft.sharedRouteName = ""
+        draft.routeChanged = false
+    }
+
     private func toolColumnOrigin(in geo: GeometryProxy) -> CGFloat {
         CGFloat(StartMapChrome.toolColumnOriginY(screenHeight: ChromeLength(geo.size.height)))
     }
@@ -558,8 +757,9 @@ struct StartMapView: View {
             let live = app.session(
                 for: draft.sport,
                 route: draft.plannedRoute(saved: app.savedRoutes, workouts: app.workouts).points,
-                teammates: draft.members,
-                sensorSource: source
+                teammates: draft.members(in: app.friendBook),
+                sensorSource: source,
+                liveSessionID: draft.liveSessionID
             )
             if live.phase == .idle {
                 live.adoptOpeningFix(location.latestFix)
@@ -790,9 +990,22 @@ struct CreateRouteMapView: View {
     }
 }
 
+private func invitedLiveMemberIDs(in room: LiveRoom, mine: String?) -> [String] {
+    room.members.compactMap { member in
+        if member.userId.lowercased() == mine { return nil }
+        if member.inviteStatus == "declined" { return nil }
+        return member.userId
+    }
+}
+
 struct TeamPickerView: View {
+    @EnvironmentObject private var app: PhoneAppState
     @EnvironmentObject private var draft: WorkoutDraft
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openCommunity) private var openCommunity
+    @Environment(\.presentLogin) private var presentLogin
+    @State private var sending = false
+    @State private var failure = ""
 
     var body: some View {
         ScrollView {
@@ -800,39 +1013,65 @@ struct TeamPickerView: View {
                 Text("组队")
                     .font(SkyTheme.Font.largeTitle)
                     .foregroundStyle(SkyTheme.Color.ink)
-                Text("选好队友后开始运动，可以看到他们的位置、配速和心率。这些位置由本机模拟，没有服务器。")
-                    .font(SkyTheme.Font.subheadline)
-                    .foregroundStyle(SkyTheme.Color.secondary)
-                ForEach(SampleLibrary.teammates) { person in
-                    Button {
-                        toggle(person.id)
-                    } label: {
-                        HStack {
-                            Text(person.name)
-                                .font(SkyTheme.Font.title3)
-                            Spacer()
-                            Image(systemName: draft.memberIDs.contains(person.id) ? "checkmark.circle.fill" : "circle")
-                                .font(.system(size: 22))
-                                .foregroundStyle(SkyTheme.Color.primary)
-                        }
+                if !app.isLoggedIn || SkyAuthConfig.usesLocalDirectory {
+                    Text(app.isLoggedIn ? "好友需要连接账号服务。" : "请先登录")
+                        .font(SkyTheme.Font.headline)
                         .foregroundStyle(SkyTheme.Color.ink)
-                        .padding(SkyTheme.Spacing.cardPadding)
-                        .frame(minHeight: SkyTheme.Spacing.touchMin)
-                        .background(
-                            SkyTheme.Color.card,
-                            in: RoundedRectangle(cornerRadius: SkyTheme.Radius.card, style: .continuous)
-                        )
-                        .overlay {
-                            RoundedRectangle(cornerRadius: SkyTheme.Radius.card, style: .continuous)
-                                .stroke(SkyTheme.Color.cardBorder, lineWidth: 1)
-                        }
+                    if !app.isLoggedIn {
+                        loginButton
+                    }
+                } else if app.friendBook.friends.isEmpty {
+                    Text("还没有好友")
+                        .font(SkyTheme.Font.headline)
+                        .foregroundStyle(SkyTheme.Color.ink)
+                    Button {
+                        openCommunity()
+                    } label: {
+                        Text("去社区添加")
+                            .font(SkyTheme.Font.headline)
+                            .foregroundStyle(SkyTheme.Color.onPrimary)
+                            .frame(maxWidth: .infinity)
+                            .frame(minHeight: SkyTheme.Spacing.touchMin)
+                            .background(SkyTheme.Color.primary, in: Capsule())
                     }
                     .buttonStyle(.plain)
+                } else {
+                    ForEach(app.friendBook.friends) { person in
+                        Button {
+                            toggle(person.userId)
+                        } label: {
+                            HStack {
+                                Text(person.displayName.isEmpty ? "好友" : person.displayName)
+                                    .font(SkyTheme.Font.title3)
+                                Spacer()
+                                Image(systemName: draft.memberIDs.contains(person.userId) ? "checkmark.circle.fill" : "circle")
+                                    .font(.system(size: 22))
+                                    .foregroundStyle(SkyTheme.Color.primary)
+                            }
+                            .foregroundStyle(SkyTheme.Color.ink)
+                            .padding(SkyTheme.Spacing.cardPadding)
+                            .frame(minHeight: SkyTheme.Spacing.touchMin)
+                            .background(
+                                SkyTheme.Color.card,
+                                in: RoundedRectangle(cornerRadius: SkyTheme.Radius.card, style: .continuous)
+                            )
+                            .overlay {
+                                RoundedRectangle(cornerRadius: SkyTheme.Radius.card, style: .continuous)
+                                    .stroke(SkyTheme.Color.cardBorder, lineWidth: 1)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                if !failure.isEmpty {
+                    Text(failure)
+                        .font(SkyTheme.Font.subheadline)
+                        .foregroundStyle(SkyTheme.Color.danger)
                 }
                 Button {
-                    dismiss()
+                    Task { await finish() }
                 } label: {
-                    Text("完成")
+                    Text(sending ? "发起中" : "完成")
                         .font(SkyTheme.Font.headline)
                         .foregroundStyle(SkyTheme.Color.onPrimary)
                         .frame(maxWidth: .infinity)
@@ -840,6 +1079,7 @@ struct TeamPickerView: View {
                         .background(SkyTheme.Color.primary, in: Capsule())
                 }
                 .buttonStyle(.plain)
+                .disabled(sending)
                 .padding(.top, SkyTheme.Spacing.related)
             }
             .padding(SkyTheme.Spacing.section)
@@ -849,13 +1089,106 @@ struct TeamPickerView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
         .tint(SkyTheme.Color.primary)
+        .task {
+            if let room = app.liveInbox.current, room.id == draft.liveSessionID {
+                let mine = app.account?.id.uuidString.lowercased()
+                draft.memberIDs = invitedLiveMemberIDs(in: room, mine: mine)
+            }
+            await app.refreshFriends()
+        }
+    }
+
+    private var loginButton: some View {
+        Button {
+            presentLogin()
+        } label: {
+            Text("登录")
+                .font(SkyTheme.Font.headline)
+                .foregroundStyle(SkyTheme.Color.onPrimary)
+                .frame(maxWidth: .infinity)
+                .frame(minHeight: SkyTheme.Spacing.touchMin)
+                .background(SkyTheme.Color.primary, in: Capsule())
+        }
+        .buttonStyle(.plain)
     }
 
     private func toggle(_ id: String) {
         if let index = draft.memberIDs.firstIndex(of: id) {
             draft.memberIDs.remove(at: index)
-        } else {
+        } else if draft.memberIDs.count < 7 {
             draft.memberIDs.append(id)
         }
+    }
+
+    private func finish() async {
+        let selected = draft.memberIDs.filter { id in
+            app.friendBook.friends.contains { $0.userId == id }
+        }
+        draft.memberIDs = selected
+        guard !selected.isEmpty else {
+            if let id = draft.liveSessionID {
+                await app.finishLiveSession(id: id)
+            }
+            draft.liveSessionID = nil
+            dismiss()
+            return
+        }
+        guard app.isLoggedIn, !SkyAuthConfig.usesLocalDirectory else {
+            failure = app.isLoggedIn ? "好友需要连接账号服务。" : "请先登录"
+            return
+        }
+        sending = true
+        failure = ""
+        let planned = draft.plannedRoute(saved: app.savedRoutes, workouts: app.workouts)
+        let routeName = planned.id == PlannedRoute.free.id ? "" : planned.name
+        if let id = draft.liveSessionID {
+            let mine = app.account?.id.uuidString.lowercased()
+            let hostID = app.liveInbox.current?.hostUserId.lowercased()
+            if let hostID, hostID != mine {
+                dismiss()
+                sending = false
+                return
+            }
+            do {
+                _ = try await app.reviseLiveSession(
+                    id: id,
+                    sport: draft.sport,
+                    routeName: routeName,
+                    route: planned.points,
+                    friendIDs: selected,
+                    replaceRoute: draft.routeChanged
+                )
+                draft.routeChanged = false
+                dismiss()
+                sending = false
+                return
+            } catch let error as SkyAPIError where error.code == "session_closed" || error.code == "not_found" {
+                draft.liveSessionID = nil
+            } catch let error as SkyAPIError {
+                failure = SkyAPIError.localMessage(for: error.code)
+                sending = false
+                return
+            } catch {
+                failure = "邀请没有发出"
+                sending = false
+                return
+            }
+        }
+        do {
+            let room = try await app.createLiveSession(
+                sport: draft.sport,
+                routeName: routeName,
+                route: planned.points,
+                friendIDs: selected
+            )
+            draft.liveSessionID = room.id
+            draft.routeChanged = false
+            dismiss()
+        } catch let error as SkyAPIError {
+            failure = SkyAPIError.localMessage(for: error.code)
+        } catch {
+            failure = "邀请没有发出"
+        }
+        sending = false
     }
 }

@@ -85,7 +85,9 @@ final class LiveSession: ObservableObject {
     weak var watchMirror: PhoneWatchLiveSink?
 
     private let recorder = AppleWorkoutRecorder()
-    private let sync: TeammateSync = LocalTeammateSimulator()
+    private let sync: TeammateSync
+    /// Logged-in live room. Sharing starts even when the member list is still empty.
+    private let sharesPresence: Bool
     private let pedometer = CMPedometer()
     private let altimeter = CMAltimeter()
     private let location = CLLocationManager()
@@ -202,13 +204,17 @@ final class LiveSession: ObservableObject {
         sport: SportKind,
         plannedRoute: [GeoPoint],
         teammates: [TeammateProfile],
-        sensorSource: LiveSensorSource = .phone
+        sensorSource: LiveSensorSource = .phone,
+        sync: TeammateSync? = nil,
+        sharesPresence: Bool = false
     ) {
         self.sport = sport
         recorder.tagsTrailRun = sport == .trailRunning
         self.plannedRoute = plannedRoute
         self.memberProfiles = teammates
         self.sensorSource = sensorSource
+        self.sync = sync ?? LocalTeammateSimulator()
+        self.sharesPresence = sharesPresence
         simPoint = MapOrigin.fallback
     }
 
@@ -1042,7 +1048,7 @@ final class LiveSession: ObservableObject {
     }
 
     private func startTeammates(at origin: GeoPoint) {
-        guard !teammatesStarted, !memberProfiles.isEmpty else { return }
+        guard !teammatesStarted, sharesPresence || !memberProfiles.isEmpty else { return }
         teammatesStarted = true
         sync.onChange = { [weak self] lives in
             Task { @MainActor in
@@ -1347,7 +1353,11 @@ final class LiveSession: ObservableObject {
     }
 
     private func tick() {
-        guard phase == .running, !paused, !leavingApple else { return }
+        guard phase == .running, !leavingApple else { return }
+        if paused {
+            publishPresence(paused: true)
+            return
+        }
         elapsed = movingTime(at: Date())
         if simulating {
             advanceSimulation()
@@ -1387,15 +1397,24 @@ final class LiveSession: ObservableObject {
         }
         refreshWatchSyncStale()
         publishLive()
-        if let last = route.last {
-            sync.publish(AthleteSnapshot(
-                latitude: last.latitude,
-                longitude: last.longitude,
-                paceSecPerKm: paceSecPerKm,
-                heartRate: heartRate,
-                date: Date()
-            ))
-        }
+        publishPresence(paused: false)
+    }
+
+    /// Latest point for friends. Location updates call this too, so a background
+    /// fix still uploads when the one-second timer is suspended. The transport throttles.
+    private func publishPresence(paused pausedNow: Bool) {
+        guard teammatesStarted else { return }
+        let point = route.last ?? userFix
+        guard let point else { return }
+        sync.publish(AthleteSnapshot(
+            latitude: point.latitude,
+            longitude: point.longitude,
+            paceSecPerKm: paceSecPerKm,
+            heartRate: heartRate,
+            cadence: cadence,
+            paused: pausedNow,
+            date: Date()
+        ))
     }
 
     private func advanceSimulation() {
@@ -1519,6 +1538,8 @@ final class LiveSession: ObservableObject {
             accuracyMeters = location.horizontalAccuracy
             lastLocation = location
             appendPoint(fix)
+            startTeammates(at: fix)
+            publishPresence(paused: false)
             if location.altitude.isFinite {
                 altitudeMeters = location.altitude
             }
@@ -1582,6 +1603,7 @@ final class LiveSession: ObservableObject {
             noteInstantPace(pace, deviceSpeed: false)
         }
         appendPoint(fix)
+        publishPresence(paused: false)
         noteAltitude(location.altitude, verticalAccuracy: location.verticalAccuracy)
         refreshDistance()
     }
