@@ -1913,6 +1913,15 @@ final class PhoneAppState: ObservableObject {
         case immediate
     }
 
+    /// Writes the signed-in account's public uid. `mutate` is file-private, so the social extension cannot call it.
+    func rememberUID(_ uid: String) {
+        guard let accountID = account?.id, account?.uid != uid else { return }
+        mutate { database in
+            guard let index = database.accounts.firstIndex(where: { $0.id == accountID && $0.retiredAt == nil }) else { return }
+            database.accounts[index].uid = uid
+        }
+    }
+
     /// Returns whether an immediate persist reached disk. Deferred writes schedule work and return true.
     @discardableResult
     private func mutate(
