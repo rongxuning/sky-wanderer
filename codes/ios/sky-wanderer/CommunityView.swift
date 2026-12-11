@@ -17,6 +17,8 @@ struct CommunityView: View {
     @State private var copiedMine = false
     @State private var leftToolsExpanded = true
     @State private var revealedFriendID: String?
+    /// How far the keyboard covers this page. The home bar ignores the keyboard, so the add card uses this to sit above the keys.
+    @State private var keyboardOverlap: CGFloat = 0
     @ScaledMetric(relativeTo: .title3) private var statsSize: CGFloat = 20
 
     init(
@@ -191,6 +193,7 @@ struct CommunityView: View {
                 returnKey: .search,
                 onSubmit: nil
             )
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.horizontal, 14)
         .frame(maxWidth: .infinity)
@@ -329,8 +332,9 @@ struct CommunityView: View {
                     returnKey: .done,
                     onSubmit: { Task { await submit() } }
                 )
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, SkyTheme.Spacing.cardPadding)
-                .frame(minHeight: SkyTheme.Spacing.touchMin)
+                .frame(maxWidth: .infinity, minHeight: SkyTheme.Spacing.touchMin, alignment: .leading)
                 .background(SkyTheme.Color.grouped, in: RoundedRectangle(cornerRadius: SkyTheme.Radius.chip, style: .continuous))
                 if !failure.isEmpty {
                     Text(failure)
@@ -353,7 +357,10 @@ struct CommunityView: View {
             .padding(SkyTheme.Spacing.cardPadding)
             .background(SkyTheme.Color.card, in: RoundedRectangle(cornerRadius: SkyTheme.Radius.sheet, style: .continuous))
             .padding(.horizontal, SkyTheme.Spacing.screenInset)
-            .padding(.bottom, 12)
+            .padding(.bottom, 12 + keyboardOverlap)
+        }
+        .background {
+            KeyboardOverlapReader(overlap: $keyboardOverlap)
         }
         .accessibilityAddTraits(.isModal)
     }
@@ -392,6 +399,7 @@ struct CommunityView: View {
         adding = false
         addUserID = ""
         failure = ""
+        keyboardOverlap = 0
         endEditing()
     }
 
@@ -470,9 +478,16 @@ private struct SkyLineField: UIViewRepresentable {
             action: #selector(Coordinator.editingChanged(_:)),
             for: .editingChanged
         )
+        field.setContentHuggingPriority(.defaultLow, for: .horizontal)
         field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         field.accessibilityLabel = accessibilityLabel
         return field
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextField, context: Context) -> CGSize? {
+        let width = proposal.width ?? uiView.intrinsicContentSize.width
+        let height = proposal.height ?? max(uiView.intrinsicContentSize.height, 22)
+        return CGSize(width: width, height: height)
     }
 
     func updateUIView(_ field: UITextField, context: Context) {
@@ -548,6 +563,33 @@ private struct SkyLineField: UIViewRepresentable {
                 isFocused.wrappedValue = false
             }
             return true
+        }
+    }
+}
+
+/// Distance the keyboard covers `overlap`'s container. Zero when the page already ends above the keys.
+private struct KeyboardOverlapReader: View {
+    @Binding var overlap: CGFloat
+
+    var body: some View {
+        GeometryReader { geo in
+            Color.clear
+                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { note in
+                    apply(note, in: geo)
+                }
+                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { note in
+                    apply(note, in: geo)
+                }
+        }
+    }
+
+    private func apply(_ note: Notification, in geo: GeometryProxy) {
+        let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect ?? .zero
+        let covered = geo.frame(in: .global).intersection(frame)
+        let next = covered.isNull ? 0 : max(0, covered.height)
+        let duration = note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double ?? 0.25
+        withAnimation(.easeOut(duration: duration)) {
+            overlap = next
         }
     }
 }
@@ -717,6 +759,19 @@ private struct FriendSwipeRow: View {
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
+            .overlay {
+                if offset != 0 {
+                    // The trailing gap stays free so a tap lands on 删除 instead of closing the card.
+                    HStack(spacing: 0) {
+                        Color.clear
+                            .contentShape(Rectangle())
+                            .onTapGesture { close() }
+                        Color.clear
+                            .frame(width: revealed)
+                            .allowsHitTesting(false)
+                    }
+                }
+            }
             .overlay(alignment: .trailing) {
                 if deleteArmed {
                     Button(action: onDelete) {
@@ -727,18 +782,6 @@ private struct FriendSwipeRow: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("删除")
-                }
-            }
-            .overlay {
-                if offset != 0 {
-                    HStack(spacing: 0) {
-                        Color.clear
-                            .contentShape(Rectangle())
-                            .onTapGesture { close() }
-                        Color.clear
-                            .frame(width: revealed)
-                            .allowsHitTesting(false)
-                    }
                 }
             }
             .contentShape(Rectangle())
