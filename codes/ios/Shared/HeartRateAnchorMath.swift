@@ -144,8 +144,10 @@ enum HeartRateAnchorMath {
             guard workout.sport.isRunFamily else { continue }
             guard workout.start >= cutoff, workout.start <= now else { continue }
 
-            if isMarkedThresholdTest(workout) {
-                guard let contribution = markedLTHRContribution(workout) else { continue }
+            // Marked 25 to under 50 minute tests win outright. A mark outside that window
+            // still uses the hard-effort pool, so a marked 50–150 min run stays
+            // on the half-marathon path.
+            if isMarkedThresholdTest(workout), let contribution = markedLTHRContribution(workout) {
                 if let current = markedBest {
                     if workout.start > current.start {
                         markedBest = (workout.id, contribution, workout.start)

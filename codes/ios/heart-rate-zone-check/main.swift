@@ -197,7 +197,7 @@ near(halfResult.candidates.first?.contribution ?? 0, 175 * 0.95, 0.6, "half mara
 let exactly50 = workout(
     minutes: 50,
     averageHeartRate: 175,
-    heartRate: splitSeries(until: 50 * 60, early: 140, late: 190),
+    heartRate: splitSeries(until: 50 * 60, early: 170, late: 190),
     start: anchorNow.addingTimeInterval(-3600)
 )
 let exactly50Result = computeLTHR([exactly50])
@@ -206,6 +206,26 @@ near(exactly50Result.value ?? 0, exactly50.resolvedAverageHeartRate * 0.95, 0.6,
 check(
     abs((exactly50Result.candidates.first?.contribution ?? 0) - 190) > 5,
     "exactly 50 minutes does not also emit the last-20 average"
+)
+check(
+    exactly50.resolvedAverageHeartRate >= anchorMaxHR * HeartRateAnchorMath.lthrIntensityFractionOfMax,
+    "exactly 50 minute fixture clears the intensity gate"
+)
+
+let markedHalf = workout(
+    minutes: 60,
+    averageHeartRate: 175,
+    heartRate: [SeriesPoint(second: 0, value: 175), SeriesPoint(second: 3600, value: 175)],
+    start: anchorNow.addingTimeInterval(-2 * 3600),
+    thresholdPaceMarked: true
+)
+let markedHalfResult = computeLTHR([markedHalf])
+check(markedHalfResult.candidates.count == 1, "marked 60 minutes stays a half-marathon candidate")
+near(
+    markedHalfResult.value ?? 0,
+    markedHalf.resolvedAverageHeartRate * 0.95,
+    0.6,
+    "marked run outside 25–50 minutes still uses ×0.95"
 )
 
 let thresholdTest = workout(
