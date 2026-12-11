@@ -602,6 +602,7 @@ struct StartMapView: View {
         } catch let error as SkyAPIError {
             app.banner = SkyAPIError.localMessage(for: error.code)
         } catch {
+            if SkyRequestFailure.isCancellation(error) { return }
             app.banner = "没有加入这场同训"
         }
     }

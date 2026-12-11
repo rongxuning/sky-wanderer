@@ -485,6 +485,7 @@ struct LoginView: View {
         } catch let failure as AuthFailure {
             notice = .failure(failure.message)
         } catch {
+            if SkyRequestFailure.isCancellation(error) { return }
             notice = .failure("登录没有完成")
         }
     }

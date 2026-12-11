@@ -10,6 +10,7 @@ extension PhoneAppState {
         guard let token = socialToken else { return }
         do {
             friendBook = try await SkyAuthClient.friendBook(token: token)
+            clearUnreachableBanner()
         } catch {
             noteSocial(error)
         }
@@ -19,6 +20,7 @@ extension PhoneAppState {
         guard let token = socialToken else { return false }
         do {
             liveInbox = try await SkyAuthClient.liveInbox(token: token)
+            clearUnreachableBanner()
             return true
         } catch {
             noteSocial(error)
@@ -129,8 +131,16 @@ extension PhoneAppState {
     }
 
     private func noteSocial(_ error: Error) {
+        if SkyRequestFailure.isCancellation(error) { return }
         if let api = error as? SkyAPIError {
             banner = SkyAPIError.localMessage(for: api.code)
+        }
+    }
+
+    /// A later successful friend or inbox read means the account service is reachable again.
+    private func clearUnreachableBanner() {
+        if banner == SkyAPIError.localMessage(for: "unreachable") {
+            banner = ""
         }
     }
 }
