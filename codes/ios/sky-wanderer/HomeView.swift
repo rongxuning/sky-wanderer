@@ -456,10 +456,14 @@ private extension View {
 }
 
 /// Capsule width inside the centered avatar + tabs cluster.
-/// Five tabs fill the width left after the avatar, the gap, and the screen insets.
-/// Four tabs keep the older half-slack width. Never thinner than one touch target per tab.
+/// Five tabs keep 80% of the slack above one touch target per tab, so icon
+/// gaps are 20% tighter than the full width left after the avatar, the gap,
+/// and the screen insets. Four tabs keep the older half-slack width.
+/// Never thinner than one touch target per tab.
 private enum SkyTabBarMetrics {
     static let tabCount: CGFloat = 5
+    /// Share of the five-tab slack above the touch-target floor. 0.8 is a 20% tighter icon gap.
+    static let iconSpacingScale: CGFloat = 0.8
     /// Keeps half of the former gap above the touch-target floor.
     static let spacingScale: CGFloat = 0.5
     /// Selected white circle inset from the 44pt item. 3pt → radius 19pt
@@ -482,7 +486,8 @@ private enum SkyTabBarMetrics {
             - SkyTheme.Spacing.controlGap
         let minimum = SkyTheme.Spacing.touchMin * tabCount
         if tabCount >= 5 {
-            return max(besideCluster, minimum)
+            let slack = max(besideCluster - minimum, 0)
+            return minimum + slack * iconSpacingScale
         }
         let fraction = min(0.7 * tabCount / 3, 1)
         let previous = besideCluster * fraction
