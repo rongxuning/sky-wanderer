@@ -1,15 +1,20 @@
-CREATE TABLE friend_requests (
+-- Community 001_community.sql creates friend_requests and friendships first.
+-- These statements must no-op when those tables already exist, then add the
+-- declined status the live-session service writes, plus the live tables.
+
+CREATE TABLE IF NOT EXISTS friend_requests (
   id text PRIMARY KEY,
   from_user_id text NOT NULL,
   to_user_id text NOT NULL,
-  status text NOT NULL CHECK (status IN ('pending', 'accepted', 'declined')),
-  created_at timestamptz NOT NULL
+  status text NOT NULL,
+  created_at timestamptz NOT NULL,
+  CONSTRAINT friend_requests_status_check CHECK (status IN ('pending', 'accepted', 'rejected', 'cancelled', 'declined'))
 );
 
-CREATE INDEX friend_requests_from ON friend_requests (from_user_id, status);
-CREATE INDEX friend_requests_to ON friend_requests (to_user_id, status);
+CREATE INDEX IF NOT EXISTS friend_requests_from ON friend_requests (from_user_id, status);
+CREATE INDEX IF NOT EXISTS friend_requests_to ON friend_requests (to_user_id, status);
 
-CREATE TABLE friendships (
+CREATE TABLE IF NOT EXISTS friendships (
   user_a text NOT NULL,
   user_b text NOT NULL,
   created_at timestamptz NOT NULL,
@@ -17,7 +22,11 @@ CREATE TABLE friendships (
   CHECK (user_a < user_b)
 );
 
-CREATE TABLE live_sessions (
+ALTER TABLE friend_requests DROP CONSTRAINT IF EXISTS friend_requests_status_check;
+ALTER TABLE friend_requests ADD CONSTRAINT friend_requests_status_check
+  CHECK (status IN ('pending', 'accepted', 'rejected', 'cancelled', 'declined'));
+
+CREATE TABLE IF NOT EXISTS live_sessions (
   id text PRIMARY KEY,
   host_user_id text NOT NULL,
   sport text NOT NULL,
@@ -28,7 +37,7 @@ CREATE TABLE live_sessions (
   expires_at timestamptz NOT NULL
 );
 
-CREATE TABLE live_members (
+CREATE TABLE IF NOT EXISTS live_members (
   session_id text NOT NULL REFERENCES live_sessions (id),
   user_id text NOT NULL,
   role text NOT NULL CHECK (role IN ('host', 'guest')),
@@ -38,9 +47,9 @@ CREATE TABLE live_members (
   PRIMARY KEY (session_id, user_id)
 );
 
-CREATE INDEX live_members_user ON live_members (user_id);
+CREATE INDEX IF NOT EXISTS live_members_user ON live_members (user_id);
 
-CREATE TABLE live_presence (
+CREATE TABLE IF NOT EXISTS live_presence (
   session_id text NOT NULL,
   user_id text NOT NULL,
   state text NOT NULL,
