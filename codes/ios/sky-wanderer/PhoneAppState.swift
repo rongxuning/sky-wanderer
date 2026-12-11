@@ -1709,6 +1709,7 @@ final class PhoneAppState: ObservableObject {
         } catch let error as AuthFailure {
             throw error
         } catch {
+            if SkyRequestFailure.isCancellation(error) { throw error }
             throw AuthFailure(message: "暂时连不上账号服务")
         }
     }

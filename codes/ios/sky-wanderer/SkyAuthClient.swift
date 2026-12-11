@@ -429,6 +429,10 @@ enum SkyAuthClient {
         do {
             (data, response) = try await URLSession.shared.data(for: request)
         } catch {
+            // Leaving the training tab cancels the in-flight refresh. That is not a dropped connection.
+            if SkyRequestFailure.isCancellation(error) {
+                throw error
+            }
             throw SkyAPIError(code: "unreachable", status: 0)
         }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
@@ -440,6 +444,14 @@ enum SkyAuthClient {
             throw SkyAPIError(code: "http_\(status)", status: status)
         }
         return data
+    }
+}
+
+enum SkyRequestFailure {
+    static func isCancellation(_ error: Error) -> Bool {
+        if error is CancellationError { return true }
+        if let urlError = error as? URLError, urlError.code == .cancelled { return true }
+        return false
     }
 }
 

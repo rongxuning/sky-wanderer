@@ -174,9 +174,7 @@ struct SkyHome: View {
             guard phase == .active else { return }
             // Keep the sheet in sync after Settings; do not re-pop after「稍后再说」.
             permissionGate.refresh(presentIfNeeded: permissionGate.showsPrompt)
-            if tab == .community || tab == .training {
-                Task { await app.refreshSocial() }
-            }
+            Task { await app.refreshSocial() }
         }
         .onChange(of: workoutRunning) { _, _ in
             presentLiveWorkoutIfNeeded()
