@@ -272,6 +272,7 @@ func rewriteSQL(ctx context.Context, q pgQuery, from, to string) error {
 		UPDATE live_members AS survivor
 		SET role = CASE WHEN loser.role = 'host' THEN 'host' ELSE survivor.role END,
 		    invite_status = CASE
+		      WHEN loser.role = 'host' OR survivor.role = 'host' THEN 'joined'
 		      WHEN `+memberScoreSQL("loser")+` > `+memberScoreSQL("survivor")+`
 		      THEN loser.invite_status ELSE survivor.invite_status END,
 		    workout_state = CASE
@@ -320,7 +321,8 @@ func rewriteSQL(ctx context.Context, q pgQuery, from, to string) error {
 }
 
 // mergeMember keeps one row when both accounts are already in the same session.
-// The row that still occupies the session wins. A host role is kept either way.
+// The row that still occupies the session wins. A host role is kept either way,
+// and a host is always joined so they can finish the room.
 func mergeMember(keep, drop Member) Member {
 	if drop.Role == "host" {
 		keep.Role = "host"
@@ -329,6 +331,9 @@ func mergeMember(keep, drop Member) Member {
 		keep.InviteStatus = drop.InviteStatus
 		keep.WorkoutState = drop.WorkoutState
 		keep.UseHostRoute = drop.UseHostRoute
+	}
+	if keep.Role == "host" {
+		keep.InviteStatus = "joined"
 	}
 	return keep
 }

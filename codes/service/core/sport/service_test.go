@@ -318,6 +318,41 @@ func TestReassignKeepsActiveMembership(t *testing.T) {
 	}
 }
 
+func TestReassignHostCanFinish(t *testing.T) {
+	auth, api, _ := testAPI(t)
+	host := login(t, auth, "13800138000", "小林")
+	guest := login(t, auth, "13900139000", "阿宁")
+	befriend(t, api, host, guest)
+
+	created := postSport(t, api, "/v1/live-sessions", map[string]any{
+		"sport": "running", "friendIds": []string{guest.id},
+	}, host.token)
+	if created.Code != 200 {
+		t.Fatalf("create %d %s", created.Code, created.Body)
+	}
+	sessionID := created.JSON["session"].(map[string]any)["id"].(string)
+	finished := postSport(t, api, "/v1/live-sessions/"+sessionID+"/finish", nil, host.token)
+	if finished.Code != 204 {
+		t.Fatalf("host finish %d %s", finished.Code, finished.Body)
+	}
+	if err := ReassignUserData(context.Background(), api.store, host.id, guest.id); err != nil {
+		t.Fatal(err)
+	}
+	inbox := getSport(t, api, "/v1/live-sessions/inbox", guest.token)
+	current, _ := inbox.JSON["current"].(map[string]any)
+	if inbox.Code != 200 || current == nil {
+		t.Fatalf("inbox %#v", inbox.JSON)
+	}
+	member := memberByID(current, guest.id)
+	if member["role"] != "host" || member["inviteStatus"] != "joined" {
+		t.Fatalf("member %#v", member)
+	}
+	again := postSport(t, api, "/v1/live-sessions/"+sessionID+"/finish", nil, guest.token)
+	if again.Code != 204 {
+		t.Fatalf("merged host finish %d %s", again.Code, again.Body)
+	}
+}
+
 func memberByID(room map[string]any, userID string) map[string]any {
 	members, _ := room["members"].([]any)
 	for _, item := range members {
