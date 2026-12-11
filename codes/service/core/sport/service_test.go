@@ -25,13 +25,13 @@ func TestFriendsAndLiveSession(t *testing.T) {
 	guest := login(t, auth, "13900139000", "阿宁")
 	other := login(t, auth, "13700137000", "周舟")
 
-	missing := postSport(t, api, "/v1/friends/requests", map[string]any{"phone": "13600136000"}, host.token)
+	missing := postSport(t, api, "/v1/friends/requests", map[string]any{"userId": "00000000-0000-4000-8000-000000000099"}, host.token)
 	if missing.Code != 404 || codeOf(missing) != "user_not_found" {
-		t.Fatalf("missing phone %d %s", missing.Code, missing.Body)
+		t.Fatalf("missing user %d %s", missing.Code, missing.Body)
 	}
 
-	asked := postSport(t, api, "/v1/friends/requests", map[string]any{"phone": "13900139000"}, host.token)
-	if asked.Code != 200 || asked.JSON["phoneMask"] != "139****9000" {
+	asked := postSport(t, api, "/v1/friends/requests", map[string]any{"userId": guest.id}, host.token)
+	if asked.Code != 200 || asked.JSON["userId"] != guest.id || asked.JSON["phoneMask"] != "139****9000" {
 		t.Fatalf("request %d %#v", asked.Code, asked.JSON)
 	}
 	requestID := asked.JSON["requestId"].(string)
@@ -176,7 +176,7 @@ func TestFriendFileRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	api := NewAPI(auth, store)
-	asked, err := api.RequestFriend(ctx, host.token, "13900139000")
+	asked, err := api.RequestFriend(ctx, host.token, guest.id)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -407,7 +407,7 @@ func TestMemoryStoreConcurrentInserts(t *testing.T) {
 
 func befriend(t *testing.T, api *API, from, to account) {
 	t.Helper()
-	asked := postSport(t, api, "/v1/friends/requests", map[string]any{"phone": phoneOf(to)}, from.token)
+	asked := postSport(t, api, "/v1/friends/requests", map[string]any{"userId": to.id}, from.token)
 	if asked.Code != 200 {
 		t.Fatalf("request %d %s", asked.Code, asked.Body)
 	}
@@ -418,8 +418,66 @@ func befriend(t *testing.T, api *API, from, to account) {
 	}
 }
 
-func phoneOf(person account) string {
-	return person.phone
+func TestRequestFriendByUserIDIncludesEmail(t *testing.T) {
+	auth, api, _ := testAPI(t)
+	host := login(t, auth, "13800138000", "小林")
+	guest, err := auth.RegisterEmail(context.Background(), user.LoginInput{
+		Email:       strPtr("ning@example.com"),
+		Password:    strPtr("correct-horse"),
+		DisplayName: strPtr("阿宁"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !isAccountID(guest.User.ID) {
+		t.Fatalf("user id %q is not a lowercase hex uuid", guest.User.ID)
+	}
+
+	upper := strings.ToUpper(guest.User.ID)
+	asked := postSport(t, api, "/v1/friends/requests", map[string]any{"userId": upper}, host.token)
+	if asked.Code != 200 || asked.JSON["userId"] != guest.User.ID || asked.JSON["email"] != "ning@example.com" || asked.JSON["displayName"] != "阿宁" {
+		t.Fatalf("request %d %#v", asked.Code, asked.JSON)
+	}
+	requestID, _ := asked.JSON["requestId"].(string)
+	accept := postSport(t, api, "/v1/friends/requests/"+requestID+"/accept", nil, guest.Session.Token)
+	if accept.Code != 204 {
+		t.Fatalf("accept %d %s", accept.Code, accept.Body)
+	}
+	listed := getSport(t, api, "/v1/friends", host.token)
+	friends, _ := listed.JSON["friends"].([]any)
+	if listed.Code != 200 || len(friends) != 1 || friends[0].(map[string]any)["email"] != "ning@example.com" {
+		t.Fatalf("friends %#v", listed.JSON)
+	}
+
+	self := postSport(t, api, "/v1/friends/requests", map[string]any{"userId": host.id}, host.token)
+	if self.Code != 400 || codeOf(self) != "self_request" {
+		t.Fatalf("self %d %s", self.Code, self.Body)
+	}
+
+	blank := postSport(t, api, "/v1/friends/requests", map[string]any{"userId": "  "}, host.token)
+	if blank.Code != 404 || codeOf(blank) != "user_not_found" {
+		t.Fatalf("blank %d %s", blank.Code, blank.Body)
+	}
+}
+
+// Account ids are UUID text from user.newID: 8-4-4-4-12 lowercase hex, not a decimal integer.
+func isAccountID(id string) bool {
+	parts := strings.Split(id, "-")
+	widths := []int{8, 4, 4, 4, 12}
+	if len(parts) != len(widths) {
+		return false
+	}
+	for i, part := range parts {
+		if len(part) != widths[i] {
+			return false
+		}
+		for _, r := range part {
+			if (r < '0' || r > '9') && (r < 'a' || r > 'f') {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func memberInvited(room map[string]any, userID string) bool {

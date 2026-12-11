@@ -45,7 +45,7 @@ struct SkyAPIError: Error {
         case "user_missing":
             return "账号不存在"
         case "user_not_found":
-            return "这个号码还没有注册"
+            return "没有这个用户"
         case "self_request":
             return "不能添加自己"
         case "already_friends":
@@ -276,8 +276,8 @@ enum SkyAuthClient {
         try await request(path: "v1/friends", method: "GET", json: nil, token: token)
     }
 
-    static func requestFriend(phone: String, token: String) async throws -> FriendRequestCard {
-        try await request(path: "v1/friends/requests", method: "POST", json: ["phone": phone], token: token)
+    static func requestFriend(userID: String, token: String) async throws -> FriendRequestCard {
+        try await request(path: "v1/friends/requests", method: "POST", json: ["userId": userID], token: token)
     }
 
     static func acceptFriend(requestID: String, token: String) async throws {

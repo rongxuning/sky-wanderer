@@ -47,7 +47,10 @@ struct AvatarBlob: Codable, Equatable {
 struct FriendCard: Codable, Equatable, Identifiable {
     var userId: String
     var displayName: String
+    var email: String?
     var phoneMask: String
+    /// Training score for a recent window. Absent until the account service publishes one.
+    var recentScore: Int?
     var avatar: AvatarBlob?
     var id: String { userId }
 }
@@ -56,6 +59,7 @@ struct FriendRequestCard: Codable, Equatable, Identifiable {
     var requestId: String
     var userId: String
     var displayName: String
+    var email: String?
     var phoneMask: String
     var avatar: AvatarBlob?
     var createdAt: String

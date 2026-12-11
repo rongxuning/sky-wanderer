@@ -243,11 +243,13 @@ func (s *Service) sessionUser(ctx context.Context, store Repository, sessionToke
 	return s.activeUser(ctx, store, session.UserID)
 }
 
-// AccountCard is the public face of an account: name, phone identity, and avatar.
+// AccountCard is the public face of an account: name, email, phone identity, and avatar.
 // Phone is the canonical E.164 value. Callers that show it mask the digits.
+// ID is the account UUID from newID: lowercase hex with hyphens, not a decimal integer.
 type AccountCard struct {
 	ID          string         `json:"id"`
 	DisplayName string         `json:"displayName"`
+	Email       string         `json:"email,omitempty"`
 	Phone       string         `json:"phone,omitempty"`
 	Avatar      *AvatarPayload `json:"avatar,omitempty"`
 }
@@ -273,6 +275,41 @@ func (s *Service) AccountByPhone(ctx context.Context, rawPhone string) (AccountC
 		}
 		card, err = s.accountCard(ctx, tx, user, phone)
 		return err
+	})
+	return card, err
+}
+
+// AccountByID loads the active account for this id.
+// Matching ignores case and surrounding space so a pasted UUID still resolves.
+// A missing or retired id with nowhere to follow returns user_not_found.
+func (s *Service) AccountByID(ctx context.Context, rawID string) (AccountCard, error) {
+	id := strings.ToLower(strings.TrimSpace(rawID))
+	if id == "" {
+		return AccountCard{}, &AuthError{Code: "user_not_found", Message: "user id is required"}
+	}
+	var card AccountCard
+	err := s.repo.InTx(ctx, func(ctx context.Context, tx Repository) error {
+		user, err := s.activeUser(ctx, tx, id)
+		if err != nil {
+			if auth, ok := err.(*AuthError); ok && auth.Code == "user_missing" {
+				return &AuthError{Code: "user_not_found", Message: "this user id is not registered"}
+			}
+			return err
+		}
+		phone := ""
+		identities, err := tx.ListIdentitiesByUser(ctx, user.ID)
+		if err != nil {
+			return err
+		}
+		for _, item := range identities {
+			if item.Type == "phone" && item.Phone != nil && *item.Phone != "" {
+				phone = *item.Phone
+				break
+			}
+		}
+		var cardErr error
+		card, cardErr = s.accountCard(ctx, tx, user, phone)
+		return cardErr
 	})
 	return card, err
 }
@@ -320,7 +357,7 @@ func (s *Service) AccountCards(ctx context.Context, ids []string) (map[string]Ac
 }
 
 func (s *Service) accountCard(ctx context.Context, store Repository, user User, phone string) (AccountCard, error) {
-	card := AccountCard{ID: user.ID, DisplayName: user.DisplayName, Phone: phone}
+	card := AccountCard{ID: user.ID, DisplayName: user.DisplayName, Email: user.Email, Phone: phone}
 	record, err := store.FindRecordByUserKind(ctx, user.ID, avatarSettingKind)
 	if err != nil {
 		return AccountCard{}, err

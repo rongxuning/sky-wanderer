@@ -15,8 +15,8 @@ func (a *API) Serve(w http.ResponseWriter, r *http.Request, path string) error {
 		if err != nil {
 			return err
 		}
-		phone, _ := body["phone"].(string)
-		card, err := a.RequestFriend(r.Context(), token, phone)
+		userID, _ := body["userId"].(string)
+		card, err := a.RequestFriend(r.Context(), token, userID)
 		if err != nil {
 			return err
 		}

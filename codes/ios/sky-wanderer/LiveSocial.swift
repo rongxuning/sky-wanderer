@@ -28,9 +28,9 @@ extension PhoneAppState {
         }
     }
 
-    func requestFriend(phone: String) async throws {
+    func requestFriend(userID: String) async throws {
         guard let token = socialToken else { throw SkyAPIError(code: "not_authenticated", status: 401) }
-        _ = try await SkyAuthClient.requestFriend(phone: phone, token: token)
+        _ = try await SkyAuthClient.requestFriend(userID: userID, token: token)
         await refreshFriends()
     }
 
