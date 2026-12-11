@@ -4,7 +4,7 @@
 
 | 目录 | 现在做什么 | 以后 |
 | --- | --- | --- |
-| `codes/service/core` | 进程入口 `codes/service/core/cmd/api`。监听 `PORT`（没设则 `8787`）。`GET /health`。挂载 `user` 登录路由与 `community.Routes()`。 | `sport` 增加运动、轨迹、路线。 |
+| `codes/service/core` | 进程入口 `codes/service/core/cmd/api`。监听 `PORT`（没设则 `8787`）。`GET /health`。挂载 `user` 登录路由与 `community.Routes()`。`sport` 提供同训好友：`/v1/friends`、`/v1/live-sessions`。 | 轨迹和路线库仍走以后的 `sport.Routes()`。 |
 | `codes/service/user` | 手机号、微信、Google、邮箱密码；资料、改密、头像、配置记录。同一个用户可以有多种身份。绑定一个已经属于别人的身份时，合并进**更早创建**的账号，较新的账号作废（`retiredAt`），不物理删除。邮箱密码只存 bcrypt 哈希。头像和配置写在 `owned_records`。 | 保持账号边界。不放分析任务。 |
 | `codes/service/community` | P1：好友申请/列表、团队与邀请码加入；`Routes()` 已由网关挂载。无 `DATABASE_URL` 时用内存仓库，有则用 Postgres（`migrations/001_community.sql`）。账号合并走 `OnUserDataReassigned` → `ReassignUserData`。 | P2 摘要与榜单、P3 赛事。见 [planning/2026-12-10-community-server.md](planning/2026-12-10-community-server.md)。 |
 | `codes/service/analytics` | 只有说明。 | AI 与数据分析。由 core 在进程内调用，不单独对 iOS 暴露第二套登录。 |

@@ -14,6 +14,7 @@ private enum SkyTab: Hashable {
     case analysis
     case training
     case routes
+    case community
 }
 
 struct SkyHome: View {
@@ -25,6 +26,7 @@ struct SkyHome: View {
     @State private var analysisPath = NavigationPath()
     @State private var trainingPath = NavigationPath()
     @State private var routesPath = NavigationPath()
+    @State private var communityPath = NavigationPath()
     @State private var showLogin = false
     @State private var tabBarAnchor: SkyTabBarAnchor = .unmeasured
     /// Training map hides companions / 开始 / this bar together while the sport roulette is open.
@@ -40,6 +42,7 @@ struct SkyHome: View {
         case .analysis: analysisPath.isEmpty
         case .training: trainingPath.isEmpty
         case .routes: routesPath.isEmpty
+        case .community: communityPath.isEmpty
         }
     }
 
@@ -52,7 +55,7 @@ struct SkyHome: View {
     /// Records and routes headers are light under the status bar, so the clock and battery stay dark.
     private var darkHeaderShowing: Bool {
         switch tab {
-        case .records, .routes, .analysis, .training:
+        case .records, .routes, .analysis, .training, .community:
             return false
         }
     }
@@ -110,6 +113,16 @@ struct SkyHome: View {
             .zIndex(tab == .routes ? 1 : 0)
             .allowsHitTesting(tab == .routes)
             .accessibilityHidden(tab != .routes)
+
+            stack(path: $communityPath) {
+                tabScreen {
+                    CommunityView()
+                }
+            }
+            .opacity(tab == .community ? 1 : 0)
+            .zIndex(tab == .community ? 1 : 0)
+            .allowsHitTesting(tab == .community)
+            .accessibilityHidden(tab != .community)
         }
         .background(SkyTheme.Color.grouped.ignoresSafeArea())
         .preferredColorScheme(darkHeaderShowing ? .dark : .light)
@@ -122,7 +135,7 @@ struct SkyHome: View {
                         AccountAvatarButton {
                             openAccount()
                         }
-                        SkyGlassTabBar(selection: $tab)
+                        SkyGlassTabBar(selection: $tab, incomingCount: app.friendBook.incoming.count)
                             .containerRelativeFrame(.horizontal) { length, _ in
                                 SkyTabBarMetrics.width(in: length)
                             }
@@ -161,6 +174,9 @@ struct SkyHome: View {
             guard phase == .active else { return }
             // Keep the sheet in sync after Settings; do not re-pop after「稍后再说」.
             permissionGate.refresh(presentIfNeeded: permissionGate.showsPrompt)
+            if tab == .community || tab == .training {
+                Task { await app.refreshSocial() }
+            }
         }
         .onChange(of: workoutRunning) { _, _ in
             presentLiveWorkoutIfNeeded()
@@ -177,9 +193,14 @@ struct SkyHome: View {
         }
         .onChange(of: app.isLoggedIn) { _, loggedIn in
             showLogin = false
-            guard !loggedIn else { return }
+            if loggedIn {
+                Task { await app.refreshSocial() }
+                return
+            }
             returnToRecords()
         }
+        .environment(\.openCommunity, { tab = .community })
+        .environment(\.presentLogin, { showLogin = true })
         .fullScreenCover(isPresented: $showLogin) {
             AuthFlow()
         }
@@ -233,6 +254,8 @@ struct SkyHome: View {
                 trainingPath.append(HomeRoute.me)
             case .routes:
                 routesPath.append(HomeRoute.me)
+            case .community:
+                communityPath.append(HomeRoute.me)
             }
         } else {
             showLogin = true
@@ -261,6 +284,7 @@ struct SkyHome: View {
         analysisPath = NavigationPath()
         trainingPath = NavigationPath()
         routesPath = NavigationPath()
+        communityPath = NavigationPath()
         tab = .records
     }
 }
@@ -432,13 +456,10 @@ private extension View {
 }
 
 /// Capsule width inside the centered avatar + tabs cluster.
-/// Four tabs, still under the design-system ceiling of five.
-/// Three tabs used 70% of the width left after the avatar, the gap, and the screen insets.
-/// Four two-character labels keep that per-tab width (70% × 4/3), then the slack
-/// above four touch targets is halved so tab-to-tab gaps shrink 50% and the
-/// capsule narrows with them. Never thinner than four touch targets.
+/// Five tabs fill the width left after the avatar, the gap, and the screen insets.
+/// Four tabs keep the older half-slack width. Never thinner than one touch target per tab.
 private enum SkyTabBarMetrics {
-    static let tabCount: CGFloat = 4
+    static let tabCount: CGFloat = 5
     /// Keeps half of the former gap above the touch-target floor.
     static let spacingScale: CGFloat = 0.5
     /// Selected white circle inset from the 44pt item. 3pt → radius 19pt
@@ -459,9 +480,12 @@ private enum SkyTabBarMetrics {
             - SkyTheme.Spacing.screenInset * 2
             - avatar
             - SkyTheme.Spacing.controlGap
+        let minimum = SkyTheme.Spacing.touchMin * tabCount
+        if tabCount >= 5 {
+            return max(besideCluster, minimum)
+        }
         let fraction = min(0.7 * tabCount / 3, 1)
         let previous = besideCluster * fraction
-        let minimum = SkyTheme.Spacing.touchMin * tabCount
         let slack = max(previous - minimum, 0)
         return minimum + slack * spacingScale
     }
@@ -480,6 +504,7 @@ private struct SkyTabBarTopPreference: PreferenceKey {
 
 private struct SkyGlassTabBar: View {
     @Binding var selection: SkyTab
+    var incomingCount = 0
 
     var body: some View {
         HStack(spacing: 0) {
@@ -487,6 +512,7 @@ private struct SkyGlassTabBar: View {
             item(.analysis, symbol: "chart.bar", title: "分析")
             item(.training, symbol: "figure.run", title: "训练")
             item(.routes, symbol: "map", title: "路线")
+            item(.community, symbol: "person.2", title: "社区", badge: incomingCount)
         }
         .padding(.horizontal, 2)
         .padding(.vertical, StartMapChrome.tabBarVerticalPadding)
@@ -499,7 +525,7 @@ private struct SkyGlassTabBar: View {
         .accessibilityElement(children: .contain)
     }
 
-    private func item(_ tab: SkyTab, symbol: String, title: String) -> some View {
+    private func item(_ tab: SkyTab, symbol: String, title: String, badge: Int = 0) -> some View {
         let selected = selection == tab
         return Button {
             selection = tab
@@ -508,6 +534,17 @@ private struct SkyGlassTabBar: View {
                 Image(systemName: selected ? filled(symbol) : symbol)
                     .font(.system(size: SkyTabBarMetrics.iconSize, weight: .semibold))
                     .frame(height: SkyTabBarMetrics.iconFrameHeight)
+                    .overlay(alignment: .topTrailing) {
+                        if badge > 0 {
+                            Text(badge > 9 ? "9+" : "\(badge)")
+                                .font(.system(size: 8, weight: .bold))
+                                .foregroundStyle(SkyTheme.Color.onPrimary)
+                                .padding(.horizontal, 3)
+                                .frame(minWidth: 14, minHeight: 14)
+                                .background(SkyTheme.Color.danger, in: Capsule())
+                                .offset(x: 8, y: -4)
+                        }
+                    }
                 Text(title)
                     .font(.system(size: SkyTabBarMetrics.labelSize, weight: .medium))
             }
@@ -543,6 +580,7 @@ private struct SkyGlassTabBar: View {
         case "book": return "book.fill"
         case "chart.bar": return "chart.bar.fill"
         case "map": return "map.fill"
+        case "person.2": return "person.2.fill"
         default: return symbol
         }
     }

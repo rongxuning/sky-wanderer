@@ -1,0 +1,154 @@
+import Foundation
+
+extension PhoneAppState {
+    func refreshSocial() async {
+        await refreshFriends()
+        await refreshInbox()
+    }
+
+    func refreshFriends() async {
+        guard let token = socialToken else { return }
+        do {
+            friendBook = try await SkyAuthClient.friendBook(token: token)
+        } catch {
+            noteSocial(error)
+        }
+    }
+
+    func refreshInbox() async {
+        guard let token = socialToken else { return }
+        do {
+            liveInbox = try await SkyAuthClient.liveInbox(token: token)
+        } catch {
+            noteSocial(error)
+        }
+    }
+
+    func requestFriend(phone: String) async throws {
+        guard let token = socialToken else { throw SkyAPIError(code: "not_authenticated", status: 401) }
+        _ = try await SkyAuthClient.requestFriend(phone: phone, token: token)
+        await refreshFriends()
+    }
+
+    func acceptFriend(_ requestID: String) async {
+        guard let token = socialToken else { return }
+        do {
+            try await SkyAuthClient.acceptFriend(requestID: requestID, token: token)
+            await refreshFriends()
+        } catch {
+            noteSocial(error)
+        }
+    }
+
+    func declineFriend(_ requestID: String) async {
+        guard let token = socialToken else { return }
+        do {
+            try await SkyAuthClient.declineFriend(requestID: requestID, token: token)
+            await refreshFriends()
+        } catch {
+            noteSocial(error)
+        }
+    }
+
+    func deleteFriend(_ userID: String) async {
+        guard let token = socialToken else { return }
+        do {
+            try await SkyAuthClient.deleteFriend(userID: userID, token: token)
+            await refreshFriends()
+        } catch {
+            noteSocial(error)
+        }
+    }
+
+    func createLiveSession(sport: SportKind, routeName: String, route: [GeoPoint], friendIDs: [String]) async throws -> LiveRoom {
+        guard let token = socialToken else { throw SkyAPIError(code: "not_authenticated", status: 401) }
+        let points = route.map { LiveRoutePoint(latitude: $0.latitude, longitude: $0.longitude) }
+        let room = try await SkyAuthClient.createLiveSession(
+            sport: sport.rawValue,
+            routeName: routeName,
+            route: points,
+            friendIDs: friendIDs,
+            token: token
+        )
+        await refreshInbox()
+        return room
+    }
+
+    func joinLiveSession(id: String, acceptRoute: Bool) async throws -> LiveRoom {
+        guard let token = socialToken else { throw SkyAPIError(code: "not_authenticated", status: 401) }
+        let room = try await SkyAuthClient.joinLiveSession(id: id, acceptRoute: acceptRoute, token: token)
+        await refreshInbox()
+        return room
+    }
+
+    func finishLiveSession(id: String) async {
+        guard let token = socialToken else { return }
+        await SkyAuthClient.finishLiveSession(id: id, token: token)
+        await refreshInbox()
+    }
+
+    func declineLiveSession(id: String) async {
+        guard let token = socialToken else { return }
+        do {
+            try await SkyAuthClient.declineLiveSession(id: id, token: token)
+            await refreshInbox()
+        } catch {
+            noteSocial(error)
+        }
+    }
+
+    private var socialToken: String? {
+        guard isLoggedIn, !SkyAuthConfig.usesLocalDirectory else { return nil }
+        let token = database.sessionToken?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return token.isEmpty ? nil : token
+    }
+
+    private func noteSocial(_ error: Error) {
+        if let api = error as? SkyAPIError {
+            banner = SkyAPIError.localMessage(for: api.code)
+        }
+    }
+}
+
+/// Uploads this phone's latest point and applies the peers that come back.
+final class HTTPTeammateSync: TeammateSync {
+    var onChange: (([TeammateLive]) -> Void)?
+
+    private let sessionID: String
+    private let token: String
+    private var throttle = PresenceThrottle()
+    private var started = false
+
+    init(sessionID: String, token: String) {
+        self.sessionID = sessionID
+        self.token = token
+    }
+
+    func start(context: TeamSessionContext, origin: GeoPoint) {
+        started = true
+    }
+
+    func publish(_ snapshot: AthleteSnapshot) {
+        guard started, throttle.shouldSend(at: snapshot.date) else { return }
+        let sessionID = sessionID
+        let token = token
+        Task { [weak self] in
+            do {
+                let peers = try await SkyAuthClient.publishPresence(sessionID: sessionID, snapshot: snapshot, token: token)
+                let lives = peers.map { $0.teammate() }
+                await MainActor.run { self?.onChange?(lives) }
+            } catch {
+                return
+            }
+        }
+    }
+
+    func stop() {
+        guard started else { return }
+        started = false
+        let sessionID = sessionID
+        let token = token
+        Task { await SkyAuthClient.finishLiveSession(id: sessionID, token: token) }
+        onChange?([])
+    }
+}

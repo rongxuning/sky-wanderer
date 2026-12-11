@@ -38,7 +38,12 @@ struct LiveWorkoutView: View {
                 return
             }
             started = true
-            let live = app.session(for: draft.sport, route: draft.plannedRoute(saved: app.savedRoutes, workouts: app.workouts).points, teammates: draft.members)
+            let live = app.session(
+                for: draft.sport,
+                route: draft.plannedRoute(saved: app.savedRoutes, workouts: app.workouts).points,
+                teammates: draft.members(in: app.friendBook),
+                liveSessionID: draft.liveSessionID
+            )
             live.liveActivity = WorkoutLiveActivityCenter.shared
             live.watchMirror = WatchLink.shared
             WatchLink.shared.prepareLiveAvatar(image: app.accountAvatar, name: app.account?.name ?? "")
@@ -121,6 +126,10 @@ struct LiveWorkoutView: View {
         // Hold the HealthKit session before the live view goes away, so GO cannot
         // open a second workout while a mirrored finish is still waiting on the watch.
         app.reconcileHealthWrite(session: finishing, workoutID: workoutID)
+        draft.liveSessionID = nil
+        draft.sharedRoutePoints = nil
+        draft.sharedRouteName = ""
+        draft.memberIDs = []
         popWhenEndSheetDismisses = true
         showEndReview = false
     }
@@ -637,9 +646,9 @@ private struct LiveDetailModules: View {
         let count = session.teammates.count
         let names = session.teammates.prefix(3).map(\.name).joined(separator: "、")
         if count > 3 {
-            return "队友 \(names) 等 \(count) 人，本地模拟，位置在地图上"
+            return "\(names) 等 \(count) 人在地图上"
         }
-        return "队友 \(names)，本地模拟，位置在地图上"
+        return "\(names) 在地图上"
     }
 
     private var heartUnavailable: Bool {

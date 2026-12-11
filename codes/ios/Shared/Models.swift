@@ -775,6 +775,12 @@ struct TeammateProfile: Codable, Hashable, Identifiable {
     var name: String
 }
 
+enum TeammatePresence: String, Codable, Hashable {
+    case running
+    case paused
+    case stale
+}
+
 struct TeammateLive: Codable, Hashable, Identifiable {
     var id: String
     var name: String
@@ -782,6 +788,8 @@ struct TeammateLive: Codable, Hashable, Identifiable {
     var longitude: Double
     var paceSecPerKm: Double
     var heartRate: Double
+    var cadence: Double = 0
+    var presence: TeammatePresence = .running
 
     #if canImport(CoreLocation)
     var coordinate: CLLocationCoordinate2D {
@@ -898,6 +906,8 @@ struct AthleteSnapshot {
     var longitude: Double
     var paceSecPerKm: Double
     var heartRate: Double
+    var cadence: Double = 0
+    var paused: Bool = false
     var date: Date
 }
 

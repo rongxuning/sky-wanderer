@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 
 	"skywanderer/codes/service/community"
+	"skywanderer/codes/service/core/sport"
 	"skywanderer/codes/service/user"
 )
 
@@ -66,12 +68,23 @@ func ListenAndServe() error {
 		},
 	})
 	communitySvc := community.NewService(communityRepo)
+	sportFile := "data/sport-store.json"
+	if cfg.DataFile != "" {
+		sportFile = filepath.Join(filepath.Dir(cfg.DataFile), "sport-store.json")
+	}
+	sportStore, closeSport, err := sport.Open(ctx, cfg.DatabaseURL, cfg.DatabaseURLUnpooled, sportFile)
+	if err != nil {
+		return err
+	}
+	if closeSport != nil {
+		defer closeSport()
+	}
 	handler := NewHandler(auth, func(ctx context.Context) error {
 		if err := repo.Ping(ctx); err != nil {
 			return &user.AuthError{Code: "db_unavailable", Message: "database is unavailable"}
 		}
 		return nil
-	}, communitySvc)
+	}, communitySvc, sport.NewAPI(auth, sportStore))
 	smsName := cfg.SMS.Provider
 	if smsName == "" {
 		smsName = "unset"

@@ -23,7 +23,7 @@ func TestAuthHTTP(t *testing.T) {
 		Demo: true,
 		Now:  func() time.Time { return now },
 	})
-	handler := NewHandler(auth, func(context.Context) error { return repo.Ping(context.Background()) }, community.NewService(community.NewMemory()))
+	handler := NewHandler(auth, func(context.Context) error { return repo.Ping(context.Background()) }, community.NewService(community.NewMemory()), nil)
 
 	t.Run("health", func(t *testing.T) {
 		rec := httptest.NewRecorder()
@@ -119,7 +119,7 @@ func TestAuthHTTP(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		strict := NewHandler(user.NewService(user.ServiceOptions{Repo: repo, Demo: false}), nil, community.NewService(community.NewMemory()))
+		strict := NewHandler(user.NewService(user.ServiceOptions{Repo: repo, Demo: false}), nil, community.NewService(community.NewMemory()), nil)
 		response := postJSON(t, strict, "/v1/auth/login", map[string]any{"type": "wechat", "providerSubject": "client-openid"}, "")
 		if response.Code != 400 || response.JSON["error"].(map[string]any)["code"] != "invalid_subject" {
 			t.Fatalf("%d %#v", response.Code, response.JSON)
@@ -142,7 +142,7 @@ func TestEmailPasswordHTTP(t *testing.T) {
 		Demo: true,
 		Now:  func() time.Time { return now },
 	})
-	handler := NewHandler(auth, nil, community.NewService(community.NewMemory()))
+	handler := NewHandler(auth, nil, community.NewService(community.NewMemory()), nil)
 
 	registered := postJSON(t, handler, "/v1/auth/register", map[string]any{
 		"type": "email", "email": "Walker@Example.com", "password": "correct-horse", "displayName": "Walker",
@@ -266,7 +266,7 @@ func TestEmailPasswordHTTP(t *testing.T) {
 func TestCommunityTeamsHTTP(t *testing.T) {
 	repo := user.NewMemoryRepository(nil)
 	auth := user.NewService(user.ServiceOptions{Repo: repo, Demo: true})
-	handler := NewHandler(auth, nil, community.NewService(community.NewMemory()))
+	handler := NewHandler(auth, nil, community.NewService(community.NewMemory()), nil)
 
 	registered := postJSON(t, handler, "/v1/auth/register", map[string]any{
 		"type": "email", "email": "teams@example.com", "password": "correct-horse", "displayName": "Teams",
@@ -330,7 +330,7 @@ func TestCommunityTeamsHTTP(t *testing.T) {
 func TestCommunityCurrentUserErrorIsNotLogout(t *testing.T) {
 	repo := user.NewMemoryRepository(nil)
 	auth := user.NewService(user.ServiceOptions{Repo: repo, Demo: true})
-	handler := NewHandler(auth, nil, community.NewService(community.NewMemory()))
+	handler := NewHandler(auth, nil, community.NewService(community.NewMemory()), nil)
 	now := time.Now().UTC()
 	if err := repo.InsertSession(context.Background(), user.NewSession{
 		Token:     "session-missing-user",
@@ -382,7 +382,7 @@ func TestHealthUnavailable(t *testing.T) {
 	auth := user.NewService(user.ServiceOptions{Repo: user.NewMemoryRepository(nil), Demo: true})
 	handler := NewHandler(auth, func(context.Context) error {
 		return &user.AuthError{Code: "db_unavailable", Message: "database is unavailable"}
-	}, community.NewService(community.NewMemory()))
+	}, community.NewService(community.NewMemory()), nil)
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/health", nil))
 	if rec.Code != 503 || !strings.Contains(rec.Body.String(), `"db_unavailable"`) {

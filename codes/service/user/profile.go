@@ -243,6 +243,99 @@ func (s *Service) sessionUser(ctx context.Context, store Repository, sessionToke
 	return s.activeUser(ctx, store, session.UserID)
 }
 
+// AccountCard is the public face of an account: name, phone identity, and avatar.
+// Phone is the canonical E.164 value. Callers that show it mask the digits.
+type AccountCard struct {
+	ID          string         `json:"id"`
+	DisplayName string         `json:"displayName"`
+	Phone       string         `json:"phone,omitempty"`
+	Avatar      *AvatarPayload `json:"avatar,omitempty"`
+}
+
+// AccountByPhone finds the active account that owns this phone number.
+func (s *Service) AccountByPhone(ctx context.Context, rawPhone string) (AccountCard, error) {
+	phone, err := CanonicalSubject("phone", rawPhone)
+	if err != nil {
+		return AccountCard{}, err
+	}
+	var card AccountCard
+	err = s.repo.InTx(ctx, func(ctx context.Context, tx Repository) error {
+		identity, err := tx.FindIdentity(ctx, "phone", phone)
+		if err != nil {
+			return err
+		}
+		if identity == nil {
+			return &AuthError{Code: "user_not_found", Message: "this phone is not registered"}
+		}
+		user, err := s.activeUser(ctx, tx, identity.UserID)
+		if err != nil {
+			return err
+		}
+		card, err = s.accountCard(ctx, tx, user, phone)
+		return err
+	})
+	return card, err
+}
+
+// AccountCards loads public profiles for the given ids.
+// A missing id is omitted. A merged id resolves to the account that remains.
+func (s *Service) AccountCards(ctx context.Context, ids []string) (map[string]AccountCard, error) {
+	out := map[string]AccountCard{}
+	err := s.repo.InTx(ctx, func(ctx context.Context, tx Repository) error {
+		for _, id := range ids {
+			if id == "" {
+				continue
+			}
+			if _, ok := out[id]; ok {
+				continue
+			}
+			user, err := s.activeUser(ctx, tx, id)
+			if err != nil {
+				if auth, ok := err.(*AuthError); ok && auth.Code == "user_missing" {
+					continue
+				}
+				return err
+			}
+			phone := ""
+			identities, err := tx.ListIdentitiesByUser(ctx, user.ID)
+			if err != nil {
+				return err
+			}
+			for _, item := range identities {
+				if item.Type == "phone" && item.Phone != nil && *item.Phone != "" {
+					phone = *item.Phone
+					break
+				}
+			}
+			card, err := s.accountCard(ctx, tx, user, phone)
+			if err != nil {
+				return err
+			}
+			out[id] = card
+			out[user.ID] = card
+		}
+		return nil
+	})
+	return out, err
+}
+
+func (s *Service) accountCard(ctx context.Context, store Repository, user User, phone string) (AccountCard, error) {
+	card := AccountCard{ID: user.ID, DisplayName: user.DisplayName, Phone: phone}
+	record, err := store.FindRecordByUserKind(ctx, user.ID, avatarSettingKind)
+	if err != nil {
+		return AccountCard{}, err
+	}
+	if record == nil {
+		return card, nil
+	}
+	avatar, err := decodeAvatarPayload(record.Payload)
+	if err != nil {
+		return card, nil
+	}
+	card.Avatar = &avatar
+	return card, nil
+}
+
 func normalizeDisplayName(raw string) (string, error) {
 	name := strings.TrimSpace(raw)
 	if name == "" {
