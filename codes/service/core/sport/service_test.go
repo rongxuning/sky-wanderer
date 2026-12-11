@@ -270,6 +270,65 @@ func TestReassignMovesFriendship(t *testing.T) {
 	}
 }
 
+func TestReassignKeepsActiveMembership(t *testing.T) {
+	auth, api, _ := testAPI(t)
+	host := login(t, auth, "13800138000", "小林")
+	retired := login(t, auth, "13900139000", "阿宁")
+	survivor := login(t, auth, "13700137000", "周舟")
+	befriend(t, api, host, retired)
+	befriend(t, api, host, survivor)
+
+	created := postSport(t, api, "/v1/live-sessions", map[string]any{
+		"sport": "running", "routeName": "外滩",
+		"route":     []map[string]any{{"latitude": 31.24, "longitude": 121.49}, {"latitude": 31.25, "longitude": 121.50}},
+		"friendIds": []string{retired.id, survivor.id},
+	}, host.token)
+	if created.Code != 200 {
+		t.Fatalf("create %d %s", created.Code, created.Body)
+	}
+	sessionID := created.JSON["session"].(map[string]any)["id"].(string)
+	joined := postSport(t, api, "/v1/live-sessions/"+sessionID+"/join", map[string]any{"acceptRoute": true}, retired.token)
+	if joined.Code != 200 {
+		t.Fatalf("join %d %s", joined.Code, joined.Body)
+	}
+	running := postSport(t, api, "/v1/live-sessions/"+sessionID+"/presence", map[string]any{
+		"state": "running", "latitude": 31.24, "longitude": 121.49, "heartRate": 140,
+	}, retired.token)
+	if running.Code != 200 {
+		t.Fatalf("presence %d %s", running.Code, running.Body)
+	}
+
+	if err := ReassignUserData(context.Background(), api.store, retired.id, survivor.id); err != nil {
+		t.Fatal(err)
+	}
+	inbox := getSport(t, api, "/v1/live-sessions/inbox", survivor.token)
+	current, _ := inbox.JSON["current"].(map[string]any)
+	if inbox.Code != 200 || current == nil {
+		t.Fatalf("survivor inbox %#v", inbox.JSON)
+	}
+	if len(current["route"].([]any)) != 2 {
+		t.Fatalf("route %#v", current["route"])
+	}
+	member := memberByID(current, survivor.id)
+	if member["inviteStatus"] != "joined" || member["workoutState"] != "running" {
+		t.Fatalf("member %#v", member)
+	}
+	if len(inbox.JSON["invites"].([]any)) != 0 {
+		t.Fatalf("still invited %#v", inbox.JSON["invites"])
+	}
+}
+
+func memberByID(room map[string]any, userID string) map[string]any {
+	members, _ := room["members"].([]any)
+	for _, item := range members {
+		member, _ := item.(map[string]any)
+		if member["userId"] == userID {
+			return member
+		}
+	}
+	return nil
+}
+
 func TestMemoryStoreConcurrentInserts(t *testing.T) {
 	store := NewMemoryStore()
 	const n = 32

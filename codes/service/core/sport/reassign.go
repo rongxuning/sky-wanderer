@@ -120,9 +120,7 @@ func rewriteMemory(data *memoryData, from, to string) {
 			continue
 		}
 		if j, ok := survivor[member.SessionID]; ok {
-			if member.Role == "host" {
-				data.Members[j].Role = "host"
-			}
+			data.Members[j] = mergeMember(data.Members[j], member)
 			drop[i] = struct{}{}
 			continue
 		}
@@ -272,12 +270,20 @@ func rewriteSQL(ctx context.Context, q pgQuery, from, to string) error {
 	}
 	if _, err := q.Exec(ctx, `
 		UPDATE live_members AS survivor
-		SET role = 'host'
+		SET role = CASE WHEN loser.role = 'host' THEN 'host' ELSE survivor.role END,
+		    invite_status = CASE
+		      WHEN `+memberScoreSQL("loser")+` > `+memberScoreSQL("survivor")+`
+		      THEN loser.invite_status ELSE survivor.invite_status END,
+		    workout_state = CASE
+		      WHEN `+memberScoreSQL("loser")+` > `+memberScoreSQL("survivor")+`
+		      THEN loser.workout_state ELSE survivor.workout_state END,
+		    use_host_route = CASE
+		      WHEN `+memberScoreSQL("loser")+` > `+memberScoreSQL("survivor")+`
+		      THEN loser.use_host_route ELSE survivor.use_host_route END
 		FROM live_members AS loser
 		WHERE survivor.session_id = loser.session_id
 		  AND survivor.user_id = $2
-		  AND loser.user_id = $1
-		  AND loser.role = 'host'`, from, to); err != nil {
+		  AND loser.user_id = $1`, from, to); err != nil {
 		return err
 	}
 	if _, err := q.Exec(ctx, `
@@ -311,4 +317,48 @@ func rewriteSQL(ctx context.Context, q pgQuery, from, to string) error {
 	}
 	_, err = q.Exec(ctx, `UPDATE live_presence SET user_id = $2 WHERE user_id = $1`, from, to)
 	return err
+}
+
+// mergeMember keeps one row when both accounts are already in the same session.
+// The row that still occupies the session wins. A host role is kept either way.
+func mergeMember(keep, drop Member) Member {
+	if drop.Role == "host" {
+		keep.Role = "host"
+	}
+	if memberScore(drop) > memberScore(keep) {
+		keep.InviteStatus = drop.InviteStatus
+		keep.WorkoutState = drop.WorkoutState
+		keep.UseHostRoute = drop.UseHostRoute
+	}
+	return keep
+}
+
+func memberScore(member Member) int {
+	score := 0
+	if memberOccupies(member) {
+		score += 100
+	}
+	switch member.InviteStatus {
+	case "joined":
+		score += 30
+	case "invited":
+		score += 20
+	}
+	switch member.WorkoutState {
+	case "running":
+		score += 4
+	case "paused":
+		score += 3
+	case "not_started":
+		score += 2
+	case "finished":
+		score += 1
+	}
+	return score
+}
+
+func memberScoreSQL(alias string) string {
+	return `(CASE WHEN (` + alias + `.invite_status = 'invited' OR (` + alias + `.invite_status = 'joined' AND ` + alias + `.workout_state <> 'finished')) THEN 100 ELSE 0 END` +
+		` + CASE ` + alias + `.invite_status WHEN 'joined' THEN 30 WHEN 'invited' THEN 20 ELSE 0 END` +
+		` + CASE ` + alias + `.workout_state WHEN 'running' THEN 4 WHEN 'paused' THEN 3 WHEN 'not_started' THEN 2 WHEN 'finished' THEN 1 ELSE 0 END)`
 }

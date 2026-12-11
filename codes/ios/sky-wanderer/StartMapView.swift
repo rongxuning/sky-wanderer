@@ -587,7 +587,7 @@ struct StartMapView: View {
             let room = try await app.joinLiveSession(id: invite.sessionId, acceptRoute: acceptRoute)
             draft.liveSessionID = room.id
             let mine = app.account?.id.uuidString.lowercased()
-            draft.memberIDs = room.members.map(\.userId).filter { $0.lowercased() != mine }
+            draft.memberIDs = invitedLiveMemberIDs(in: room, mine: mine)
             if let kind = SportKind(rawValue: room.sport) {
                 draft.sport = kind
             }
@@ -611,20 +611,19 @@ struct StartMapView: View {
         let mine = app.account?.id.uuidString.lowercased()
         if draft.liveSessionID == nil {
             draft.liveSessionID = room.id
-            draft.memberIDs = room.members.compactMap { member in
-                if member.userId.lowercased() == mine { return nil }
-                if member.inviteStatus == "declined" { return nil }
-                return member.userId
+            draft.memberIDs = invitedLiveMemberIDs(in: room, mine: mine)
+            if room.hostUserId.lowercased() != mine, room.sharedPoints.count >= 2 {
+                draft.sharedRoutePoints = room.sharedPoints
+                draft.sharedRouteName = room.routeName
+                if let kind = SportKind(rawValue: room.sport) {
+                    draft.sport = kind
+                }
             }
+            return
         }
-        let host = room.hostUserId.lowercased() == mine
-        if !host, draft.sharedRoutePoints == nil, room.sharedPoints.count >= 2 {
-            draft.sharedRoutePoints = room.sharedPoints
-            draft.sharedRouteName = room.routeName
-            if let kind = SportKind(rawValue: room.sport) {
-                draft.sport = kind
-            }
-        }
+        guard draft.liveSessionID == room.id else { return }
+        let declined = Set(room.members.filter { $0.inviteStatus == "declined" }.map(\.userId))
+        draft.memberIDs.removeAll { declined.contains($0) }
     }
 
     private func leaveCurrentRoom() async {
@@ -991,6 +990,14 @@ struct CreateRouteMapView: View {
     }
 }
 
+private func invitedLiveMemberIDs(in room: LiveRoom, mine: String?) -> [String] {
+    room.members.compactMap { member in
+        if member.userId.lowercased() == mine { return nil }
+        if member.inviteStatus == "declined" { return nil }
+        return member.userId
+    }
+}
+
 struct TeamPickerView: View {
     @EnvironmentObject private var app: PhoneAppState
     @EnvironmentObject private var draft: WorkoutDraft
@@ -1082,7 +1089,13 @@ struct TeamPickerView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
         .tint(SkyTheme.Color.primary)
-        .task { await app.refreshFriends() }
+        .task {
+            if let room = app.liveInbox.current, room.id == draft.liveSessionID {
+                let mine = app.account?.id.uuidString.lowercased()
+                draft.memberIDs = invitedLiveMemberIDs(in: room, mine: mine)
+            }
+            await app.refreshFriends()
+        }
     }
 
     private var loginButton: some View {
