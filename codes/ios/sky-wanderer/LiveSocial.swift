@@ -15,12 +15,14 @@ extension PhoneAppState {
         }
     }
 
-    func refreshInbox() async {
-        guard let token = socialToken else { return }
+    func refreshInbox() async -> Bool {
+        guard let token = socialToken else { return false }
         do {
             liveInbox = try await SkyAuthClient.liveInbox(token: token)
+            return true
         } catch {
             noteSocial(error)
+            return false
         }
     }
 
@@ -68,6 +70,29 @@ extension PhoneAppState {
             routeName: routeName,
             route: points,
             friendIDs: friendIDs,
+            token: token
+        )
+        await refreshInbox()
+        return room
+    }
+
+    func reviseLiveSession(
+        id: String,
+        sport: SportKind,
+        routeName: String,
+        route: [GeoPoint],
+        friendIDs: [String],
+        replaceRoute: Bool
+    ) async throws -> LiveRoom {
+        guard let token = socialToken else { throw SkyAPIError(code: "not_authenticated", status: 401) }
+        let points = route.map { LiveRoutePoint(latitude: $0.latitude, longitude: $0.longitude) }
+        let room = try await SkyAuthClient.reviseLiveSession(
+            id: id,
+            sport: sport.rawValue,
+            routeName: routeName,
+            route: points,
+            friendIDs: friendIDs,
+            replaceRoute: replaceRoute,
             token: token
         )
         await refreshInbox()

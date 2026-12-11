@@ -3,7 +3,9 @@ package sport
 import (
 	"context"
 	"encoding/json"
+	"runtime"
 	"sync"
+	"sync/atomic"
 )
 
 type memoryData struct {
@@ -27,7 +29,7 @@ func emptyMemory() *memoryData {
 type memoryStore struct {
 	mu       sync.Mutex
 	data     *memoryData
-	depth    int
+	owner    atomic.Uint64
 	onChange func()
 }
 
@@ -39,15 +41,18 @@ func (s *memoryStore) InTx(ctx context.Context, fn func(Store) error) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if s.depth > 0 {
+	gid := currentGID()
+	if gid != 0 && s.owner.Load() == gid {
 		return fn(s)
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.owner.Store(gid)
+	defer func() {
+		s.owner.Store(0)
+		s.mu.Unlock()
+	}()
 	snap := cloneMemory(s.data)
-	s.depth++
 	err := fn(s)
-	s.depth--
 	if err != nil {
 		*s.data = *snap
 		return err
@@ -56,6 +61,31 @@ func (s *memoryStore) InTx(ctx context.Context, fn func(Store) error) error {
 		s.onChange()
 	}
 	return nil
+}
+
+func currentGID() uint64 {
+	var buf [64]byte
+	n := runtime.Stack(buf[:], false)
+	seenSpace := false
+	var id uint64
+	for i := 0; i < n; i++ {
+		c := buf[i]
+		if c == ' ' {
+			if seenSpace {
+				break
+			}
+			seenSpace = true
+			continue
+		}
+		if !seenSpace {
+			continue
+		}
+		if c < '0' || c > '9' {
+			break
+		}
+		id = id*10 + uint64(c-'0')
+	}
+	return id
 }
 
 func cloneMemory(data *memoryData) *memoryData {
@@ -71,10 +101,12 @@ func cloneMemory(data *memoryData) *memoryData {
 }
 
 func (s *memoryStore) locked(fn func() error) error {
-	if s.depth == 0 {
-		s.mu.Lock()
-		defer s.mu.Unlock()
+	gid := currentGID()
+	if gid != 0 && s.owner.Load() == gid {
+		return fn()
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	return fn()
 }
 

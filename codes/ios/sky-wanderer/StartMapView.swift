@@ -147,7 +147,7 @@ struct StartMapView: View {
                 toolChrome(in: geo)
             }
             .overlay(alignment: .top) {
-                if isActive, !app.liveInbox.invites.isEmpty, joiningInvite == nil {
+                if isActive, joiningInvite == nil, showsLiveNotice {
                     inviteStack
                         .padding(.top, geo.safeAreaInsets.top + (showsBackButton ? 52 : 8))
                         .padding(.horizontal, SkyTheme.Spacing.related)
@@ -171,7 +171,9 @@ struct StartMapView: View {
         .task(id: isActive && path.isEmpty) {
             guard isActive, path.isEmpty, app.isLoggedIn, !SkyAuthConfig.usesLocalDirectory else { return }
             while !Task.isCancelled {
-                await app.refreshInbox()
+                if await app.refreshInbox() {
+                    adoptCurrentRoom()
+                }
                 try? await Task.sleep(nanoseconds: 30_000_000_000)
             }
         }
@@ -218,10 +220,15 @@ struct StartMapView: View {
         }
         .onChange(of: draft.sport) { _, _ in
             cancelArming()
+            draft.routeChanged = true
         }
         .onChange(of: draft.routeID) { _, _ in
             cancelArming()
             followUser = false
+            draft.routeChanged = true
+        }
+        .onChange(of: app.liveInbox) { _, _ in
+            adoptCurrentRoom()
         }
         .sheet(isPresented: $pickingRoute, onDismiss: {
             guard pendingCreateRoute else { return }
@@ -482,8 +489,30 @@ struct StartMapView: View {
         )
     }
 
+    private var showsLiveNotice: Bool {
+        if !app.liveInbox.invites.isEmpty { return true }
+        return app.liveInbox.current != nil && app.activeSession?.phase != .running
+    }
+
     private var inviteStack: some View {
         VStack(spacing: 8) {
+            if let room = app.liveInbox.current, app.activeSession?.phase != .running {
+                HStack(spacing: 8) {
+                    Text("\((SportKind(rawValue: room.sport)?.title ?? room.sport))还在进行")
+                        .font(SkyTheme.Font.headline)
+                        .foregroundStyle(SkyTheme.Color.ink)
+                    Spacer(minLength: 8)
+                    Button("结束") {
+                        Task { await leaveCurrentRoom() }
+                    }
+                    .buttonStyle(.plain)
+                    .font(SkyTheme.Font.subheadline)
+                    .foregroundStyle(SkyTheme.Color.primary)
+                }
+                .padding(SkyTheme.Spacing.cardPadding)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: SkyTheme.Radius.card, style: .continuous))
+            }
             ForEach(app.liveInbox.invites) { invite in
                 VStack(alignment: .leading, spacing: 8) {
                     Text("\(invite.hostName) 邀请你 \(invite.sportTitle)")
@@ -575,6 +604,37 @@ struct StartMapView: View {
         } catch {
             app.banner = "没有加入这场同训"
         }
+    }
+
+    private func adoptCurrentRoom() {
+        guard let room = app.liveInbox.current else { return }
+        let mine = app.account?.id.uuidString.lowercased()
+        if draft.liveSessionID == nil {
+            draft.liveSessionID = room.id
+            draft.memberIDs = room.members.compactMap { member in
+                if member.userId.lowercased() == mine { return nil }
+                if member.inviteStatus == "declined" { return nil }
+                return member.userId
+            }
+        }
+        let host = room.hostUserId.lowercased() == mine
+        if !host, draft.sharedRoutePoints == nil, room.sharedPoints.count >= 2 {
+            draft.sharedRoutePoints = room.sharedPoints
+            draft.sharedRouteName = room.routeName
+            if let kind = SportKind(rawValue: room.sport) {
+                draft.sport = kind
+            }
+        }
+    }
+
+    private func leaveCurrentRoom() async {
+        guard let id = app.liveInbox.current?.id ?? draft.liveSessionID else { return }
+        await app.finishLiveSession(id: id)
+        draft.liveSessionID = nil
+        draft.memberIDs = []
+        draft.sharedRoutePoints = nil
+        draft.sharedRouteName = ""
+        draft.routeChanged = false
     }
 
     private func toolColumnOrigin(in geo: GeometryProxy) -> CGFloat {
@@ -1064,21 +1124,52 @@ struct TeamPickerView: View {
             failure = app.isLoggedIn ? "好友需要连接账号服务。" : "请先登录"
             return
         }
-        if draft.liveSessionID != nil {
-            dismiss()
-            return
-        }
         sending = true
         failure = ""
         let planned = draft.plannedRoute(saved: app.savedRoutes, workouts: app.workouts)
+        let routeName = planned.id == PlannedRoute.free.id ? "" : planned.name
+        if let id = draft.liveSessionID {
+            let mine = app.account?.id.uuidString.lowercased()
+            let hostID = app.liveInbox.current?.hostUserId.lowercased()
+            if let hostID, hostID != mine {
+                dismiss()
+                sending = false
+                return
+            }
+            do {
+                _ = try await app.reviseLiveSession(
+                    id: id,
+                    sport: draft.sport,
+                    routeName: routeName,
+                    route: planned.points,
+                    friendIDs: selected,
+                    replaceRoute: draft.routeChanged
+                )
+                draft.routeChanged = false
+                dismiss()
+                sending = false
+                return
+            } catch let error as SkyAPIError where error.code == "session_closed" || error.code == "not_found" {
+                draft.liveSessionID = nil
+            } catch let error as SkyAPIError {
+                failure = SkyAPIError.localMessage(for: error.code)
+                sending = false
+                return
+            } catch {
+                failure = "邀请没有发出"
+                sending = false
+                return
+            }
+        }
         do {
             let room = try await app.createLiveSession(
                 sport: draft.sport,
-                routeName: planned.id == PlannedRoute.free.id ? "" : planned.name,
+                routeName: routeName,
                 route: planned.points,
                 friendIDs: selected
             )
             draft.liveSessionID = room.id
+            draft.routeChanged = false
             dismiss()
         } catch let error as SkyAPIError {
             failure = SkyAPIError.localMessage(for: error.code)

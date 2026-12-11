@@ -64,6 +64,8 @@ struct SkyAPIError: Error {
             return "没有这场同训的权限"
         case "session_closed":
             return "这场同训已经结束"
+        case "invite_locked":
+            return "已经有人加入，这场邀请不能再改"
         case "not_found":
             return "没有找到"
         case "invalid_phone":
@@ -310,6 +312,33 @@ enum SkyAuthClient {
             body["route"] = route.map { ["latitude": $0.latitude, "longitude": $0.longitude] }
         }
         let box: LiveSessionBox = try await request(path: "v1/live-sessions", method: "POST", json: body, token: token)
+        return box.session
+    }
+
+    static func reviseLiveSession(
+        id: String,
+        sport: String,
+        routeName: String,
+        route: [LiveRoutePoint],
+        friendIDs: [String],
+        replaceRoute: Bool,
+        token: String
+    ) async throws -> LiveRoom {
+        var body: [String: Any] = [
+            "sport": sport,
+            "routeName": routeName,
+            "friendIds": friendIDs,
+            "replaceRoute": replaceRoute
+        ]
+        if replaceRoute && !route.isEmpty {
+            body["route"] = route.map { ["latitude": $0.latitude, "longitude": $0.longitude] }
+        }
+        let box: LiveSessionBox = try await request(
+            path: "v1/live-sessions/\(id)/revise",
+            method: "POST",
+            json: body,
+            token: token
+        )
         return box.session
     }
 

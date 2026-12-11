@@ -5,14 +5,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"skywanderer/codes/service/core/dbtx"
 	"skywanderer/codes/service/user"
 )
 
@@ -191,6 +194,163 @@ func TestFriendFileRoundTrip(t *testing.T) {
 	}
 }
 
+func TestReviseSessionUntilSomeoneJoins(t *testing.T) {
+	auth, api, _ := testAPI(t)
+	host := login(t, auth, "13800138000", "小林")
+	guest := login(t, auth, "13900139000", "阿宁")
+	other := login(t, auth, "13700137000", "周舟")
+	befriend(t, api, host, guest)
+	befriend(t, api, host, other)
+
+	created := postSport(t, api, "/v1/live-sessions", map[string]any{
+		"sport": "running", "routeName": "外滩",
+		"route":     []map[string]any{{"latitude": 31.24, "longitude": 121.49}, {"latitude": 31.25, "longitude": 121.50}},
+		"friendIds": []string{guest.id},
+	}, host.token)
+	if created.Code != 200 {
+		t.Fatalf("create %d %s", created.Code, created.Body)
+	}
+	sessionID := created.JSON["session"].(map[string]any)["id"].(string)
+
+	revised := postSport(t, api, "/v1/live-sessions/"+sessionID+"/revise", map[string]any{
+		"friendIds": []string{other.id},
+	}, host.token)
+	if revised.Code != 200 {
+		t.Fatalf("revise %d %s", revised.Code, revised.Body)
+	}
+	room := revised.JSON["session"].(map[string]any)
+	if len(room["route"].([]any)) != 2 || room["routeName"] != "外滩" {
+		t.Fatalf("route changed %#v", room)
+	}
+	if !memberInvited(room, other.id) || memberInvited(room, guest.id) {
+		t.Fatalf("members %#v", room["members"])
+	}
+
+	guestInbox := getSport(t, api, "/v1/live-sessions/inbox", guest.token)
+	if len(guestInbox.JSON["invites"].([]any)) != 0 {
+		t.Fatalf("removed guest still invited %#v", guestInbox.JSON)
+	}
+	otherInbox := getSport(t, api, "/v1/live-sessions/inbox", other.token)
+	if len(otherInbox.JSON["invites"].([]any)) != 1 {
+		t.Fatalf("new invite %#v", otherInbox.JSON)
+	}
+
+	joined := postSport(t, api, "/v1/live-sessions/"+sessionID+"/join", map[string]any{"acceptRoute": false}, other.token)
+	if joined.Code != 200 {
+		t.Fatalf("join %d %s", joined.Code, joined.Body)
+	}
+	locked := postSport(t, api, "/v1/live-sessions/"+sessionID+"/revise", map[string]any{
+		"sport": "cycling", "routeName": "改线", "friendIds": []string{guest.id}, "replaceRoute": true,
+	}, host.token)
+	if locked.Code != 409 || codeOf(locked) != "invite_locked" {
+		t.Fatalf("locked %d %s", locked.Code, locked.Body)
+	}
+}
+
+func TestReassignMovesFriendship(t *testing.T) {
+	auth, api, _ := testAPI(t)
+	host := login(t, auth, "13800138000", "小林")
+	guest := login(t, auth, "13900139000", "阿宁")
+	alice := login(t, auth, "13700137000", "周舟")
+	befriend(t, api, host, guest)
+	befriend(t, api, guest, alice)
+
+	ctx := dbtx.WithUndo(context.Background())
+	if err := ReassignUserData(ctx, api.store, guest.id, host.id); err != nil {
+		t.Fatal(err)
+	}
+	moved := getSport(t, api, "/v1/friends", host.token)
+	if !friendListIs(moved, alice.id) {
+		t.Fatalf("after merge %#v", moved.JSON)
+	}
+	dbtx.Undo(ctx)
+	restored := getSport(t, api, "/v1/friends", host.token)
+	if !friendListIs(restored, guest.id) {
+		t.Fatalf("after undo %#v", restored.JSON)
+	}
+}
+
+func TestMemoryStoreConcurrentInserts(t *testing.T) {
+	store := NewMemoryStore()
+	const n = 32
+	var wg sync.WaitGroup
+	wg.Add(n)
+	errCh := make(chan error, n)
+	for i := 0; i < n; i++ {
+		go func(i int) {
+			defer wg.Done()
+			errCh <- store.InTx(context.Background(), func(tx Store) error {
+				return tx.InsertRequest(context.Background(), Request{
+					ID:        fmt.Sprintf("r%d", i),
+					From:      "a",
+					To:        fmt.Sprintf("b%d", i),
+					Status:    "pending",
+					CreatedAt: time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC),
+				})
+			})
+		}(i)
+	}
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	var count int
+	err := store.InTx(context.Background(), func(tx Store) error {
+		rows, err := tx.RequestsTouching(context.Background(), "a")
+		count = len(rows)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count != n {
+		t.Fatalf("stored %d requests", count)
+	}
+}
+
+func befriend(t *testing.T, api *API, from, to account) {
+	t.Helper()
+	asked := postSport(t, api, "/v1/friends/requests", map[string]any{"phone": phoneOf(to)}, from.token)
+	if asked.Code != 200 {
+		t.Fatalf("request %d %s", asked.Code, asked.Body)
+	}
+	requestID := asked.JSON["requestId"].(string)
+	accept := postSport(t, api, "/v1/friends/requests/"+requestID+"/accept", nil, to.token)
+	if accept.Code != 204 {
+		t.Fatalf("accept %d %s", accept.Code, accept.Body)
+	}
+}
+
+func phoneOf(person account) string {
+	return person.phone
+}
+
+func memberInvited(room map[string]any, userID string) bool {
+	members, _ := room["members"].([]any)
+	for _, item := range members {
+		member, _ := item.(map[string]any)
+		if member["userId"] == userID && member["inviteStatus"] == "invited" {
+			return true
+		}
+	}
+	return false
+}
+
+func friendListIs(response sportResponse, userID string) bool {
+	if response.Code != 200 {
+		return false
+	}
+	friends, _ := response.JSON["friends"].([]any)
+	if len(friends) != 1 {
+		return false
+	}
+	card, _ := friends[0].(map[string]any)
+	return card["userId"] == userID
+}
+
 func TestFriendListRequiresAuth(t *testing.T) {
 	_, api, _ := testAPI(t)
 	response := getSport(t, api, "/v1/friends", "")
@@ -202,6 +362,7 @@ func TestFriendListRequiresAuth(t *testing.T) {
 type account struct {
 	token string
 	id    string
+	phone string
 }
 
 func testAPI(t *testing.T) (*user.Service, *API, *time.Time) {
@@ -228,7 +389,7 @@ func login(t *testing.T, auth *user.Service, phone, name string) account {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return account{token: result.Session.Token, id: result.User.ID}
+	return account{token: result.Session.Token, id: result.User.ID, phone: phone}
 }
 
 func strPtr(value string) *string { return &value }

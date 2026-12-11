@@ -81,6 +81,22 @@ func (a *API) Serve(w http.ResponseWriter, r *http.Request, path string) error {
 		}
 		writeJSON(w, http.StatusOK, box)
 		return nil
+	case r.Method == http.MethodPost && strings.HasPrefix(path, "/v1/live-sessions/") && strings.HasSuffix(path, "/revise"):
+		body, err := readJSON(r, 2_000_000)
+		if err != nil {
+			return err
+		}
+		input, err := createInput(body)
+		if err != nil {
+			return err
+		}
+		replace, _ := body["replaceRoute"].(bool)
+		room, err := a.ReviseSession(r.Context(), token, sessionID(path, "/revise"), input, replace)
+		if err != nil {
+			return err
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"session": room})
+		return nil
 	case r.Method == http.MethodPost && strings.HasPrefix(path, "/v1/live-sessions/") && strings.HasSuffix(path, "/join"):
 		id := sessionID(path, "/join")
 		body, err := readJSON(r, 16_384)
@@ -271,7 +287,7 @@ func Status(code string) int {
 		return http.StatusForbidden
 	case "user_not_found", "not_found":
 		return http.StatusNotFound
-	case "already_friends", "incoming_pending", "session_busy", "member_busy", "already_finished", "already_started":
+	case "already_friends", "incoming_pending", "session_busy", "member_busy", "already_finished", "already_started", "invite_locked":
 		return http.StatusConflict
 	case "session_closed":
 		return http.StatusGone

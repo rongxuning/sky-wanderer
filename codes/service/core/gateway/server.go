@@ -53,21 +53,6 @@ func ListenAndServe() error {
 	if cfg.WeChatAppID != "" || cfg.WeChatAppSecret != "" {
 		wechat = &user.WeChatApp{AppID: cfg.WeChatAppID, AppSecret: cfg.WeChatAppSecret}
 	}
-	auth := user.NewService(user.ServiceOptions{
-		Repo:               repo,
-		Demo:               cfg.Demo,
-		SMS:                sms,
-		CodePepper:         cfg.CodePepper,
-		SessionTTL:         cfg.SessionTTL,
-		WeChat:             wechat,
-		GoogleClientIDs:    cfg.GoogleClientIDs,
-		GoogleClientSecret: cfg.GoogleClientSecret,
-		GoogleRedirectURIs: cfg.GoogleRedirectURIs,
-		OnUserDataReassigned: func(ctx context.Context, fromID, toID string) error {
-			return community.ReassignUserData(ctx, communityRepo, fromID, toID)
-		},
-	})
-	communitySvc := community.NewService(communityRepo)
 	sportFile := "data/sport-store.json"
 	if cfg.DataFile != "" {
 		sportFile = filepath.Join(filepath.Dir(cfg.DataFile), "sport-store.json")
@@ -79,6 +64,24 @@ func ListenAndServe() error {
 	if closeSport != nil {
 		defer closeSport()
 	}
+	auth := user.NewService(user.ServiceOptions{
+		Repo:               repo,
+		Demo:               cfg.Demo,
+		SMS:                sms,
+		CodePepper:         cfg.CodePepper,
+		SessionTTL:         cfg.SessionTTL,
+		WeChat:             wechat,
+		GoogleClientIDs:    cfg.GoogleClientIDs,
+		GoogleClientSecret: cfg.GoogleClientSecret,
+		GoogleRedirectURIs: cfg.GoogleRedirectURIs,
+		OnUserDataReassigned: func(ctx context.Context, fromID, toID string) error {
+			if err := community.ReassignUserData(ctx, communityRepo, fromID, toID); err != nil {
+				return err
+			}
+			return sport.ReassignUserData(ctx, sportStore, fromID, toID)
+		},
+	})
+	communitySvc := community.NewService(communityRepo)
 	handler := NewHandler(auth, func(ctx context.Context) error {
 		if err := repo.Ping(ctx); err != nil {
 			return &user.AuthError{Code: "db_unavailable", Message: "database is unavailable"}

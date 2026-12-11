@@ -2019,6 +2019,8 @@ final class WorkoutDraft: ObservableObject {
     @Published var liveSessionID: String?
     /// Route snapshot accepted from the host. It is not saved into the route library.
     @Published var sharedRoutePoints: [GeoPoint]?
+    /// The host changed sport or route after opening this start page.
+    var routeChanged = false
     @Published var sharedRouteName = ""
     @Published var countdown = false
     @Published var origin = MapOrigin.fallback

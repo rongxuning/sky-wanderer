@@ -392,6 +392,145 @@ func (a *API) CreateSession(ctx context.Context, token string, input CreateInput
 	return a.room(ctx, a.store, created, true)
 }
 
+func (a *API) ReviseSession(ctx context.Context, token, sessionID string, input CreateInput, replaceRoute bool) (roomView, error) {
+	me, err := a.accounts.CurrentUser(ctx, token)
+	if err != nil {
+		return roomView{}, err
+	}
+	friendIDs := uniqueIDs(input.FriendIDs)
+	if len(friendIDs) == 0 {
+		return roomView{}, errCode("invite_required", "choose at least one friend")
+	}
+	if len(friendIDs)+1 > maxMembers {
+		return roomView{}, errCode("too_many_members", "a session can include at most 8 people")
+	}
+	for _, id := range friendIDs {
+		if id == me.ID {
+			return roomView{}, errCode("invalid_member", "you cannot invite yourself")
+		}
+	}
+	if replaceRoute {
+		if !sportName.MatchString(input.Sport) {
+			return roomView{}, errCode("invalid_sport", "sport is invalid")
+		}
+		if len(input.Route) > maxRoutePoints {
+			return roomView{}, errCode("route_too_large", "route snapshot is too large")
+		}
+		for _, point := range input.Route {
+			if !validPoint(point) {
+				return roomView{}, errCode("invalid_coordinate", "route coordinate is invalid")
+			}
+		}
+	}
+	var updated Session
+	err = a.store.InTx(ctx, func(tx Store) error {
+		session, member, err := a.memberOf(ctx, tx, sessionID, me.ID)
+		if err != nil {
+			return err
+		}
+		if member.Role != "host" {
+			return errCode("forbidden", "only the host can change this session")
+		}
+		if member.WorkoutState != "not_started" {
+			return errCode("invite_locked", "the invitation cannot change after someone joins")
+		}
+		members, err := tx.Members(ctx, session.ID)
+		if err != nil {
+			return err
+		}
+		for _, row := range members {
+			if row.Role == "guest" && row.InviteStatus == "joined" {
+				return errCode("invite_locked", "the invitation cannot change after someone joins")
+			}
+		}
+		selected := map[string]struct{}{}
+		for _, id := range friendIDs {
+			selected[id] = struct{}{}
+			friends, err := a.areFriends(ctx, tx, me.ID, id)
+			if err != nil {
+				return err
+			}
+			if !friends {
+				return errCode("not_friend", "you can only invite friends")
+			}
+			busy, err := a.occupyingOther(ctx, tx, id, session.ID)
+			if err != nil {
+				return err
+			}
+			if busy {
+				return errCode("member_busy", "that friend is already in a session")
+			}
+		}
+		existing := map[string]Member{}
+		for _, row := range members {
+			if row.Role == "guest" {
+				existing[row.UserID] = row
+			}
+		}
+		for id := range selected {
+			row, ok := existing[id]
+			if !ok {
+				if err := tx.InsertMember(ctx, Member{
+					SessionID:    session.ID,
+					UserID:       id,
+					Role:         "guest",
+					InviteStatus: "invited",
+					WorkoutState: "not_started",
+				}); err != nil {
+					return err
+				}
+				continue
+			}
+			if row.InviteStatus == "declined" || row.WorkoutState == "finished" {
+				row.InviteStatus = "invited"
+				row.WorkoutState = "not_started"
+				row.UseHostRoute = false
+				if err := tx.UpdateMember(ctx, row); err != nil {
+					return err
+				}
+			}
+		}
+		for id, row := range existing {
+			if _, keep := selected[id]; keep {
+				continue
+			}
+			if row.InviteStatus == "declined" && row.WorkoutState == "finished" {
+				continue
+			}
+			row.InviteStatus = "declined"
+			row.WorkoutState = "finished"
+			if err := tx.UpdateMember(ctx, row); err != nil {
+				return err
+			}
+			if err := tx.DeletePresence(ctx, session.ID, id); err != nil {
+				return err
+			}
+		}
+		if replaceRoute {
+			route := input.Route
+			if len(route) == 0 {
+				route = nil
+			}
+			session.Sport = input.Sport
+			session.RouteName = input.RouteName
+			session.Route = route
+			if err := tx.UpdateSession(ctx, *session); err != nil {
+				return err
+			}
+			member.UseHostRoute = route != nil
+			if err := tx.UpdateMember(ctx, *member); err != nil {
+				return err
+			}
+		}
+		updated = *session
+		return nil
+	})
+	if err != nil {
+		return roomView{}, err
+	}
+	return a.room(ctx, a.store, updated, true)
+}
+
 func (a *API) Inbox(ctx context.Context, token string) (inbox, error) {
 	me, err := a.accounts.CurrentUser(ctx, token)
 	if err != nil {
