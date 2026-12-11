@@ -23,3 +23,5 @@ SKY_GOOGLE_REDIRECT_URI = $(SKY_API_BASE_URL)/v1/auth/google/callback
 TIANDITU_TK =
 TIANDITU_APPROVAL_NUMBER =
 #include? "Secrets.xcconfig"
+
+// Re-trigger TestFlight upload for 57e32b4 (Actions API unavailable to agent).
