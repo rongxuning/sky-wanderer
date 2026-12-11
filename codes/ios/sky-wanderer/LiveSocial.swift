@@ -37,14 +37,6 @@ extension PhoneAppState {
         await refreshFriends()
     }
 
-    private func rememberUID(_ uid: String) {
-        guard let accountID = account?.id, account?.uid != uid else { return }
-        mutate { database in
-            guard let index = database.accounts.firstIndex(where: { $0.id == accountID && $0.retiredAt == nil }) else { return }
-            database.accounts[index].uid = uid
-        }
-    }
-
     func acceptFriend(_ requestID: String) async {
         guard let token = socialToken else { return }
         do {
