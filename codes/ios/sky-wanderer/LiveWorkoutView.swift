@@ -1191,43 +1191,8 @@ private struct LiveTimeChart: View {
 
     private var chart: some View {
         Chart {
-            if let bands, !bands.isEmpty, samples.count >= 2 {
-                ForEach(Self.segments(samples, bands: bands)) { segment in
-                    ForEach(segment.points) { point in
-                        LineMark(
-                            x: .value("秒", point.x),
-                            y: .value("值", plotted(point.y)),
-                            series: .value("段", segment.id)
-                        )
-                        .interpolationMethod(.linear)
-                        .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
-                        .foregroundStyle(Self.zoneColor(segment.zone, bandCount: bands?.count ?? 0, fallback: accent))
-                    }
-                }
-            } else if samples.count >= 2 {
-                ForEach(samples) { sample in
-                    LineMark(
-                        x: .value("秒", sample.x),
-                        y: .value("值", plotted(sample.y)),
-                        series: .value("曲线", "实时")
-                    )
-                    .interpolationMethod(.linear)
-                    .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
-                    .foregroundStyle(accent)
-                }
-            }
-            if showsAverage {
-                ForEach(averageMarks) { point in
-                    LineMark(
-                        x: .value("秒", point.x),
-                        y: .value("值", plotted(point.y)),
-                        series: .value("曲线", "平均")
-                    )
-                    .interpolationMethod(.linear)
-                    .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
-                    .foregroundStyle(averageColor)
-                }
-            }
+            liveMarks
+            averageMarksContent
         }
         .chartXScale(domain: xDomain)
         .chartYScale(domain: resolvedYDomain)
@@ -1236,6 +1201,60 @@ private struct LiveTimeChart: View {
         }
         .chartXAxis { timeAxis }
         .chartYAxis { valueAxis }
+    }
+
+    /// Split out of `chart` so the compiler can type-check each mark group on its own.
+    @ChartContentBuilder
+    private var liveMarks: some ChartContent {
+        if let bands, !bands.isEmpty, samples.count >= 2 {
+            ForEach(Self.segments(samples, bands: bands)) { segment in
+                zoneSegmentMarks(segment, bandCount: bands.count)
+            }
+        } else if samples.count >= 2 {
+            ForEach(samples) { sample in
+                plainLineMark(x: sample.x, y: plotted(sample.y), series: "实时")
+                    .foregroundStyle(accent)
+            }
+        }
+    }
+
+    @ChartContentBuilder
+    private func zoneSegmentMarks(_ segment: Segment, bandCount: Int) -> some ChartContent {
+        let color = Self.zoneColor(segment.zone, bandCount: bandCount, fallback: accent)
+        ForEach(segment.points) { point in
+            zoneLineMark(x: point.x, y: plotted(point.y), segmentID: segment.id)
+                .foregroundStyle(color)
+        }
+    }
+
+    @ChartContentBuilder
+    private var averageMarksContent: some ChartContent {
+        if showsAverage {
+            ForEach(averageMarks) { point in
+                plainLineMark(x: point.x, y: plotted(point.y), series: "平均")
+                    .foregroundStyle(averageColor)
+            }
+        }
+    }
+
+    private func zoneLineMark(x: Double, y: Double, segmentID: Int) -> some ChartContent {
+        LineMark(
+            x: .value("秒", x),
+            y: .value("值", y),
+            series: .value("段", segmentID)
+        )
+        .interpolationMethod(.linear)
+        .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+    }
+
+    private func plainLineMark(x: Double, y: Double, series: String) -> some ChartContent {
+        LineMark(
+            x: .value("秒", x),
+            y: .value("值", y),
+            series: .value("曲线", series)
+        )
+        .interpolationMethod(.linear)
+        .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
     }
 
     /// Offset ids so the average line does not collide with the live samples in one chart.
