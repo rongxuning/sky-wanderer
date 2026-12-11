@@ -290,7 +290,12 @@ struct RoutesLibraryView: View {
                 latitude: start.latitude,
                 longitude: start.longitude
             ) {
-                app.storeRouteStartRegion(id: route.id, region: region)
+                // Skip list animations so a region write during scroll does not hitch the feed.
+                var transaction = Transaction()
+                transaction.disablesAnimations = true
+                withTransaction(transaction) {
+                    app.storeRouteStartRegion(id: route.id, region: region)
+                }
             }
             guard !Task.isCancelled else { return }
             try? await Task.sleep(nanoseconds: 400_000_000)
@@ -448,12 +453,25 @@ private struct RouteSwipeCard: View {
         rowHeight > 0 ? rowHeight : RouteCardLayout.height
     }
 
+    /// Trailing strip kept out of the pan: 删除 when open, otherwise the favorite heart.
+    private var panExcludedTrailingWidth: CGFloat {
+        if deleteArmed {
+            return RouteSwipeMetrics.buttonWidth
+        }
+        if offset == 0 {
+            return SkyTheme.Spacing.touchMin
+        }
+        return 0
+    }
+
     var body: some View {
         ZStack(alignment: .topTrailing) {
             NavigationLink(value: MapRoute.detail(route.id)) {
                 RouteSummaryCard(route: route, selected: selected)
+                    .equatable()
             }
             .buttonStyle(.plain)
+            // Hit testing, not disabled: disabled would fade the card while the finger is down.
             .allowsHitTesting(!suppressNavigation && offset == 0)
             .background {
                 GeometryReader { geo in
@@ -471,6 +489,7 @@ private struct RouteSwipeCard: View {
         }
         .overlay {
             if offset != 0 {
+                // The trailing gap stays free so a tap lands on 删除 instead of closing the card.
                 HStack(spacing: 0) {
                     Color.clear
                         .contentShape(Rectangle())
@@ -551,11 +570,13 @@ private struct RouteSwipeCard: View {
 
     private var deletePan: RecordDeletePan {
         RecordDeletePan(
-            excludedTrailingWidth: deleteArmed ? RouteSwipeMetrics.buttonWidth : 0,
+            // Keep 删除 / 收藏 taps out of the pan so cancelsTouchesInView cannot eat them.
+            excludedTrailingWidth: panExcludedTrailingWidth,
             onBegan: {
                 dragBase = offset
                 gestureToken += 1
                 deleteArmed = false
+                // Only a horizontal pan reaches here. A vertical scroll never sets this.
                 suppressNavigation = true
                 revealedID = route.id
             },
@@ -583,6 +604,7 @@ private struct RouteSwipeCard: View {
                 } else if revealedID == route.id {
                     revealedID = nil
                 }
+                // Arm immediately when open. A settle delay used to swallow the first tap on 删除.
                 deleteArmed = RecordCardSwipe.deleteControlArmed(open: open, offset: resting)
                 if open {
                     suppressNavigation = true
@@ -606,6 +628,7 @@ private struct RouteSwipeCard: View {
         gestureToken += 1
         withAnimation(snap) { offset = 0 }
         deleteArmed = false
+        // Keep the link cold briefly so closing the swipe cannot open detail.
         suppressNavigation = true
         if revealedID == route.id {
             revealedID = nil
@@ -647,9 +670,13 @@ private struct RouteListBackfillKey: Hashable {
     var tianditu: Bool
 }
 
-struct RouteSummaryCard: View {
+struct RouteSummaryCard: View, Equatable {
     var route: SavedRoute
     var selected: Bool
+
+    static func == (lhs: RouteSummaryCard, rhs: RouteSummaryCard) -> Bool {
+        lhs.route == rhs.route && lhs.selected == rhs.selected
+    }
 
     private var startPlaceLabel: String? {
         route.startRegion?.label
