@@ -1,6 +1,11 @@
 import SwiftUI
 import UIKit
 
+extension Notification.Name {
+    /// Posted with `object` set to the route id when a list map plate is ready in memory/disk.
+    static let routeListThumbnailReady = Notification.Name("sky.routeListThumbnailReady")
+}
+
 /// Map plate for one route card: a disk/memory basemap plate when one exists,
 /// otherwise the bare track stroke on the backdrop.
 ///
@@ -12,11 +17,10 @@ struct RouteTrackThumbnail: View {
     var width: CGFloat
     var height: CGFloat
     @ObservedObject private var basemap = SkyBasemapCenter.shared
-    @ObservedObject private var thumbs = RouteMapThumbnails.shared
     @State private var mapImage: UIImage?
 
     private var loadKey: String {
-        "\(routeID)-\(points.count)-\(basemap.mode == .tianditu ? "t" : "s")-\(thumbs.revision)-\(RouteListThumbnailFile.plateVersion)"
+        "\(routeID)-\(points.count)-\(basemap.mode == .tianditu ? "t" : "s")-\(RouteListThumbnailFile.plateVersion)"
     }
 
     private var plateSize: CGSize {
@@ -41,21 +45,30 @@ struct RouteTrackThumbnail: View {
             RoundedRectangle(cornerRadius: CGFloat(RecordListCardLayout.mapCorner), style: .continuous)
         )
         .task(id: loadKey) {
-            guard points.count >= 2 else { return }
-            let image = await RouteMapThumbnails.shared.cachedImage(for: routeID, size: plateSize)
-            guard !Task.isCancelled else { return }
-            if mapImage !== image {
-                if image != nil {
-                    withAnimation(.easeOut(duration: 0.2)) {
-                        mapImage = image
-                    }
-                } else {
-                    mapImage = nil
-                }
-            }
+            await loadPlate()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .routeListThumbnailReady)) { note in
+            guard note.object as? String == routeID else { return }
+            Task { await loadPlate() }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("轨迹")
+    }
+
+    @MainActor
+    private func loadPlate() async {
+        guard points.count >= 2 else { return }
+        let image = await RouteMapThumbnails.shared.cachedImage(for: routeID, size: plateSize)
+        guard !Task.isCancelled else { return }
+        if mapImage !== image {
+            if image != nil {
+                withAnimation(.easeOut(duration: 0.2)) {
+                    mapImage = image
+                }
+            } else {
+                mapImage = nil
+            }
+        }
     }
 }
 
@@ -63,8 +76,6 @@ struct RouteTrackThumbnail: View {
 @MainActor
 final class RouteMapThumbnails: ObservableObject {
     static let shared = RouteMapThumbnails()
-
-    @Published private(set) var revision: Int = 0
 
     private let cache = NSCache<NSString, UIImage>()
     private var busy = false
@@ -118,6 +129,7 @@ final class RouteMapThumbnails: ObservableObject {
         if let hit = cache.object(forKey: key) { return hit }
         if let disk = await RouteListThumbnailStore.loadAsync(id: id, basemapToken: token, sizeToken: sizeToken) {
             cache.setObject(disk, forKey: key)
+            notifyReady(id)
             return disk
         }
         let image = await TrackMapImage.render(
@@ -129,7 +141,7 @@ final class RouteMapThumbnails: ObservableObject {
         guard let image, Self.basemapToken == token else { return nil }
         cache.setObject(image, forKey: key)
         RouteListThumbnailStore.save(image, id: id, basemapToken: token, sizeToken: sizeToken)
-        revision &+= 1
+        notifyReady(id)
         return image
     }
 
@@ -152,9 +164,29 @@ final class RouteMapThumbnails: ObservableObject {
     }
 
     func forget(id: String) {
-        RouteListThumbnailStore.deleteAll(for: id)
-        cache.removeAllObjects()
-        revision &+= 1
+        // Drop only this route's plates. Clearing the whole cache and bumping a shared
+        // `revision` forced every remaining list card to reload after a delete and froze scroll.
+        let sizeToken = Self.sizeToken(
+            CGSize(width: RouteCardLayout.trackWidth, height: RouteCardLayout.trackHeight)
+        )
+        for basemapToken in ["t", "s"] {
+            cache.removeObject(forKey: Self.key(id: id, basemapToken: basemapToken, sizeToken: sizeToken))
+            // Legacy integer-side keys from older plates.
+            cache.removeObject(
+                forKey: Self.key(
+                    id: id,
+                    basemapToken: basemapToken,
+                    sizeToken: "\(Int(RouteCardLayout.trackHeight))"
+                )
+            )
+        }
+        Task.detached(priority: .utility) {
+            RouteListThumbnailStore.deleteAll(for: id)
+        }
+    }
+
+    private func notifyReady(_ id: String) {
+        NotificationCenter.default.post(name: .routeListThumbnailReady, object: id)
     }
 
     private static var basemapToken: String {
