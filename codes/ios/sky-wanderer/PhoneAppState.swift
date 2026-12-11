@@ -43,6 +43,8 @@ final class PhoneAppState: ObservableObject {
     /// Track sidecars waiting for a successful `phone.json` write. Retried from any persist path
     /// so a failed first save cannot leave GPS files after a later flush commits the deletion.
     private var pendingTrackSidecarDeletes: [(id: UUID, filename: String?)] = []
+    /// GPX / route-track sidecars waiting for a successful `phone.json` write after a route delete.
+    private var pendingRouteSidecarDeletes: [(id: String, gpxFilename: String?, trackFilename: String?)] = []
 
     init() {
         var loaded: Database
@@ -332,19 +334,23 @@ final class PhoneAppState: ObservableObject {
         return !addGPXRoutes(parsed, source: gpx).isEmpty
     }
 
+    /// Publishes the list update first, then encodes `phone.json` on the persist queue.
+    /// GPX / track sidecars are queued before that write and removed after any successful
+    /// persist — confirming delete no longer freezes the route list on a full-database encode.
     func deleteRoute(id: String) {
         guard id != SavedRoute.presetRunningID else { return }
-        let row = database.routes.first(where: { $0.id == id && $0.kind == .gpx })
-        let gpxFilename = row?.gpxFilename
-        let trackFilename = row?.trackFilename
-        // phone.json must drop the route before the GPX / track side files are removed.
-        let saved = mutate(persist: .immediate) { database in
-            database.routes.removeAll { $0.id == id && $0.kind == .gpx }
-        }
-        guard saved else { return }
-        RouteGPXStore.delete(filename: gpxFilename)
-        RouteTrackStore.delete(filename: trackFilename)
+        guard let row = database.routes.first(where: { $0.id == id && $0.kind == .gpx }) else { return }
+        // Queue before `schedulePersist` snapshots the pending list.
+        pendingRouteSidecarDeletes.append(
+            (id: id, gpxFilename: row.gpxFilename, trackFilename: row.trackFilename)
+        )
+        var copy = database
+        copy.routes.removeAll { $0.id == id && $0.kind == .gpx }
+        memoryGeneration += 1
+        let generation = memoryGeneration
+        database = copy
         RouteMapThumbnails.shared.forget(id: id)
+        schedulePersist(copy, generation: generation)
     }
 
     /// Writes the cached province / city onto one imported route. Other fields stay.
@@ -1926,16 +1932,19 @@ final class PhoneAppState: ObservableObject {
     private func schedulePersist(_ snapshot: Database, generation: Int) {
         let name = filename
         let sidecars = pendingTrackSidecarDeletes
+        let routeSidecars = pendingRouteSidecarDeletes
         persistQueue.async { [weak self] in
             let ok = AppFiles.save(snapshot, name: name)
             if ok {
                 Self.deleteTrackSidecars(sidecars)
+                Self.deleteRouteSidecars(routeSidecars)
             }
             DispatchQueue.main.async {
                 // Failed encodes must leave memoryGeneration ahead so flushPersist retries.
                 guard ok else { return }
                 self?.notePersisted(generation)
                 self?.clearPendingTrackSidecars(sidecars)
+                self?.clearPendingRouteSidecars(routeSidecars)
             }
         }
     }
@@ -1948,12 +1957,14 @@ final class PhoneAppState: ObservableObject {
         let name = filename
         let generation = generation ?? memoryGeneration
         let sidecars = pendingTrackSidecarDeletes
+        let routeSidecars = pendingRouteSidecarDeletes
         let done = DispatchSemaphore(value: 0)
         var ok = false
         persistQueue.async {
             ok = AppFiles.save(snapshot, name: name)
             if ok {
                 Self.deleteTrackSidecars(sidecars)
+                Self.deleteRouteSidecars(routeSidecars)
             }
             done.signal()
         }
@@ -1961,6 +1972,7 @@ final class PhoneAppState: ObservableObject {
         if ok {
             notePersisted(generation)
             clearPendingTrackSidecars(sidecars)
+            clearPendingRouteSidecars(routeSidecars)
         }
         return ok
     }
@@ -1975,6 +1987,22 @@ final class PhoneAppState: ObservableObject {
     private func clearPendingTrackSidecars(_ sidecars: [(id: UUID, filename: String?)]) {
         let ids = Set(sidecars.map(\.id))
         pendingTrackSidecarDeletes.removeAll { ids.contains($0.id) }
+    }
+
+    private static func deleteRouteSidecars(
+        _ sidecars: [(id: String, gpxFilename: String?, trackFilename: String?)]
+    ) {
+        for item in sidecars {
+            RouteGPXStore.delete(filename: item.gpxFilename)
+            RouteTrackStore.delete(filename: item.trackFilename)
+        }
+    }
+
+    private func clearPendingRouteSidecars(
+        _ sidecars: [(id: String, gpxFilename: String?, trackFilename: String?)]
+    ) {
+        let ids = Set(sidecars.map(\.id))
+        pendingRouteSidecarDeletes.removeAll { ids.contains($0.id) }
     }
 
     private func notePersisted(_ generation: Int) {
