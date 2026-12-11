@@ -17,8 +17,6 @@ struct CommunityView: View {
     @State private var copiedMine = false
     @State private var leftToolsExpanded = true
     @State private var revealedFriendID: String?
-    /// How far the keyboard covers this page. The home bar ignores the keyboard, so the add card uses this to sit above the keys.
-    @State private var keyboardOverlap: CGFloat = 0
     @ScaledMetric(relativeTo: .title3) private var statsSize: CGFloat = 20
 
     init(
@@ -357,10 +355,8 @@ struct CommunityView: View {
             .padding(SkyTheme.Spacing.cardPadding)
             .background(SkyTheme.Color.card, in: RoundedRectangle(cornerRadius: SkyTheme.Radius.sheet, style: .continuous))
             .padding(.horizontal, SkyTheme.Spacing.screenInset)
-            .padding(.bottom, 12 + keyboardOverlap)
-        }
-        .background {
-            KeyboardOverlapReader(overlap: $keyboardOverlap)
+            // The page already clears the keyboard. The home bar is what ignores it.
+            .padding(.bottom, 12)
         }
         .accessibilityAddTraits(.isModal)
     }
@@ -399,7 +395,6 @@ struct CommunityView: View {
         adding = false
         addUserID = ""
         failure = ""
-        keyboardOverlap = 0
         endEditing()
     }
 
@@ -480,13 +475,15 @@ private struct SkyLineField: UIViewRepresentable {
         )
         field.setContentHuggingPriority(.defaultLow, for: .horizontal)
         field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        field.setContentHuggingPriority(.required, for: .vertical)
+        field.setContentCompressionResistancePriority(.required, for: .vertical)
         field.accessibilityLabel = accessibilityLabel
         return field
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextField, context: Context) -> CGSize? {
         let width = proposal.width ?? uiView.intrinsicContentSize.width
-        let height = proposal.height ?? max(uiView.intrinsicContentSize.height, 22)
+        let height = max(uiView.intrinsicContentSize.height, 22)
         return CGSize(width: width, height: height)
     }
 
@@ -563,33 +560,6 @@ private struct SkyLineField: UIViewRepresentable {
                 isFocused.wrappedValue = false
             }
             return true
-        }
-    }
-}
-
-/// Distance the keyboard covers `overlap`'s container. Zero when the page already ends above the keys.
-private struct KeyboardOverlapReader: View {
-    @Binding var overlap: CGFloat
-
-    var body: some View {
-        GeometryReader { geo in
-            Color.clear
-                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { note in
-                    apply(note, in: geo)
-                }
-                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { note in
-                    apply(note, in: geo)
-                }
-        }
-    }
-
-    private func apply(_ note: Notification, in geo: GeometryProxy) {
-        let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect ?? .zero
-        let covered = geo.frame(in: .global).intersection(frame)
-        let next = covered.isNull ? 0 : max(0, covered.height)
-        let duration = note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double ?? 0.25
-        withAnimation(.easeOut(duration: duration)) {
-            overlap = next
         }
     }
 }
