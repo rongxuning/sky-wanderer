@@ -145,7 +145,7 @@ git commit -m "iOS: add heart-rate zone profile and Friel/HRR/maxHR band math"
   - `struct HeartRateAnchorSources` — resting samples summary, max peak workout id, LTHR candidates
   - `HeartRateAnchorMath.computeResting(dailyResting: [Double]) -> (value: Double?, note: String)`
   - `HeartRateAnchorMath.computeMax(workouts: [WorkoutRecord], now: Date) -> (value: Double?, workoutID: UUID?, note: String)`
-  - `HeartRateAnchorMath.computeLTHR(workouts: [WorkoutRecord], now: Date) -> (value: Double?, candidates: [(id, contribution)], note: String)`
+  - `HeartRateAnchorMath.computeLTHR(workouts:now:maxHR:) -> (value: Double?, candidates: [(id, contribution)], note: String)` — 标记测 thr 优先；未标记须稳态 ≥85% HRmax；无硬努力则空
   - 半马：`50...150` 分钟跑步族，`resolvedAverageHeartRate * 0.95`
   - 测 thr 型：`25..<50` 分钟（不含 50），后 20 分钟序列平均（或整次平均）
   - 正好 50 分钟只走半马路径，禁止两条候选同时产生

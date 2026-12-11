@@ -21,11 +21,17 @@ struct HeartRateAnchorSources: Codable, Equatable {
 ///
 /// Duration windows are mutually exclusive. A run of exactly 50 minutes is only
 /// the half-marathon path (whole-session average × 0.95), never also the last-20 path.
+///
+/// Automatic LTHR prefers a user-marked threshold test. Unmarked candidates must
+/// clear an intensity gate against max HR so easy aerobic runs do not pull the
+/// median down; with no max HR and no mark, LTHR stays empty.
 enum HeartRateAnchorMath {
     private static let day: TimeInterval = 24 * 60 * 60
     static let restingWindowDays = 14
     static let maxWindowDays = 365
     static let lthrWindowDays = 180
+    /// Steady effort heart rate must reach this fraction of max HR to enter the unmarked pool.
+    static let lthrIntensityFractionOfMax = 0.85
 
     static func computeResting(dailyResting: [Double]) -> (value: Double?, note: String) {
         let valid = legalRestingSamples(dailyResting)
@@ -122,27 +128,65 @@ enum HeartRateAnchorMath {
         return (best.peak, best.id, "365 天内合格峰值")
     }
 
+    /// - Parameter maxHR: Peak max-HR anchor used to gate unmarked efforts. When nil,
+    ///   only a marked threshold test can produce LTHR.
     static func computeLTHR(
         workouts: [WorkoutRecord],
-        now: Date
+        now: Date,
+        maxHR: Double? = nil
     ) -> (value: Double?, candidates: [(id: UUID, contribution: Double)], note: String) {
         let cutoff = now.addingTimeInterval(-Double(lthrWindowDays) * day)
+        let peak = legalScalar(maxHR, low: 120, high: 220)
+        var markedBest: (id: UUID, contribution: Double, start: Date)?
         var found: [(id: UUID, contribution: Double, start: Date)] = []
+
         for workout in workouts {
             guard workout.sport.isRunFamily else { continue }
             guard workout.start >= cutoff, workout.start <= now else { continue }
-            guard let contribution = lthrContribution(workout) else { continue }
-            found.append((workout.id, contribution, workout.start))
+
+            if isMarkedThresholdTest(workout) {
+                guard let contribution = markedLTHRContribution(workout) else { continue }
+                if let current = markedBest {
+                    if workout.start > current.start {
+                        markedBest = (workout.id, contribution, workout.start)
+                    }
+                } else {
+                    markedBest = (workout.id, contribution, workout.start)
+                }
+                continue
+            }
+
+            guard let peak else { continue }
+            guard let sample = lthrEffortSample(workout) else { continue }
+            guard sample.effortHeartRate >= peak * lthrIntensityFractionOfMax else { continue }
+            found.append((workout.id, sample.contribution, workout.start))
         }
+
+        if let markedBest {
+            return (
+                markedBest.contribution,
+                [(id: markedBest.id, contribution: markedBest.contribution)],
+                "标记的 25–50 分钟阈测试心率（有序列取后 20 分钟，否则整次平均）"
+            )
+        }
+
         found.sort { lhs, rhs in
             if lhs.start != rhs.start { return lhs.start < rhs.start }
             return lhs.id.uuidString < rhs.id.uuidString
         }
         let candidates = found.map { (id: $0.id, contribution: $0.contribution) }
         guard let value = median(candidates.map(\.contribution)) else {
-            return (nil, [], "180 天内没有符合时长的跑步心率")
+            if peak == nil {
+                return (nil, [], "需最大心率才能从训练自动估阈，或标记一次 25–50 分钟测 thr")
+            }
+            return (
+                nil,
+                [],
+                "180 天内没有达标硬努力（稳态心率 ≥ \(Int((lthrIntensityFractionOfMax * 100).rounded()))% 最大心率），也没有标记的测 thr"
+            )
         }
-        let note = "180 天内 \(candidates.count) 条跑步候选的中位数（25–50 分钟不含 50 取后 20 分钟，50–150 分钟取整次平均 × 0.95）"
+        let pct = Int((lthrIntensityFractionOfMax * 100).rounded())
+        let note = "180 天内 \(candidates.count) 条硬努力候选的中位数（稳态 ≥ \(pct)% 最大心率；25–50 分钟不含 50 取后 20 分钟，50–150 分钟取整次平均 × 0.95）"
         return (value, candidates, note)
     }
 
@@ -187,7 +231,7 @@ enum HeartRateAnchorMath {
             restingCount = 0
         }
         let maxResult = computeMax(workouts: workouts, now: now)
-        let lthr = computeLTHR(workouts: workouts, now: now)
+        let lthr = computeLTHR(workouts: workouts, now: now, maxHR: maxResult.value)
         return HeartRateAnchorSources(
             restingSampleCount: restingCount,
             restingNote: restingNote,
@@ -198,26 +242,49 @@ enum HeartRateAnchorMath {
         )
     }
 
+    /// Same mark as FTPa threshold-pace tests (`thresholdPaceMarked`).
+    private static func isMarkedThresholdTest(_ workout: WorkoutRecord) -> Bool {
+        workout.thresholdPaceMarked
+    }
+
+    /// Marked tests: 25…&lt;50 minutes, last-20 or whole-session average (no intensity gate).
+    private static func markedLTHRContribution(_ workout: WorkoutRecord) -> Double? {
+        let minutes = workout.trainingDuration / 60
+        guard minutes >= 25, minutes < 50 else { return nil }
+        return shortEffortHeartRate(workout)
+    }
+
     /// Exactly one path. `50...150` is checked before `25..<50`, so 50 minutes
     /// cannot emit both a ×0.95 candidate and a last-20 candidate.
-    private static func lthrContribution(_ workout: WorkoutRecord) -> Double? {
+    /// - `effortHeartRate`: intensity used for the max-HR gate (pre-scale).
+    /// - `contribution`: value fed into the LTHR median (half-marathon path is ×0.95).
+    private static func lthrEffortSample(
+        _ workout: WorkoutRecord
+    ) -> (effortHeartRate: Double, contribution: Double)? {
         let minutes = workout.trainingDuration / 60
         let average = workout.resolvedAverageHeartRate
         guard average.isFinite, average > 0 else { return nil }
         if minutes >= 50, minutes <= 150 {
-            return average * 0.95
+            return (average, average * 0.95)
         }
         if minutes >= 25, minutes < 50 {
-            if let trailing = trailingAverage(
-                workout.heartRate,
-                end: workout.elapsedDuration,
-                window: 20 * 60
-            ) {
-                return trailing
-            }
-            return average
+            guard let effort = shortEffortHeartRate(workout) else { return nil }
+            return (effort, effort)
         }
         return nil
+    }
+
+    private static func shortEffortHeartRate(_ workout: WorkoutRecord) -> Double? {
+        let average = workout.resolvedAverageHeartRate
+        guard average.isFinite, average > 0 else { return nil }
+        if let trailing = trailingAverage(
+            workout.heartRate,
+            end: workout.elapsedDuration,
+            window: 20 * 60
+        ) {
+            return trailing
+        }
+        return average
     }
 
     private static func peakHeartRate(_ points: [SeriesPoint]) -> Double? {
