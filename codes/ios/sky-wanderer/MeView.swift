@@ -7,6 +7,7 @@ import UIKit
 struct MeView: View {
     @EnvironmentObject private var app: PhoneAppState
     @State private var confirmLogout = false
+    @State private var copiedUID = false
 
     private var moduleGap: CGFloat { SkyTheme.Spacing.section / 2 }
 
@@ -54,11 +55,27 @@ struct MeView: View {
     private var accountModule: some View {
         VStack(alignment: .leading, spacing: 12) {
             MeSectionTitle(title: "账号")
-            NavigationLink(value: MeRoute.avatar) {
-                profileHeader
+            VStack(spacing: SkyTheme.Spacing.related) {
+                NavigationLink(value: MeRoute.avatar) {
+                    profileFace
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("更换头像，\(displayName)")
+
+                if let uid = publicUID {
+                    uidLine(uid)
+                }
+
+                NavigationLink(value: MeRoute.avatar) {
+                    Text("更换头像")
+                        .font(SkyTheme.Font.footnote)
+                        .foregroundStyle(SkyTheme.Color.primary)
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("更换头像，\(displayName)")
+            .padding(.horizontal, SkyTheme.Spacing.cardPadding)
+            .padding(.vertical, SkyTheme.Spacing.related)
 
             meLink("用户名", value: displayName, route: .username)
             meLink("修改密码", value: passwordMode.rowValue, route: .password)
@@ -100,7 +117,7 @@ struct MeView: View {
         .meModule()
     }
 
-    private var profileHeader: some View {
+    private var profileFace: some View {
         VStack(spacing: SkyTheme.Spacing.related) {
             AccountAvatarFace(
                 name: displayName,
@@ -119,13 +136,32 @@ struct MeView: View {
                     .foregroundStyle(SkyTheme.Color.secondary)
                     .lineLimit(1)
             }
-            Text("更换头像")
-                .font(SkyTheme.Font.footnote)
-                .foregroundStyle(SkyTheme.Color.primary)
         }
         .frame(maxWidth: .infinity)
-        .padding(.horizontal, SkyTheme.Spacing.cardPadding)
-        .padding(.vertical, SkyTheme.Spacing.related)
+    }
+
+    private func uidLine(_ uid: String) -> some View {
+        Button {
+            copyUID(uid)
+        } label: {
+            HStack(spacing: 6) {
+                Text("UID")
+                    .font(SkyTheme.Font.footnote)
+                    .foregroundStyle(SkyTheme.Color.tertiary)
+                Text(uid)
+                    .font(.system(.footnote, design: .monospaced))
+                    .foregroundStyle(SkyTheme.Color.secondary)
+                    .lineLimit(1)
+                Image(systemName: copiedUID ? "checkmark" : "doc.on.doc")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(copiedUID ? SkyTheme.Color.success : SkyTheme.Color.tertiary)
+            }
+            .frame(maxWidth: .infinity, minHeight: SkyTheme.Spacing.touchMin)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("UID \(uid)")
+        .accessibilityHint("复制")
     }
 
     private var loggedOut: some View {
@@ -134,7 +170,7 @@ struct MeView: View {
             Text("请先登录")
                 .font(SkyTheme.Font.headline)
                 .foregroundStyle(SkyTheme.Color.ink)
-            Text("登录后可以查看头像、用户名和健康授权。")
+            Text("登录后可以查看头像、UID、用户名和健康授权。")
                 .font(SkyTheme.Font.footnote)
                 .foregroundStyle(SkyTheme.Color.secondary)
                 .multilineTextAlignment(.center)
@@ -152,6 +188,21 @@ struct MeView: View {
     private var emailLine: String? {
         let email = app.account?.email.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return email.isEmpty ? nil : email
+    }
+
+    /// Public 10-digit id used to add friends. Empty until the account service assigns one.
+    private var publicUID: String? {
+        let uid = app.account?.uid.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return uid.isEmpty ? nil : uid
+    }
+
+    private func copyUID(_ uid: String) {
+        UIPasteboard.general.string = uid
+        copiedUID = true
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(1.2))
+            copiedUID = false
+        }
     }
 
     private var passwordMode: MePasswordMode {
