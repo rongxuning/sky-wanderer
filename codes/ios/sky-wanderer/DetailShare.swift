@@ -91,6 +91,19 @@ enum DetailPhotoLibrary {
     }
 }
 
+/// Share export is offscreen. `.thinMaterial` blurs an empty buffer there and
+/// comes back black, so the full-page snapshot uses the solid wash instead.
+private struct DetailShareSnapshotKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    var detailShareSnapshot: Bool {
+        get { self[DetailShareSnapshotKey.self] }
+        set { self[DetailShareSnapshotKey.self] = newValue }
+    }
+}
+
 /// Builds a share image without the map overlay buttons.
 /// The map is the same `MKMapView` and `TrackOverlay` as the screen, drawn offscreen.
 /// The summary and charts are the SwiftUI views the page shows.
@@ -136,36 +149,87 @@ enum DetailShareImage {
 
     /// Frame of the SwiftUI content. Without `backdrop` the frame stays transparent,
     /// so the map shows through the summary’s rounded top corners when `assemble`
-    /// overlaps them. Charts pass the page canvas color so their unpainted layers
-    /// cannot come back black.
+    /// overlaps them. Charts pass the page canvas color.
+    ///
+    /// A full-page chart stack is taller than the renderer can paint in one
+    /// buffer, and taller than the screen, so a single pass comes back black.
+    /// The scale stays inside `DetailShareBitmap.maxPixelLength`. When that
+    /// plate still has an unpainted black band, the stack is snapshotted in
+    /// screen-height strips.
     @MainActor
     static func render<Content: View>(
         _ content: Content,
         width: CGFloat,
         backdrop: UIColor? = nil
-    ) -> UIImage? {
-        let scale = currentScale
+    ) async -> UIImage? {
         guard width > 1 else { return nil }
-        let rooted = content
-            .frame(width: width, alignment: .topLeading)
-            .fixedSize(horizontal: false, vertical: true)
-            .background {
-                if let backdrop {
-                    Color(uiColor: backdrop)
-                }
+        let measuring = prepared(content, width: width)
+        let painted = measuring.background {
+            if let backdrop {
+                Color(uiColor: backdrop)
             }
-            .environment(\.colorScheme, .light)
-            // Lock type size so weather / metrics match `DetailShareLayout` reserves.
-            .environment(\.sizeCategory, .large)
-        if let image = renderWithImageRenderer(rooted, width: width, scale: scale, opaque: backdrop != nil),
-           isPaintedFrame(image) {
+        }
+        let screenScale = currentScale
+        guard let measured = measure(measuring, width: width) else {
+            // sizeThatFits can come back empty offscreen. A short plate still
+            // exports through the single renderer pass.
+            return singlePass(painted, width: width, scale: screenScale, backdrop: backdrop)
+        }
+        let bitmapScale = DetailShareBitmap.renderScale(
+            pointSize: max(width, measured),
+            screenScale: screenScale
+        )
+        // Summary and the first-screen plate fit on screen at 3×. Keep that path:
+        // an explicit height from `sizeThatFits` can clip the avatar lift.
+        let onScreen = DetailShareBitmap.maxSlicePoints(
+            screenHeight: currentScreenHeight,
+            pixelScale: screenScale
+        )
+        let tall = measured > onScreen || measured * screenScale > DetailShareBitmap.maxPixelLength
+        if !tall, let image = singlePass(painted, width: width, scale: screenScale, backdrop: backdrop) {
             return image
         }
-        return renderInWindow(rooted, width: width, scale: scale, backdrop: backdrop)
+        let framed = painted
+            .frame(width: width, height: measured, alignment: .topLeading)
+        if tall,
+           let image = renderWithImageRenderer(
+               framed,
+               width: width,
+               height: measured,
+               scale: bitmapScale,
+               opaque: backdrop != nil
+           ),
+           image.size.height + 2 >= measured,
+           accept(image, lightBackdrop: backdrop != nil) {
+            return image
+        }
+        return await renderTiled(
+            framed,
+            width: width,
+            height: measured,
+            scale: bitmapScale,
+            backdrop: backdrop
+        )
+    }
+
+    @MainActor
+    private static func singlePass<Content: View>(
+        _ content: Content,
+        width: CGFloat,
+        scale: CGFloat,
+        backdrop: UIColor?
+    ) -> UIImage? {
+        guard let image = renderWithImageRenderer(
+            content,
+            width: width,
+            height: nil,
+            scale: scale,
+            opaque: backdrop != nil
+        ), accept(image, lightBackdrop: backdrop != nil) else { return nil }
+        return image
     }
 
     static func assemble(map: UIImage, summary: UIImage, charts: UIImage?, overlap: CGFloat) -> UIImage {
-        let scale = map.scale > 0 ? map.scale : 3
         let width = max(map.size.width, summary.size.width, charts?.size.width ?? 0)
         // Bound to image sizes only — a 45% cap would drop the sheet-radius tuck
         // on short plates once weather chrome is included in the overlap.
@@ -176,6 +240,13 @@ enum DetailShareImage {
         )
         let chartsHeight = charts?.size.height ?? 0
         let height = map.size.height - overlapUsed + summary.size.height + chartsHeight
+        let preferredScale = max(map.scale, summary.scale, charts?.scale ?? 0, 1)
+        // A full-page plate at screen scale is thousands of points tall. Past
+        // 8192 pixels the context is black, which is the image saved to Photos.
+        let scale = DetailShareBitmap.renderScale(
+            pointSize: max(width, height),
+            screenScale: preferredScale
+        )
         let format = UIGraphicsImageRendererFormat()
         format.scale = scale
         format.opaque = true
@@ -263,6 +334,66 @@ enum DetailShareImage {
         )
     }
 
+    /// Summary plates are dark on purpose. Chart plates are light, so a tall
+    /// near-black run is an unpainted plot, not content.
+    private static func accept(_ image: UIImage, lightBackdrop: Bool) -> Bool {
+        guard isPaintedFrame(image) else { return false }
+        guard lightBackdrop else { return true }
+        return !containsUnpaintedBlack(image)
+    }
+
+    private static func containsUnpaintedBlack(_ image: UIImage) -> Bool {
+        guard let cgImage = image.cgImage else { return true }
+        let pixelWidth = cgImage.width
+        let pixelHeight = cgImage.height
+        guard pixelWidth > 1, pixelHeight > 1, pixelWidth <= 16384, pixelHeight <= 16384 else { return true }
+        let sampleWidth = min(48, pixelWidth)
+        let bytesPerPixel = 4
+        var bytes = [UInt8](repeating: 0, count: sampleWidth * pixelHeight * bytesPerPixel)
+        guard let context = CGContext(
+            data: &bytes,
+            width: sampleWidth,
+            height: pixelHeight,
+            bitsPerComponent: 8,
+            bytesPerRow: sampleWidth * bytesPerPixel,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return true }
+        context.interpolationQuality = .none
+        context.draw(cgImage, in: CGRect(x: 0, y: 0, width: sampleWidth, height: pixelHeight))
+        let scale = image.scale > 0 ? image.scale : 1
+        let minBandRows = max(1, Int((28 * scale).rounded(.up)))
+        return RecordListThumbnailQuality.containsSolidBlackBand(
+            bytes: bytes,
+            bytesPerPixel: bytesPerPixel,
+            width: sampleWidth,
+            height: pixelHeight,
+            minBandRows: minBandRows
+        )
+    }
+
+    @MainActor
+    private static func prepared<Content: View>(_ content: Content, width: CGFloat) -> some View {
+        content
+            .frame(width: width, alignment: .topLeading)
+            .fixedSize(horizontal: false, vertical: true)
+            .environment(\.colorScheme, .light)
+            // Lock type size so weather / metrics match `DetailShareLayout` reserves.
+            .environment(\.sizeCategory, .large)
+            .environment(\.detailShareSnapshot, true)
+    }
+
+    @MainActor
+    private static func measure<Content: View>(_ content: Content, width: CGFloat) -> CGFloat? {
+        let host = UIHostingController(rootView: content)
+        host.safeAreaRegions = []
+        host.view.backgroundColor = .clear
+        let fit = host.sizeThatFits(in: CGSize(width: width, height: CGFloat.greatestFiniteMagnitude))
+        let height = ceil(fit.height)
+        guard height > 1, fit.width > 1 else { return nil }
+        return height
+    }
+
     private static func flattened(_ image: UIImage, over color: UIColor) -> UIImage? {
         let format = UIGraphicsImageRendererFormat()
         format.scale = image.scale
@@ -279,53 +410,139 @@ enum DetailShareImage {
     private static func renderWithImageRenderer<Content: View>(
         _ content: Content,
         width: CGFloat,
+        height: CGFloat?,
         scale: CGFloat,
         opaque: Bool
     ) -> UIImage? {
         let renderer = ImageRenderer(content: content)
         renderer.scale = scale
         renderer.isOpaque = opaque
-        renderer.proposedSize = ProposedViewSize(width: width, height: nil)
+        renderer.proposedSize = ProposedViewSize(width: width, height: height)
         guard let image = renderer.uiImage, image.size.width > 1, image.size.height > 1 else {
             return nil
         }
         return image
     }
 
-    /// Fallback when `ImageRenderer` comes back blank. The host sits in an
-    /// offscreen window, because Swift Charts and some SwiftUI layers only paint
-    /// once they are on screen.
+    /// Screen-height strips. Chart plots and blurs only paint inside the window
+    /// that is actually on screen; one bitmap of the whole page is black.
     @MainActor
-    private static func renderInWindow<Content: View>(
+    private static func renderTiled<Content: View>(
         _ content: Content,
         width: CGFloat,
+        height: CGFloat,
         scale: CGFloat,
         backdrop: UIColor?
-    ) -> UIImage? {
+    ) async -> UIImage? {
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         guard let scene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first else {
             return nil
         }
+        let maxSlice = DetailShareBitmap.maxSlicePoints(
+            screenHeight: scene.screen.bounds.height,
+            pixelScale: scale
+        )
+        let slices = DetailShareBitmap.sliceHeights(contentHeight: height, maxSlice: maxSlice)
+        guard !slices.isEmpty else { return nil }
+
+        let clip = UIView()
+        clip.clipsToBounds = true
+        clip.backgroundColor = backdrop ?? .clear
+        clip.insetsLayoutMarginsFromSafeArea = false
+
+        let container = UIViewController()
+        container.view = clip
+
         let host = UIHostingController(rootView: content)
         // Device insets would otherwise pad and clip the snapshot.
         host.safeAreaRegions = []
         host.view.backgroundColor = backdrop ?? .clear
+        host.view.insetsLayoutMarginsFromSafeArea = false
+        // A hosting view stretches with its parent by default, which would
+        // throw away the strip offset on the next layout.
+        host.view.translatesAutoresizingMaskIntoConstraints = true
+        host.view.autoresizingMask = []
+
         let window = UIWindow(windowScene: scene)
+        // Behind the app window so the strips paint without covering the page.
         window.windowLevel = UIWindow.Level(rawValue: UIWindow.Level.normal.rawValue - 1)
-        window.backgroundColor = .clear
+        window.backgroundColor = backdrop ?? .clear
         window.isUserInteractionEnabled = false
-        window.rootViewController = host
-        window.isHidden = false
+        window.rootViewController = container
+        container.addChild(host)
+        clip.addSubview(host.view)
+        host.didMove(toParent: container)
         defer {
             window.isHidden = true
+            host.willMove(toParent: nil)
+            host.view.removeFromSuperview()
+            host.removeFromParent()
             window.rootViewController = nil
         }
-        // Measure only after the host is attached, so the fit uses the same layout as the snapshot.
-        let fit = host.sizeThatFits(in: CGSize(width: width, height: CGFloat.greatestFiniteMagnitude))
-        let size = CGSize(width: width, height: max(ceil(fit.height), 1))
-        window.frame = CGRect(origin: .zero, size: size)
-        host.view.frame = CGRect(origin: .zero, size: size)
-        host.view.layoutIfNeeded()
+
+        // A second, longer settle if the first strips still contain an unpainted plot.
+        for settle in [UInt64(80_000_000), UInt64(180_000_000)] {
+            if let image = await captureStrips(
+                slices: slices,
+                window: window,
+                clip: clip,
+                host: host,
+                width: width,
+                height: height,
+                scale: scale,
+                backdrop: backdrop,
+                settleNanoseconds: settle
+            ), accept(image, lightBackdrop: backdrop != nil) {
+                return image
+            }
+        }
+        return nil
+    }
+
+    @MainActor
+    private static func captureStrips<Content: View>(
+        slices: [CGFloat],
+        window: UIWindow,
+        clip: UIView,
+        host: UIHostingController<Content>,
+        width: CGFloat,
+        height: CGFloat,
+        scale: CGFloat,
+        backdrop: UIColor?,
+        settleNanoseconds: UInt64
+    ) async -> UIImage? {
+        var images: [UIImage] = []
+        var offset: CGFloat = 0
+        for slice in slices {
+            let sliceHeight = max(slice, 1)
+            window.frame = CGRect(x: 0, y: 0, width: width, height: sliceHeight)
+            window.isHidden = false
+            window.layoutIfNeeded()
+            clip.frame = CGRect(x: 0, y: 0, width: width, height: sliceHeight)
+            host.view.frame = CGRect(x: 0, y: -offset, width: width, height: height)
+            host.view.layoutIfNeeded()
+            CATransaction.flush()
+            try? await Task.sleep(nanoseconds: settleNanoseconds)
+            host.view.autoresizingMask = []
+            host.view.frame = CGRect(x: 0, y: -offset, width: width, height: height)
+            guard let image = captureSlice(
+                window: window,
+                size: CGSize(width: width, height: sliceHeight),
+                scale: scale,
+                backdrop: backdrop
+            ) else { return nil }
+            images.append(image)
+            offset += slice
+        }
+        return stitch(images, width: width, scale: scale, backdrop: backdrop)
+    }
+
+    private static func captureSlice(
+        window: UIWindow,
+        size: CGSize,
+        scale: CGFloat,
+        backdrop: UIColor?
+    ) -> UIImage? {
         let format = UIGraphicsImageRendererFormat()
         format.scale = scale
         format.opaque = backdrop != nil
@@ -335,9 +552,36 @@ enum DetailShareImage {
                 backdrop.setFill()
                 context.fill(CGRect(origin: .zero, size: size))
             }
-            host.view.drawHierarchy(in: CGRect(origin: .zero, size: size), afterScreenUpdates: true)
+            window.drawHierarchy(in: CGRect(origin: .zero, size: size), afterScreenUpdates: true)
         }
-        return image.size.width > 1 ? image : nil
+        return image.size.width > 1 && image.size.height > 1 ? image : nil
+    }
+
+    private static func stitch(
+        _ slices: [UIImage],
+        width: CGFloat,
+        scale: CGFloat,
+        backdrop: UIColor?
+    ) -> UIImage? {
+        guard !slices.isEmpty else { return nil }
+        if slices.count == 1 { return slices[0] }
+        let height = slices.reduce(CGFloat(0)) { $0 + $1.size.height }
+        guard height > 1 else { return nil }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = scale
+        format.opaque = backdrop != nil
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: width, height: height), format: format)
+        return renderer.image { _ in
+            if let backdrop {
+                backdrop.setFill()
+                UIBezierPath(rect: CGRect(x: 0, y: 0, width: width, height: height)).fill()
+            }
+            var y: CGFloat = 0
+            for slice in slices {
+                slice.draw(in: CGRect(x: 0, y: y, width: width, height: slice.size.height))
+                y += slice.size.height
+            }
+        }
     }
 
     private static func aspectFillRect(for imageSize: CGSize, in canvas: CGSize) -> CGRect {
@@ -359,6 +603,12 @@ enum DetailShareImage {
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         let scale = scenes.first?.screen.scale ?? 0
         return scale > 0 ? scale : 3
+    }
+
+    private static var currentScreenHeight: CGFloat {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let height = scenes.first?.screen.bounds.height ?? 0
+        return height > 1 ? height : 844
     }
 }
 

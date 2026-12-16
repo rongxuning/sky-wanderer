@@ -1289,12 +1289,12 @@ struct WorkoutDetailView: View {
             hasWeather: shareWeather,
             sheetRadius: SkyTheme.Radius.sheet
         )
-        let summary = DetailShareImage.render(
+        let summary = await DetailShareImage.render(
             summarySheet(workout, overlapsMap: false),
             width: width
         )
         let chartImage = kind == .full
-            ? DetailShareImage.render(charts(workout), width: width, backdrop: UIColor(SkyTheme.Color.grouped))
+            ? await DetailShareImage.render(charts(workout), width: width, backdrop: UIColor(SkyTheme.Color.grouped))
             : nil
         guard let summary else {
             saveMessage = "图片没有生成"
@@ -1637,6 +1637,8 @@ private struct SplitPaceMarks {
 private struct DetailSplitsCard: View {
     var workout: WorkoutRecord
 
+    @Environment(\.detailShareSnapshot) private var shareSnapshot
+
     /// One line for the header and every body row. The fastest and slowest
     /// labels sit in a fixed slot to the left of the index, so they do not
     /// change the row height or shift the numbers.
@@ -1761,13 +1763,21 @@ private struct DetailSplitsCard: View {
 
     /// Pale frost on the fastest and slowest full kilometers. Full-bleed under the
     /// padded cells so the wash reaches the screen edge.
+    /// Share snapshots skip the material: an offscreen blur samples nothing and
+    /// paints those rows black in the full-page image.
     @ViewBuilder
     private func rowWash(_ tag: String?) -> some View {
         if let wash = washColor(tag) {
-            Rectangle()
-                .fill(.thinMaterial)
-                .overlay { Rectangle().fill(wash) }
-                .accessibilityHidden(true)
+            if shareSnapshot {
+                Rectangle()
+                    .fill(wash)
+                    .accessibilityHidden(true)
+            } else {
+                Rectangle()
+                    .fill(.thinMaterial)
+                    .overlay { Rectangle().fill(wash) }
+                    .accessibilityHidden(true)
+            }
         }
     }
 

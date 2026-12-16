@@ -102,6 +102,43 @@ near(
     "negative requested overlap clamps to zero"
 )
 
+// A full-page share at 3× crosses 8192px and the renderer returns black.
+// The chosen scale has to stay inside that pixel budget.
+near(DetailShareBitmap.renderScale(pointSize: 800, screenScale: 3), 3, "a short plate keeps 3x")
+near(DetailShareBitmap.renderScale(pointSize: 3000, screenScale: 3), 2, "a 3000pt full share drops to 2x")
+near(DetailShareBitmap.renderScale(pointSize: 5000, screenScale: 3), 1, "a 5000pt share uses 1x")
+near(
+    DetailShareBitmap.renderScale(pointSize: 10000, screenScale: 3),
+    DetailShareLength(8192) / 10000,
+    "a very long share scales below 1x instead of going black"
+)
+let fullPage: DetailShareLength = 3600
+let fullScale = DetailShareBitmap.renderScale(pointSize: fullPage, screenScale: 3)
+check(fullPage * fullScale <= DetailShareBitmap.maxPixelLength, "full share pixels stay inside 8192")
+check(fullScale < 3, "full share cannot stay at screen scale")
+
+let slices = DetailShareBitmap.sliceHeights(contentHeight: 3000, maxSlice: 700)
+check(slices.count == 5, "3000pt splits into five strips")
+near(slices.reduce(0, +), 3000, "strips cover the full height")
+check(slices.allSatisfy { $0 <= 700 }, "no strip is taller than the on-screen slice")
+check(slices.dropLast().allSatisfy { abs(Double($0) - 700) < 0.001 }, "leading strips use the full slice")
+near(slices.last ?? 0, 200, "the last strip is the remainder")
+near(
+    DetailShareBitmap.sliceHeights(contentHeight: 500, maxSlice: 700).first ?? 0,
+    500,
+    "a short plate is one strip"
+)
+near(
+    DetailShareBitmap.maxSlicePoints(screenHeight: 844, pixelScale: 3),
+    floor(DetailShareLength(844) * 85 / 100),
+    "a phone slice stays inside the screen"
+)
+near(
+    DetailShareBitmap.maxSlicePoints(screenHeight: 844, pixelScale: 1, maxPixel: 100),
+    100,
+    "the slice also respects the pixel budget"
+)
+
 if failures.isEmpty {
     print("detail-share-layout-check: ok")
 } else {

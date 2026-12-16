@@ -545,6 +545,63 @@ check(
     ),
     "sampled blank backdrop buffers are rejected"
 )
+
+func rgbaRow(luma: UInt8, width: Int) -> [UInt8] {
+    var row: [UInt8] = []
+    row.reserveCapacity(width * 4)
+    for _ in 0..<width {
+        row.append(contentsOf: [luma, luma, luma, 255])
+    }
+    return row
+}
+
+var bandBytes: [UInt8] = []
+bandBytes.append(contentsOf: rgbaRow(luma: 245, width: 4))
+bandBytes.append(contentsOf: rgbaRow(luma: 245, width: 4))
+for _ in 0..<4 {
+    bandBytes.append(contentsOf: rgbaRow(luma: 0, width: 4))
+}
+bandBytes.append(contentsOf: rgbaRow(luma: 245, width: 4))
+check(
+    RecordListThumbnailQuality.containsSolidBlackBand(
+        bytes: bandBytes,
+        bytesPerPixel: 4,
+        width: 4,
+        height: 7,
+        minBandRows: 4
+    ),
+    "a 4-row black chart band is unpainted"
+)
+check(
+    !RecordListThumbnailQuality.containsSolidBlackBand(
+        bytes: bandBytes,
+        bytesPerPixel: 4,
+        width: 4,
+        height: 7,
+        minBandRows: 5
+    ),
+    "a shorter black run than the chart threshold is kept"
+)
+check(
+    !RecordListThumbnailQuality.containsSolidBlackBand(
+        bytes: [UInt8](repeating: 245, count: 4 * 4 * 6),
+        bytesPerPixel: 4,
+        width: 4,
+        height: 6,
+        minBandRows: 2
+    ),
+    "a light plate has no black band"
+)
+check(
+    RecordListThumbnailQuality.containsSolidBlackBand(
+        bytes: [UInt8](repeating: 0, count: 4 * 4 * 6),
+        bytesPerPixel: 4,
+        width: 4,
+        height: 6,
+        minBandRows: 4
+    ),
+    "a solid black plate is an unpainted band"
+)
 check(
     RecordListThumbnailFile.idPrefix(thumbID) == "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE-",
     "delete uses the workout id prefix"

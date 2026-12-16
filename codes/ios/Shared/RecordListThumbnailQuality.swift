@@ -77,4 +77,45 @@ enum RecordListThumbnailQuality {
         guard count > 0 else { return (0, 1, 0) }
         return (sum / Double(count), Double(dark) / Double(count), maxLuma - minLuma)
     }
+
+    /// True when a vertical run of nearly-black rows is at least `minBandRows` tall.
+    ///
+    /// A failed chart plot or an offscreen blur is a solid black rectangle inside
+    /// an otherwise light plate. Shrinking the whole plate to 64×64 hides that
+    /// band, so the mean-luma check still passes and the black image gets saved.
+    static func containsSolidBlackBand(
+        bytes: [UInt8],
+        bytesPerPixel: Int,
+        width: Int,
+        height: Int,
+        minBandRows: Int,
+        darkFraction: Double = 0.75
+    ) -> Bool {
+        guard bytesPerPixel >= 3, width > 0, height > 0, minBandRows > 0 else { return false }
+        let row = width * bytesPerPixel
+        guard bytes.count >= row * height else { return false }
+        var run = 0
+        for y in 0..<height {
+            var dark = 0
+            var count = 0
+            var x = 0
+            while x < width {
+                let offset = y * row + x * bytesPerPixel
+                let r = Double(bytes[offset]) / 255
+                let g = Double(bytes[offset + 1]) / 255
+                let b = Double(bytes[offset + 2]) / 255
+                let luma = 0.299 * r + 0.587 * g + 0.114 * b
+                if luma <= darkLumaCeiling { dark += 1 }
+                count += 1
+                x += 1
+            }
+            if count > 0, Double(dark) / Double(count) >= darkFraction {
+                run += 1
+                if run >= minBandRows { return true }
+            } else {
+                run = 0
+            }
+        }
+        return false
+    }
 }
