@@ -61,16 +61,15 @@ enum DetailShareLayout {
 
 /// Pixel budget for a share bitmap.
 ///
-/// `UIGraphicsImageRenderer` and `ImageRenderer` return a solid black image once
-/// either side exceeds this many pixels. A full-page share (map, summary, every
-/// chart) is several thousand points tall, so a 3× plate crosses the limit and
-/// the photo library saves black. Screen-height slices stay on screen so Chart
-/// layers paint; one offscreen pass of the whole page does not.
+/// Strips stay on screen so Chart layers paint; one offscreen pass of the whole
+/// page comes back black. The saved plate itself stays at screen scale (3× on
+/// the phone) until its long edge would pass 16384px. An 8192px cap forced a
+/// normal full page down to 1× and the photo looked soft.
 enum DetailShareBitmap {
-    static let maxPixelLength: DetailShareLength = 8192
+    static let maxPixelLength: DetailShareLength = 16384
 
     /// Scale that keeps `pointSize` inside `maxPixel` without exceeding the screen scale.
-    /// Prefers 3×, then 2×, then 1×. Longer pages drop below 1× rather than going black.
+    /// Prefers the screen scale, then 2×, then 1×. Only an extreme page drops below 1×.
     static func renderScale(
         pointSize: DetailShareLength,
         screenScale: DetailShareLength,
