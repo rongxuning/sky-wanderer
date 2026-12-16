@@ -128,6 +128,13 @@ near(
     500,
     "a short plate is one strip"
 )
+let tail = DetailShareBitmap.sliceHeights(contentHeight: 718, maxSlice: 717)
+check(tail.count == 1, "a 1pt tail stays on the previous strip")
+near(tail.first ?? 0, 718, "the 1pt tail is included in the strip height")
+let splitTail = DetailShareBitmap.sliceHeights(contentHeight: 1435, maxSlice: 717)
+check(splitTail.count == 2, "a page just over two slices is two strips")
+check(splitTail.allSatisfy { $0 > 1 }, "no strip is the 1pt tail capture would reject")
+near(splitTail.reduce(0, +), 1435, "folded strips still cover the full height")
 near(
     DetailShareBitmap.maxSlicePoints(screenHeight: 844, pixelScale: 3),
     floor(DetailShareLength(844) * 85 / 100),

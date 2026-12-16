@@ -98,17 +98,25 @@ enum DetailShareBitmap {
     }
 
     /// Point heights of each snapshot strip. The sum equals `contentHeight`.
+    /// A tail of 1pt or less stays on the previous strip. Capturing that tail
+    /// alone yields a 1pt bitmap, which used to abort the whole full-page export.
     static func sliceHeights(
         contentHeight: DetailShareLength,
         maxSlice: DetailShareLength
     ) -> [DetailShareLength] {
         guard contentHeight > 0.5 else { return [] }
         let slice = max(1, maxSlice)
-        if contentHeight <= slice + 0.5 { return [contentHeight] }
+        // One extra point still fits on screen. Splitting it off makes a strip
+        // the snapshot rejects.
+        if contentHeight <= slice + 1 { return [contentHeight] }
         var heights: [DetailShareLength] = []
         var remaining = contentHeight
         while remaining > 0.5 {
             let height = min(slice, remaining)
+            if height <= 1, let last = heights.indices.last {
+                heights[last] += height
+                break
+            }
             heights.append(height)
             remaining -= height
         }

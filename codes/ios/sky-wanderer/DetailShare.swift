@@ -554,7 +554,9 @@ enum DetailShareImage {
             }
             window.drawHierarchy(in: CGRect(origin: .zero, size: size), afterScreenUpdates: true)
         }
-        return image.size.width > 1 && image.size.height > 1 ? image : nil
+        // Height may be exactly 1 when a short tail is captured on its own.
+        // Rejecting that strip used to fail the whole full-page export.
+        return image.size.width > 1 && image.size.height >= 1 ? image : nil
     }
 
     private static func stitch(
