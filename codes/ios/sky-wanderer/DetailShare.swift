@@ -391,11 +391,10 @@ enum DetailShareImage {
     }
 
     private static func flattened(_ image: UIImage, over color: UIColor) -> UIImage? {
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = image.scale
-        format.opaque = true
-        let renderer = UIGraphicsImageRenderer(size: image.size, format: format)
-        return renderer.image { _ in
+        guard image.size.width > 1, image.size.height > 1, image.scale > 0 else { return nil }
+        // The same renderer limit as the plate. A 3× chart stack is taller than
+        // 8192px; redrawing it here used to come back black and fail the export.
+        return plate(size: image.size, scale: image.scale, opaque: true) {
             color.setFill()
             UIBezierPath(rect: CGRect(origin: .zero, size: image.size)).fill()
             image.draw(in: CGRect(origin: .zero, size: image.size))
