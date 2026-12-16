@@ -58,3 +58,68 @@ enum DetailShareLayout {
         min(max(0, requested), max(0, mapHeight), max(0, summaryHeight))
     }
 }
+
+/// Pixel budget for a share bitmap.
+///
+/// `UIGraphicsImageRenderer` and `ImageRenderer` return a solid black image once
+/// either side exceeds this many pixels. A full-page share (map, summary, every
+/// chart) is several thousand points tall, so a 3× plate crosses the limit and
+/// the photo library saves black. Screen-height slices stay on screen so Chart
+/// layers paint; one offscreen pass of the whole page does not.
+enum DetailShareBitmap {
+    static let maxPixelLength: DetailShareLength = 8192
+
+    /// Scale that keeps `pointSize` inside `maxPixel` without exceeding the screen scale.
+    /// Prefers 3×, then 2×, then 1×. Longer pages drop below 1× rather than going black.
+    static func renderScale(
+        pointSize: DetailShareLength,
+        screenScale: DetailShareLength,
+        maxPixel: DetailShareLength = maxPixelLength
+    ) -> DetailShareLength {
+        guard pointSize > 1, screenScale > 0, maxPixel > 1 else { return 1 }
+        let fit = maxPixel / pointSize
+        if screenScale <= fit { return screenScale }
+        if fit >= 2 { return 2 }
+        if fit >= 1 { return 1 }
+        return fit
+    }
+
+    /// Tallest strip, in points, that still fits on screen and inside the pixel budget.
+    /// A strip as tall as the screen still drops the offscreen part of a chart.
+    static func maxSlicePoints(
+        screenHeight: DetailShareLength,
+        pixelScale: DetailShareLength,
+        maxPixel: DetailShareLength = maxPixelLength
+    ) -> DetailShareLength {
+        let screen = screenHeight > 1 ? screenHeight : 844
+        let budget = pixelScale > 0 ? maxPixel / pixelScale : maxPixel
+        let onScreen = floor(screen * 85 / 100)
+        return max(1, min(onScreen, floor(budget)))
+    }
+
+    /// Point heights of each snapshot strip. The sum equals `contentHeight`.
+    /// A tail of 1pt or less stays on the previous strip. Capturing that tail
+    /// alone yields a 1pt bitmap, which used to abort the whole full-page export.
+    static func sliceHeights(
+        contentHeight: DetailShareLength,
+        maxSlice: DetailShareLength
+    ) -> [DetailShareLength] {
+        guard contentHeight > 0.5 else { return [] }
+        let slice = max(1, maxSlice)
+        // One extra point still fits on screen. Splitting it off makes a strip
+        // the snapshot rejects.
+        if contentHeight <= slice + 1 { return [contentHeight] }
+        var heights: [DetailShareLength] = []
+        var remaining = contentHeight
+        while remaining > 0.5 {
+            let height = min(slice, remaining)
+            if height <= 1, let last = heights.indices.last {
+                heights[last] += height
+                break
+            }
+            heights.append(height)
+            remaining -= height
+        }
+        return heights
+    }
+}
