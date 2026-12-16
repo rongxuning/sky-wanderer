@@ -102,20 +102,22 @@ near(
     "negative requested overlap clamps to zero"
 )
 
-// A full-page share at 3× crosses 8192px and the renderer returns black.
-// The chosen scale has to stay inside that pixel budget.
+// A normal full page stays at the phone's 3×. Dropping it to 1× is what made
+// the saved photo soft. Only a page whose 3× long edge passes 16384px steps down.
 near(DetailShareBitmap.renderScale(pointSize: 800, screenScale: 3), 3, "a short plate keeps 3x")
-near(DetailShareBitmap.renderScale(pointSize: 3000, screenScale: 3), 2, "a 3000pt full share drops to 2x")
-near(DetailShareBitmap.renderScale(pointSize: 5000, screenScale: 3), 1, "a 5000pt share uses 1x")
+near(DetailShareBitmap.renderScale(pointSize: 3000, screenScale: 3), 3, "a 3000pt full share stays at 3x")
+near(DetailShareBitmap.renderScale(pointSize: 5000, screenScale: 3), 3, "a 5000pt full share stays at 3x")
+near(DetailShareBitmap.renderScale(pointSize: 6000, screenScale: 3), 2, "a 6000pt share steps down to 2x")
+near(DetailShareBitmap.renderScale(pointSize: 10000, screenScale: 3), 1, "a 10000pt share uses 1x")
 near(
-    DetailShareBitmap.renderScale(pointSize: 10000, screenScale: 3),
-    DetailShareLength(8192) / 10000,
-    "a very long share scales below 1x instead of going black"
+    DetailShareBitmap.renderScale(pointSize: 20000, screenScale: 3),
+    DetailShareLength(16384) / 20000,
+    "an extreme share scales below 1x instead of going black"
 )
 let fullPage: DetailShareLength = 3600
 let fullScale = DetailShareBitmap.renderScale(pointSize: fullPage, screenScale: 3)
-check(fullPage * fullScale <= DetailShareBitmap.maxPixelLength, "full share pixels stay inside 8192")
-check(fullScale < 3, "full share cannot stay at screen scale")
+check(fullPage * fullScale <= DetailShareBitmap.maxPixelLength, "full share pixels stay inside 16384")
+near(fullScale, 3, "a typical full share stays at screen scale")
 
 let slices = DetailShareBitmap.sliceHeights(contentHeight: 3000, maxSlice: 700)
 check(slices.count == 5, "3000pt splits into five strips")

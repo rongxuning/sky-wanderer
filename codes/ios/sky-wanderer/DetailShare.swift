@@ -241,17 +241,13 @@ enum DetailShareImage {
         let chartsHeight = charts?.size.height ?? 0
         let height = map.size.height - overlapUsed + summary.size.height + chartsHeight
         let preferredScale = max(map.scale, summary.scale, charts?.scale ?? 0, 1)
-        // A full-page plate at screen scale is thousands of points tall. Past
-        // 8192 pixels the context is black, which is the image saved to Photos.
+        // Keep the phone's scale. The old 8192px cap turned a normal full page
+        // into a 1× bitmap, which is the soft photo in the library.
         let scale = DetailShareBitmap.renderScale(
             pointSize: max(width, height),
             screenScale: preferredScale
         )
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = scale
-        format.opaque = true
-        let renderer = UIGraphicsImageRenderer(size: CGSize(width: width, height: height), format: format)
-        return renderer.image { _ in
+        return plate(size: CGSize(width: width, height: height), scale: scale, opaque: true) {
             canvasColor.setFill()
             UIBezierPath(rect: CGRect(x: 0, y: 0, width: width, height: height)).fill()
             map.draw(in: CGRect(x: 0, y: 0, width: width, height: map.size.height))
@@ -395,11 +391,10 @@ enum DetailShareImage {
     }
 
     private static func flattened(_ image: UIImage, over color: UIColor) -> UIImage? {
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = image.scale
-        format.opaque = true
-        let renderer = UIGraphicsImageRenderer(size: image.size, format: format)
-        return renderer.image { _ in
+        guard image.size.width > 1, image.size.height > 1, image.scale > 0 else { return nil }
+        // The same renderer limit as the plate. A 3× chart stack is taller than
+        // 8192px; redrawing it here used to come back black and fail the export.
+        return plate(size: image.size, scale: image.scale, opaque: true) {
             color.setFill()
             UIBezierPath(rect: CGRect(origin: .zero, size: image.size)).fill()
             image.draw(in: CGRect(origin: .zero, size: image.size))
@@ -569,11 +564,7 @@ enum DetailShareImage {
         if slices.count == 1 { return slices[0] }
         let height = slices.reduce(CGFloat(0)) { $0 + $1.size.height }
         guard height > 1 else { return nil }
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = scale
-        format.opaque = backdrop != nil
-        let renderer = UIGraphicsImageRenderer(size: CGSize(width: width, height: height), format: format)
-        return renderer.image { _ in
+        return plate(size: CGSize(width: width, height: height), scale: scale, opaque: backdrop != nil) {
             if let backdrop {
                 backdrop.setFill()
                 UIBezierPath(rect: CGRect(x: 0, y: 0, width: width, height: height)).fill()
@@ -583,6 +574,95 @@ enum DetailShareImage {
                 slice.draw(in: CGRect(x: 0, y: y, width: width, height: slice.size.height))
                 y += slice.size.height
             }
+        }
+    }
+
+    /// `UIGraphicsImageRenderer` can return a black image once an edge passes
+    /// 8192px. A 3× full page is taller than that and still sharp, so the tall
+    /// plate is a CPU bitmap. Shorter plates stay on the renderer.
+    private static let rendererPixelEdge: CGFloat = 8192
+
+    private static func plate(
+        size: CGSize,
+        scale: CGFloat,
+        opaque: Bool,
+        draw: () -> Void
+    ) -> UIImage {
+        let pixelW = max(1, Int((size.width * scale).rounded(.up)))
+        let pixelH = max(1, Int((size.height * scale).rounded(.up)))
+        if CGFloat(max(pixelW, pixelH)) <= rendererPixelEdge {
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = scale
+            format.opaque = opaque
+            return UIGraphicsImageRenderer(size: size, format: format).image { _ in draw() }
+        }
+        if let image = cpuPlate(
+            size: size,
+            scale: scale,
+            opaque: opaque,
+            pixelW: pixelW,
+            pixelH: pixelH,
+            draw: draw
+        ) {
+            return image
+        }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = scale
+        format.opaque = opaque
+        return UIGraphicsImageRenderer(size: size, format: format).image { _ in draw() }
+    }
+
+    private static func cpuPlate(
+        size: CGSize,
+        scale: CGFloat,
+        opaque: Bool,
+        pixelW: Int,
+        pixelH: Int,
+        draw: () -> Void
+    ) -> UIImage? {
+        let bytesPerRow = pixelW * 4
+        guard pixelH > 0, bytesPerRow > 0, pixelH <= Int.max / bytesPerRow else { return nil }
+        var bytes = [UInt8](repeating: 0, count: bytesPerRow * pixelH)
+        return bytes.withUnsafeMutableBytes { raw in
+            guard let base = raw.baseAddress,
+                  let context = CGContext(
+                    data: base,
+                    width: pixelW,
+                    height: pixelH,
+                    bitsPerComponent: 8,
+                    bytesPerRow: bytesPerRow,
+                    space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                  ) else { return nil }
+            // UIKit draws in points with the origin at the top.
+            context.translateBy(x: 0, y: CGFloat(pixelH))
+            context.scaleBy(x: scale, y: -scale)
+            context.interpolationQuality = .high
+            if opaque {
+                context.setFillColor(canvasColor.cgColor)
+                context.fill(CGRect(origin: .zero, size: size))
+            }
+            UIGraphicsPushContext(context)
+            draw()
+            UIGraphicsPopContext()
+            // Copy the pixels out. The context's buffer dies with this closure,
+            // and `makeImage` sometimes aliases that buffer.
+            let owned = Data(bytes: base, count: bytesPerRow * pixelH)
+            guard let provider = CGDataProvider(data: owned as CFData) else { return nil }
+            guard let cgImage = CGImage(
+                width: pixelW,
+                height: pixelH,
+                bitsPerComponent: 8,
+                bitsPerPixel: 32,
+                bytesPerRow: bytesPerRow,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                provider: provider,
+                decode: nil,
+                shouldInterpolate: true,
+                intent: .defaultIntent
+            ) else { return nil }
+            return UIImage(cgImage: cgImage, scale: scale, orientation: .up)
         }
     }
 
