@@ -590,6 +590,54 @@ if let mergedClip = clippedBuild.record {
     check(false, "a clipped record with a pause can merge")
 }
 
+var twoPauses = record(
+    id: idA,
+    start: t0,
+    end: t0.addingTimeInterval(3000),
+    distance: 6000,
+    pauses: [
+        WorkoutPause(startSecond: 600, endSecond: 900),
+        WorkoutPause(startSecond: 1800, endSecond: 2100)
+    ]
+)
+twoPauses.trainingDurationSeconds = 2400
+let twoPauseTail = record(
+    id: idB,
+    start: t0.addingTimeInterval(3100),
+    end: t0.addingTimeInterval(3700),
+    distance: 1000
+)
+if let mergedPauses = WorkoutMerge.build(
+    records: [twoPauses, twoPauseTail],
+    sport: .outdoorRunning,
+    forceLongGap: false
+).record {
+    let curve = mergedPauses.distanceProgress
+    check(curve.map(\.second) == curve.map(\.second).sorted(), "two pauses keep the distance curve ordered")
+    let firstHold = curve.first { abs($0.second - 600) < 0.01 }?.value
+    let firstEnd = curve.first { abs($0.second - 900) < 0.01 }?.value
+    let secondHold = curve.first { abs($0.second - 1800) < 0.01 }?.value
+    let secondEnd = curve.first { abs($0.second - 2100) < 0.01 }?.value
+    check(
+        firstHold != nil && firstEnd != nil && abs((firstHold ?? 0) - (firstEnd ?? 1)) < 1,
+        "the first pause holds its own distance"
+    )
+    check(
+        secondHold != nil && secondEnd != nil && abs((secondHold ?? 0) - (secondEnd ?? 1)) < 1,
+        "the later pause holds its own distance"
+    )
+    check(
+        (secondHold ?? 0) > (firstEnd ?? 0) + 1,
+        "the later pause does not reuse the earlier pause distance, got \(secondHold ?? -1) after \(firstEnd ?? -1)"
+    )
+    check(
+        abs((curve.last?.value ?? -1) - mergedPauses.distanceMeters) < 1,
+        "two pauses still end on the merged distance"
+    )
+} else {
+    check(false, "a record with two pauses can merge")
+}
+
 if failures.isEmpty {
     print("workout-merge-check: ok")
 } else {

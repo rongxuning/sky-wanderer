@@ -409,10 +409,13 @@ enum WorkoutMerge {
     /// Holds distance still across a pause when the stored curve kept rising through it.
     /// A pause that reaches the end keeps the original final distance.
     static func flattened(_ curve: [SeriesPoint], pauses: [WorkoutPause]) -> [SeriesPoint] {
-        var points = curve
-        let finalSecond = curve.last?.second
-        let finalValue = curve.last?.value
-        for pause in pauses where pause.endSecond > pause.startSecond {
+        var points = curve.sorted { $0.second < $1.second }
+        let finalSecond = points.last?.second
+        let finalValue = points.last?.value
+        let orderedPauses = pauses
+            .filter { $0.endSecond > $0.startSecond }
+            .sorted { $0.startSecond < $1.startSecond }
+        for pause in orderedPauses {
             guard curveRises(during: pause, points: points) else { continue }
             let startValue = curveValue(points, at: pause.startSecond)
             let reachesEnd = finalSecond.map { pause.endSecond >= $0 - 0.000_1 } ?? false
@@ -420,6 +423,7 @@ enum WorkoutMerge {
             points.removeAll { $0.second > pause.startSecond && $0.second < pause.endSecond }
             upsert(&points, second: pause.startSecond, value: hold)
             upsert(&points, second: pause.endSecond, value: hold)
+            points.sort { $0.second < $1.second }
         }
         if let finalSecond, let finalValue, let last = points.last, last.value + 0.01 < finalValue {
             upsert(&points, second: finalSecond, value: finalValue)
