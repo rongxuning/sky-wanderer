@@ -484,6 +484,49 @@ check(
     "an unstamped point after a leading pause stays when that moving time is kept"
 )
 
+var curvePaused = record(
+    id: idA,
+    start: t0,
+    end: t0.addingTimeInterval(2400),
+    distance: 4000,
+    pauses: [WorkoutPause(startSecond: 0, endSecond: 1800)],
+    route: (0..<5).map { index in
+        GeoPoint(latitude: 31.30 + Double(index) * 0.01, longitude: 121.50, altitude: 4, timestamp: nil)
+    }
+)
+curvePaused.trainingDurationSeconds = 600
+let curveTail = record(
+    id: idB,
+    start: t0.addingTimeInterval(2500),
+    end: t0.addingTimeInterval(3100),
+    distance: 1000
+)
+if let mergedPaused = WorkoutMerge.build(
+    records: [curvePaused, curveTail],
+    sport: .outdoorRunning,
+    forceLongGap: false
+).record {
+    let storedStart = mergedPaused.distanceProgress.first { abs($0.second - 0) < 0.01 }?.value
+    let storedEnd = mergedPaused.distanceProgress.first { abs($0.second - 1800) < 0.01 }?.value
+    check(
+        storedStart != nil && storedEnd != nil && abs((storedEnd ?? 0) - (storedStart ?? 1)) < 1,
+        "a merged distance curve stays flat during a pause"
+    )
+    let cover = record(
+        id: idC,
+        start: mergedPaused.start.addingTimeInterval(-60),
+        end: mergedPaused.start.addingTimeInterval(1800),
+        distance: 200
+    )
+    let again = WorkoutMerge.build(records: [cover, mergedPaused], sport: .outdoorRunning, forceLongGap: false)
+    check(
+        again.track.contains { abs($0.latitude - 31.31) < 0.000_01 },
+        "a later merge keeps unstamped points that fall after the stored pause"
+    )
+} else {
+    check(false, "a paused record with a linear curve can merge")
+}
+
 if failures.isEmpty {
     print("workout-merge-check: ok")
 } else {

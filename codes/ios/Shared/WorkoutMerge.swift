@@ -179,8 +179,8 @@ enum WorkoutMerge {
         }
         heartSeries = heartSeries.sorted { $0.second < $1.second }
         cadenceSeries = cadenceSeries.sorted { $0.second < $1.second }
-        let curve = collapseDistance(distancePoints)
         let mergedPauses = WorkoutPause.merged(pauses)
+        let curve = flattened(collapseDistance(distancePoints), pauses: mergedPauses)
         let splits = HealthSeries.splits(
             distanceProgress: curve,
             pauses: mergedPauses,
@@ -384,12 +384,11 @@ enum WorkoutMerge {
     }
 
     /// Wall-clock second for a fraction of the route. A distance curve places the
-    /// fraction on that curve; otherwise the fraction walks moving time and skips pauses.
+    /// fraction on that curve unless the curve gains distance during a recorded pause.
+    /// Otherwise the fraction walks moving time and skips pauses.
     static func second(atDistanceFraction fraction: Double, record: WorkoutRecord) -> Double {
         let clamped = min(1, max(0, fraction))
-        let points = record.distanceProgress
-            .filter { $0.second.isFinite && $0.value.isFinite }
-            .sorted { $0.second < $1.second }
+        let points = usableCurve(record)
         if let first = points.first, let last = points.last, last.value > first.value {
             let target = first.value + (last.value - first.value) * clamped
             if target <= first.value { return first.second }
@@ -405,6 +404,56 @@ enum WorkoutMerge {
             return left.second + (right.second - left.second) * portion
         }
         return wallSecond(forMovingFraction: clamped, record: record)
+    }
+
+    /// Holds distance still across a pause when the stored curve kept rising through it.
+    static func flattened(_ curve: [SeriesPoint], pauses: [WorkoutPause]) -> [SeriesPoint] {
+        var points = curve
+        for pause in pauses where pause.endSecond > pause.startSecond {
+            let startValue = curveValue(points, at: pause.startSecond)
+            let endValue = curveValue(points, at: pause.endSecond)
+            guard endValue > startValue + 0.01 else { continue }
+            points.removeAll { $0.second > pause.startSecond && $0.second < pause.endSecond }
+            upsert(&points, second: pause.startSecond, value: startValue)
+            upsert(&points, second: pause.endSecond, value: startValue)
+        }
+        return points.sorted { $0.second < $1.second }
+    }
+
+    private static func usableCurve(_ record: WorkoutRecord) -> [SeriesPoint] {
+        let points = record.distanceProgress
+            .filter { $0.second.isFinite && $0.value.isFinite }
+            .sorted { $0.second < $1.second }
+        guard points.count >= 2 else { return [] }
+        for pause in record.pauseIntervals where pause.endSecond > pause.startSecond {
+            let startValue = curveValue(points, at: pause.startSecond)
+            let endValue = curveValue(points, at: pause.endSecond)
+            if endValue > startValue + 0.01 { return [] }
+        }
+        return points
+    }
+
+    private static func curveValue(_ points: [SeriesPoint], at second: Double) -> Double {
+        guard let first = points.first, let last = points.last else { return 0 }
+        if second <= first.second { return first.value }
+        if second >= last.second { return last.value }
+        guard let upper = points.firstIndex(where: { $0.second >= second }), upper > 0 else {
+            return last.value
+        }
+        let left = points[upper - 1]
+        let right = points[upper]
+        let span = right.second - left.second
+        guard span > 0 else { return right.value }
+        let portion = (second - left.second) / span
+        return left.value + (right.value - left.value) * portion
+    }
+
+    private static func upsert(_ points: inout [SeriesPoint], second: Double, value: Double) {
+        if let index = points.firstIndex(where: { abs($0.second - second) < 0.000_1 }) {
+            points[index] = SeriesPoint(second: second, value: value)
+        } else {
+            points.append(SeriesPoint(second: second, value: value))
+        }
     }
 
     static func wallSecond(forMovingFraction fraction: Double, record: WorkoutRecord) -> Double {
@@ -635,9 +684,7 @@ enum WorkoutMerge {
 
     static func progress(_ record: WorkoutRecord, at date: Date) -> Double {
         let second = date.timeIntervalSince(record.start)
-        let points = record.distanceProgress
-            .filter { $0.second.isFinite && $0.value.isFinite }
-            .sorted { $0.second < $1.second }
+        let points = usableCurve(record)
         guard let first = points.first, let last = points.last else {
             let total = movingSeconds(record, from: 0, to: record.elapsedDuration)
             guard total > 0 else { return 0 }
