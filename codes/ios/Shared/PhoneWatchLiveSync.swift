@@ -387,16 +387,15 @@ enum WatchLocationBacklog {
 }
 
 /// Whether the phone should treat a watch `sessionActive` push as a killed-process resume.
-/// GPS → GO arming is still waiting for the user. That push is prewarm, not a live workout.
+/// Prewarm omits `sessionActive`, so a true mark means the phone had already joined GO.
+/// GPS arming must not swallow that mark: the user may tap 开始 before the push arrives.
 enum PhoneWatchUnownedResume {
     static func shouldOpenLive(
         sessionActive: Bool?,
-        phoneArming: Bool,
         liveSessionOpen: Bool,
         closingHealthSession: Bool
     ) -> Bool {
         guard sessionActive == true else { return false }
-        if phoneArming { return false }
         if liveSessionOpen { return false }
         if closingHealthSession { return false }
         return true

@@ -190,25 +190,14 @@ check(WatchLocationBacklog.trailRange(count: 50, acknowledged: 49) == 0..<0, "no
 check(
     PhoneWatchUnownedResume.shouldOpenLive(
         sessionActive: true,
-        phoneArming: true,
-        liveSessionOpen: false,
-        closingHealthSession: false
-    ) == false,
-    "GPS/GO arming does not resume an unowned watch push"
-)
-check(
-    PhoneWatchUnownedResume.shouldOpenLive(
-        sessionActive: true,
-        phoneArming: false,
         liveSessionOpen: false,
         closingHealthSession: false
     ),
-    "killed phone resumes a watch workout that is already live"
+    "a live watch mark resumes even if the start page is already arming"
 )
 check(
     PhoneWatchUnownedResume.shouldOpenLive(
         sessionActive: nil,
-        phoneArming: false,
         liveSessionOpen: false,
         closingHealthSession: false
     ) == false,
@@ -217,7 +206,6 @@ check(
 check(
     PhoneWatchUnownedResume.shouldOpenLive(
         sessionActive: true,
-        phoneArming: false,
         liveSessionOpen: true,
         closingHealthSession: false
     ) == false,

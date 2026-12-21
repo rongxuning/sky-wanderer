@@ -101,7 +101,6 @@ final class PhoneAppState: ObservableObject {
     private func resumeWatchWorkout(from reading: PhoneWatchSensorPush.Reading) {
         guard PhoneWatchUnownedResume.shouldOpenLive(
             sessionActive: reading.sessionActive,
-            phoneArming: WatchLink.shared.phoneArming,
             liveSessionOpen: activeSession.map { $0.phase != .finished } ?? false,
             closingHealthSession: isClosingHealthSession
         ) else { return }

@@ -38,7 +38,6 @@ final class StartGPSController: ObservableObject {
         self.outdoor = outdoor
         self.sport = sport
         phase = .acquiring
-        WatchLink.shared.setPhoneArming(true)
         progress = 0
         heartRecognized = false
         phoneAccuracy = phoneAccuracyMeters
@@ -91,12 +90,9 @@ final class StartGPSController: ObservableObject {
         // Always stop listening; clear BPM only when abandoning the arming.
         WatchLink.shared.endPrewarmHeartListen(clearBPM: notifyWatch)
         if notifyWatch {
-            WatchLink.shared.setPhoneArming(false)
             WatchLink.shared.endGPSWarmup()
             WatchWorkoutBridge.cancelPrewarm()
         }
-        // GO leaves arming set until LiveSession attaches the watch stream.
-        // Clearing it here would let a late prewarm push open live before GO finishes.
         phase = .idle
         progress = 0
     }

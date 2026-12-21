@@ -362,8 +362,13 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
     /// `.ended` waits briefly so a finish/abort message can win over a phone crash.
     private var remoteEndGrace: Task<Void, Never>?
 
+    /// True while `begin` is authorizing or creating the session. A second
+    /// `startWatchApp` must not schedule another `begin` that clears an early GO join.
+    private var beginInFlight = false
+
     func start(_ configuration: HKWorkoutConfiguration) {
-        guard session == nil else { return }
+        guard session == nil, !beginInFlight else { return }
+        beginInFlight = true
         Task { @MainActor in
             await self.begin(configuration)
         }
@@ -371,12 +376,14 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
 
     @MainActor
     private func begin(_ configuration: HKWorkoutConfiguration) async {
+        defer { beginInFlight = false }
         guard session == nil else { return }
         savedHealthID = nil
         savedSession = nil
         finishing = false
         abortRequested = false
-        phoneJoinedLive = false
+        // Keep a join that arrived after this launch and before the session exists.
+        // Resetting here dropped GO when the phone snapshot beat authorization.
         mirrorDetached = false
         distanceOffset = 0
         stepsOffset = 0
@@ -398,6 +405,9 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
             builder.delegate = self
             self.session = session
             self.builder = builder
+            if phoneJoinedLive {
+                publishJoinedSession()
+            }
             // Stamp before collection. A workout saved without IndoorWorkout shows a
             // blank icon in 健身「训练与练习」 even when 摘要 already has the App Icon.
             // The glyph itself is the watch App Icon; the phone reads the companion-settings size.
@@ -447,6 +457,7 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
         collecting = false
         finishing = false
         abortRequested = false
+        phoneJoinedLive = false
         if !saved {
             savedHealthID = nil
             savedSession = nil
@@ -679,9 +690,15 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
     func notePhoneJoinedLive() {
         let firstJoin = !phoneJoinedLive
         phoneJoinedLive = true
-        // Tell the phone this is a live workout now, even before the next builder sample.
-        // A process kill right after GO can then resume from `sessionActive`.
+        // Session may still be authorizing. `begin` publishes the mark once it exists.
         guard firstJoin, session != nil else { return }
+        publishJoinedSession()
+    }
+
+    /// Tell the phone this is a live workout, even before the next builder sample.
+    /// A process kill right after GO can then resume from `sessionActive`.
+    @MainActor
+    private func publishJoinedSession() {
         var push = lastPushed
         push.sessionActive = true
         push.sessionSportRaw = sportKind.rawValue
@@ -730,6 +747,7 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
         collecting = false
         finishing = false
         abortRequested = false
+        phoneJoinedLive = false
         // Keep `savedHealthID` and `savedSession`. The phone's abort often arrives after
         // these live refs are gone, and it still needs the UUID resent.
         let endedAt = startedAt

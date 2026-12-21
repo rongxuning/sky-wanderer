@@ -54,14 +54,6 @@ final class WatchLink: NSObject, WCSessionDelegate, PhoneWatchLiveSink {
     @MainActor var onSensorReading: ((PhoneWatchSensorPush.Reading) -> Void)?
     /// Watch is still in a workout and this phone has no live session (process was killed).
     @MainActor var onUnownedWatchWorkout: ((PhoneWatchSensorPush.Reading) -> Void)?
-    /// True from 开始 through GPS/GO, until LiveSession owns the watch stream.
-    /// Unowned `sessionActive` pushes in this window must not open the live screen.
-    @MainActor private(set) var phoneArming = false
-
-    @MainActor
-    func setPhoneArming(_ arming: Bool) {
-        phoneArming = arming
-    }
     /// Watch ended the workout this phone was showing.
     @MainActor var onWatchWorkoutEnded: ((TimeInterval?) -> Void)?
     /// Heart-rate zone profile from the watch (zone-only userInfo / message).

@@ -368,7 +368,6 @@ final class LiveSession: ObservableObject {
         WatchLink.shared.onSensorReading = { [weak self] reading in
             self?.applySensorPush(reading)
         }
-        WatchLink.shared.setPhoneArming(false)
         #endif
     }
 
