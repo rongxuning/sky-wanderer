@@ -213,7 +213,9 @@ check(!merged.resolvedSplits.isEmpty, "splits come from the merged distance curv
 
 - [ ] **Step 3: 实现拼接**
 
-每个保留片段写入两端距离锚点，再写入窗口内部点。全部点汇总后按 `second` 排序，同秒时锚点优先。其它序列只保留归属该存活段的点，时间改成相对合并 `start` 的秒。源记录自己的暂停按同样偏移平移，再与间隔暂停一起交给 `WorkoutPause.merged`。用 `HealthSeries.splits` 重算 `splits`，调用时 `laps` 传空数组。
+每个保留片段写入两端距离锚点，再写入窗口内部点。全部点汇总后按 `second` 排序，同秒时锚点优先。其它序列只保留归属该存活段的点，时间改成相对合并 `start` 的秒。源暂停先裁进该源的保留窗口，窗口外的丢掉，跨边界的截断，再平移到合并时间轴，并与间隔暂停一起交给 `WorkoutPause.merged`。检查里放一条「后一段的暂停落在被裁掉的前缀里」，断言合并后的 `pauseIntervals` 不含这段，且前一段的 `resolvedSplits` 不因此变短。用 `HealthSeries.splits` 重算 `splits`，调用时 `laps` 传空数组。
+
+心率覆盖不完整时，按方案 §7.1 给只有平均心率的保留训练时段补点，间隔不超过 15 秒，暂停里不补。检查：前一段有序列、后一段只有平均心率 160，合并后 `sessionLoad` 大于「只按前一段序列计算」的负荷，且 `resolvedAverageHeartRate` 落在两段心率之间。
 
 - [ ] **Step 4: 跑检查通过**
 
@@ -285,7 +287,9 @@ check(mergedScore != sourceSum, "session score is not the sum of source scores")
 
 - [ ] **Step 3: 实现字段与 Codable**
 
-`Models.swift` 的 `WorkoutRecord`、`CodingKeys`、`init(from:)`、`encode(to:)` 都加上 `mergedFromIDs`。`thresholdPaceMarked` 按方案：任一存活源为真，且合并后主类型仍是跑步类，则为真。`conditions` 用 `WorkoutConditions.merging` 从早到晚折叠。`plannedRouteID` 仅在存活源全部相同且非空时保留。
+`Models.swift` 的 `WorkoutRecord`、`CodingKeys`、`init(from:)`、`encode(to:)` 都加上 `mergedFromIDs`。`thresholdPaceMarked` 按方案第 5.1 节：全部存活源运动类型相同、用户没有改主类型、且至少一条为真时才保留。跨类型或用户改了主类型则为假。`conditions` 用 `WorkoutConditions.merging` 从早到晚折叠。`plannedRouteID` 仅在存活源全部相同且非空时保留。
+
+爬升：有海拔的段用 `RouteClimb`。无海拔且未裁剪的段用源 `elevationGainMeters`。无海拔且被裁剪的段，按保留训练时长 / 源训练时长缩小源爬升。检查里让后一段与前一段重叠，后一段没有海拔，断言合并爬升小于「前一段爬升 + 后一段未缩小的源爬升」。
 
 - [ ] **Step 4: 跑检查通过，并跑旧解码检查**
 
@@ -345,10 +349,12 @@ mutating func replaceWorkouts(removing ids: [UUID], with merged: WorkoutRecord) 
 顺序固定为：
 
 1. `WorkoutMerge.build` 失败则返回 `nil`，不改库。
-2. `WorkoutTrackStore.save` 新轨迹。失败则返回，源记录不动。
+2. 合并轨迹非空时才调用 `WorkoutTrackStore.save`。空轨迹跳过保存，`routeTrackFilename` 保持 `nil`，合并继续。点数组非空但保存失败时返回，源记录不动。
 3. 内存中插入合并记录，删除源记录，把源轨迹排入现有 `pendingTrackSidecarDeletes`。
 4. 调用与 `deleteWorkout` 相同的持久化路径。落盘成功后由现有清理删除源轨迹。
-5. 新记录插入失败时删除刚写入的新轨迹文件。
+5. 新记录插入失败时，若写过新轨迹文件则删除它。
+
+检查里合并两条没有轨迹点的室内跑，断言成功且新记录的 `route` 为空。
 
 `addWorkout` 会拒绝 `.sample`，合并结果不得使用该 origin。合并期间 `isMerging = true`，`importFromApple` 开头若已在合并则返回。
 
@@ -430,6 +436,7 @@ git commit -am "feat: select record cards for merge from the list tool rail"
 
 - 两段首尾相接，合并后距离和训练时长为两段之和
 - 中间空档在预览里显示为暂停
+- 两条没有轨迹的室内记录可以合并
 - 合并后打开详情，轨迹、分段、负荷、评分与列表一致
 - 下拉刷新后，被删的健康记录和本地记录都不会回来
 - 修改「我的 → 心率区间」后，合并记录的负荷随之变化

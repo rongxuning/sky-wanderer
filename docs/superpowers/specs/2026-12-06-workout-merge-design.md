@@ -259,11 +259,11 @@ kept(B) = [10:30, 10:50]   // 有效 start 前移；end 不变
 | --- | --- |
 | `distanceMeters` | 各存活源在 `kept` 上的距离增量之和（§4.2 的 `Δ`）；合并后的 `distanceProgress` 终点应与该合计一致 |
 | `energyKilocalories` | 各存活片段按 §4.2 相加 |
-| `elevationGainMeters` | 有海拔的存活轨迹段分别用 `RouteClimb.choose` + `RouteClimb.totals` 计算，再把各段爬升相加。间隔两端在拼接数组里是相邻点，不能对整条拼接轨迹跑一次 `RouteClimb`，否则空档两侧的海拔差会被算进爬升。某段没有可用海拔时，该段退回源记录上的爬升 |
-| `averageHeartRate` / `averageCadence` | 用合并后序列重算；无序列则按各存活源 `trainingDuration` 加权平均 |
+| `elevationGainMeters` | 有海拔的存活轨迹段分别用 `RouteClimb.choose` + `RouteClimb.totals` 计算，再把各段爬升相加。间隔两端在拼接数组里是相邻点，不能对整条拼接轨迹跑一次 `RouteClimb`，否则空档两侧的海拔差会被算进爬升。某段没有可用海拔时：该段若未被裁剪，用源记录的 `elevationGainMeters`；该段若被裁剪，按保留训练时长占源训练时长的比例缩小源爬升。禁止把未裁剪的源爬升加进已裁掉一部分的合并结果 |
+| `averageHeartRate` / `averageCadence` | 每个有训练时长的存活段都有对应序列时，用合并后序列重算。任一段只有平均值、没有序列时，不能只拿已有序列去平均，否则 `resolvedAverageHeartRate` 会丢掉只有平均值的那一段。心率的补齐规则见 §7.1；步频在部分缺失时按各存活段训练时长加权平均，写入 `averageCadence` |
+| `thresholdPaceMarked` | 仅当全部存活源运动类型相同、用户没有改主类型、且至少一条存活源为 `true` 时保留 `true`。跨类型或用户改了主类型则为 `false`。预览提示「阈值配速标记会按合并结果保留或取消」 |
 | `aerobicRecoveryHeartRate` | 仅当**时间上最后一条存活段的 `end` 等于 `merged.end`**（结束时刻未被裁掉）时，取该条的非 0 值；否则 `0`。更早各段结束后的心率已经不是这次合并的结束恢复 |
 | `heartRateRecovery` | 同上：结束时刻保留时，原样拷贝最后一条存活段的恢复曲线（`second` 相对 `end`，不必重映射）。结束被裁掉则置空。禁止把各段恢复曲线接到训练心率里 |
-| `thresholdPaceMarked` | 任一存活源为 `true` 且合并后仍是一次连续跑步类训练时置 `true`；跨类型或用户改了主类型则 `false`。预览提示「阈值配速标记会按合并结果保留或取消」 |
 | `vo2Max` | 取最后一条存活段的非 0；全 0 则 0 |
 | `trainingDurationSeconds` | 各存活段训练时长之和 |
 | `start` / `end` | 见第 4 节 |
@@ -297,7 +297,7 @@ kept(B) = [10:30, 10:50]   // 有效 start 前移；end 不变
 
 ### 5.3 暂停与计圈
 
-- 各源 `pauseIntervals`：秒数加上 `source.start − merged.start`，再并入间隔暂停，最后 `WorkoutPause.merged`  
+- 各源 `pauseIntervals` 先裁进该源的保留窗口：窗口外的暂停丢掉，跨过窗口边界的暂停截到边界内。然后再把秒数改成相对 `merged.start`，并入间隔暂停，最后 `WorkoutPause.merged`。被裁掉的重叠段里的暂停不能落到前一条存活段上，否则 `resolvedSplits` 会把仍在训练的时间算成暂停  
 - **`lapMarks` 首版一律置空 `[]`。**  
   现网 `HealthSeries.splits` / `resolvedSplits` **优先**用「等距 1 km 的 lapMarks」切段，再才用 `distanceProgress`。若只平移保留旧 lap，详情分段会继续跟各源旧时间戳走，与「按合并距离曲线重算」矛盾。  
   清空 lap 后，分段只由合并后的 `distanceProgress` + pause 决定。二期若要保留「手动计圈事件」，需另字段或改 `resolvedSplits` 优先级，不在首版范围。
@@ -329,7 +329,7 @@ kept(B) = [10:30, 10:50]   // 有效 start 前移；end 不变
 1. 按时间序读取各源 `WorkoutTrackStore.points(for:)`  
 2. 过滤重叠丢弃窗内的点（有 `timestamp` 用时间戳；无则按点序与墙钟线性估算——无 timestamp 时保守：**整段保留并在预览提示「部分轨迹缺时间戳，重叠处可能重复」**）  
 3. 间隔处**不插入插值点**（避免假路径穿过城区）  
-4. 写入新 id 的旁路文件；`route = summarize(full, 64)`；`routePointCount = full.count`；`routeTrackFilename` 指向新文件  
+4. 拼出的点非空时写入新 id 的旁路文件；`route = summarize(full, 64)`；`routePointCount = full.count`；`routeTrackFilename` 指向新文件。点为空时不调用 `save`，`route` 为空，`routeTrackFilename` 为 `nil`  
 5. 删除源记录时删除旧旁路文件（走现有 `deleteWorkout`）
 
 ### 6.2 列表缩略图
@@ -373,8 +373,9 @@ merged.sessionLoad
 
 区间来自用户在「我的 → 心率区间」保存的资料：最大心率百分比、储备心率，或乳酸阈。乳酸阈为七区时，后三区权重都是 5，不能再按固定最大心率 190、五区 1…5 去手算。
 
-- 有合并后 HR 序列 → 按该资料的区停留计点（暂停/间隔不计入）  
-- 仅有平均心率 → 训练分钟 × 该资料下的区权重  
+- 每个有训练时长的存活段都有心率序列 → 按该资料的区停留计点（暂停/间隔不计入）  
+- 全部存活段都没有序列、只有平均心率 → 训练分钟 × 该资料下的区权重  
+- 一部分存活段有序列、另一部分只有平均心率 → 现网 `sessionLoad` 只要序列能算出区时间，就不再用平均心率。因此合并时必须给「只有平均心率」的保留训练时段补点：在该段保留窗口内，按不超过 15 秒的间隔写入该段平均心率，暂停时段不补。补点后整段训练都能进入区时间，列表负荷和 `resolvedAverageHeartRate` 才包含这些时段。预览写明「部分记录只有平均心率，这些时段按该平均值计入」。补点只用于合并结果，不改源记录  
 - 都无 → 0
 
 用户之后改心率区间，合并结果的负荷会跟着变，和其它记录一致。预览必须用当时已保存的资料，不能写死草稿档。
@@ -434,12 +435,12 @@ var mergedFromIDs: [UUID]? = nil
 现网删除已经是：先从内存去掉记录，把轨迹文件排入 `pendingTrackSidecarDeletes`，`phone.json` 落盘成功后再删旁路文件。合并按同样顺序：
 
 1. 先 `WorkoutMerge.build` 得到内存中的新记录与全量轨迹（失败则不改盘）  
-2. `WorkoutTrackStore.save` 新轨迹  
+2. 轨迹非空时调用 `WorkoutTrackStore.save`。`save` 在点数组为空时也返回 `nil`，所以无轨迹（室内、力量、只有起点）要跳过保存，`route` 留空，`routeTrackFilename` 为 `nil`，合并继续。只有点数组非空而保存失败时，才中止并保持源记录不变  
 3. 把新记录写入数据库并排队持久化  
 4. 对每个源调用现有删除路径：从库中移除、登记 denylist、把**源**轨迹排入待删列表。在新库落盘之前，源轨迹文件必须还在  
 5. 落盘成功后由现有清理逻辑删除源轨迹，并 `RecordMapThumbnails.forget` 源 id  
 6. 若 3 已发布而 4 部分失败：留下新记录 + 残余源；源轨迹仍在，可重试删除。日志记录  
-7. 若 2 成功而新记录未能进入数据库：删除刚写的新轨迹文件，源记录不动  
+7. 若新轨迹已写入而新记录未能进入数据库：删除刚写的新轨迹文件，源记录不动。没有写轨迹文件时，这一步不用删文件  
 
 合并过程中挡住 `importFromApple` 与再次合并（`isMerging`）。不引入 SQLite 事务。
 
@@ -517,6 +518,11 @@ var mergedFromIDs: [UUID]? = nil
 6c. 边界瞬与同秒去重一律归先到源；距离两端锚点 + 内部点汇齐后按秒排序，`.last` = `distanceMeters`  
 7. HR 序列拼接后，在**指定** `HeartRateZoneProfile` 下 `sessionLoad` 与按该资料手算的区时间一致；换乳酸阈七区资料后负荷跟着变  
 7b. 稀释到点距大于 30 秒的长心率序列拼接后，负荷仍大于 0  
+7c. 一段有心率序列、另一段只有平均心率 → 合并负荷包含后一段的训练时间，平均心率也计入该段平均值  
+7d. 后一段在重叠前缀里有暂停 → 该暂停不出现在合并结果里，前一段对应时间的分段不被算成暂停  
+7e. 无 GPS 的两条室内记录可以合并，`routeTrackFilename` 为空  
+7f. 被裁剪且无海拔的一段，爬升按保留时长比例缩小，而不是加上整段源爬升  
+7g. 户外跑与步行合并，或用户改了主类型 → `thresholdPaceMarked` 为 false  
 8. `distanceProgress` 偏移后单调；`lapMarks` 为空；`resolvedSplits` 跟曲线而非旧 lap  
 9. 轨迹点时间戳过滤重叠窗  
 10. 三源乱序输入 → 按 §4.0 排序键结果稳定  
