@@ -21,6 +21,79 @@ enum WorkoutMerge {
         scan(records).survivors
     }
 
+    struct Preview {
+        var survivors: [Survivor]
+        var gapSeconds: [TimeInterval]
+        var pauseIntervals: [WorkoutPause]
+        var warnings: [String]
+        var blockedReason: String?
+        var sportConflict: Bool
+        var suggestedSport: SportKind
+        var mergedStart: Date?
+        var mergedEnd: Date?
+    }
+
+    static func preview(records: [WorkoutRecord], forceLongGap: Bool) -> Preview {
+        let scanned = scan(records)
+        let survivors = scanned.survivors
+        let sports = Set(scanned.ordered.filter { record in
+            survivors.contains { $0.sourceID == record.id }
+        }.map(\.sport))
+        let suggested = suggestedSport(in: scanned.ordered, survivors: survivors)
+        var gaps: [TimeInterval] = []
+        var pauses: [WorkoutPause] = []
+        var warnings: [String] = []
+        var blocked: String?
+        if survivors.count < 2 {
+            blocked = "至少需要 2 条可以合并的记录"
+        }
+        let mergedStart = survivors.map(\.start).min()
+        if survivors.count >= 2, let mergedStart {
+            for index in 0..<(survivors.count - 1) {
+                let gap = survivors[index + 1].start.timeIntervalSince(survivors[index].end)
+                gaps.append(gap)
+                guard gap > gapIgnoreSeconds else { continue }
+                let startSecond = survivors[index].end.timeIntervalSince(mergedStart)
+                let endSecond = survivors[index + 1].start.timeIntervalSince(mergedStart)
+                pauses.append(WorkoutPause(startSecond: startSecond, endSecond: endSecond))
+                let minutes = Int((gap / 60).rounded())
+                if gap > gapBlockSeconds && !forceLongGap {
+                    blocked = "中间空档超过 2 小时，暂不合并"
+                } else if gap > gapWarnSeconds {
+                    warnings.append("中间空档约 \(minutes) 分钟，可能是两趟训练，将记为暂停")
+                } else {
+                    warnings.append("中间空档约 \(minutes) 分钟，将记为暂停")
+                }
+            }
+        }
+        if sports.count > 1 {
+            warnings.append("运动类型不同，合并后为「\(suggested.title)」")
+        }
+        return Preview(
+            survivors: survivors,
+            gapSeconds: gaps,
+            pauseIntervals: WorkoutPause.merged(pauses),
+            warnings: warnings,
+            blockedReason: blocked,
+            sportConflict: sports.count > 1,
+            suggestedSport: suggested,
+            mergedStart: mergedStart,
+            mergedEnd: survivors.map(\.end).max()
+        )
+    }
+
+    static func suggestedSport(in records: [WorkoutRecord], survivors: [Survivor]) -> SportKind {
+        let ids = Set(survivors.map(\.sourceID))
+        let pool = records.filter { ids.contains($0.id) }
+        let ranked = pool.sorted { lhs, rhs in
+            if lhs.trainingDuration != rhs.trainingDuration {
+                return lhs.trainingDuration > rhs.trainingDuration
+            }
+            return lhs.start < rhs.start
+        }
+        return ranked.first?.sport ?? .other
+    }
+
     struct Scan {
         var ordered: [WorkoutRecord]
         var survivors: [Survivor]

@@ -132,6 +132,42 @@ check(
     "an ignored sliver does not occupy the next record"
 )
 
+let gapFirst = record(id: idA, start: t0, end: t0.addingTimeInterval(1800), distance: 5000)
+let gapSecond = record(
+    id: idB,
+    start: t0.addingTimeInterval(1800 + 600),
+    end: t0.addingTimeInterval(1800 + 600 + 1200),
+    distance: 3000
+)
+let gapPreview = WorkoutMerge.preview(records: [gapFirst, gapSecond], forceLongGap: false)
+check(gapPreview.blockedReason == nil, "a ten minute gap can merge")
+check(
+    gapPreview.pauseIntervals.contains { abs(($0.endSecond - $0.startSecond) - 600) < 0.5 },
+    "the gap becomes a pause"
+)
+
+let late = record(
+    id: idB,
+    start: t0.addingTimeInterval(1800 + 3 * 3600),
+    end: t0.addingTimeInterval(1800 + 3 * 3600 + 1200),
+    distance: 3000
+)
+let blockedPreview = WorkoutMerge.preview(records: [gapFirst, late], forceLongGap: false)
+check(blockedPreview.blockedReason != nil, "a gap over two hours is blocked")
+
+let later = record(
+    id: idC,
+    start: t0.addingTimeInterval(3600 + 120),
+    end: t0.addingTimeInterval(3600 + 120 + 900),
+    distance: 2000
+)
+let containedPreview = WorkoutMerge.preview(records: [long, shortInside, later], forceLongGap: false)
+let droppedPauseStart = shortInside.end.timeIntervalSince(long.start)
+check(
+    !containedPreview.pauseIntervals.contains { abs($0.startSecond - droppedPauseStart) < 0.5 },
+    "a dropped record does not create a pause"
+)
+
 if failures.isEmpty {
     print("workout-merge-check: ok")
 } else {
