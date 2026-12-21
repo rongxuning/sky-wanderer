@@ -281,7 +281,7 @@ enum WorkoutMerge {
             guard date > survivor.start || (ownsStart && date == survivor.start) else { continue }
             guard date < survivor.end || date == survivor.end else { continue }
             if date == survivor.start || date == survivor.end { continue }
-            let value = prefix + max(0, point.value - base)
+            let value = prefix + max(0, progress(source, at: date) - base)
             points.append((date.timeIntervalSince(mergedStart), value, false))
         }
     }
@@ -407,15 +407,22 @@ enum WorkoutMerge {
     }
 
     /// Holds distance still across a pause when the stored curve kept rising through it.
+    /// A pause that reaches the end keeps the original final distance.
     static func flattened(_ curve: [SeriesPoint], pauses: [WorkoutPause]) -> [SeriesPoint] {
         var points = curve
+        let finalSecond = curve.last?.second
+        let finalValue = curve.last?.value
         for pause in pauses where pause.endSecond > pause.startSecond {
+            guard curveRises(during: pause, points: points) else { continue }
             let startValue = curveValue(points, at: pause.startSecond)
-            let endValue = curveValue(points, at: pause.endSecond)
-            guard endValue > startValue + 0.01 else { continue }
+            let reachesEnd = finalSecond.map { pause.endSecond >= $0 - 0.000_1 } ?? false
+            let hold = reachesEnd ? (finalValue ?? startValue) : startValue
             points.removeAll { $0.second > pause.startSecond && $0.second < pause.endSecond }
-            upsert(&points, second: pause.startSecond, value: startValue)
-            upsert(&points, second: pause.endSecond, value: startValue)
+            upsert(&points, second: pause.startSecond, value: hold)
+            upsert(&points, second: pause.endSecond, value: hold)
+        }
+        if let finalSecond, let finalValue, let last = points.last, last.value + 0.01 < finalValue {
+            upsert(&points, second: finalSecond, value: finalValue)
         }
         return points.sorted { $0.second < $1.second }
     }
@@ -426,11 +433,25 @@ enum WorkoutMerge {
             .sorted { $0.second < $1.second }
         guard points.count >= 2 else { return [] }
         for pause in record.pauseIntervals where pause.endSecond > pause.startSecond {
-            let startValue = curveValue(points, at: pause.startSecond)
-            let endValue = curveValue(points, at: pause.endSecond)
-            if endValue > startValue + 0.01 { return [] }
+            if curveRises(during: pause, points: points) { return [] }
         }
         return points
+    }
+
+    /// A pause rises only when a sample inside it gains distance, or when a straight
+    /// segment crosses the pause with no flat sample to show that distance held still.
+    /// The instant a pause ends is already moving time, so it is not part of the pause.
+    private static func curveRises(during pause: WorkoutPause, points: [SeriesPoint]) -> Bool {
+        let startValue = curveValue(points, at: pause.startSecond)
+        let inside = points.filter { $0.second > pause.startSecond && $0.second < pause.endSecond }
+        if inside.contains(where: { $0.value > startValue + 0.01 }) { return true }
+        if inside.contains(where: { abs($0.value - startValue) <= 0.01 }) { return false }
+        guard let next = points.first(where: { $0.second >= pause.endSecond }) else { return false }
+        if next.second > pause.endSecond {
+            let previous = points.last(where: { $0.second <= pause.startSecond }) ?? points.first
+            return next.value > (previous?.value ?? startValue) + 0.01
+        }
+        return next.value > startValue + 0.01
     }
 
     private static func curveValue(_ points: [SeriesPoint], at second: Double) -> Double {

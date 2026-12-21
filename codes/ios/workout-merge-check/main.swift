@@ -527,6 +527,69 @@ if let mergedPaused = WorkoutMerge.build(
     check(false, "a paused record with a linear curve can merge")
 }
 
+let trailingLead = record(
+    id: idB,
+    start: t0,
+    end: t0.addingTimeInterval(600),
+    distance: 1500
+)
+var trailing = record(
+    id: idA,
+    start: t0.addingTimeInterval(700),
+    end: t0.addingTimeInterval(3100),
+    distance: 4000,
+    pauses: [WorkoutPause(startSecond: 1800, endSecond: 2400)]
+)
+trailing.trainingDurationSeconds = 1800
+if let mergedTrailing = WorkoutMerge.build(
+    records: [trailingLead, trailing],
+    sport: .outdoorRunning,
+    forceLongGap: false
+).record {
+    check(
+        abs((mergedTrailing.distanceProgress.last?.value ?? -1) - mergedTrailing.distanceMeters) < 1,
+        "a trailing pause keeps the curve endpoint on the merged distance, got \(mergedTrailing.distanceProgress.last?.value ?? -1) of \(mergedTrailing.distanceMeters)"
+    )
+} else {
+    check(false, "a trailing pause can merge")
+}
+
+var flatPause = record(
+    id: idA,
+    start: t0,
+    end: t0.addingTimeInterval(1800),
+    distance: 3000,
+    pauses: [WorkoutPause(startSecond: 600, endSecond: 1200)]
+)
+flatPause.distanceProgress = [
+    SeriesPoint(second: 0, value: 0),
+    SeriesPoint(second: 600, value: 2000),
+    SeriesPoint(second: 1100, value: 2000),
+    SeriesPoint(second: 1300, value: 2200),
+    SeriesPoint(second: 1800, value: 3000)
+]
+let held = WorkoutMerge.progress(flatPause, at: t0.addingTimeInterval(900))
+check(abs(held - 2000) < 1, "a flat paused curve is still used after resume, got \(held)")
+
+var clippedCurve = record(
+    id: idB,
+    start: t0.addingTimeInterval(1200),
+    end: t0.addingTimeInterval(3600),
+    distance: 4000,
+    pauses: [WorkoutPause(startSecond: 0, endSecond: 600)]
+)
+let clippedBuild = WorkoutMerge.build(records: [a, clippedCurve], sport: .outdoorRunning, forceLongGap: false)
+if let mergedClip = clippedBuild.record {
+    let values = mergedClip.distanceProgress.map(\.value)
+    check(values == values.sorted(), "a clipped pause curve stays on one distance scale")
+    check(
+        abs((mergedClip.distanceProgress.last?.value ?? -1) - mergedClip.distanceMeters) < 1,
+        "a clipped pause curve still ends on the merged distance"
+    )
+} else {
+    check(false, "a clipped record with a pause can merge")
+}
+
 if failures.isEmpty {
     print("workout-merge-check: ok")
 } else {
