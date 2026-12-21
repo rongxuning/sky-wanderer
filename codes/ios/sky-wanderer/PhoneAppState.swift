@@ -99,9 +99,12 @@ final class PhoneAppState: ObservableObject {
 
     /// Watch kept recording after this process died. Open the live screen on that session.
     private func resumeWatchWorkout(from reading: PhoneWatchSensorPush.Reading) {
-        guard reading.sessionActive == true else { return }
-        if activeSession?.phase == .running { return }
-        if isClosingHealthSession { return }
+        guard PhoneWatchUnownedResume.shouldOpenLive(
+            sessionActive: reading.sessionActive,
+            phoneArming: WatchLink.shared.phoneArming,
+            liveSessionOpen: activeSession.map { $0.phase != .finished } ?? false,
+            closingHealthSession: isClosingHealthSession
+        ) else { return }
         let sport = SportKind(rawValue: reading.sessionSportRaw ?? "") ?? .outdoorRunning
         let started = reading.sessionStartedAt.map { Date(timeIntervalSince1970: $0) } ?? Date()
         let live = session(for: sport, route: [], teammates: [], sensorSource: .watch)

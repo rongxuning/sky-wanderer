@@ -386,6 +386,31 @@ enum WatchLocationBacklog {
     }
 }
 
+/// Whether the phone should treat a watch `sessionActive` push as a killed-process resume.
+/// GPS → GO arming is still waiting for the user. That push is prewarm, not a live workout.
+enum PhoneWatchUnownedResume {
+    static func shouldOpenLive(
+        sessionActive: Bool?,
+        phoneArming: Bool,
+        liveSessionOpen: Bool,
+        closingHealthSession: Bool
+    ) -> Bool {
+        guard sessionActive == true else { return false }
+        if phoneArming { return false }
+        if liveSessionOpen { return false }
+        if closingHealthSession { return false }
+        return true
+    }
+}
+
+/// Watch marks a mirrored workout live only after the phone has joined GO.
+/// Prewarm may still push heart rate and GPS. Those samples omit `sessionActive`.
+enum PhoneWatchSessionMark {
+    static func sessionActive(phoneJoinedLive: Bool) -> Bool? {
+        phoneJoinedLive ? true : nil
+    }
+}
+
 /// What the watch does when the phone mirror session ends.
 /// A phone crash ends the mirror without an abort. That must not discard the run.
 enum WatchRemoteEndPolicy {

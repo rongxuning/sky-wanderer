@@ -677,7 +677,17 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
 
     @MainActor
     func notePhoneJoinedLive() {
+        let firstJoin = !phoneJoinedLive
         phoneJoinedLive = true
+        // Tell the phone this is a live workout now, even before the next builder sample.
+        // A process kill right after GO can then resume from `sessionActive`.
+        guard firstJoin, session != nil else { return }
+        var push = lastPushed
+        push.sessionActive = true
+        push.sessionSportRaw = sportKind.rawValue
+        push.sessionStartedAt = startedAt?.timeIntervalSince1970
+        lastPushed = push
+        WatchCompanionMirror.shared.pushSensors(push)
     }
 
     @MainActor
@@ -923,9 +933,13 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
             // discard / release nil `builder`, so ended-session callbacks drop.
             guard self.builder === workoutBuilder else { return }
             let ackToken = WatchCompanionMirror.shared.attachLocation(to: &push)
-            push.sessionActive = true
-            push.sessionSportRaw = self.sportKind.rawValue
-            push.sessionStartedAt = self.startedAt?.timeIntervalSince1970
+            // Prewarm collects HR/GPS before GO. Marking that live made the phone
+            // skip GO and open the workout screen on its own.
+            push.sessionActive = PhoneWatchSessionMark.sessionActive(phoneJoinedLive: self.phoneJoinedLive)
+            if self.phoneJoinedLive {
+                push.sessionSportRaw = self.sportKind.rawValue
+                push.sessionStartedAt = self.startedAt?.timeIntervalSince1970
+            }
             if let distance = push.distance { push.distance = distance + self.distanceOffset }
             if let steps = push.steps { push.steps = steps + self.stepsOffset }
             if let energy = push.energy { push.energy = energy + self.energyOffset }

@@ -100,6 +100,14 @@ enum PhoneWatchGPSWarmup {
     }
 }
 
+/// Start page leaving the screen. GO and a resumed live workout must keep the watch session.
+enum StartArmingCancelPolicy {
+    /// `true` ends an unadopted watch prewarm. `false` keeps the parked mirror for LiveSession.
+    static func shouldEndWatchPrewarm(launching: Bool, liveSessionRunning: Bool) -> Bool {
+        !launching && !liveSessionRunning
+    }
+}
+
 enum LiveSensorSource: String, Equatable {
     case watch
     case phone

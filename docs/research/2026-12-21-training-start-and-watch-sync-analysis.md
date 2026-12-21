@@ -2,7 +2,7 @@
 
 日期：2026-12-21（Asia/Shanghai）  
 范围：iOS 训练准备页（`StartMapView` / `StartGPSController`）与实时训练（`LiveSession` / Watch companion）  
-状态：先列可能性，尚未改代码  
+状态：主因已按第 4 节改代码；真机仍要核对 GO 之后的推送  
 环境：本仓库的 Apple 工程不能在这台 Linux 环境编译或上真机，结论来自代码路径核对。
 
 产品约定：训练页点「开始」→ 按钮进入 GPS 加载 → 就绪后变成 **GO** → 用户再点一次才进入实时训练。有可用 Apple Watch 时，准备期只暖手表，开练后轨迹、配速、心率以手表为源。
@@ -131,10 +131,10 @@ Apple 的多设备训练模型是：
 
 ---
 
-## 4. 建议的修复顺序（尚未实施）
+## 4. 已做的修复
 
-1. 准备期忽略 `sessionActive` 恢复：GPS / GO 阶段即使手表在推，也不要 `resumeWatchWorkout`。恢复只留给「手机没有进行中的准备、也没有 live session」。  
-2. 准备期手表只暖 GPS / 光学心率；正式 `HKWorkoutSession` 和 `beginCollection` 放到 GO 之后。若必须提前拉起 App，用明确的 prewarm 标记，不要标 `sessionActive`。  
-3. 自动进 live 或开始页消失时，不要 `cancelPrewarm` 掉已经在恢复的手表训练。  
-4. 补一条 check：准备期收到 `sessionActive` 不得增加 `resumeWorkoutToken`。  
-5. 主因修完后，再按 2.2 查 GO 后的推送、时间戳和降级。
+1. 准备期忽略恢复：`StartGPSController` 在 GPS / GO 期间打开 `phoneArming`。`resumeWatchWorkout` 在准备期不增加 `resumeWorkoutToken`。GO 之后要等 `LiveSession` 接上手表样本，才关掉这个标记。  
+2. 手表预热仍会 `startWatchApp` 并采集心率、GPS，但 `sessionActive` 只在手机 GO 后推来 live snapshot 时才标上。手表也不再在预热时打开训练封面。  
+3. 开始页消失时，若正在 GO，或手机已经有进行中的训练，不再 `cancelPrewarm`。  
+4. `phone-watch-live-check` 覆盖准备期不得恢复；`start-gps-check` 覆盖开始页消失时是否保留手表会话。  
+5. GO 之后的推送、时间戳和降级仍按 2.2 在真机上查。

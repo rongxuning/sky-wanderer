@@ -251,6 +251,7 @@ final class LiveSession: ObservableObject {
         runningSince = Date()
         seedOpeningAnchor()
         wireCallbacks()
+        attachWatchSensorSink()
         startTimer()
         publishLive()
         // Location stays off until HealthKit either starts or we choose simulation.
@@ -356,6 +357,18 @@ final class LiveSession: ObservableObject {
         WatchLink.shared.onSensorReading = { [weak self] reading in
             self?.applySensorPush(reading)
         }
+        #endif
+    }
+
+    /// Takes watch samples as soon as the phone workout is running, including the
+    /// window before HealthKit authorization. Clears GPS/GO arming so a later
+    /// process-kill resume is not blocked.
+    private func attachWatchSensorSink() {
+        #if os(iOS)
+        WatchLink.shared.onSensorReading = { [weak self] reading in
+            self?.applySensorPush(reading)
+        }
+        WatchLink.shared.setPhoneArming(false)
         #endif
     }
 
@@ -905,6 +918,7 @@ final class LiveSession: ObservableObject {
         heartSource = .watch
         simulating = false
         wireCallbacks()
+        attachWatchSensorSink()
         startTimer()
         startHeartProbe()
         startWatchKeepAlive()

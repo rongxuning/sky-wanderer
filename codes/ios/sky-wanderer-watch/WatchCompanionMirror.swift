@@ -254,24 +254,10 @@ final class WatchCompanionMirror: NSObject, ObservableObject {
         }
     }
 
-    /// HealthKit `startWatchApp` landed. Show the companion screens even before the first payload.
+    /// HealthKit `startWatchApp` landed during GPS. Stay off the live cover until
+    /// the phone pushes an active snapshot after GO.
     func notePhoneLaunch(sport: SportKind) {
-        if !snapshot.active {
-            snapshot = PhoneWatchLiveSnapshot.from(
-                sport: sport,
-                elapsed: 0,
-                distanceMeters: 0,
-                paceSecPerKm: 0,
-                heartRate: 0,
-                cadence: 0,
-                altitudeMeters: 0,
-                paused: false,
-                userFix: nil,
-                route: [],
-                kilometers: []
-            )
-        }
-        showingPhoneWorkout = true
+        _ = sport
     }
 
     func apply(_ next: PhoneWatchLiveSnapshot) {
