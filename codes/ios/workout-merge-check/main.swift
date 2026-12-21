@@ -367,6 +367,33 @@ let legacy = """
 let decodedLegacy = try? JSONDecoder().decode(WorkoutRecord.self, from: legacy)
 check(decodedLegacy?.mergedFromIDs == nil, "missing mergedFromIDs decodes as nil")
 
+var storedA = a
+storedA.routeTrackFilename = WorkoutTrackStore.save(
+    [GeoPoint(latitude: 31.2, longitude: 121.5, altitude: 4, timestamp: a.start)],
+    workoutID: storedA.id
+)
+var storedB = gapSecond
+storedB.routeTrackFilename = WorkoutTrackStore.save(
+    [GeoPoint(latitude: 31.21, longitude: 121.5, altitude: 5, timestamp: storedB.start)],
+    workoutID: storedB.id
+)
+storedA.healthKitUUID = "HK-MERGE-A"
+storedA.origin = .apple
+var database = Database()
+_ = database.insertWorkout(storedA)
+_ = database.insertWorkout(storedB)
+if let merged = WorkoutMerge.build(records: [storedA, storedB], sport: .outdoorRunning, forceLongGap: false).record {
+    let removed = database.replaceWorkouts(removing: [storedA.id, storedB.id], with: merged)
+    check(database.workouts.map(\.id) == [merged.id], "replace leaves only the merged record")
+    check(database.deletedWorkouts.blocks(storedA), "health source is denylisted")
+    check(database.deletedWorkouts.localWorkoutIDs.contains(storedB.id), "local source is denylisted")
+    check(removed.count == 2, "both sources are removed")
+    check(WorkoutTrackStore.load(filename: storedA.routeTrackFilename) != nil, "source track stays until persist")
+    check(WorkoutTrackStore.load(filename: storedB.routeTrackFilename) != nil, "local source track stays until persist")
+}
+WorkoutTrackStore.delete(workoutID: storedA.id)
+WorkoutTrackStore.delete(workoutID: storedB.id)
+
 if failures.isEmpty {
     print("workout-merge-check: ok")
 } else {
