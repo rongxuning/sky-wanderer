@@ -20,6 +20,9 @@ struct RecordFeedView: View {
     @State private var filterToolFlight: CGFloat = 0
     @State private var rouletteTransitionTask: Task<Void, Never>?
     @State private var leftToolsExpanded = true
+    @State private var mergeSelecting = false
+    @State private var selectedWorkoutIDs: Set<UUID> = []
+    @State private var showMergePreview = false
     @ObservedObject private var basemapCenter = SkyBasemapCenter.shared
 
     init(
@@ -38,6 +41,23 @@ struct RecordFeedView: View {
                     if !app.workouts.isEmpty {
                         filterToolChrome(in: geo)
                     }
+                }
+                .overlay(alignment: .bottom) {
+                    if mergeSelecting {
+                        mergeSelectionBar
+                    }
+                }
+                .sheet(isPresented: $showMergePreview) {
+                    WorkoutMergePreviewView(
+                        records: app.workouts.filter { selectedWorkoutIDs.contains($0.id) },
+                        onCancel: { showMergePreview = false },
+                        onMerged: {
+                            showMergePreview = false
+                            mergeSelecting = false
+                            selectedWorkoutIDs = []
+                        }
+                    )
+                    .environmentObject(app)
                 }
                 .overlay {
                     if showSportRoulette {
@@ -144,6 +164,9 @@ struct RecordFeedView: View {
         let x = showExpanded
             ? CGFloat(point.x)
             : CGFloat(StartMapChrome.collapsedRailCenterX)
+        let diameter = CGFloat(StartMapChrome.toolDiameter)
+        let gap = CGFloat(StartMapChrome.toolGap)
+        let columnShift = (diameter + gap) / 2
         return SkyCollapsibleLeftTools(
             expanded: showExpanded,
             onExpand: {
@@ -152,32 +175,77 @@ struct RecordFeedView: View {
                 }
             }
         ) {
-            Button {
-                if showSportRoulette || filterToolFlight > 0.01 {
-                    closeSportRoulette(animated: true)
-                } else {
-                    openSportRoulette()
+            VStack(spacing: gap) {
+                Button {
+                    if showSportRoulette || filterToolFlight > 0.01 {
+                        closeSportRoulette(animated: true)
+                    } else {
+                        openSportRoulette()
+                    }
+                } label: {
+                    Image(systemName: filterSymbol)
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(SkyTheme.Color.onStarryGray)
+                        .frame(width: diameter, height: diameter)
+                        .background(SkyTheme.Color.starryGray, in: Circle())
+                        .shadow(color: Color.black.opacity(0.12), radius: 8, y: 2)
                 }
-            } label: {
-                Image(systemName: filterSymbol)
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(SkyTheme.Color.onStarryGray)
-                    .frame(
-                        width: CGFloat(StartMapChrome.toolDiameter),
-                        height: CGFloat(StartMapChrome.toolDiameter)
-                    )
-                    .background(SkyTheme.Color.starryGray, in: Circle())
-                    .shadow(color: Color.black.opacity(0.12), radius: 8, y: 2)
+                .buttonStyle(.plain)
+                .contentShape(Circle())
+                .accessibilityLabel(filterAccessibilityLabel)
+                .accessibilityHint("筛选运动类型")
+                .scaleEffect(1 + CGFloat(SportRouletteGeometry.centerScale - 1) * filterToolFlight)
+                .opacity(showSportRoulette ? 0 : 1)
+                .disabled(mergeSelecting)
+
+                Button {
+                    revealedWorkoutID = nil
+                    mergeSelecting = true
+                } label: {
+                    Image(systemName: "arrow.triangle.merge")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(SkyTheme.Color.onStarryGray)
+                        .frame(width: diameter, height: diameter)
+                        .background(SkyTheme.Color.starryGray, in: Circle())
+                        .shadow(color: Color.black.opacity(0.12), radius: 8, y: 2)
+                }
+                .buttonStyle(.plain)
+                .contentShape(Circle())
+                .accessibilityLabel("合并")
+                .disabled(app.workouts.count < 2 || mergeSelecting)
+                .opacity(app.workouts.count < 2 ? 0.4 : 1)
             }
-            .buttonStyle(.plain)
-            .contentShape(Circle())
-            .accessibilityLabel(filterAccessibilityLabel)
-            .accessibilityHint("筛选运动类型")
-            .scaleEffect(1 + CGFloat(SportRouletteGeometry.centerScale - 1) * filterToolFlight)
-            .opacity(showSportRoulette ? 0 : 1)
         }
-        .position(x: x, y: CGFloat(point.y))
+        .position(x: x, y: CGFloat(point.y) + columnShift)
         .zIndex(2)
+    }
+
+    private var mergeSelectionBar: some View {
+        HStack(spacing: SkyTheme.Spacing.related) {
+            Text("已选 \(selectedWorkoutIDs.count) 条")
+                .font(SkyTheme.Font.subheadline)
+                .foregroundStyle(SkyTheme.Color.ink)
+            Spacer()
+            Button("取消") {
+                mergeSelecting = false
+                selectedWorkoutIDs = []
+            }
+            Button("预览合并") {
+                showMergePreview = true
+            }
+            .disabled(selectedWorkoutIDs.count < 2)
+        }
+        .padding(.horizontal, SkyTheme.Spacing.screenInset)
+        .padding(.vertical, SkyTheme.Spacing.related)
+        .background(SkyTheme.Color.card)
+    }
+
+    private func toggleMergeSelection(_ id: UUID) {
+        if selectedWorkoutIDs.contains(id) {
+            selectedWorkoutIDs.remove(id)
+        } else if selectedWorkoutIDs.count < WorkoutMerge.selectionLimit {
+            selectedWorkoutIDs.insert(id)
+        }
     }
 
     private func publishPeripheralChrome() {
@@ -331,6 +399,9 @@ struct RecordFeedView: View {
                         RecordSwipeCard(
                             workout: workout,
                             revealedID: $revealedWorkoutID,
+                            selecting: mergeSelecting,
+                            selected: selectedWorkoutIDs.contains(workout.id),
+                            onToggleSelect: { toggleMergeSelection(workout.id) },
                             onRequestDelete: { pendingDeleteID = workout.id },
                             onExplainMetrics: { showsMetricHelp = true }
                         )
@@ -570,6 +641,9 @@ private enum RecordSwipeMetrics {
 private struct RecordSwipeCard: View {
     var workout: WorkoutRecord
     @Binding var revealedID: UUID?
+    var selecting: Bool = false
+    var selected: Bool = false
+    var onToggleSelect: () -> Void = {}
     var onRequestDelete: () -> Void
     var onExplainMetrics: () -> Void
 
@@ -594,14 +668,27 @@ private struct RecordSwipeCard: View {
     }
 
     var body: some View {
-        NavigationLink(value: RecordRoute.detail(workout.id)) {
-            RecordSummaryCard(
-                workout: workout,
-                explainSpace: explainSpace,
-                onExplainMetrics: onExplainMetrics
-            )
+        HStack(spacing: SkyTheme.Spacing.related) {
+            if selecting {
+                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 22, weight: .semibold))
+                    .foregroundStyle(selected ? SkyTheme.Color.ink : SkyTheme.Color.secondary)
+                    .accessibilityHidden(true)
+            }
+            NavigationLink(value: RecordRoute.detail(workout.id)) {
+                RecordSummaryCard(
+                    workout: workout,
+                    explainSpace: explainSpace,
+                    onExplainMetrics: onExplainMetrics
+                )
+            }
+            .buttonStyle(.plain)
+            .disabled(selecting)
         }
-        .buttonStyle(.plain)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            if selecting { onToggleSelect() }
+        }
         .overlay {
             // Above the link, only over load and score, so those taps do not open the record.
             ZStack(alignment: .topLeading) {
@@ -660,7 +747,7 @@ private struct RecordSwipeCard: View {
         .contentShape(Rectangle())
         // Representable pans attach with gesture(_:). simultaneousGesture requires a SwiftUI Gesture.
         // The delegate still shares the touch with list scroll; shouldBegin stays fail-closed.
-        .gesture(deletePan)
+        .gesture(deletePan, including: selecting ? .none : .all)
         .accessibilityAction(named: Text("删除")) {
             onRequestDelete()
         }
