@@ -1,6 +1,6 @@
 # 训练记录合并功能 — 方案计划书
 
-> 状态：设计稿，待产品确认后进入实现计划  
+> 状态：第 14 节默认策略已于 2026-12-21 确认。实现计划见 `docs/superpowers/plans/2026-12-21-workout-merge.md`。本文件仍不含实现代码。  
 > 范围：iPhone 记录列表（`RecordFeedView`）本地合并；不含服务端同步、不含 Android  
 > 初稿：2026-12-06（Asia/Shanghai）  
 > 对照最新 `main` 修订：2026-12-21（Asia/Shanghai）。间隔/重叠算法保留；负荷、单次评分、心率恢复、爬升、删除落盘按现网重写。见文末 §17。
@@ -259,7 +259,7 @@ kept(B) = [10:30, 10:50]   // 有效 start 前移；end 不变
 | --- | --- |
 | `distanceMeters` | 各存活源在 `kept` 上的距离增量之和（§4.2 的 `Δ`）；合并后的 `distanceProgress` 终点应与该合计一致 |
 | `energyKilocalories` | 各存活片段按 §4.2 相加 |
-| `elevationGainMeters` | 合并全量轨迹有足够海拔时，用 `RouteClimb.choose` + `RouteClimb.totals` 对整条轨迹重算。间隔处不插点，空档两侧的海拔跳变不计入爬升。轨迹缺失或无海拔时，才把各存活源的爬升相加 |
+| `elevationGainMeters` | 有海拔的存活轨迹段分别用 `RouteClimb.choose` + `RouteClimb.totals` 计算，再把各段爬升相加。间隔两端在拼接数组里是相邻点，不能对整条拼接轨迹跑一次 `RouteClimb`，否则空档两侧的海拔差会被算进爬升。某段没有可用海拔时，该段退回源记录上的爬升 |
 | `averageHeartRate` / `averageCadence` | 用合并后序列重算；无序列则按各存活源 `trainingDuration` 加权平均 |
 | `aerobicRecoveryHeartRate` | 仅当**时间上最后一条存活段的 `end` 等于 `merged.end`**（结束时刻未被裁掉）时，取该条的非 0 值；否则 `0`。更早各段结束后的心率已经不是这次合并的结束恢复 |
 | `heartRateRecovery` | 同上：结束时刻保留时，原样拷贝最后一条存活段的恢复曲线（`second` 相对 `end`，不必重映射）。结束被裁掉则置空。禁止把各段恢复曲线接到训练心率里 |
@@ -481,7 +481,7 @@ var mergedFromIDs: [UUID]? = nil
 - 间隔 → 暂停；阻塞超长间隔  
 - 重叠 → 主段保留从段裁剪；完全包含则丢弃短段  
 - 序列平移拼接；splits 重算  
-- 轨迹拼接写旁路文件；爬升按 `RouteClimb` 重算  
+- 轨迹拼接写旁路文件；爬升按存活段分别用 `RouteClimb` 计算再相加  
 - 负荷与单次评分走现有 `sessionLoad` / `AnalysisScore.session`（当前心率区间资料）  
 - 心率恢复只保留合并结束时刻对应的那一条  
 - 源删除走现有 denylist 与延迟删轨迹  
@@ -523,7 +523,7 @@ var mergedFromIDs: [UUID]? = nil
 11. 不同 sport → preview 标记 `sportConflict`，输出主类型策略  
 12. 混合 origin 合并结果为 `.simulated`，且 `SampleLibrary.isSeededWorkout` 为 false；全 apple 则为 `.apple`  
 13. 最后一段结束时刻保留 → 拷贝其 `heartRateRecovery`；最后一段结束被裁掉 → 恢复曲线为空，`aerobicRecoveryHeartRate` 为 0  
-14. 有海拔的拼接轨迹 → `elevationGainMeters` 等于对合并轨迹调用 `RouteClimb` 的结果，而不是两段爬升相加  
+14. 有海拔的两段轨迹、中间有间隔 → 爬升等于两段各自 `RouteClimb` 之和；把间隔两端当成相邻点对整条轨迹重算会得到不同的值，该算法不得采用  
 15. 合并结果的 `AnalysisScore.session` 综合分来自合并后的记录，不等于源评分之和  
 
 UI 手工：
@@ -538,7 +538,7 @@ UI 手工：
 
 ## 14. 风险与开放决定
 
-### 14.1 已推荐、请确认的默认
+### 14.1 已确认的默认（2026-12-21）
 
 1. 方案 B：新建记录 + 删源  
 2. 间隔默认变暂停；\>2h 默认阻止；**gap 只在存活段之间算**  
@@ -547,11 +547,11 @@ UI 手工：
 5. 不写回 HealthKit  
 6. `origin` 用 `apple` / `simulated`，**从不**用 `sample`  
 7. 合并结果清空 `lapMarks`，分段走距离曲线  
-8. 心率恢复只保留合并结束时刻那一条；爬升对合并轨迹重算  
+8. 心率恢复只保留合并结束时刻那一条；爬升按存活段用 `RouteClimb` 计算后相加  
 9. 删源沿用现有 denylist 和「落盘后再删轨迹」  
 10. 首版不做撤销  
 
-### 14.2 仍可调的产品旋钮
+### 14.2 已确认的产品旋钮（采用默认列）
 
 | 旋钮 | 默认 | 备选 |
 | --- | --- | --- |
@@ -581,9 +581,9 @@ UI 手工：
 
 ## 16. 下一步
 
-1. 产品确认第 14.1 / 14.2 节默认值  
-2. 确认后另写实现计划：`docs/superpowers/plans/2026-12-06-workout-merge.md`（按任务拆分、TDD）  
-3. 再开工阶段 1  
+1. 第 14.1 / 14.2 节已确认，采用表中默认值。  
+2. 实现计划：`docs/superpowers/plans/2026-12-21-workout-merge.md`  
+3. 按该计划开工阶段 1。阶段 2、3 不在首版实现范围内。  
 
 （本文只定方案，不含实现代码。）
 
@@ -608,7 +608,7 @@ UI 手工：
 | 心率区间改为用户资料，负荷读 `HeartRateZoneStore` | §7 仍按固定 190、五区 1…5 | 负荷用 `merged.sessionLoad`，预览绑定当前资料 |
 | 列表负荷后增加单次评分，分析页八维按记录计算 | 预览和成功标准只谈负荷 | 评分对合并结果重算 |
 | 新增 `heartRateRecovery`（相对 `end`）和 `thresholdPaceMarked` | §5.1 没有这两个字段 | 恢复曲线只留结束仍属于合并终点的那一条；阈值标记见 §5.1 |
-| 爬升改为按轨迹噪声在 `step` / `smoothed` 间选择 | 爬升直接相加会和详情、评分不一致 | 有轨迹海拔时用 `RouteClimb` 重算 |
+| 爬升改为按轨迹噪声在 `step` / `smoothed` 间选择 | 直接把源记录上的爬升相加，会和按噪声选算法的结果不一致 | 各存活段用 `RouteClimb` 计算后相加；间隔两端不参与同一次爬升计算 |
 | 删除改为先落盘再删轨迹；设备记录另有本地 id denylist | §9 在插入后立刻删源，可能先丢掉源轨迹 | 跟随现有 `deleteWorkout` 的排队清理 |
 | 训练改为手表优先单源 | 把「双端各记一段」当成主要新场景 | 仍支持该历史场景，但不再当作今后的主因 |
 
