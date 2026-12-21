@@ -2,7 +2,8 @@
 
 > 状态：设计稿，待产品确认后进入实现计划  
 > 范围：iPhone 记录列表（`RecordFeedView`）本地合并；不含服务端同步、不含 Android  
-> 日期：2026-12-06（Asia/Shanghai）
+> 初稿：2026-12-06（Asia/Shanghai）  
+> 对照最新 `main` 修订：2026-12-21（Asia/Shanghai）。间隔/重叠算法保留；负荷、单次评分、心率恢复、爬升、删除落盘按现网重写。见文末 §17。
 
 ## 1. 背景与目标
 
@@ -10,7 +11,7 @@
 
 同一趟训练常被拆成多条记录，例如：
 
-- 手表与手机各记一段
+- 手表与手机各记一段（2026-12-10 起训练改为「手表优先、同一时刻单源」，新训练里双端各记一条会变少；已有历史、健康导入、中断后重开仍会出现拆分）
 - 中途切 App / 锁屏导致会话中断后重新开训
 - Apple 健康拆成多段导入
 - 用户先走后跑、或短暂休息后继续
@@ -36,11 +37,15 @@
 | `WorkoutRecord` 存于本机 `phone.json` | 合并是纯本地写库 |
 | 完整轨迹在 `workout-tracks/<uuid>.json` | 合并要读写旁路轨迹文件 |
 | 列表 `route` ≤64 点摘要 | 合并后需重新 `summarize` |
-| 序列时间基是「相对本条 `start` 的秒」 | 合并必须重映射 `SeriesPoint.second` / pause / lap |
-| `sessionLoad` 不落库，Edwards TRIMP 即时算 | 合并后负荷随 HR + 训练时长自然变化 |
-| 列表无多选 | 需新增选择模式与工具入口 |
-| 左栏目前只有运动筛选罗盘 | 合并作为同栏第二个工具 |
+| 序列时间基是「相对本条 `start` 的秒」 | 合并必须重映射 `SeriesPoint.second` / pause |
+| `heartRateRecovery` 的 `second` 是相对本条 **`end`** 的秒 | 不能按 `start` 平移，也不能和训练中心率串接 |
+| `sessionLoad` 不落库；读 `HeartRateZoneStore` 的用户区间 | 五区或乳酸阈七区，权重不是固定的 1…5。合并后重算，不把源负荷相加 |
+| 列表卡在负荷后显示 `AnalysisScore.session` 单次评分 | 评分也是即时算，预览用合并结果重算 |
+| 删除先改内存、轨迹旁路文件等 `phone.json` 落盘后再删 | 合并写盘必须走同一套延迟清理，不能先删源轨迹 |
+| 设备记录删除会把本地 id 记入 denylist，健康记录记 `healthKitUUID` | 删源时走现有 `deleteWorkout`，两套名单都会写上 |
+| 列表无多选；左栏目前只有运动筛选罗盘 | 合并作为同栏第二个工具，并新增选择模式 |
 | `WorkoutImport.merging` 是健康再导入补字段 | **不能**复用为用户多记录合并 |
+| 社区同训、服务端好友 API 不存训练轨迹正文 | 合并仍只改本机记录；首版不做服务端 |
 
 ---
 
@@ -98,7 +103,7 @@
 全屏或 sheet「合并预览」，自上而下：
 
 1. **时间轴摘要**：每条源记录的起止、间隔或重叠标注  
-2. **合并后摘要卡**：运动类型、起止、距离、训练时长、经过时长、负荷（预估值）  
+2. **合并后摘要卡**：运动类型、起止、距离、训练时长、经过时长、负荷与单次评分（都按当前心率区间资料对合并结果重算）  
 3. **轨迹预览**：拼接后的小地图（可标间隔段为虚线或不同透明度）  
 4. **风险/策略区**（见第 4–6 节）：间隔、重叠、不可串联项  
 5. 主按钮「合并为一条」；次按钮「取消」
@@ -253,19 +258,21 @@ kept(B) = [10:30, 10:50]   // 有效 start 前移；end 不变
 | 字段 | 规则 |
 | --- | --- |
 | `distanceMeters` | 各存活源在 `kept` 上的距离增量之和（§4.2 的 `Δ`）；合并后的 `distanceProgress` 终点应与该合计一致 |
-| `energyKilocalories` | 相加 |
-| `elevationGainMeters` | 相加（不做重合去重；首版可接受轻微高估） |
-| `averageHeartRate` / `averageCadence` | 用合并后序列重算；无序列则按各源 `trainingDuration` 加权平均 |
-| `aerobicRecoveryHeartRate` | 取**时间上最后一条**非 0 值 |
-| `vo2Max` | 取最后一条非 0；全 0 则 0 |
-| `trainingDurationSeconds` | 各源训练时长之和（重叠裁剪后） |
+| `energyKilocalories` | 各存活片段按 §4.2 相加 |
+| `elevationGainMeters` | 合并全量轨迹有足够海拔时，用 `RouteClimb.choose` + `RouteClimb.totals` 对整条轨迹重算。间隔处不插点，空档两侧的海拔跳变不计入爬升。轨迹缺失或无海拔时，才把各存活源的爬升相加 |
+| `averageHeartRate` / `averageCadence` | 用合并后序列重算；无序列则按各存活源 `trainingDuration` 加权平均 |
+| `aerobicRecoveryHeartRate` | 仅当**时间上最后一条存活段的 `end` 等于 `merged.end`**（结束时刻未被裁掉）时，取该条的非 0 值；否则 `0`。更早各段结束后的心率已经不是这次合并的结束恢复 |
+| `heartRateRecovery` | 同上：结束时刻保留时，原样拷贝最后一条存活段的恢复曲线（`second` 相对 `end`，不必重映射）。结束被裁掉则置空。禁止把各段恢复曲线接到训练心率里 |
+| `thresholdPaceMarked` | 任一存活源为 `true` 且合并后仍是一次连续跑步类训练时置 `true`；跨类型或用户改了主类型则 `false`。预览提示「阈值配速标记会按合并结果保留或取消」 |
+| `vo2Max` | 取最后一条存活段的非 0；全 0 则 0 |
+| `trainingDurationSeconds` | 各存活段训练时长之和 |
 | `start` / `end` | 见第 4 节 |
 | `motivationLine` | 取最早一条非空，或清空让列表重新分配（推荐：取最早非空） |
 | `plannedRouteID` | 若全部相同则保留；否则 `nil` |
 | `conditions` | `WorkoutConditions.merging` 链式合并；冲突字段以后段为准 |
 | `startPlace` | 取最早一条有坐标的 |
 | `origin` | **禁止**写成 `.sample`（`SampleLibrary.isSeededWorkout` 会在健康导入时删掉，且 `addWorkout` 拒收）。规则：源全部为 `.apple` → `.apple`；否则 → `.simulated`（现有「本地」语义）。二期可增 `.merged` 枚举专示合并 |
-| `healthKitUUID` | **清空**（一条本地记录不再对应单一 HK 样本）；源 UUID 全部加入现有删除 denylist，避免再导入复活 |
+| `healthKitUUID` | **清空**（一条本地记录不再对应单一 HK 样本）。删除源记录时走现有 `deleteWorkout`：有健康 UUID 的记入健康 denylist，设备记录把本地 id 记入 `localWorkoutIDs` |
 | `sport` | 见 3.2；用户在预览可改 |
 
 ### 5.2 序列（`SeriesPoint`）
@@ -277,6 +284,8 @@ kept(B) = [10:30, 10:50]   // 有效 start 前移；end 不变
 3. `mergedSecond = absolute − merged.start`  
 4. 按 `mergedSecond` 排序；同一 `mergedSecond` 若仍碰撞，保留 **排序更靠前的存活源**（与边界规则一致；**不是**后源覆盖）  
 5. 源与源之间的间隔**不插入假点**（图表本来就有 pause 语义）
+
+心率序列另有一条：`ZoneDwell` 把超过 `TrainingSeriesMath.pauseGapSeconds`（30 秒）的采样空洞当成暂停。健康导入会把序列稀释到最多 720 点，长训练上相邻点本身就可能超过 30 秒。拼接后若整段只剩「空洞暂停」规则，现网会改用采样间距回退。合并实现不要为了填 30 秒而插入假心率；单测用稀释后的长序列拼接，确认负荷仍能从区时间算出来，而不是变成 0。
 
 `distanceProgress`：
 
@@ -350,21 +359,29 @@ kept(B) = [10:30, 10:50]   // 有效 start 前移；end 不变
 
 合并后**不**把各源 `sessionLoad` 相加（那会在重叠时双计，在间隔时也可能与「一趟训练」心智不符）。
 
-正确做法：对合并结果调用现有
+正确做法：对合并结果调用现有入口（与列表卡同一套）：
 
 ```swift
-TrainingEstimate.sessionLoad(
-    trainingDuration: merged.trainingDuration,
-    heartRate: merged.heartRate,
-    averageHeartRate: merged.resolvedAverageHeartRate
-)
+merged.sessionLoad
+// 内部：TrainingEstimate.sessionLoad(
+//   trainingDuration: merged.trainingDuration,
+//   heartRate: merged.heartRate,
+//   averageHeartRate: merged.resolvedAverageHeartRate,
+//   profile: HeartRateZoneStore.persisted()
+// )
 ```
 
-即：
+区间来自用户在「我的 → 心率区间」保存的资料：最大心率百分比、储备心率，或乳酸阈。乳酸阈为七区时，后三区权重都是 5，不能再按固定最大心率 190、五区 1…5 去手算。
 
-- 有合并后 HR 序列 → 按区停留算 Edwards TRIMP（暂停/间隔不计入）  
-- 仅有平均心率 → 训练分钟 × 区权重  
+- 有合并后 HR 序列 → 按该资料的区停留计点（暂停/间隔不计入）  
+- 仅有平均心率 → 训练分钟 × 该资料下的区权重  
 - 都无 → 0
+
+用户之后改心率区间，合并结果的负荷会跟着变，和其它记录一致。预览必须用当时已保存的资料，不能写死草稿档。
+
+### 7.1.1 单次评分
+
+列表卡和详情的单次评分是 `AnalysisScore.session(merged)`，依赖合并后的时长、有氧/无氧冲量（同样读心率区间资料）、爬升、配速/心率以及结束恢复落差。预览展示重算后的综合分。不要把各源评分做平均或相加。爬升按 §5.1 重算后，评分里的爬升项才和详情一致。
 
 ### 7.2 与「简单相加」的差异（预览可展示）
 
@@ -389,6 +406,8 @@ TrainingEstimate.sessionLoad(
 
 `RecordStats.make` 的「平均负荷」按条数平均。合并减少条数、总负荷接近去重后的值 → 平均负荷可能上升。预期行为，无需特殊兼容。
 
+分析页八维综合分由 `AnalysisScore` 按窗口内记录重算。合并改变条数、单次冲量和恢复落差，分数随之变化，属于正确结果。
+
 ---
 
 ## 8. 元数据与可追溯性
@@ -412,14 +431,17 @@ var mergedFromIDs: [UUID]? = nil
 
 事务语义（本地尽最大努力）：
 
+现网删除已经是：先从内存去掉记录，把轨迹文件排入 `pendingTrackSidecarDeletes`，`phone.json` 落盘成功后再删旁路文件。合并按同样顺序：
+
 1. 先 `WorkoutMerge.build` 得到内存中的新记录与全量轨迹（失败则不改盘）  
 2. `WorkoutTrackStore.save` 新轨迹  
-3. `insertWorkout` 新记录  
-4. 逐个 `deleteWorkout` 源记录  
-5. 若 3 成功而 4 部分失败：留下新记录 + 残余源 → 下次进入合并可提示「存在可能重复」；日志记录  
-6. 若 2 成功而 3 失败：删除刚写的新轨迹文件，提示失败  
+3. 把新记录写入数据库并排队持久化  
+4. 对每个源调用现有删除路径：从库中移除、登记 denylist、把**源**轨迹排入待删列表。在新库落盘之前，源轨迹文件必须还在  
+5. 落盘成功后由现有清理逻辑删除源轨迹，并 `RecordMapThumbnails.forget` 源 id  
+6. 若 3 已发布而 4 部分失败：留下新记录 + 残余源；源轨迹仍在，可重试删除。日志记录  
+7. 若 2 成功而新记录未能进入数据库：删除刚写的新轨迹文件，源记录不动  
 
-不引入 SQLite 事务；与现网 JSON 存储风格一致。
+合并过程中挡住 `importFromApple` 与再次合并（`isMerging`）。不引入 SQLite 事务。
 
 ---
 
@@ -428,7 +450,8 @@ var mergedFromIDs: [UUID]? = nil
 | 点 | 决定 |
 | --- | --- |
 | 是否写回一条合并的 HKWorkout | 首版**否** |
-| 源记录带 `healthKitUUID` | 删除时走现有 denylist，避免下拉刷新再次出现 |
+| 源记录带 `healthKitUUID` | 删除时走现有健康 denylist，避免下拉刷新再次出现 |
+| 源记录没有健康 UUID（设备自记） | 删除时把本地 id 记入 `localWorkoutIDs`，避免手表回传或本地重放把源记录写回来 |
 | 合并结果 `healthKitUUID` | `nil` |
 | 用户在健康 App 仍看到多段 | 可接受；产品文案可写「仅合并 App 内记录」 |
 
@@ -458,9 +481,10 @@ var mergedFromIDs: [UUID]? = nil
 - 间隔 → 暂停；阻塞超长间隔  
 - 重叠 → 主段保留从段裁剪；完全包含则丢弃短段  
 - 序列平移拼接；splits 重算  
-- 轨迹拼接写旁路文件  
-- 负荷走现有 `sessionLoad`  
-- 源删除 + HK denylist  
+- 轨迹拼接写旁路文件；爬升按 `RouteClimb` 重算  
+- 负荷与单次评分走现有 `sessionLoad` / `AnalysisScore.session`（当前心率区间资料）  
+- 心率恢复只保留合并结束时刻对应的那一条  
+- 源删除走现有 denylist 与延迟删轨迹  
 - `workout-merge-check` 覆盖核心用例  
 
 ### 阶段 2 — 体验增强
@@ -491,19 +515,24 @@ var mergedFromIDs: [UUID]? = nil
 6. 同 `start`、长短两条 → 长段占坑，短段被忽略或裁剪  
 6b. 裁剪后 \<30s 且无距离 → 忽略且 **不**占用 occupancy  
 6c. 边界瞬与同秒去重一律归先到源；距离两端锚点 + 内部点汇齐后按秒排序，`.last` = `distanceMeters`  
-7. HR 序列拼接后 `sessionLoad` 与手工区时间一致  
+7. HR 序列拼接后，在**指定** `HeartRateZoneProfile` 下 `sessionLoad` 与按该资料手算的区时间一致；换乳酸阈七区资料后负荷跟着变  
+7b. 稀释到点距大于 30 秒的长心率序列拼接后，负荷仍大于 0  
 8. `distanceProgress` 偏移后单调；`lapMarks` 为空；`resolvedSplits` 跟曲线而非旧 lap  
 9. 轨迹点时间戳过滤重叠窗  
 10. 三源乱序输入 → 按 §4.0 排序键结果稳定  
 11. 不同 sport → preview 标记 `sportConflict`，输出主类型策略  
 12. 混合 origin 合并结果为 `.simulated`，且 `SampleLibrary.isSeededWorkout` 为 false；全 apple 则为 `.apple`  
+13. 最后一段结束时刻保留 → 拷贝其 `heartRateRecovery`；最后一段结束被裁掉 → 恢复曲线为空，`aerobicRecoveryHeartRate` 为 0  
+14. 有海拔的拼接轨迹 → `elevationGainMeters` 等于对合并轨迹调用 `RouteClimb` 的结果，而不是两段爬升相加  
+15. 合并结果的 `AnalysisScore.session` 综合分来自合并后的记录，不等于源评分之和  
 
 UI 手工：
 
 - 选择模式与滑动删除不冲突  
 - 合并工具与筛选罗盘折叠动画  
 - 合并后缩略图与详情轨迹  
-- 再执行「从 Apple 健康导入」不会让源记录复活  
+- 再执行「从 Apple 健康导入」或手表回传后，已删的源记录不会复活  
+- 合并后列表卡的负荷、评分与详情一致，并随「我的 → 心率区间」的修改一起变  
 
 ---
 
@@ -514,11 +543,13 @@ UI 手工：
 1. 方案 B：新建记录 + 删源  
 2. 间隔默认变暂停；\>2h 默认阻止；**gap 只在存活段之间算**  
 3. 重叠用裁剪，不用禁止或混合采样；同起点时长更长者先占坑  
-4. 负荷重算不求和  
+4. 负荷与单次评分按当前心率区间资料重算，不相加、不平均  
 5. 不写回 HealthKit  
 6. `origin` 用 `apple` / `simulated`，**从不**用 `sample`  
 7. 合并结果清空 `lapMarks`，分段走距离曲线  
-8. 首版不做撤销  
+8. 心率恢复只保留合并结束时刻那一条；爬升对合并轨迹重算  
+9. 删源沿用现有 denylist 和「落盘后再删轨迹」  
+10. 首版不做撤销  
 
 ### 14.2 仍可调的产品旋钮
 
@@ -555,3 +586,30 @@ UI 手工：
 3. 再开工阶段 1  
 
 （本文只定方案，不含实现代码。）
+
+---
+
+## 17. 对照 2026-12-21 `main` 的修订
+
+下列结论来自把方案分支接到 `7f39f18`（`main` 在 2026-12-21 的位置）之后的核对。
+
+**不用改的主干**
+
+- 记录仍只在本机；左栏仍只有筛选罗盘；列表仍无多选、仍可左滑删除。合并入口和三步流程（选择 → 预览 → 确认）不变。
+- `lapMarks` 仍会优先于距离曲线切公里段，合并结果继续清空。
+- `.sample` 仍会被种子清理删掉，合并结果继续禁止该 origin。
+- 距离曲线仍用最后一个点做 15% 信任校验，锚点排序规则保留。
+- 社区与服务端目前不保存可合并的训练正文，首版仍只做本机。
+
+**必须改的方案**
+
+| 现网变化 | 原方案的问题 | 现约定 |
+| --- | --- | --- |
+| 心率区间改为用户资料，负荷读 `HeartRateZoneStore` | §7 仍按固定 190、五区 1…5 | 负荷用 `merged.sessionLoad`，预览绑定当前资料 |
+| 列表负荷后增加单次评分，分析页八维按记录计算 | 预览和成功标准只谈负荷 | 评分对合并结果重算 |
+| 新增 `heartRateRecovery`（相对 `end`）和 `thresholdPaceMarked` | §5.1 没有这两个字段 | 恢复曲线只留结束仍属于合并终点的那一条；阈值标记见 §5.1 |
+| 爬升改为按轨迹噪声在 `step` / `smoothed` 间选择 | 爬升直接相加会和详情、评分不一致 | 有轨迹海拔时用 `RouteClimb` 重算 |
+| 删除改为先落盘再删轨迹；设备记录另有本地 id denylist | §9 在插入后立刻删源，可能先丢掉源轨迹 | 跟随现有 `deleteWorkout` 的排队清理 |
+| 训练改为手表优先单源 | 把「双端各记一段」当成主要新场景 | 仍支持该历史场景，但不再当作今后的主因 |
+
+间隔、重叠、存活段、距离差分这些算法在这次核对里没有被现网改动推翻。
