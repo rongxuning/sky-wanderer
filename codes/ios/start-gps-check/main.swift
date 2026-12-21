@@ -46,6 +46,18 @@ check(
 )
 check(LiveSensorSource.watch.rawValue == "watch", "source watch raw")
 check(LiveSensorSource.phone.rawValue == "phone", "source phone raw")
+check(
+    StartArmingCancelPolicy.shouldEndWatchPrewarm(launching: false, liveSessionRunning: false),
+    "leaving GPS/GO without starting ends the watch prewarm"
+)
+check(
+    !StartArmingCancelPolicy.shouldEndWatchPrewarm(launching: true, liveSessionRunning: false),
+    "GO keeps the parked watch mirror"
+)
+check(
+    !StartArmingCancelPolicy.shouldEndWatchPrewarm(launching: false, liveSessionRunning: true),
+    "a resumed live workout is not cancelled when the start page disappears"
+)
 
 let acquire = PhoneWatchGPSWarmup.acquireMessage()
 check(PhoneWatchGPSWarmup.parseCommand(acquire) == .acquire, "acquire command parses")

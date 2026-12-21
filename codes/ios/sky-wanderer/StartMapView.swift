@@ -777,13 +777,16 @@ struct StartMapView: View {
         startPressPhase = nil
         startPressCancelCompleted = false
         cancelProgress = 0
-        // GO sets `launching` then pushes live. onDisappear / isActive then call
-        // here — keep the parked mirror and recognized BPM for LiveSession.
-        if launching {
+        // GO sets `launching` then pushes live. A watch resume can also open live
+        // while this page is still up. Either way, keep the watch workout.
+        if StartArmingCancelPolicy.shouldEndWatchPrewarm(
+            launching: launching,
+            liveSessionRunning: app.activeSession?.phase == .running
+        ) {
+            gps.cancel()
+        } else {
             gps.cancel(notifyWatch: false)
             WatchLink.shared.endGPSWarmup()
-        } else {
-            gps.cancel()
         }
         launching = false
     }

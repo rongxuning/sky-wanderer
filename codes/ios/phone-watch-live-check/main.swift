@@ -34,6 +34,7 @@ extension Array {
 //   codes/ios/Shared/HeartRateZoneProfile.swift \
 //   codes/ios/Shared/HeartRateZoneMath.swift \
 //   codes/ios/Shared/HeartRateZoneStore.swift \
+//   codes/ios/Shared/PaceZoneMath.swift \
 //   codes/ios/Shared/GPXFile.swift \
 //   codes/ios/Shared/Formatting.swift \
 //   codes/ios/Shared/RouteStats.swift \
@@ -185,6 +186,33 @@ check(WatchLocationBacklog.trailRange(count: 3, acknowledged: 0) == 0..<2, "trai
 check(WatchLocationBacklog.trailRange(count: 100, acknowledged: 0) == 0..<40, "trail batch is capped")
 check(WatchLocationBacklog.trailRange(count: 100, acknowledged: 40) == 40..<80, "next trail starts at the ack")
 check(WatchLocationBacklog.trailRange(count: 50, acknowledged: 49) == 0..<0, "nothing older than the newest remains")
+
+check(
+    PhoneWatchUnownedResume.shouldOpenLive(
+        sessionActive: true,
+        liveSessionOpen: false,
+        closingHealthSession: false
+    ),
+    "a live watch mark resumes even if the start page is already arming"
+)
+check(
+    PhoneWatchUnownedResume.shouldOpenLive(
+        sessionActive: nil,
+        liveSessionOpen: false,
+        closingHealthSession: false
+    ) == false,
+    "prewarm heart rate without sessionActive does not open live"
+)
+check(
+    PhoneWatchUnownedResume.shouldOpenLive(
+        sessionActive: true,
+        liveSessionOpen: true,
+        closingHealthSession: false
+    ) == false,
+    "a running phone session does not open live again"
+)
+check(PhoneWatchSessionMark.sessionActive(phoneJoinedLive: false) == nil, "prewarm omits sessionActive")
+check(PhoneWatchSessionMark.sessionActive(phoneJoinedLive: true) == true, "GO marks the watch session live")
 
 check(
     WatchRemoteEndPolicy.decide(phoneJoinedLive: true, finishing: false, alreadySaved: false, explicitAbort: false) == .keep,
