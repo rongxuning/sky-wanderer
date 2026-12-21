@@ -29,6 +29,8 @@ final class PhoneAppState: ObservableObject {
     /// The workout whose HealthKit session is still inside `finishWorkout`.
     /// A new live session must wait; a mirrored watch can hold this for tens of seconds.
     @Published private(set) var isClosingHealthSession = false
+    /// Blocks Health import while a record merge is writing.
+    private(set) var isMerging = false
     private var healthFinishSession: LiveSession?
     /// Local heart-rate zones. List and analysis load read the same UserDefaults key.
     let heartRateZones = HeartRateZoneStore()
@@ -1437,7 +1439,57 @@ final class PhoneAppState: ObservableObject {
         }
     }
 
+    /// Builds one record from the selected ids, writes its track, then retires the sources.
+    @discardableResult
+    func mergeWorkouts(ids: [UUID], sport: SportKind, forceLongGap: Bool) -> UUID? {
+        guard !isMerging else {
+            banner = "没有合并"
+            return nil
+        }
+        let sources = ids.compactMap { id in database.workouts.first { $0.id == id } }
+        guard sources.count == ids.count, sources.count >= 2 else {
+            banner = "没有合并"
+            return nil
+        }
+        isMerging = true
+        defer { isMerging = false }
+        let built = WorkoutMerge.build(records: sources, sport: sport, forceLongGap: forceLongGap)
+        guard var merged = built.record else {
+            banner = built.blockedReason ?? "没有合并"
+            return nil
+        }
+        if !built.track.isEmpty {
+            guard let filename = WorkoutTrackStore.save(built.track, workoutID: merged.id) else {
+                banner = "没有合并"
+                return nil
+            }
+            merged.routeTrackFilename = filename
+            merged.routePointCount = built.track.count
+            merged.route = WorkoutTrackStore.summarize(built.track)
+        }
+        var copy = database
+        let removed = copy.replaceWorkouts(removing: sources.map(\.id), with: merged)
+        guard !removed.isEmpty, copy.workouts.contains(where: { $0.id == merged.id }) else {
+            WorkoutTrackStore.delete(workoutID: merged.id)
+            banner = "没有合并"
+            return nil
+        }
+        pendingTrackSidecarDeletes.append(
+            contentsOf: removed.map { (id: $0.id, filename: $0.routeTrackFilename) }
+        )
+        memoryGeneration += 1
+        let generation = memoryGeneration
+        database = copy
+        for row in removed {
+            RecordMapThumbnails.shared.forget(id: row.id)
+        }
+        schedulePersist(copy, generation: generation)
+        banner = "已合并为 1 条记录"
+        return merged.id
+    }
+
     func importFromApple() async {
+        if isMerging { return }
         let task: Task<RecordsRefresh.Outcome, Never>
         if let healthImport {
             task = healthImport.task
