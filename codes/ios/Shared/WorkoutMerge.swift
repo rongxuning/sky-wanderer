@@ -350,24 +350,81 @@ enum WorkoutMerge {
 
     private static func trackPoints(_ source: WorkoutRecord, survivor: Survivor, ownsStart: Bool) -> [GeoPoint] {
         let points = WorkoutTrackStore.points(for: source)
-        let span = source.elapsedDuration
+        let traveled = cumulativeMeters(points)
+        let trackLength = traveled.last ?? 0
         return points.enumerated().compactMap { index, point in
             let timestamp: Date
             if let stamped = point.timestamp {
                 timestamp = stamped
             } else if points.count == 1 {
                 timestamp = source.start
-            } else if span > 0 {
-                let fraction = Double(index) / Double(points.count - 1)
-                timestamp = source.start.addingTimeInterval(span * fraction)
             } else {
-                timestamp = source.start
+                let fraction: Double
+                if trackLength > 0 {
+                    fraction = traveled[index] / trackLength
+                } else {
+                    fraction = Double(index) / Double(points.count - 1)
+                }
+                timestamp = source.start.addingTimeInterval(second(atDistanceFraction: fraction, record: source))
             }
             let afterStart = timestamp > survivor.start || (ownsStart && timestamp >= survivor.start)
             if !ownsStart && timestamp == survivor.start { return nil }
             guard afterStart && timestamp <= survivor.end else { return nil }
             return point
         }
+    }
+
+    private static func cumulativeMeters(_ points: [GeoPoint]) -> [Double] {
+        var traveled = Array(repeating: 0.0, count: points.count)
+        guard points.count > 1 else { return traveled }
+        for index in 1..<points.count {
+            traveled[index] = traveled[index - 1] + RouteStats.metersBetween(points[index - 1], points[index])
+        }
+        return traveled
+    }
+
+    /// Wall-clock second for a fraction of the route. A distance curve places the
+    /// fraction on that curve; otherwise the fraction walks moving time and skips pauses.
+    static func second(atDistanceFraction fraction: Double, record: WorkoutRecord) -> Double {
+        let clamped = min(1, max(0, fraction))
+        let points = record.distanceProgress
+            .filter { $0.second.isFinite && $0.value.isFinite }
+            .sorted { $0.second < $1.second }
+        if let first = points.first, let last = points.last, last.value > first.value {
+            let target = first.value + (last.value - first.value) * clamped
+            if target <= first.value { return first.second }
+            if target >= last.value { return last.second }
+            guard let upper = points.firstIndex(where: { $0.value >= target }), upper > 0 else {
+                return last.second
+            }
+            let left = points[upper - 1]
+            let right = points[upper]
+            let span = right.value - left.value
+            guard span > 0 else { return right.second }
+            let portion = (target - left.value) / span
+            return left.second + (right.second - left.second) * portion
+        }
+        return wallSecond(forMovingFraction: clamped, record: record)
+    }
+
+    static func wallSecond(forMovingFraction fraction: Double, record: WorkoutRecord) -> Double {
+        let elapsed = record.elapsedDuration
+        let total = movingSeconds(record, from: 0, to: elapsed)
+        guard total > 0, elapsed > 0 else { return 0 }
+        let target = min(1, max(0, fraction)) * total
+        if target <= 0 { return 0 }
+        if target >= total { return elapsed }
+        var low = 0.0
+        var high = elapsed
+        for _ in 0..<40 {
+            let mid = (low + high) / 2
+            if movingSeconds(record, from: 0, to: mid) < target {
+                low = mid
+            } else {
+                high = mid
+            }
+        }
+        return high
     }
 
     private static func climbMeters(_ source: WorkoutRecord, survivor: Survivor, ownsStart: Bool) -> Double {

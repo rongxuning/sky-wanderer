@@ -466,6 +466,24 @@ check(
     "an unstamped clipped prefix does not stay on the merged track"
 )
 
+var pausedTrack = record(
+    id: idB,
+    start: t0.addingTimeInterval(1200),
+    end: t0.addingTimeInterval(3600),
+    distance: 4000,
+    pauses: [WorkoutPause(startSecond: 0, endSecond: 1800)],
+    route: (0..<5).map { index in
+        GeoPoint(latitude: 31.20 + Double(index) * 0.01, longitude: 121.50, altitude: 4, timestamp: nil)
+    }
+)
+pausedTrack.distanceProgress = []
+pausedTrack.trainingDurationSeconds = 600
+let pausedTrackBuild = WorkoutMerge.build(records: [a, pausedTrack], sport: .outdoorRunning, forceLongGap: false)
+check(
+    pausedTrackBuild.track.contains { abs($0.latitude - 31.21) < 0.000_01 },
+    "an unstamped point after a leading pause stays when that moving time is kept"
+)
+
 if failures.isEmpty {
     print("workout-merge-check: ok")
 } else {
