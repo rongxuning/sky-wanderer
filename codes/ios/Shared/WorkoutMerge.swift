@@ -205,8 +205,8 @@ enum WorkoutMerge {
                 conditions = WorkoutConditions.merging(conditions, with: next)
             }
         }
-        let routeIDs = Set(survivors.compactMap { byID[$0.sourceID]?.plannedRouteID })
-        let planned = routeIDs.count == 1 ? routeIDs.first : nil
+        let routeIDs = survivors.map { byID[$0.sourceID]?.plannedRouteID }
+        let planned = routeIDs.allSatisfy { $0 != nil && $0 == routeIDs.first } ? routeIDs.first ?? nil : nil
         let motivation = survivors.compactMap { byID[$0.sourceID]?.motivationLine }.first { !$0.isEmpty }
         let place = survivors.compactMap { byID[$0.sourceID]?.startPlace }.first
         let recovery = endKept ? (lastSource?.heartRateRecovery ?? []) : []
@@ -350,13 +350,23 @@ enum WorkoutMerge {
 
     private static func trackPoints(_ source: WorkoutRecord, survivor: Survivor, ownsStart: Bool) -> [GeoPoint] {
         let points = WorkoutTrackStore.points(for: source)
-        let stamped = points.contains { $0.timestamp != nil }
-        if !stamped { return points }
-        return points.filter { point in
-            guard let timestamp = point.timestamp else { return true }
+        let span = source.elapsedDuration
+        return points.enumerated().compactMap { index, point in
+            let timestamp: Date
+            if let stamped = point.timestamp {
+                timestamp = stamped
+            } else if points.count == 1 {
+                timestamp = source.start
+            } else if span > 0 {
+                let fraction = Double(index) / Double(points.count - 1)
+                timestamp = source.start.addingTimeInterval(span * fraction)
+            } else {
+                timestamp = source.start
+            }
             let afterStart = timestamp > survivor.start || (ownsStart && timestamp >= survivor.start)
-            if !ownsStart && timestamp == survivor.start { return false }
-            return afterStart && timestamp <= survivor.end
+            if !ownsStart && timestamp == survivor.start { return nil }
+            guard afterStart && timestamp <= survivor.end else { return nil }
+            return point
         }
     }
 
@@ -477,12 +487,15 @@ enum WorkoutMerge {
     }
 
     static func suggestedSport(in records: [WorkoutRecord], survivors: [Survivor]) -> SportKind {
-        let ids = Set(survivors.map(\.sourceID))
-        let pool = records.filter { ids.contains($0.id) }
+        var kept: [UUID: TimeInterval] = [:]
+        for survivor in survivors {
+            kept[survivor.sourceID, default: 0] += survivor.keptTrainingSeconds
+        }
+        let pool = records.filter { kept[$0.id] != nil }
         let ranked = pool.sorted { lhs, rhs in
-            if lhs.trainingDuration != rhs.trainingDuration {
-                return lhs.trainingDuration > rhs.trainingDuration
-            }
+            let left = kept[lhs.id] ?? 0
+            let right = kept[rhs.id] ?? 0
+            if left != right { return left > right }
             return lhs.start < rhs.start
         }
         return ranked.first?.sport ?? .other
@@ -569,9 +582,9 @@ enum WorkoutMerge {
             .filter { $0.second.isFinite && $0.value.isFinite }
             .sorted { $0.second < $1.second }
         guard let first = points.first, let last = points.last else {
-            let span = record.elapsedDuration
-            guard span > 0 else { return 0 }
-            let fraction = min(1, max(0, second / span))
+            let total = movingSeconds(record, from: 0, to: record.elapsedDuration)
+            guard total > 0 else { return 0 }
+            let fraction = min(1, max(0, movingSeconds(record, from: 0, to: second) / total))
             return record.distanceMeters * fraction
         }
         if second <= first.second { return first.value }
@@ -592,15 +605,21 @@ enum WorkoutMerge {
     }
 
     static func trainingSeconds(_ record: WorkoutRecord, from start: Date, to end: Date) -> TimeInterval {
-        let wall = end.timeIntervalSince(start)
-        guard wall > 0 else { return 0 }
         let from = start.timeIntervalSince(record.start)
         let to = end.timeIntervalSince(record.start)
-        let paused = WorkoutPause.overlap(record.pauseIntervals, from: from, to: to)
-        let moving = max(0, wall - paused)
-        let sourceWall = record.elapsedDuration
-        guard sourceWall > 0 else { return moving }
-        let scale = record.trainingDuration / sourceWall
+        let moving = movingSeconds(record, from: from, to: to)
+        let sourceMoving = movingSeconds(record, from: 0, to: record.elapsedDuration)
+        guard sourceMoving > 0 else { return moving }
+        // `trainingDuration` already excludes pauses. Scale only when the stored
+        // moving time is shorter than the wall clock left after recorded pauses.
+        let scale = min(1, record.trainingDuration / sourceMoving)
         return moving * scale
+    }
+
+    static func movingSeconds(_ record: WorkoutRecord, from start: Double, to end: Double) -> TimeInterval {
+        let wall = end - start
+        guard wall > 0 else { return 0 }
+        let paused = WorkoutPause.overlap(record.pauseIntervals, from: start, to: end)
+        return max(0, wall - paused)
     }
 }

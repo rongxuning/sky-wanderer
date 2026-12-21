@@ -1440,9 +1440,15 @@ final class PhoneAppState: ObservableObject {
     /// Builds one record from the selected ids, writes its track, then retires the sources.
     @discardableResult
     func mergeWorkouts(ids: [UUID], sport: SportKind, forceLongGap: Bool) -> UUID? {
-        guard !isMerging else { return nil }
+        guard !isMerging else {
+            banner = "没有合并"
+            return nil
+        }
         let sources = ids.compactMap { id in database.workouts.first { $0.id == id } }
-        guard sources.count == ids.count, sources.count >= 2 else { return nil }
+        guard sources.count == ids.count, sources.count >= 2 else {
+            banner = "没有合并"
+            return nil
+        }
         isMerging = true
         defer { isMerging = false }
         let built = WorkoutMerge.build(records: sources, sport: sport, forceLongGap: forceLongGap)

@@ -232,14 +232,14 @@ if let merged = dilutedBuild.record {
     check(merged.sessionLoad(profile: .draft) > dilutedOnly, "diluted zone time survives a dense neighbor")
 }
 
-var pausedTail = record(
+var clippedPausedTail = record(
     id: idB,
     start: t0.addingTimeInterval(1200),
     end: t0.addingTimeInterval(3000),
     distance: 4000,
     pauses: [WorkoutPause(startSecond: 10, endSecond: 80)]
 )
-let pauseBuild = WorkoutMerge.build(records: [a, pausedTail], sport: .outdoorRunning, forceLongGap: false)
+let pauseBuild = WorkoutMerge.build(records: [a, clippedPausedTail], sport: .outdoorRunning, forceLongGap: false)
 if let merged = pauseBuild.record {
     let overlapPause = merged.pauseIntervals.contains { pause in
         pause.startSecond < 1800 && pause.endSecond > 1200
@@ -393,6 +393,78 @@ if let merged = WorkoutMerge.build(records: [storedA, storedB], sport: .outdoorR
 }
 WorkoutTrackStore.delete(workoutID: storedA.id)
 WorkoutTrackStore.delete(workoutID: storedB.id)
+
+var paused = record(
+    id: idA,
+    start: t0,
+    end: t0.addingTimeInterval(1200),
+    distance: 3000,
+    pauses: [WorkoutPause(startSecond: 400, endSecond: 700)]
+)
+paused.trainingDurationSeconds = 900
+let pausedTail = record(id: idB, start: t0.addingTimeInterval(1200), end: t0.addingTimeInterval(1800), distance: 1500)
+let pausedBuild = WorkoutMerge.build(records: [paused, pausedTail], sport: .outdoorRunning, forceLongGap: false)
+check(
+    abs((pausedBuild.record?.trainingDurationSeconds ?? 0) - 1500) < 1,
+    "a kept pause is subtracted once, got \(pausedBuild.record?.trainingDurationSeconds ?? -1)"
+)
+
+let curveLead = record(id: idC, start: t0, end: t0.addingTimeInterval(400), distance: 200)
+var curved = record(
+    id: idA,
+    start: t0.addingTimeInterval(100),
+    end: t0.addingTimeInterval(1100),
+    distance: 1000,
+    pauses: [WorkoutPause(startSecond: 0, endSecond: 500)]
+)
+curved.distanceProgress = []
+curved.trainingDurationSeconds = 500
+let curveBuild = WorkoutMerge.build(records: [curveLead, curved], sport: .outdoorRunning, forceLongGap: false)
+check(
+    abs((curveBuild.record?.distanceMeters ?? 0) - 1200) < 1,
+    "a missing curve does not count distance during a leading pause, got \(curveBuild.record?.distanceMeters ?? -1)"
+)
+
+let shortRun = record(
+    id: idA,
+    start: t0,
+    end: t0.addingTimeInterval(2400),
+    distance: 5000,
+    sport: .outdoorRunning
+)
+var longWalk = record(
+    id: idB,
+    start: t0.addingTimeInterval(600),
+    end: t0.addingTimeInterval(4200),
+    distance: 4000,
+    sport: .outdoorWalking
+)
+let sportPreview = WorkoutMerge.preview(records: [longWalk, shortRun], forceLongGap: false)
+check(sportPreview.suggestedSport == .outdoorRunning, "suggested sport uses the time that survived clipping")
+
+var routed = gapFirst
+routed.plannedRouteID = "route-1"
+var free = gapSecond
+free.plannedRouteID = nil
+let routeBuild = WorkoutMerge.build(records: [routed, free], sport: .outdoorRunning, forceLongGap: false)
+check(routeBuild.record?.plannedRouteID == nil, "a source without a planned route clears the merged route id")
+
+var unstamped = record(
+    id: idB,
+    start: t0.addingTimeInterval(1200),
+    end: t0.addingTimeInterval(3000),
+    distance: 4000,
+    route: [
+        GeoPoint(latitude: 31.20, longitude: 121.50, altitude: 4, timestamp: nil),
+        GeoPoint(latitude: 31.21, longitude: 121.50, altitude: 5, timestamp: nil),
+        GeoPoint(latitude: 31.22, longitude: 121.50, altitude: 6, timestamp: nil)
+    ]
+)
+let unstampedBuild = WorkoutMerge.build(records: [a, unstamped], sport: .outdoorRunning, forceLongGap: false)
+check(
+    unstampedBuild.track.contains { abs($0.latitude - 31.20) < 0.000_01 } == false,
+    "an unstamped clipped prefix does not stay on the merged track"
+)
 
 if failures.isEmpty {
     print("workout-merge-check: ok")

@@ -698,7 +698,13 @@ private struct RecordSwipeCard: View {
                         .frame(width: max(rect.width, 1), height: max(rect.height, 1))
                         .contentShape(Rectangle())
                         .position(x: rect.midX, y: rect.midY)
-                        .onTapGesture { onExplainMetrics() }
+                        .onTapGesture {
+                            if selecting {
+                                onToggleSelect()
+                            } else {
+                                onExplainMetrics()
+                            }
+                        }
                         .accessibilityHidden(true)
                 }
             }
