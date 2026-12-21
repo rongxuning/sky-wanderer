@@ -133,8 +133,9 @@ Apple 的多设备训练模型是：
 
 ## 4. 已做的修复
 
-1. 准备期忽略恢复：`StartGPSController` 在 GPS / GO 期间打开 `phoneArming`。`resumeWatchWorkout` 在准备期不增加 `resumeWorkoutToken`。GO 之后要等 `LiveSession` 接上手表样本，才关掉这个标记。  
-2. 手表预热仍会 `startWatchApp` 并采集心率、GPS，但 `sessionActive` 只在手机 GO 后推来 live snapshot 时才标上。手表也不再在预热时打开训练封面。  
+1. 手表预热仍会 `startWatchApp` 并采集心率、GPS，但 `sessionActive` 只在手机 GO 后推来 live snapshot 时才标上。手表也不再在预热时打开训练封面。  
+2. 手机在准备期收到 `sessionActive` 时，按仍在进行的手表训练恢复。预热样本不带这个标记，所以不会自己进实时页。进程被杀后，即使用户先点了开始，仍能接回手表上的训练。  
 3. 开始页消失时，若正在 GO，或手机已经有进行中的训练，不再 `cancelPrewarm`。  
-4. `phone-watch-live-check` 覆盖准备期不得恢复；`start-gps-check` 覆盖开始页消失时是否保留手表会话。  
-5. GO 之后的推送、时间戳和降级仍按 2.2 在真机上查。
+4. 手表把 GO 加入记在当前这次启动上。训练结束、启动失败、或迟到的 live snapshot，都不会把下一次预热标成已开练。`begin` 进行中又来一次 `startWatchApp` 时，若第一次失败，会重放这次启动。  
+5. `phone-watch-live-check` 覆盖准备期不得恢复；`start-gps-check` 覆盖开始页消失时是否保留手表会话。  
+6. GO 之后的推送、时间戳和降级仍按 2.2 在真机上查。

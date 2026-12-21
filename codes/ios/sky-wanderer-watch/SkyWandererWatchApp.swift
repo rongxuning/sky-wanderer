@@ -327,8 +327,8 @@ final class WatchDelegate: NSObject, WKApplicationDelegate {
         Task { @MainActor in
             WatchCompanionMirror.shared.activate()
             WatchCompanionMirror.shared.notePhoneLaunch(sport: sport)
+            WatchMirroredWorkout.shared.start(workoutConfiguration)
         }
-        WatchMirroredWorkout.shared.start(workoutConfiguration)
     }
 }
 
@@ -362,28 +362,54 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
     /// `.ended` waits briefly so a finish/abort message can win over a phone crash.
     private var remoteEndGrace: Task<Void, Never>?
 
-    /// True while `begin` is authorizing or creating the session. A second
-    /// `startWatchApp` must not schedule another `begin` that clears an early GO join.
+    /// True while `begin` is authorizing or creating the session.
     private var beginInFlight = false
+    /// A later `startWatchApp` that arrived while `begin` was still running.
+    /// Replayed if that begin ends without a session.
+    private var pendingStart: HKWorkoutConfiguration?
+    /// Failed begin discards the session and idles the phone snapshot.
+    /// Keep a GO join so the replayed launch can mark `sessionActive` again.
+    private var restoreJoinOnRetry = false
+    /// Bumped for each accepted launch. A GO join counts only for this launch.
+    private var launchGeneration = 0
+    private var joinedGeneration = 0
 
+    @MainActor
     func start(_ configuration: HKWorkoutConfiguration) {
-        guard session == nil, !beginInFlight else { return }
+        if beginInFlight {
+            pendingStart = configuration
+            return
+        }
+        guard session == nil else { return }
         beginInFlight = true
+        launchGeneration += 1
+        // A new launch starts unjoined. A GO snapshot that arrives during this
+        // begin is kept, because `notePhoneJoinedLive` stamps `joinedGeneration`.
+        phoneJoinedLive = false
+        if restoreJoinOnRetry {
+            restoreJoinOnRetry = false
+            notePhoneJoinedLive()
+        }
+        let generation = launchGeneration
         Task { @MainActor in
-            await self.begin(configuration)
+            await self.begin(configuration, generation: generation)
+            self.beginInFlight = false
+            guard self.session == nil, let pending = self.pendingStart else {
+                self.pendingStart = nil
+                return
+            }
+            self.pendingStart = nil
+            self.start(pending)
         }
     }
 
     @MainActor
-    private func begin(_ configuration: HKWorkoutConfiguration) async {
-        defer { beginInFlight = false }
-        guard session == nil else { return }
+    private func begin(_ configuration: HKWorkoutConfiguration, generation: Int) async {
+        guard session == nil, generation == launchGeneration else { return }
         savedHealthID = nil
         savedSession = nil
         finishing = false
         abortRequested = false
-        // Keep a join that arrived after this launch and before the session exists.
-        // Resetting here dropped GO when the phone snapshot beat authorization.
         mirrorDetached = false
         distanceOffset = 0
         stepsOffset = 0
@@ -405,7 +431,12 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
             builder.delegate = self
             self.session = session
             self.builder = builder
-            if phoneJoinedLive {
+            // GO may have landed while this launch was authorizing, or a failed
+            // begin may have cleared the join before this retry started.
+            if WatchCompanionMirror.shared.snapshot.active {
+                notePhoneJoinedLive()
+            }
+            if phoneJoinedLive, joinedGeneration == generation {
                 publishJoinedSession()
             }
             // Stamp before collection. A workout saved without IndoorWorkout shows a
@@ -457,7 +488,13 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
         collecting = false
         finishing = false
         abortRequested = false
+        if pendingStart != nil,
+           phoneJoinedLive || WatchCompanionMirror.shared.snapshot.active {
+            restoreJoinOnRetry = true
+        }
         phoneJoinedLive = false
+        joinedGeneration = 0
+        mirrorDetached = false
         if !saved {
             savedHealthID = nil
             savedSession = nil
@@ -688,8 +725,12 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
 
     @MainActor
     func notePhoneJoinedLive() {
-        let firstJoin = !phoneJoinedLive
+        // A snapshot after the workout ended must not arm the next prewarm.
+        // Continuation keeps `mirrorDetached` while the replacement session is built.
+        guard beginInFlight || session != nil || mirrorDetached else { return }
+        let firstJoin = !phoneJoinedLive || joinedGeneration != launchGeneration
         phoneJoinedLive = true
+        joinedGeneration = launchGeneration
         // Session may still be authorizing. `begin` publishes the mark once it exists.
         guard firstJoin, session != nil else { return }
         publishJoinedSession()
@@ -748,6 +789,8 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
         finishing = false
         abortRequested = false
         phoneJoinedLive = false
+        joinedGeneration = 0
+        mirrorDetached = false
         // Keep `savedHealthID` and `savedSession`. The phone's abort often arrives after
         // these live refs are gone, and it still needs the UUID resent.
         let endedAt = startedAt
@@ -953,8 +996,9 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
             let ackToken = WatchCompanionMirror.shared.attachLocation(to: &push)
             // Prewarm collects HR/GPS before GO. Marking that live made the phone
             // skip GO and open the workout screen on its own.
-            push.sessionActive = PhoneWatchSessionMark.sessionActive(phoneJoinedLive: self.phoneJoinedLive)
-            if self.phoneJoinedLive {
+            let joined = self.phoneJoinedLive && self.joinedGeneration == self.launchGeneration
+            push.sessionActive = PhoneWatchSessionMark.sessionActive(phoneJoinedLive: joined)
+            if joined {
                 push.sessionSportRaw = self.sportKind.rawValue
                 push.sessionStartedAt = self.startedAt?.timeIntervalSince1970
             }
