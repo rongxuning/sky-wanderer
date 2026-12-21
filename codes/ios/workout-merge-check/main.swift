@@ -168,6 +168,205 @@ check(
     "a dropped record does not create a pause"
 )
 
+let overlapBuilt = WorkoutMerge.build(
+    records: [a, b],
+    sport: .outdoorRunning,
+    forceLongGap: false,
+    id: UUID(uuidString: "DDDDDDDD-DDDD-DDDD-DDDD-DDDDDDDDDDDD")!
+)
+check(overlapBuilt.blockedReason == nil, "prefix overlap can build")
+if let merged = overlapBuilt.record {
+    let keptStart = a.end.timeIntervalSince(b.start)
+    let expected = a.distanceMeters + (b.distanceMeters - b.distanceMeters * (keptStart / b.elapsedDuration))
+    check(abs(merged.distanceMeters - expected) < 1, "overlap distance uses the kept delta, got \(merged.distanceMeters) expected \(expected)")
+    check(merged.lapMarks.isEmpty, "merged laps are cleared")
+    check(merged.distanceProgress.map(\.second) == merged.distanceProgress.map(\.second).sorted(), "distance curve stays ordered")
+    check(merged.distanceProgress.last?.value == merged.distanceMeters, "curve end matches distance")
+    check(!merged.resolvedSplits.isEmpty, "splits come from the merged distance curve")
+    check(merged.healthKitUUID == nil, "merged record is not one Health sample")
+    check(merged.origin == .simulated, "local sources stay simulated")
+    check(!SampleLibrary.isSeededWorkout(merged), "merged record is not a seeded sample")
+    check(merged.mergedFromIDs == [idA, idB], "source ids are kept for audit")
+}
+
+var firstHR = record(id: idA, start: t0, end: t0.addingTimeInterval(600), distance: 2000)
+firstHR.heartRate = [SeriesPoint(second: 0, value: 120), SeriesPoint(second: 600, value: 120)]
+var secondAverage = record(
+    id: idB,
+    start: t0.addingTimeInterval(600),
+    end: t0.addingTimeInterval(1200),
+    distance: 2000,
+    averageHeartRate: 160
+)
+secondAverage.heartRate = []
+let mixedHR = WorkoutMerge.build(records: [firstHR, secondAverage], sport: .outdoorRunning, forceLongGap: false)
+if let merged = mixedHR.record {
+    let onlyFirst = TrainingEstimate.sessionLoad(
+        trainingDuration: firstHR.trainingDuration,
+        heartRate: firstHR.heartRate,
+        averageHeartRate: firstHR.averageHeartRate,
+        profile: .draft
+    )
+    check(merged.sessionLoad(profile: .draft) > onlyFirst, "average-only heart rate still adds load")
+    check(merged.resolvedAverageHeartRate > 120 && merged.resolvedAverageHeartRate < 160, "merged average includes both segments")
+}
+
+var dense = record(id: idA, start: t0, end: t0.addingTimeInterval(600), distance: 2000)
+dense.heartRate = stride(from: 0.0, through: 600.0, by: 5).map { SeriesPoint(second: $0, value: 130) }
+var diluted = record(
+    id: idB,
+    start: t0.addingTimeInterval(600),
+    end: t0.addingTimeInterval(1200),
+    distance: 2000
+)
+diluted.heartRate = stride(from: 0.0, through: 600.0, by: 45).map { SeriesPoint(second: $0, value: 150) }
+let dilutedBuild = WorkoutMerge.build(records: [dense, diluted], sport: .outdoorRunning, forceLongGap: false)
+if let merged = dilutedBuild.record {
+    let dilutedOnly = TrainingEstimate.sessionLoad(
+        trainingDuration: diluted.trainingDuration,
+        heartRate: diluted.heartRate,
+        averageHeartRate: 150,
+        profile: .draft
+    )
+    check(dilutedOnly > 0, "a diluted series counts on its own")
+    check(merged.sessionLoad(profile: .draft) > dilutedOnly, "diluted zone time survives a dense neighbor")
+}
+
+var pausedTail = record(
+    id: idB,
+    start: t0.addingTimeInterval(1200),
+    end: t0.addingTimeInterval(3000),
+    distance: 4000,
+    pauses: [WorkoutPause(startSecond: 10, endSecond: 80)]
+)
+let pauseBuild = WorkoutMerge.build(records: [a, pausedTail], sport: .outdoorRunning, forceLongGap: false)
+if let merged = pauseBuild.record {
+    let overlapPause = merged.pauseIntervals.contains { pause in
+        pause.startSecond < 1800 && pause.endSecond > 1200
+    }
+    check(!overlapPause, "a pause inside the clipped prefix is dropped")
+}
+
+var appleA = a
+appleA.origin = .apple
+appleA.healthKitUUID = "HK-A"
+var appleB = gapSecond
+appleB.origin = .apple
+appleB.healthKitUUID = "HK-B"
+let appleBuild = WorkoutMerge.build(records: [appleA, appleB], sport: .outdoorRunning, forceLongGap: false)
+check(appleBuild.record?.origin == .apple, "all-apple sources stay apple")
+
+var recoveryLast = gapSecond
+recoveryLast.heartRateRecovery = [SeriesPoint(second: 60, value: 110)]
+recoveryLast.aerobicRecoveryHeartRate = 110
+let recoveryBuild = WorkoutMerge.build(records: [gapFirst, recoveryLast], sport: .outdoorRunning, forceLongGap: false)
+check(recoveryBuild.record?.heartRateRecovery == recoveryLast.heartRateRecovery, "recovery belongs to the merged end")
+check(recoveryBuild.record?.aerobicRecoveryHeartRate == 110, "recovery heart rate belongs to the merged end")
+
+var clippedEnd = record(
+    id: idB,
+    start: t0.addingTimeInterval(1200),
+    end: t0.addingTimeInterval(2400),
+    distance: 3000
+)
+clippedEnd.heartRateRecovery = [SeriesPoint(second: 60, value: 100)]
+clippedEnd.aerobicRecoveryHeartRate = 100
+var coversEnd = record(id: idC, start: t0.addingTimeInterval(2000), end: t0.addingTimeInterval(2800), distance: 2000)
+let clippedRecovery = WorkoutMerge.build(records: [clippedEnd, coversEnd], sport: .outdoorRunning, forceLongGap: false)
+check(clippedRecovery.record?.heartRateRecovery.isEmpty == true, "a clipped end drops recovery")
+check(clippedRecovery.record?.aerobicRecoveryHeartRate == 0, "a clipped end drops recovery heart rate")
+
+func climbRoute(start: Date, gain: Double) -> [GeoPoint] {
+    (0..<12).map { index in
+        GeoPoint(
+            latitude: 31.24 + Double(index) * 0.0002,
+            longitude: 121.49,
+            altitude: 10 + gain * Double(index) / 11,
+            timestamp: start.addingTimeInterval(Double(index) * 30)
+        )
+    }
+}
+var climbA = record(id: idA, start: t0, end: t0.addingTimeInterval(330), distance: 1000, route: climbRoute(start: t0, gain: 20))
+var climbBStart = t0.addingTimeInterval(600)
+var climbB = record(id: idB, start: climbBStart, end: climbBStart.addingTimeInterval(330), distance: 1000, route: climbRoute(start: climbBStart, gain: 30))
+let climbBuild = WorkoutMerge.build(records: [climbA, climbB], sport: .outdoorRunning, forceLongGap: false)
+let climbSum = RouteClimb.totals(along: climbA.route, method: RouteClimb.choose(along: climbA.route)).gain
+    + RouteClimb.totals(along: climbB.route, method: RouteClimb.choose(along: climbB.route)).gain
+check(abs((climbBuild.record?.elevationGainMeters ?? -1) - climbSum) < 0.5, "climb is the sum of per-segment RouteClimb")
+
+var noAlt = record(
+    id: idB,
+    start: t0.addingTimeInterval(1200),
+    end: t0.addingTimeInterval(3000),
+    distance: 4000,
+    elevationGain: 100
+)
+let scaledClimb = WorkoutMerge.build(records: [a, noAlt], sport: .outdoorRunning, forceLongGap: false)
+let unscaled = a.elevationGainMeters + noAlt.elevationGainMeters
+check((scaledClimb.record?.elevationGainMeters ?? unscaled) < unscaled, "clipped climb without altitude is scaled down")
+
+var walk = gapSecond
+walk.sport = .outdoorWalking
+walk.thresholdPaceMarked = true
+var markedRun = gapFirst
+markedRun.thresholdPaceMarked = true
+let mixedSport = WorkoutMerge.build(records: [markedRun, walk], sport: .outdoorRunning, forceLongGap: false)
+check(mixedSport.record?.thresholdPaceMarked == false, "mixed sports clear the threshold mark")
+
+let indoorA = record(id: idA, start: t0, end: t0.addingTimeInterval(600), distance: 1500, sport: .indoorRunning)
+let indoorB = record(id: idB, start: t0.addingTimeInterval(700), end: t0.addingTimeInterval(1300), distance: 1500, sport: .indoorRunning)
+let indoor = WorkoutMerge.build(records: [indoorA, indoorB], sport: .indoorRunning, forceLongGap: false)
+check(indoor.record != nil && indoor.track.isEmpty, "trackless indoor records can merge")
+
+let pin = GeoPoint(latitude: 31.2, longitude: 121.5, altitude: 8, timestamp: t0)
+let strengthA = record(id: idA, start: t0, end: t0.addingTimeInterval(600), distance: 0, sport: .functionalStrength, route: [pin])
+let strengthB = record(
+    id: idB,
+    start: t0.addingTimeInterval(700),
+    end: t0.addingTimeInterval(1300),
+    distance: 0,
+    sport: .functionalStrength,
+    route: [GeoPoint(latitude: 31.2, longitude: 121.5, altitude: 8, timestamp: t0.addingTimeInterval(700))]
+)
+let strength = WorkoutMerge.build(records: [strengthA, strengthB], sport: .functionalStrength, forceLongGap: false)
+check(strength.record?.route.isEmpty == false, "a start pin survives the merge")
+
+let noSeriesA = record(id: idA, start: t0, end: t0.addingTimeInterval(600), distance: 2000, averageHeartRate: 100)
+let noSeriesB = record(id: idB, start: t0.addingTimeInterval(600), end: t0.addingTimeInterval(1200), distance: 2000, averageHeartRate: 160)
+let averageOnly = WorkoutMerge.build(records: [noSeriesA, noSeriesB], sport: .outdoorRunning, forceLongGap: false)
+if let merged = averageOnly.record {
+    let expectedLoad = TrainingEstimate.sessionLoad(
+        trainingDuration: merged.trainingDuration,
+        heartRate: [],
+        averageHeartRate: merged.averageHeartRate,
+        profile: .draft
+    )
+    check(merged.heartRate.isEmpty, "average-only sources stay without a series")
+    check(merged.sessionLoad(profile: .draft) == expectedLoad, "average-only load is recomputed, not summed")
+}
+
+if let merged = overlapBuilt.record {
+    let score = AnalysisScore.session(merged).composite
+    let sourceSum = AnalysisScore.session(a).composite + AnalysisScore.session(b).composite
+    check(score > 0, "merged session score is computed")
+    check(score != sourceSum, "session score is not the sum of source scores")
+    check(
+        merged.sessionLoad(profile: .draft) == TrainingEstimate.sessionLoad(
+            trainingDuration: merged.trainingDuration,
+            heartRate: merged.heartRate,
+            averageHeartRate: merged.resolvedAverageHeartRate,
+            profile: .draft
+        ),
+        "merged load uses the same profile path as the list"
+    )
+}
+
+let legacy = """
+{"id":"AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA","sport":"running","start":0,"end":10,"distanceMeters":1,"energyKilocalories":1,"averageHeartRate":1,"averageCadence":1,"elevationGainMeters":1,"route":[],"splits":[],"heartRate":[],"cadenceSeries":[],"paceSeries":[],"stride":[],"elevation":[],"groundContact":[],"power":[],"origin":"simulated"}
+""".data(using: .utf8)!
+let decodedLegacy = try? JSONDecoder().decode(WorkoutRecord.self, from: legacy)
+check(decodedLegacy?.mergedFromIDs == nil, "missing mergedFromIDs decodes as nil")
+
 if failures.isEmpty {
     print("workout-merge-check: ok")
 } else {
