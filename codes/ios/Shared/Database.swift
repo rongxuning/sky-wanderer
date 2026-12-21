@@ -79,6 +79,16 @@ extension Database {
         pendingSkyHealthWriteIDs.removeAll { $0 == workoutID }
     }
 
+    /// Inserts the merged record and removes its sources. Track files stay until the caller deletes them after `phone.json` is written.
+    mutating func replaceWorkouts(removing ids: [UUID], with merged: WorkoutRecord) -> [WorkoutRecord] {
+        guard insertWorkout(merged) else { return [] }
+        var removed: [WorkoutRecord] = []
+        for id in ids {
+            removed.append(contentsOf: deleteWorkout(id: id, deleteSidecars: false))
+        }
+        return removed
+    }
+
     /// Appends a workout unless it is denylisted or repeats a Health uuid already stored.
     /// A denylisted Health workout stays out. A denylisted device id stays out.
     @discardableResult
