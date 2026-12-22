@@ -30,12 +30,8 @@ struct RecordSummaryCard: View {
     private var mapWidth: CGFloat { CGFloat(RecordListCardLayout.mapWidth) }
     private var mapHeight: CGFloat { CGFloat(RecordListCardLayout.mapHeight) }
 
-    /// Today's workouts use `recordCardToday`; other days stay on the white card.
-    private var cardFill: Color {
-        RecordFeedDay.isToday(workout.start)
-            ? SkyTheme.Color.recordCardToday
-            : SkyTheme.Color.card
-    }
+    /// Full-width white bar. Today stays the same fill; the date is the only mark.
+    private var isToday: Bool { RecordFeedDay.isToday(workout.start) }
 
     var body: some View {
         HStack(alignment: .top, spacing: CGFloat(RecordListCardLayout.mapToContent)) {
@@ -59,7 +55,7 @@ struct RecordSummaryCard: View {
             alignment: .top
         )
         .clipped()
-        .background(cardFill)
+        .background(SkyTheme.Color.card)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilitySummary)
         .accessibilityAddTraits(.isButton)
@@ -131,6 +127,7 @@ struct RecordSummaryCard: View {
                 .truncationMode(.tail)
             Text(RecordListCardText.started(workout.start))
                 .font(dateFont)
+                .fontWeight(isToday ? .semibold : .regular)
                 .foregroundStyle(SkyTheme.Color.starryGray)
                 .lineLimit(1)
                 .truncationMode(.tail)
@@ -297,9 +294,10 @@ struct RecordSummaryCard: View {
         let heart = RecordListCardText.heartRate(workout.resolvedAverageHeartRate)
         let spokenHeart = heart == "—" ? heart : "\(heart)次每分"
         var parts: [String] = [
+            isToday ? "今天" : nil,
             workout.sport.title,
             RecordListCardText.started(workout.start)
-        ]
+        ].compactMap { $0 }
         if showsRouteMetrics {
             parts.append("距离 \(distanceText)")
         } else {

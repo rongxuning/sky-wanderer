@@ -6,6 +6,8 @@ import SwiftUI
 /// Collapsed height is the shared detail-page standard (`StartMapChrome.collapsedRailHeight`).
 struct SkyCollapsibleLeftTools<Content: View>: View {
     var expanded: Bool
+    /// Map pages glass the collapsed rail. List filters keep the solid starry-gray rail.
+    var floatsOnMap = false
     var onExpand: () -> Void
     @ViewBuilder var content: () -> Content
 
@@ -22,10 +24,8 @@ struct SkyCollapsibleLeftTools<Content: View>: View {
                     ZStack(alignment: .leading) {
                         Color.clear
                             .frame(width: hitWidth, height: hitHeight)
-                        Capsule(style: .continuous)
-                            .fill(SkyTheme.Color.starryGray)
+                        rail
                             .frame(width: railWidth, height: drawnHeight)
-                            .shadow(color: Color.black.opacity(0.12), radius: 4, y: 1)
                     }
                     .frame(width: hitWidth, height: hitHeight, alignment: .leading)
                     .contentShape(Rectangle())
@@ -35,6 +35,19 @@ struct SkyCollapsibleLeftTools<Content: View>: View {
             }
         }
         .animation(.easeInOut(duration: 0.22), value: expanded)
+    }
+
+    @ViewBuilder
+    private var rail: some View {
+        if floatsOnMap {
+            Capsule(style: .continuous)
+                .fill(Color.clear)
+                .skyControlGlass(in: Capsule(style: .continuous), fallback: SkyTheme.Color.starryGray)
+        } else {
+            Capsule(style: .continuous)
+                .fill(SkyTheme.Color.starryGray)
+                .shadow(color: Color.black.opacity(0.12), radius: 4, y: 1)
+        }
     }
 }
 

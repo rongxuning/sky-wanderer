@@ -130,7 +130,7 @@ struct LoginView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Sky")
                     .font(SkyTheme.Font.largeTitle)
-                    .foregroundStyle(SkyTheme.Color.primary)
+                    .foregroundStyle(SkyTheme.Color.ink)
                 Text("Wanderer")
                     .font(SkyTheme.Font.title)
                     .foregroundStyle(SkyTheme.Color.ink)

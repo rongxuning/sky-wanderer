@@ -296,6 +296,7 @@ private struct LiveBody: View {
         let midY = top + columnHeight / 2
         return SkyCollapsibleLeftTools(
             expanded: leftToolsExpanded,
+            floatsOnMap: true,
             onExpand: {
                 withAnimation(.easeInOut(duration: 0.22)) {
                     leftToolsExpanded = true
@@ -328,10 +329,9 @@ private struct LiveBody: View {
         } label: {
             Image(systemName: "location.fill")
                 .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(following ? SkyTheme.Color.onPrimary : SkyTheme.Color.onStarryGray)
+                .foregroundStyle(following ? SkyTheme.Color.onPrimary : SkyTheme.Color.ink)
                 .frame(width: CGFloat(StartMapChrome.toolDiameter), height: CGFloat(StartMapChrome.toolDiameter))
-                .background(following ? SkyTheme.Color.primary : SkyTheme.Color.starryGray, in: Circle())
-                .shadow(color: Color.black.opacity(0.12), radius: 8, y: 2)
+                .skyMapToolPlate(fill: following ? SkyTheme.Color.primary : nil)
         }
         .buttonStyle(.plain)
         .contentShape(Circle())
@@ -344,10 +344,9 @@ private struct LiveBody: View {
         } label: {
             Image(systemName: session.paused ? "play.fill" : "pause.fill")
                 .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(SkyTheme.Color.onStarryGray)
+                .foregroundStyle(SkyTheme.Color.ink)
                 .frame(width: CGFloat(StartMapChrome.toolDiameter), height: CGFloat(StartMapChrome.toolDiameter))
-                .background(SkyTheme.Color.starryGray, in: Circle())
-                .shadow(color: Color.black.opacity(0.12), radius: 8, y: 2)
+                .skyMapToolPlate()
         }
         .buttonStyle(.plain)
         .contentShape(Circle())
@@ -1938,34 +1937,34 @@ struct LayoutEditor: View {
             Section {
                 ForEach(order) { block in
                     Text(block.title)
-                        .font(.system(size: 17, design: .rounded))
-                        .foregroundStyle(Color.omniInk)
-                        .listRowBackground(Color.white.opacity(0.4))
+                        .font(SkyTheme.Font.body)
+                        .foregroundStyle(SkyTheme.Color.ink)
+                        .listRowBackground(SkyTheme.Color.card)
                 }
                 .onMove { from, to in
                     order.move(fromOffsets: from, toOffset: to)
                 }
             } header: {
                 Text("拖动调整顺序")
-                    .font(.system(size: 15, weight: .semibold, design: .rounded))
-                    .foregroundStyle(Color.omniMuted)
+                    .font(SkyTheme.Font.footnote)
+                    .foregroundStyle(SkyTheme.Color.secondary)
                     .textCase(nil)
             }
         }
         .environment(\.editMode, .constant(.active))
         .scrollContentBackground(.hidden)
-        .background(CanvasBackground())
+        .background(SkyTheme.Color.grouped)
         .navigationTitle("调整展示位置")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
-        .tint(Color.omniCobalt)
+        .tint(SkyTheme.Color.primary)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
                 Button("完成") {
                     app.setMetricOrder(order)
                     dismiss()
                 }
-                .font(.system(size: 17, weight: .bold, design: .rounded))
+                .font(SkyTheme.Font.headline)
             }
         }
         .onAppear {

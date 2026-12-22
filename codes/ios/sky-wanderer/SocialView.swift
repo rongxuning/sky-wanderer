@@ -7,28 +7,34 @@ struct SocialFeedView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 0) {
                 Text("运动结束后可以选择分享到这里。示例和你自己的分享都在这台手机上。")
-                    .font(.system(size: 14, weight: .semibold, design: .rounded))
-                    .foregroundStyle(Color.omniMuted)
+                    .font(SkyTheme.Font.footnote)
+                    .foregroundStyle(SkyTheme.Color.secondary)
+                    .padding(.horizontal, SkyTheme.Spacing.screenInset)
+                    .padding(.top, SkyTheme.Spacing.screenInset)
+                    .padding(.bottom, SkyTheme.Spacing.related)
                 if app.posts.isEmpty {
                     Text("还没有分享")
-                        .font(.system(size: 15, weight: .semibold, design: .rounded))
-                        .foregroundStyle(Color.omniMuted)
+                        .font(SkyTheme.Font.headline)
+                        .foregroundStyle(SkyTheme.Color.ink)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 48)
                 }
-                ForEach(app.posts) { post in
-                    PostCard(post: post)
+                LazyVStack(spacing: SkyTheme.Spacing.related) {
+                    ForEach(app.posts) { post in
+                        PostCard(post: post)
+                    }
                 }
             }
-            .padding(.horizontal, 20)
-            .padding(.top, 16)
             .padding(.bottom, 32)
         }
-        .background(CanvasBackground())
+        .background(SkyTheme.Color.grouped.ignoresSafeArea())
         .navigationTitle("社交")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
         .navigationBarHidden(false)
+        .tint(SkyTheme.Color.primary)
     }
 }
 
@@ -37,35 +43,37 @@ private struct PostCard: View {
     var post: SocialPost
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
+        VStack(alignment: .leading, spacing: RouteCardLayout.rowSpacing) {
+            HStack(alignment: .center, spacing: RouteCardLayout.trackToContent) {
                 Text(String(post.author.prefix(1)))
-                    .font(.system(size: 16, weight: .bold, design: .rounded))
-                    .foregroundStyle(Color.omniCobalt)
-                    .frame(width: 36, height: 36)
-                    .background(Color.omniIce.opacity(0.35), in: Circle())
+                    .font(SkyTheme.Font.headline)
+                    .fontWeight(.bold)
+                    .foregroundStyle(SkyTheme.Color.onPrimary)
+                    .frame(width: 64, height: 64)
+                    .background(SkyTheme.Color.primary, in: Circle())
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
                         Text(post.author)
-                            .font(.system(size: 16, weight: .bold, design: .rounded))
+                            .font(SkyTheme.Font.headline)
+                            .fontWeight(.bold)
+                            .foregroundStyle(SkyTheme.Color.ink)
+                            .lineLimit(1)
                         if post.isMine {
                             Text("我的")
-                                .font(.system(size: 11, weight: .bold, design: .rounded))
-                                .foregroundStyle(Color.omniCobalt)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(Color.omniIce.opacity(0.35), in: Capsule())
+                                .font(SkyTheme.Font.caption)
+                                .foregroundStyle(SkyTheme.Color.secondary)
                         }
                     }
                     Text(Format.dayTime(post.createdAt))
-                        .font(.system(size: 12, weight: .semibold, design: .rounded))
-                        .foregroundStyle(Color.omniMuted)
+                        .font(SkyTheme.Font.footnote)
+                        .foregroundStyle(SkyTheme.Color.secondary)
                 }
-                Spacer()
+                Spacer(minLength: 0)
             }
             if !post.text.isEmpty {
                 Text(post.text)
-                    .font(.system(size: 16, weight: .semibold, design: .rounded))
+                    .font(SkyTheme.Font.body)
+                    .foregroundStyle(SkyTheme.Color.ink)
             }
             if let filename = post.imageFilename, let image = app.image(named: filename) {
                 Image(uiImage: image)
@@ -74,28 +82,24 @@ private struct PostCard: View {
                     .frame(maxWidth: .infinity)
                     .frame(height: 180)
                     .clipped()
-                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             } else {
                 RouteArt(route: post.route)
             }
-            HStack {
+            HStack(spacing: 12) {
                 Text(post.sport.title)
                 Text(Format.kilometers(post.distanceMeters) + " 公里")
                 Text(Format.pace(post.paceSecPerKm))
                 Text(Format.duration(post.duration))
-            }
-            .font(.system(size: 12, weight: .bold, design: .rounded))
-            .foregroundStyle(Color.omniCobalt)
-            HStack(spacing: 4) {
-                Image(systemName: "flame.fill")
-                    .foregroundStyle(Color.omniCoral)
                 Text("\(Int(post.energyKilocalories.rounded())) 千卡")
-                    .foregroundStyle(Color.omniCoral)
             }
-            .font(.system(size: 12, weight: .bold, design: .rounded))
+            .font(SkyTheme.Font.footnote)
+            .foregroundStyle(SkyTheme.Color.ink)
+            .monospacedDigit()
         }
-        .padding(14)
-        .glass()
+        .padding(.horizontal, RouteCardLayout.horizontalInset)
+        .padding(.vertical, RouteCardLayout.verticalInset)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(SkyTheme.Color.card)
     }
 }
 
@@ -111,16 +115,18 @@ struct RouteArt: View {
             for point in points.dropFirst() {
                 path.addLine(to: point)
             }
-            context.stroke(path, with: .color(.white), style: StrokeStyle(lineWidth: 7, lineCap: .round, lineJoin: .round))
-            context.stroke(path, with: .color(Color.omniCobalt), style: StrokeStyle(lineWidth: 3.2, lineCap: .round, lineJoin: .round))
+            context.stroke(
+                path,
+                with: .color(SkyTheme.Color.recordTrack),
+                style: StrokeStyle(lineWidth: 3.2, lineCap: .round, lineJoin: .round)
+            )
             if let last = points.last {
                 let dot = Path(ellipseIn: CGRect(x: last.x - 5, y: last.y - 5, width: 10, height: 10))
-                context.fill(dot, with: .color(Color.omniCobalt))
+                context.fill(dot, with: .color(SkyTheme.Color.recordTrack))
             }
         }
         .frame(height: 180)
-        .background(Color(red: 224 / 255, green: 242 / 255, blue: 254 / 255))
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .background(SkyTheme.Color.grouped)
     }
 
     private func normalized(in size: CGSize) -> [CGPoint] {
@@ -161,24 +167,26 @@ struct ShareComposer: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     Text("分享到社交")
-                        .font(.system(size: 28, weight: .bold, design: .rounded))
+                        .font(SkyTheme.Font.title)
+                        .foregroundStyle(SkyTheme.Color.ink)
                     Text("\(record.sport.title) · \(Format.kilometers(record.distanceMeters)) 公里 · \(Format.pace(record.averagePaceSecPerKm)) · \(Format.duration(record.trainingDuration))")
-                        .font(.system(size: 14, weight: .semibold, design: .rounded))
-                        .foregroundStyle(Color.omniMuted)
+                        .font(SkyTheme.Font.footnote)
+                        .foregroundStyle(SkyTheme.Color.secondary)
                     if let notice {
                         Text(notice)
-                            .font(.system(size: 14, weight: .semibold, design: .rounded))
-                            .foregroundStyle(Color.omniInk)
+                            .font(SkyTheme.Font.subheadline)
+                            .foregroundStyle(SkyTheme.Color.ink)
                     }
                     TextField("写点什么", text: $text, axis: .vertical)
                         .lineLimit(3...6)
-                        .font(.system(size: 16, design: .rounded))
+                        .font(SkyTheme.Font.body)
+                        .foregroundStyle(SkyTheme.Color.ink)
                         .padding(12)
-                        .background(Color.white.opacity(0.72), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .background(SkyTheme.Color.card)
                     PhotosPicker(selection: $pickerItem, matching: .images) {
                         Text(imageData == nil ? "添加照片" : "更换照片")
-                            .font(.system(size: 17, weight: .bold, design: .rounded))
-                            .foregroundStyle(Color.omniCobalt)
+                            .font(SkyTheme.Font.headline)
+                            .foregroundStyle(SkyTheme.Color.primary)
                     }
                     .buttonStyle(.plain)
                     if let imageData, let image = UIImage(data: imageData) {
@@ -188,7 +196,6 @@ struct ShareComposer: View {
                             .frame(maxWidth: .infinity)
                             .frame(height: 180)
                             .clipped()
-                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                     } else {
                         RouteArt(route: record.route)
                     }
@@ -196,21 +203,21 @@ struct ShareComposer: View {
                         onShare(text, imageData)
                     } label: {
                         Text("分享")
-                            .font(.system(size: 17, weight: .bold, design: .rounded))
-                            .foregroundStyle(.white)
+                            .font(SkyTheme.Font.headline)
+                            .foregroundStyle(SkyTheme.Color.onPrimary)
                             .frame(maxWidth: .infinity)
                             .frame(height: 52)
-                            .background(Color.omniCobalt, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .background(SkyTheme.Color.primary)
                     }
                     .buttonStyle(.plain)
                     Button("暂不分享", action: onSkip)
-                        .font(.system(size: 15, weight: .semibold, design: .rounded))
-                        .foregroundStyle(Color.omniMuted)
+                        .font(SkyTheme.Font.subheadline)
+                        .foregroundStyle(SkyTheme.Color.secondary)
                         .frame(maxWidth: .infinity)
                 }
-                .padding(24)
+                .padding(SkyTheme.Spacing.screenInset)
             }
-            .background(CanvasBackground())
+            .background(SkyTheme.Color.grouped.ignoresSafeArea())
             .onChange(of: pickerItem) { _, item in
                 guard let item else { return }
                 Task {

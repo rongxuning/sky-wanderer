@@ -387,7 +387,7 @@ private struct AccountAvatarButton: View {
             avatar
                 .frame(width: Self.artwork, height: Self.artwork)
                 .frame(width: Self.plate, height: Self.plate)
-                .skyFloatingGlass(in: Circle())
+                .skyControlGlass(in: Circle(), fallback: SkyTheme.Color.grouped)
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
@@ -399,66 +399,8 @@ private struct AccountAvatarButton: View {
         if app.isLoggedIn {
             AccountAvatarFace(name: app.account?.name ?? "", image: app.accountAvatar, diameter: Self.artwork)
         } else {
-            ScenicAvatar()
+            LoggedOutAvatar()
         }
-    }
-}
-
-/// Circular landscape stand-in for the logged-out avatar. Home tab bar and workout detail share it.
-struct ScenicAvatar: View {
-    var body: some View {
-        GeometryReader { geo in
-            let width = geo.size.width
-            let height = geo.size.height
-            ZStack {
-                LinearGradient(
-                    colors: [SkyTheme.Color.primary, SkyTheme.Color.cardBorder],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                Ellipse()
-                    .fill(SkyTheme.Color.card.opacity(0.88))
-                    .frame(width: width * 0.36, height: height * 0.16)
-                    .position(x: width * 0.64, y: height * 0.28)
-                hill(width: width, height: height, crest: 0.58, controlY: 0.36, color: SkyTheme.Color.primary.opacity(0.45))
-                hill(width: width, height: height, crest: 0.74, controlY: 0.9, color: SkyTheme.Color.success)
-                hill(width: width, height: height, crest: 0.86, controlY: 0.78, color: SkyTheme.Color.success.opacity(0.72))
-            }
-        }
-        .clipShape(Circle())
-        .overlay {
-            Circle().stroke(SkyTheme.Color.card, lineWidth: 1.5)
-        }
-        .accessibilityHidden(true)
-    }
-
-    private func hill(width: CGFloat, height: CGFloat, crest: CGFloat, controlY: CGFloat, color: Color) -> some View {
-        Path { path in
-            path.move(to: CGPoint(x: 0, y: height * crest))
-            path.addQuadCurve(
-                to: CGPoint(x: width, y: height * (crest - 0.06)),
-                control: CGPoint(x: width * 0.48, y: height * controlY)
-            )
-            path.addLine(to: CGPoint(x: width, y: height))
-            path.addLine(to: CGPoint(x: 0, y: height))
-            path.closeSubpath()
-        }
-        .fill(color)
-    }
-}
-
-private extension View {
-    /// Starry-gray plate shared by the home tab capsule and the avatar button.
-    func skyFloatingGlass<S: InsettableShape>(in shape: S) -> some View {
-        background(SkyTheme.Color.starryGray, in: shape)
-            .overlay {
-                shape.strokeBorder(SkyTheme.Color.onPrimary.opacity(0.12), lineWidth: 0.5)
-            }
-            .shadow(
-                color: SkyTheme.Shadow.card.color.opacity(0.18),
-                radius: 16,
-                y: 4
-            )
     }
 }
 
@@ -528,11 +470,12 @@ private struct SkyGlassTabBar: View {
         }
         .padding(.horizontal, 2)
         .padding(.vertical, StartMapChrome.tabBarVerticalPadding)
-        .skyFloatingGlass(
+        .skyControlGlass(
             in: RoundedRectangle(
                 cornerRadius: SkyTabBarMetrics.pillCornerRadius,
                 style: .continuous
-            )
+            ),
+            fallback: SkyTheme.Color.grouped
         )
         .accessibilityElement(children: .contain)
     }
@@ -560,8 +503,8 @@ private struct SkyGlassTabBar: View {
                 Text(title)
                     .font(.system(size: SkyTabBarMetrics.labelSize, weight: .medium))
             }
-            // Selected: white circle + ink (matches reference capsule nav).
-            .foregroundStyle(selected ? SkyTheme.Color.ink : SkyTheme.Color.onStarryGray)
+            // Selected: white circle + ink. Unselected stays secondary on light glass.
+            .foregroundStyle(selected ? SkyTheme.Color.ink : SkyTheme.Color.secondary)
             .frame(
                 minWidth: SkyTheme.Spacing.touchMin,
                 maxWidth: .infinity,

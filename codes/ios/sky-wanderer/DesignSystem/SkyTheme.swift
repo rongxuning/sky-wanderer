@@ -15,7 +15,7 @@ enum SkyTheme {
         static let cardBorder = SkyHex.color(0xE4F1FF)
         /// Pale blue fill for a record-list card. Not a white `card`.
         static let recordCard = SkyHex.color(0xE6F1FE)
-        /// Blue fill for a record whose start falls on the device's current local day.
+        /// Retained token. Today's record-list card stays white; the date weight marks the day.
         static let recordCardToday = SkyHex.color(0x88ACD8)
         static let ink = SkyHex.color(0x1C1C1E)
         static let secondary = SkyHex.color(0x8E8E93)
@@ -23,8 +23,8 @@ enum SkyTheme {
         static let nickname = SkyHex.color(0x636366)
         static let tertiary = SkyHex.color(0xC6C6C8)
         static let separator = SkyHex.color(0xC6C6C8)
-        /// 星空灰. Home floating tab capsule, avatar plate, training-map / list
-        /// tool buttons, and record-list month / start-time text.
+        /// 星空灰. List filter tools, the analysis period capsule, detail summary
+        /// plates, and record-list month / start-time text.
         static let starryGray = SkyHex.color(0x2C2C2E)
         /// Slightly lighter plate on `starryGray` (legacy chip fill; kept for token parity).
         static let starryChip = SkyHex.color(0x3A3A3C)
