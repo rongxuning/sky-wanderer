@@ -751,9 +751,9 @@ private struct RecordSwipeCard: View {
             }
         }
         .contentShape(Rectangle())
-        // Representable pans attach with gesture(_:). simultaneousGesture requires a SwiftUI Gesture.
+        // Representable pans attach with gesture(_:). The including mask requires a SwiftUI Gesture.
         // The delegate still shares the touch with list scroll; shouldBegin stays fail-closed.
-        .gesture(deletePan, including: selecting ? .none : .all)
+        .gesture(deletePan)
         .accessibilityAction(named: Text("删除")) {
             onRequestDelete()
         }
@@ -765,6 +765,11 @@ private struct RecordSwipeCard: View {
         .onChange(of: revealedID) { _, id in
             guard id != workout.id, offset != 0 else { return }
             close()
+        }
+        .onChange(of: selecting) { _, isSelecting in
+            if isSelecting, offset != 0 {
+                close()
+            }
         }
     }
 
@@ -784,6 +789,7 @@ private struct RecordSwipeCard: View {
     private var deletePan: RecordDeletePan {
         RecordDeletePan(
             // Keep 删除 taps out of the pan so cancelsTouchesInView cannot eat them.
+            isEnabled: !selecting,
             excludedTrailingWidth: deleteArmed ? RecordSwipeMetrics.buttonWidth : 0,
             onBegan: {
                 dragBase = offset
@@ -866,6 +872,9 @@ private struct RecordSwipeCard: View {
 /// completed swipe cannot also push the detail page. Trailing 删除 taps are excluded so that
 /// cancel does not eat the delete control.
 struct RecordDeletePan: UIGestureRecognizerRepresentable {
+    /// Merge selection turns the delete pan off. The representable is not a SwiftUI Gesture,
+    /// so `gesture(_:including:)` cannot disable it.
+    var isEnabled = true
     /// Trailing strip (pt) that must not start this pan — used for the revealed 删除 button.
     var excludedTrailingWidth: CGFloat = 0
     /// When > 0, only the top of the trailing strip is excluded (favorite heart). `0` excludes the full height.
@@ -886,12 +895,14 @@ struct RecordDeletePan: UIGestureRecognizerRepresentable {
         pan.cancelsTouchesInView = true
         pan.delaysTouchesBegan = false
         pan.delaysTouchesEnded = false
+        pan.isEnabled = isEnabled
         context.coordinator.excludedTrailingWidth = excludedTrailingWidth
         context.coordinator.excludedTrailingHeight = excludedTrailingHeight
         return pan
     }
 
     func updateUIGestureRecognizer(_ recognizer: UIPanGestureRecognizer, context: Context) {
+        recognizer.isEnabled = isEnabled
         context.coordinator.excludedTrailingWidth = excludedTrailingWidth
         context.coordinator.excludedTrailingHeight = excludedTrailingHeight
     }
