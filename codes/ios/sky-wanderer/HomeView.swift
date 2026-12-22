@@ -5,7 +5,6 @@ enum HomeRoute: Hashable {
     case scan
     case records
     case routes
-    case social
     case me
 }
 
@@ -311,8 +310,6 @@ private enum SkyDestinations {
             RecordFeedView()
         case .routes:
             RoutesLibraryView()
-        case .social:
-            SocialFeedView()
         case .me:
             MeView()
         }
@@ -569,11 +566,8 @@ struct SkySettingsView: View {
                     Button("登录", action: onLogin)
                 }
             }
-            Section {
-                NavigationLink(value: HomeRoute.social) {
-                    Text("社交")
-                }
-                if app.isLoggedIn {
+            if app.isLoggedIn {
+                Section {
                     NavigationLink(value: HomeRoute.me) {
                         Text("我的")
                     }
