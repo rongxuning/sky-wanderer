@@ -527,14 +527,13 @@ struct WorkoutDetailView: View {
                 .font(.system(size: 17, weight: .semibold))
                 .foregroundStyle(SkyTheme.Color.ink)
                 .frame(width: SkyTheme.Spacing.touchMin, height: SkyTheme.Spacing.touchMin)
-                .background(SkyTheme.Color.card, in: Circle())
-                .shadow(color: Color.black.opacity(0.12), radius: 8, y: 2)
+                .skyMapToolPlate()
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
     }
 
-    /// Starry-gray circular tools (same language as the records-list filter).
+    /// Circular tools floating on the detail map.
     /// Top to bottom: 分享 → 路线 → 回到轨迹 → 轨迹回放. Route appears only when
     /// the workout has a usable GPS track. The top of the first button sits on
     /// the screen’s vertical midpoint. It moves up only when the summary card
@@ -568,6 +567,7 @@ struct WorkoutDetailView: View {
         let midY = top + columnHeight / 2
         return SkyCollapsibleLeftTools(
             expanded: leftToolsExpanded,
+            floatsOnMap: true,
             onExpand: {
                 withAnimation(.easeInOut(duration: 0.22)) {
                     leftToolsExpanded = true
@@ -636,13 +636,12 @@ struct WorkoutDetailView: View {
         Button(action: action) {
             Image(systemName: system)
                 .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(SkyTheme.Color.onStarryGray)
+                .foregroundStyle(SkyTheme.Color.ink)
                 .frame(
                     width: CGFloat(StartMapChrome.toolDiameter),
                     height: CGFloat(StartMapChrome.toolDiameter)
                 )
-                .background(SkyTheme.Color.starryGray, in: Circle())
-                .shadow(color: Color.black.opacity(0.12), radius: 8, y: 2)
+                .skyMapToolPlate()
         }
         .buttonStyle(.plain)
         .contentShape(Circle())
@@ -962,7 +961,7 @@ struct WorkoutDetailView: View {
                 diameter: diameter
             )
         } else {
-            ScenicAvatar()
+            LoggedOutAvatar()
                 .frame(width: diameter, height: diameter)
         }
     }

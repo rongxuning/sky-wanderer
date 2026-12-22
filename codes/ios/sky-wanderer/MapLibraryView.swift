@@ -27,46 +27,53 @@ struct PresetRouteEditor: View {
                     Button { dismiss() } label: {
                         Image(systemName: "chevron.left")
                             .font(.system(size: 18, weight: .semibold))
-                            .foregroundStyle(Color.omniInk)
-                            .frame(width: 40, height: 40)
+                            .foregroundStyle(SkyTheme.Color.ink)
+                            .frame(width: SkyTheme.Spacing.touchMin, height: SkyTheme.Spacing.touchMin)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("返回")
                     Text("编辑路线")
-                        .font(.system(size: 18, weight: .bold, design: .rounded))
+                        .font(SkyTheme.Font.headline)
+                        .foregroundStyle(SkyTheme.Color.ink)
                     Spacer()
                     Button {
                         app.replacePresetRunning(points: points)
                         dismiss()
                     } label: {
                         Text("保存")
-                            .font(.system(size: 16, weight: .bold, design: .rounded))
-                            .foregroundStyle(Color.omniCobalt)
+                            .font(SkyTheme.Font.headline)
+                            .foregroundStyle(SkyTheme.Color.primary)
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: SkyTheme.Spacing.touchMin)
                     }
                     .buttonStyle(.plain)
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
-                .glass(radius: 22)
+                .skyControlGlass(in: RoundedRectangle(cornerRadius: SkyTheme.Radius.card, style: .continuous))
                 Spacer()
                 VStack(spacing: 6) {
                     HStack(spacing: 0) {
                         ForEach(EditTool.allCases) { item in
                             Button { tool = item } label: {
                                 Text(item.rawValue)
-                                    .font(.system(size: 13, weight: .bold, design: .rounded))
-                                    .foregroundStyle(tool == item ? Color.omniCobalt : Color.omniIdle)
+                                    .font(SkyTheme.Font.footnote)
+                                    .fontWeight(.semibold)
+                                    .foregroundStyle(tool == item ? SkyTheme.Color.onPrimary : SkyTheme.Color.ink)
                                     .frame(maxWidth: .infinity)
+                                    .frame(minHeight: SkyTheme.Spacing.touchMin)
+                                    .background(tool == item ? SkyTheme.Color.primary : Color.clear, in: Capsule())
                             }
                             .buttonStyle(.plain)
                         }
                     }
                     Text(toolHint)
-                        .font(.system(size: 11, weight: .semibold, design: .rounded))
-                        .foregroundStyle(Color.omniMuted)
+                        .font(SkyTheme.Font.caption)
+                        .foregroundStyle(SkyTheme.Color.secondary)
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 10)
-                .glass(radius: 22)
+                .skyControlGlass(in: RoundedRectangle(cornerRadius: SkyTheme.Radius.card, style: .continuous))
             }
             .padding(.horizontal, 12)
             .padding(.top, 8)

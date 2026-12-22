@@ -1040,8 +1040,7 @@ struct RouteDetailView: View {
                 .font(.system(size: 17, weight: .semibold))
                 .foregroundStyle(SkyTheme.Color.ink)
                 .frame(width: SkyTheme.Spacing.touchMin, height: SkyTheme.Spacing.touchMin)
-                .background(SkyTheme.Color.card, in: Circle())
-                .shadow(color: Color.black.opacity(0.12), radius: 8, y: 2)
+                .skyMapToolPlate()
         }
         .buttonStyle(.plain)
         .accessibilityLabel("返回")
@@ -1462,10 +1461,10 @@ struct RouteDetailView: View {
                 .monospacedDigit()
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: true)
-                .foregroundStyle(SkyTheme.Color.onStarryGray)
+                .foregroundStyle(SkyTheme.Color.ink)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 3)
-                .background(SkyTheme.Color.starryGray.opacity(0.94), in: Capsule())
+                .skyControlGlass(in: Capsule())
                 .fixedSize(horizontal: true, vertical: true)
         }
         .frame(width: diameter, height: height)
@@ -1532,6 +1531,7 @@ struct RouteDetailView: View {
         let midY = top + columnHeight / 2
         return SkyCollapsibleLeftTools(
             expanded: leftToolsExpanded,
+            floatsOnMap: true,
             onExpand: {
                 withAnimation(.easeInOut(duration: 0.22)) {
                     leftToolsExpanded = true
@@ -1589,13 +1589,12 @@ struct RouteDetailView: View {
         action: @escaping () -> Void
     ) -> some View {
         let diameter = CGFloat(StartMapChrome.toolDiameter)
-        let foreground = active ? SkyTheme.Color.onPrimary : SkyTheme.Color.onStarryGray
-        let fill = active ? SkyTheme.Color.primary : SkyTheme.Color.starryGray
+        let foreground = active ? SkyTheme.Color.onPrimary : SkyTheme.Color.ink
         return Button(action: action) {
             Group {
                 if let title {
                     Text(title)
-                        .font(.system(size: 11, weight: .bold, design: .rounded))
+                        .font(.system(size: 11, weight: .bold))
                         .monospacedDigit()
                         .lineLimit(1)
                         .minimumScaleFactor(0.5)
@@ -1608,8 +1607,7 @@ struct RouteDetailView: View {
             }
             .foregroundStyle(foreground)
             .frame(width: diameter, height: diameter)
-            .background(fill, in: Circle())
-            .shadow(color: Color.black.opacity(0.12), radius: 8, y: 2)
+            .skyMapToolPlate(fill: active ? SkyTheme.Color.primary : nil)
         }
         .buttonStyle(.plain)
         .contentShape(Circle())

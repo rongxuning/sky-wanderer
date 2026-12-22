@@ -105,6 +105,8 @@ struct AnalysisBoard: View {
                     // Year cards keep their own horizontal scroll.
                     // Week and month calendars swipe to the adjacent week or month.
                     // Stats and score modules still swipe across 周/月/年/总.
+                    periodLead(stats)
+                        .simultaneousGesture(periodSwipeGesture)
                     periodBody
                         .simultaneousGesture(calendarPeriodSwipeGesture)
                     statsCard(stats)
@@ -319,6 +321,25 @@ struct AnalysisBoard: View {
                 }
             )
         }
+    }
+
+    /// First-screen scan figure. The period capsule stays the solid control above it.
+    private func periodLead(_ stats: TrainingStats) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(distanceText(stats))
+                .font(SkyTheme.Font.largeTitle)
+                .fontWeight(.bold)
+                .foregroundStyle(SkyTheme.Color.ink)
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+            Text("总距离")
+                .font(SkyTheme.Font.footnote)
+                .foregroundStyle(SkyTheme.Color.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, SkyTheme.Spacing.screenInset)
+        .accessibilityElement(children: .combine)
     }
 
     private func statsCard(_ stats: TrainingStats) -> some View {
