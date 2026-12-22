@@ -42,19 +42,13 @@ struct RecordFeedView: View {
                         filterToolChrome(in: geo)
                     }
                 }
-                .overlay(alignment: .bottom) {
-                    if mergeSelecting {
-                        mergeSelectionBar
-                    }
-                }
                 .sheet(isPresented: $showMergePreview) {
                     WorkoutMergePreviewView(
                         records: app.workouts.filter { selectedWorkoutIDs.contains($0.id) },
                         onCancel: { showMergePreview = false },
                         onMerged: {
                             showMergePreview = false
-                            mergeSelecting = false
-                            selectedWorkoutIDs = []
+                            exitMergeSelection()
                         }
                     )
                     .environmentObject(app)
@@ -220,24 +214,9 @@ struct RecordFeedView: View {
         .zIndex(2)
     }
 
-    private var mergeSelectionBar: some View {
-        HStack(spacing: SkyTheme.Spacing.related) {
-            Text("已选 \(selectedWorkoutIDs.count) 条")
-                .font(SkyTheme.Font.subheadline)
-                .foregroundStyle(SkyTheme.Color.ink)
-            Spacer()
-            Button("取消") {
-                mergeSelecting = false
-                selectedWorkoutIDs = []
-            }
-            Button("预览合并") {
-                showMergePreview = true
-            }
-            .disabled(selectedWorkoutIDs.count < 2)
-        }
-        .padding(.horizontal, SkyTheme.Spacing.screenInset)
-        .padding(.vertical, SkyTheme.Spacing.related)
-        .background(SkyTheme.Color.card)
+    private func exitMergeSelection() {
+        mergeSelecting = false
+        selectedWorkoutIDs = []
     }
 
     private func toggleMergeSelection(_ id: UUID) {
@@ -344,11 +323,44 @@ struct RecordFeedView: View {
     }
 
     /// Sticky month title on the grouped light band. Sport filter lives on the left compass tool.
+    /// Merge selection puts the count after the month and 取消 on the trailing edge, above the tab bar.
     private var monthTitleBar: some View {
         HStack(alignment: .center, spacing: CGFloat(RecordListCardLayout.headerGap)) {
             RecordMonthTitle(title: displayedMonthTitle)
                 .layoutPriority(1)
+            if mergeSelecting {
+                Text("已选 \(selectedWorkoutIDs.count) 条")
+                    .font(SkyTheme.Font.subheadline)
+                    .foregroundStyle(SkyTheme.Color.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
             Spacer(minLength: 0)
+            if mergeSelecting {
+                Button("预览合并") {
+                    showMergePreview = true
+                }
+                .font(SkyTheme.Font.subheadline)
+                .fontWeight(.semibold)
+                .foregroundStyle(
+                    selectedWorkoutIDs.count < 2
+                        ? SkyTheme.Color.tertiary
+                        : SkyTheme.Color.primary
+                )
+                .disabled(selectedWorkoutIDs.count < 2)
+                .buttonStyle(.plain)
+                .frame(minHeight: CGFloat(RecordListCardLayout.headerBarHeight))
+                .contentShape(Rectangle())
+                Button("取消") {
+                    exitMergeSelection()
+                }
+                .font(SkyTheme.Font.subheadline)
+                .foregroundStyle(SkyTheme.Color.starryGray)
+                .buttonStyle(.plain)
+                .frame(minHeight: CGFloat(RecordListCardLayout.headerBarHeight))
+                .contentShape(Rectangle())
+                .accessibilityHint("退出合并模式")
+            }
         }
         .padding(.leading, SkyTheme.Spacing.screenInset)
         .padding(.trailing, SkyTheme.Spacing.screenInset)

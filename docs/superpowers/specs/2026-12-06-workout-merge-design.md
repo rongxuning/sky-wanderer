@@ -88,7 +88,7 @@
 行为：
 
 - 无记录或仅 1 条：工具置灰或点击 toast「至少选择 2 条记录」
-- 点击进入**合并选择模式**：卡片左侧出现勾选圆，底部（或顶部）出现「已选 N · 预览合并 / 取消」
+- 点击进入**合并选择模式**：卡片左侧出现勾选圆。顶栏月份后面显示「已选 N 条」，右侧是「预览合并」和「取消」。取消退出选择模式并清空勾选。
 - 选择模式内禁用滑动删除，避免手势冲突
 - 退出选择模式：清空勾选，恢复左栏折叠行为
 
@@ -115,7 +115,7 @@
 | 场景 | 文案 |
 | --- | --- |
 | 工具名 | 合并 |
-| 选择模式底栏 | 已选 N 条 |
+| 选择模式顶栏 | 已选 N 条 |
 | 主操作 | 预览合并 / 合并为一条 |
 | 成功 | 已合并为 1 条记录 |
 | 间隔提示 | 中间空档约 M 分钟，将记为暂停 |
@@ -469,7 +469,7 @@ var mergedFromIDs: [UUID]? = nil
 | 合并纯函数 | `codes/ios/Shared/WorkoutMerge.swift` | 校验、时间轴、裁剪、字段合成、轨迹拼接 |
 | 预览模型 | 同文件或 `WorkoutMergePreview.swift` | UI 用的 gap/overlap/警告结构 |
 | App 状态 | `PhoneAppState.mergeWorkouts(ids:)` | 调纯函数、写盘、删除源 |
-| 列表 UI | `RecordFeedView.swift` 等 | 选择模式、左栏工具、底栏 |
+| 列表 UI | `RecordFeedView.swift` 等 | 选择模式、左栏工具、顶栏计数与取消 |
 | 预览 UI | 新 `WorkoutMergePreviewView.swift` | 时间轴、地图、确认 |
 | 检查目标 | `codes/ios/workout-merge-check/main.swift` | 间隔/重叠/序列/轨迹/负荷用例 |
 | 设计 | 本文 | 产品与算法约定 |
