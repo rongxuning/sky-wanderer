@@ -44,7 +44,10 @@ struct LoggedOutAvatar: View {
             let day = SolarClock.isDaylight(
                 at: context.date,
                 latitude: SolarClock.shanghaiLatitude,
-                longitude: SolarClock.shanghaiLongitude
+                longitude: SolarClock.shanghaiLongitude,
+                timeZone: TimeZone(identifier: "Asia/Shanghai")
+                    ?? TimeZone(secondsFromGMT: 8 * 3600)
+                    ?? .gmt
             )
             Image(day ? "SkyAvatarDay" : "SkyAvatarNight")
                 .resizable()
