@@ -925,12 +925,6 @@ struct RouteDetailView: View {
                     showsPersistentMileage = TrackMileageSpace.shown(anchorMaxY: maxY)
                 }
                 .background(SkyTheme.Color.grouped)
-                .overlay(alignment: .topLeading) {
-                    backButton
-                        .padding(.leading, SkyTheme.Spacing.screenInset)
-                        .padding(.top, SkyTheme.Spacing.related)
-                        .zIndex(3)
-                }
                 .overlay(alignment: .top) {
                     Group {
                         if showsPersistentMileage, let kilometers = persistentKilometers {
@@ -975,6 +969,14 @@ struct RouteDetailView: View {
                             }
                         )
                     }
+                }
+                // Last overlay: hit-test the back target before segment cards that
+                // scroll underneath and open the edit sheet on tap.
+                .overlay(alignment: .topLeading) {
+                    backButton
+                        .padding(.leading, SkyTheme.Spacing.screenInset)
+                        .padding(.top, SkyTheme.Spacing.related)
+                        .zIndex(3)
                 }
             }
             .onAppear { topInset = top }
@@ -1041,8 +1043,11 @@ struct RouteDetailView: View {
                 .foregroundStyle(SkyTheme.Color.ink)
                 .frame(width: SkyTheme.Spacing.touchMin, height: SkyTheme.Spacing.touchMin)
                 .skyMapToolPlate()
+                // Plain glass buttons otherwise hit-test only the chevron pixels.
+                .contentShape(Circle())
         }
         .buttonStyle(.plain)
+        .contentShape(Circle())
         .accessibilityLabel("返回")
     }
 
