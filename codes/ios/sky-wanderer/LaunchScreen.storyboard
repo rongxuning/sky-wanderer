@@ -35,6 +35,6 @@
         </scene>
     </scenes>
     <resources>
-        <image name="LaunchSplashCypress" width="600" height="800"/>
+        <image name="LaunchSplashCypress" width="440" height="956"/>
     </resources>
 </document>

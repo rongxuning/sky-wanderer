@@ -39,7 +39,7 @@ struct LaunchSplashView: View {
     }
 }
 
-/// Aspect-fills the still into the screen. The photo is 1800×2400pt; using that
+/// Aspect-fills the still into the screen. The photo is 1320×2868px; using that
 /// as the view size clips the center and reads as a zoomed-in second frame.
 private struct LaunchSplashImage: UIViewRepresentable {
     func makeUIView(context: Context) -> LaunchCoverView {
