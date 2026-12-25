@@ -679,6 +679,11 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
         builder.delegate = self
         self.session = session
         self.builder = builder
+        // The replacement builder starts empty. A workout saved without
+        // IndoorWorkout shows a blank icon in 健身「训练与练习」, and without the
+        // brand name the row falls back to the system activity title.
+        // Finish stamps again with the phone's sport, pin, and route flag.
+        await stamp(builder, sport: sportKind, startPin: nil, hasRoute: true)
         session.startActivity(with: start)
         do {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in

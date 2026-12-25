@@ -1508,6 +1508,11 @@ final class AppleWorkoutRecorder: NSObject, HKWorkoutSessionDelegate, HKLiveWork
         builder.delegate = self
         self.session = session
         self.builder = builder
+        // Stamp before collection, same as the watch primary. If this mirror is
+        // later the saver, a workout without IndoorWorkout draws a blank glyph
+        // in 健身「训练与练习」, and without the brand name the row uses the
+        // system activity title. The watch usually saves; finish stamps again.
+        await stampFitnessMetadata(on: builder, sport: recordedSport)
         let alreadyRunning = session.state == .running || session.state == .paused
         if !alreadyRunning {
             session.startActivity(with: start)
@@ -1519,13 +1524,11 @@ final class AppleWorkoutRecorder: NSObject, HKWorkoutSessionDelegate, HKLiveWork
             let running = alreadyRunning || session.state == .running || session.state == .paused
             if running {
                 collecting = true
-                await stampFitnessMetadata(on: builder, sport: recordedSport)
                 return
             }
             discard()
             throw error
         }
-        await stampFitnessMetadata(on: builder, sport: recordedSport)
     }
 
     static func makeDataSource(_ configuration: HKWorkoutConfiguration) -> HKLiveWorkoutDataSource {
@@ -1553,6 +1556,11 @@ final class AppleWorkoutRecorder: NSObject, HKWorkoutSessionDelegate, HKLiveWork
         builder.delegate = self
         self.session = session
         self.builder = builder
+        // Stamp before collection. A phone-only workout saved without
+        // IndoorWorkout shows a blank icon in 健身「训练与练习」, and without the
+        // brand name the row falls back to the system activity title.
+        // Finish stamps again with the real route flag.
+        await stampFitnessMetadata(on: builder, sport: recordedSport)
         session.startActivity(with: start)
         do {
             try await collect(builder, from: start)
@@ -1561,7 +1569,6 @@ final class AppleWorkoutRecorder: NSObject, HKWorkoutSessionDelegate, HKLiveWork
             discard()
             throw error
         }
-        await stampFitnessMetadata(on: builder, sport: recordedSport)
     }
 
     /// Stamps indoor/outdoor + brand early so Fitness does not show a blank glyph
