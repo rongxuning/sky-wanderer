@@ -61,7 +61,7 @@ foldParallel…         // 再折一次；若仍有他源 → banner 提示去�
 
 竞态：`pendingSkyHealthWriteIDs`。导入可以把同窗样本先贴到这条 pending 行上，但只有绑上 Sky 来源才清 pending。仅看到他源时拆掉误贴的 UUID 并 denylist，行继续等手表同步。`attach` 覆盖误贴他源 UUID 时 denylist 旧 id。
 
-图标与标题：写出的那一条在采集前和 finish 前写入 `HKMetadataKeyIndoorWorkout` + `HKMetadataKeyWorkoutBrandName`。品牌名是 Sky 的类型名（户外跑步、越野跑、力量训练……），不是 App 名「Sky」。健身「训练与练习」读的是来源 App 里**已分配**的小尺寸图标，不会从单张 1024 现切。手机目录用 `iphone` 20/29/40/60pt 加 `ios-marketing`，手表目录用 companion settings、各表盘 launcher 和 `watch-marketing`。单尺寸 `universal` 1024 会让这些槽位落成未分配，列表左侧仍是蓝色圆圈占位，摘要仍可能画出雪羊。没有轨迹的户外训练即使带了 `IndoorWorkout = false`，列表也不画图标；这时把 `IndoorWorkout` 写成 true 让健身画出 App Icon，并写 `SkyWandererOutdoor = true`。导入看到这个标记就仍按户外，不把它收成室内。
+图标与标题：写出的那一条在采集前和 finish 前写入 `HKMetadataKeyIndoorWorkout` + `HKMetadataKeyWorkoutBrandName`。手机开练、接管镜像，以及镜像断开后手表另开的接续 builder，都要在采集前写同一组元数据。没写 `IndoorWorkout` 时列表图标会空白；没写品牌名时标题会落回系统类型名。品牌名是 Sky 的类型名（户外跑步、越野跑、力量训练……），不是 App 名「Sky」。健身「训练与练习」读的是来源 App 里**已分配**的小尺寸图标，不会从单张 1024 现切。手机目录用 `iphone` 20/29/40/60pt 加 `ios-marketing`，手表目录用 companion settings、各表盘 launcher 和 `watch-marketing`。单尺寸 `universal` 1024 会让这些槽位落成未分配，列表左侧仍是蓝色圆圈占位，摘要仍可能画出雪羊。没有轨迹的户外训练即使带了 `IndoorWorkout = false`，列表也不画图标；这时把 `IndoorWorkout` 写成 true 让健身画出 App Icon，并写 `SkyWandererOutdoor = true`。导入看到这个标记就仍按户外，不把它收成室内。
 
 ---
 

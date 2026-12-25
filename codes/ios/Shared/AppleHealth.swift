@@ -1512,20 +1512,38 @@ final class AppleWorkoutRecorder: NSObject, HKWorkoutSessionDelegate, HKLiveWork
         if !alreadyRunning {
             session.startActivity(with: start)
         }
+        // Stamp before collection, same as the watch primary. If this mirror is
+        // later the saver, a workout without IndoorWorkout draws a blank glyph
+        // in 健身「训练与练习」, and without the brand name the row uses the
+        // system activity title. The watch usually saves; finish stamps again.
+        await stampFitnessMetadata(on: builder, sport: recordedSport)
+        // `alreadyRunning` is only the start decision. Stamp and collection both
+        // await, and the mirror can end during either wait. An ended session is
+        // not an adoption, even when it was running on entry.
+        if session.state == .ended || session.state == .stopped {
+            releaseEndedMirror()
+            throw RecorderError.failed
+        }
         do {
             try await collect(builder, from: start)
-            collecting = true
         } catch {
-            let running = alreadyRunning || session.state == .running || session.state == .paused
+            let running = session.state == .running || session.state == .paused
             if running {
                 collecting = true
-                await stampFitnessMetadata(on: builder, sport: recordedSport)
                 return
             }
-            discard()
+            if session.state == .ended || session.state == .stopped {
+                releaseEndedMirror()
+            } else {
+                discard()
+            }
             throw error
         }
-        await stampFitnessMetadata(on: builder, sport: recordedSport)
+        if session.state == .ended || session.state == .stopped {
+            releaseEndedMirror()
+            throw RecorderError.failed
+        }
+        collecting = true
     }
 
     static func makeDataSource(_ configuration: HKWorkoutConfiguration) -> HKLiveWorkoutDataSource {
@@ -1553,7 +1571,13 @@ final class AppleWorkoutRecorder: NSObject, HKWorkoutSessionDelegate, HKLiveWork
         builder.delegate = self
         self.session = session
         self.builder = builder
+        // Start before the stamp await so a finish that arrives during that
+        // await still sees a running session. Stamp stays before collection.
         session.startActivity(with: start)
+        // A phone-only workout saved without IndoorWorkout shows a blank icon
+        // in 健身「训练与练习」, and without the brand name the row falls back
+        // to the system activity title. Finish stamps again with the real route flag.
+        await stampFitnessMetadata(on: builder, sport: recordedSport)
         do {
             try await collect(builder, from: start)
             collecting = true
@@ -1561,7 +1585,6 @@ final class AppleWorkoutRecorder: NSObject, HKWorkoutSessionDelegate, HKLiveWork
             discard()
             throw error
         }
-        await stampFitnessMetadata(on: builder, sport: recordedSport)
     }
 
     /// Stamps indoor/outdoor + brand early so Fitness does not show a blank glyph
