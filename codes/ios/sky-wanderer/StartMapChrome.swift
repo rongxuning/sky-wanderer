@@ -68,20 +68,16 @@ enum StartMapChrome {
         let longitudeOK = longitudeDelta > minimum && longitudeDelta < maximum
         return !(latitudeOK && longitudeOK)
     }
-    /// Collapsed left-tool grip on 训练详情 / 记录列表 / 路线列表.
-    static let collapsedRailWidth: ChromeLength = 5
-    /// Detail’s standard collapsed column: 分享 / 路线 / 回到轨迹 / 轨迹回放 (four tools).
-    static let collapsedRailToolCount = 4
-    /// Drawn height is this fraction of the standard detail column height.
-    static let collapsedRailHeightFactor: ChromeLength = 0.5
-    /// Shared collapsed-rail height for every page that supports collapse.
-    /// `(4 × 44 + 3 × 8) × 0.5 = 100`.
-    static var collapsedRailHeight: ChromeLength {
-        let tools = ChromeLength(collapsedRailToolCount)
-        let column = tools * toolDiameter + (tools - 1) * toolGap
-        return column * collapsedRailHeightFactor
-    }
-    /// Tappable strip wider than the drawn rail so the grip stays easy to hit.
+    /// Visible width of the collapsed grip. Half of a 32pt capsule sits off the screen edge.
+    static let collapsedRailWidth: ChromeLength = 16
+    /// Full capsule width before the screen edge clips half of it.
+    static var collapsedRailCapsuleWidth: ChromeLength { collapsedRailWidth * 2 }
+    /// Shared collapsed-grip height. Matches the reference handle, about 72pt.
+    static let collapsedRailHeight: ChromeLength = 72
+    static let collapsedRailDotDiameter: ChromeLength = 3
+    /// Gap between the three grip dots.
+    static let collapsedRailDotSpacing: ChromeLength = 5
+    /// Tappable strip wider than the drawn grip so it stays easy to hit.
     static let collapsedRailHitWidth: ChromeLength = 28
     /// User finger-scroll past this offset collapses the left tools into the rail.
     static let collapseScrollThreshold: ChromeLength = 8
@@ -112,6 +108,35 @@ enum StartMapChrome {
     /// On an 852pt phone this is 298.2; a 200pt four-button column then runs to 498.2.
     static func toolColumnOriginY(screenHeight: ChromeLength) -> ChromeLength {
         max(0, screenHeight * toolColumnTopFraction)
+    }
+
+    /// Height of a left-tool column. `extraHeight` covers chrome above the first button.
+    static func leftToolColumnHeight(
+        toolCount: Int,
+        extraHeight: ChromeLength = 0
+    ) -> ChromeLength {
+        guard toolCount > 0 else { return extraHeight }
+        let tools = ChromeLength(toolCount)
+        return tools * toolDiameter + (tools - 1) * toolGap + extraHeight
+    }
+
+    /// Top of the left-tool column. The first button prefers the 35% line, then
+    /// stays below `minimumTop` and above `bottomLimit`.
+    /// `leadingChromeHeight` shifts the column up so that first button stays put.
+    static func leftToolColumnTop(
+        screenHeight: ChromeLength,
+        columnHeight: ChromeLength,
+        leadingChromeHeight: ChromeLength = 0,
+        minimumTop: ChromeLength = 0,
+        bottomLimit: ChromeLength? = nil,
+        clearance: ChromeLength = 8
+    ) -> ChromeLength {
+        let ideal = toolColumnOriginY(screenHeight: screenHeight) - leadingChromeHeight
+        var top = max(minimumTop, ideal)
+        if let bottomLimit {
+            top = max(minimumTop, min(top, bottomLimit - columnHeight - clearance))
+        }
+        return top
     }
 
     /// Horizontal midline of the left tool column.

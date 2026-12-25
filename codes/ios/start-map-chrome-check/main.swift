@@ -35,13 +35,34 @@ near(
 near(StartMapChrome.toolLeading, 16, "column sits 16pt from the leading edge")
 near(StartMapChrome.toolDiameter, 44, "each map button is a 44pt target")
 near(StartMapChrome.toolGap, 8, "buttons are 8pt apart")
-near(StartMapChrome.collapsedRailWidth, 5, "collapsed left tools are a 5pt rail")
-check(StartMapChrome.collapsedRailToolCount == 4, "standard rail matches the four-tool detail column")
-near(StartMapChrome.collapsedRailHeightFactor, 0.5, "collapsed rail height is half the standard column")
-near(StartMapChrome.collapsedRailHeight, 100, "standard collapsed rail is (4×44 + 3×8) × 0.5")
+near(StartMapChrome.collapsedRailWidth, 16, "collapsed grip shows a 16pt strip on screen")
+near(StartMapChrome.collapsedRailCapsuleWidth, 32, "collapsed grip is a 32pt capsule clipped by the screen edge")
+near(StartMapChrome.collapsedRailHeight, 72, "collapsed grip is 72pt tall")
+near(StartMapChrome.collapsedRailDotDiameter, 3, "collapsed grip dots are 3pt")
+near(StartMapChrome.collapsedRailDotSpacing, 5, "collapsed grip dots are 5pt apart")
 near(StartMapChrome.collapsedRailHitWidth, 28, "collapsed rail hit strip is wider than the drawn rail")
 near(StartMapChrome.collapsedRailCenterX, 14, "collapsed rail centers on half the hit strip")
 near(StartMapChrome.collapseScrollThreshold, 8, "tools collapse after 8pt of user scroll")
+near(
+    StartMapChrome.leftToolColumnHeight(toolCount: 2),
+    44 * 2 + 8,
+    "two left tools are 96pt tall"
+)
+near(
+    StartMapChrome.leftToolColumnTop(screenHeight: 852, columnHeight: 96),
+    852 * 0.35,
+    "left tools prefer the shared 35% line"
+)
+near(
+    StartMapChrome.leftToolColumnTop(
+        screenHeight: 852,
+        columnHeight: 200,
+        minimumTop: 120,
+        bottomLimit: 500
+    ),
+    292,
+    "left tools lift above a bottom card and stay below the floor"
+)
 check(StartMapChrome.toolCount == 4, "one vertical column of four buttons")
 near(StartMapChrome.userLocateSpanDegrees, 0.008, "locate restores a street-level span")
 near(StartMapChrome.userSpanPreserveMinDegrees, 0.0004, "preserve band starts above a tiny delta")

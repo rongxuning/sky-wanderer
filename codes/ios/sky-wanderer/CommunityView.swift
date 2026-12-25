@@ -259,35 +259,24 @@ struct CommunityView: View {
     }
 
     private func leftToolsChrome(in geo: GeometryProxy) -> some View {
-        let leading = CGFloat(StartMapChrome.toolLeading)
-        let top = CGFloat(StartMapChrome.toolColumnOriginY(screenHeight: ChromeLength(geo.size.height)))
-        return SkyCollapsibleLeftTools(
+        SkyLeftNavigation(
             expanded: leftToolsExpanded,
+            screenSize: geo.size,
+            toolCount: 1,
             onExpand: {
                 withAnimation(.easeInOut(duration: 0.22)) {
                     leftToolsExpanded = true
                 }
             }
         ) {
-            Button {
+            SkyLeftToolButton(
+                surface: .list,
+                glyph: .symbol("person.badge.plus"),
+                label: "添加好友"
+            ) {
                 openAdd()
-            } label: {
-                Image(systemName: "person.badge.plus")
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(SkyTheme.Color.ink)
-                    .frame(
-                        width: CGFloat(StartMapChrome.toolDiameter),
-                        height: CGFloat(StartMapChrome.toolDiameter)
-                    )
-                    .skyListToolPlate()
             }
-            .buttonStyle(.plain)
-            .contentShape(Circle())
-            .accessibilityLabel("添加好友")
         }
-        .padding(.leading, leftToolsExpanded ? leading : 0)
-        .padding(.top, top)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .zIndex(2)
         .opacity(adding ? 0 : 1)
         .allowsHitTesting(!adding)

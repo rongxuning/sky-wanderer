@@ -283,88 +283,50 @@ private struct LiveBody: View {
     }
 
     private func mapToolColumn(in geo: GeometryProxy) -> some View {
-        let diameter = CGFloat(StartMapChrome.toolDiameter)
-        let gap = CGFloat(StartMapChrome.toolGap)
-        let count = 3
-        let columnHeight = CGFloat(count) * diameter + CGFloat(max(0, count - 1)) * gap
         let plate = summaryHeight > 1 ? summaryHeight : LiveSheetMetrics.summaryFallback
         // Clear the drawn card top (layout plate + sheet overlap).
         let cardTop = geo.size.height - plate - SkyTheme.Radius.sheet
-        let idealTop = CGFloat(StartMapChrome.toolColumnOriginY(screenHeight: ChromeLength(geo.size.height)))
-        // Keep at least `related` (8pt) between the tool column and the summary card.
-        let top = min(idealTop, max(0, cardTop - columnHeight - SkyTheme.Spacing.related))
-        let midY = top + columnHeight / 2
-        return SkyCollapsibleLeftTools(
+        let following = followUser && !userMovedCamera
+        return SkyLeftNavigation(
             expanded: leftToolsExpanded,
-            floatsOnMap: true,
+            screenSize: geo.size,
+            toolCount: 3,
+            bottomLimit: cardTop,
             onExpand: {
                 withAnimation(.easeInOut(duration: 0.22)) {
                     leftToolsExpanded = true
                 }
             }
         ) {
-            VStack(spacing: gap) {
-                locateButton
-                pauseButton
-                endButton
+            SkyLeftToolButton(
+                surface: .map,
+                glyph: .symbol("location.fill"),
+                label: "回到当前位置",
+                active: following
+            ) {
+                userMovedCamera = false
+                followUser = true
+                locateToken += 1
+                withAnimation(.easeInOut(duration: 0.22)) {
+                    leftToolsExpanded = true
+                }
             }
-        }
-        .position(
-            x: leftToolsExpanded
-                ? CGFloat(StartMapChrome.toolLeading) + diameter / 2
-                : CGFloat(StartMapChrome.collapsedRailCenterX),
-            y: midY
-        )
-    }
-
-    private var locateButton: some View {
-        let following = followUser && !userMovedCamera
-        return Button {
-            userMovedCamera = false
-            followUser = true
-            locateToken += 1
-            withAnimation(.easeInOut(duration: 0.22)) {
-                leftToolsExpanded = true
+            SkyLeftToolButton(
+                surface: .map,
+                glyph: .symbol(session.paused ? "play.fill" : "pause.fill"),
+                label: session.paused ? "继续" : "暂停"
+            ) {
+                session.paused ? session.resume() : session.pause()
             }
-        } label: {
-            Image(systemName: "location.fill")
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(following ? SkyTheme.Color.onPrimary : SkyTheme.Color.ink)
-                .frame(width: CGFloat(StartMapChrome.toolDiameter), height: CGFloat(StartMapChrome.toolDiameter))
-                .skyMapToolPlate(fill: following ? SkyTheme.Color.primary : nil)
+            SkyLeftToolButton(
+                surface: .map,
+                glyph: .symbol("stop.fill"),
+                label: "结束",
+                fill: SkyTheme.Color.danger,
+                foreground: SkyTheme.Color.onPrimary,
+                action: onRequestEnd
+            )
         }
-        .buttonStyle(.plain)
-        .contentShape(Circle())
-        .accessibilityLabel("回到当前位置")
-    }
-
-    private var pauseButton: some View {
-        Button {
-            session.paused ? session.resume() : session.pause()
-        } label: {
-            Image(systemName: session.paused ? "play.fill" : "pause.fill")
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(SkyTheme.Color.ink)
-                .frame(width: CGFloat(StartMapChrome.toolDiameter), height: CGFloat(StartMapChrome.toolDiameter))
-                .skyMapToolPlate()
-        }
-        .buttonStyle(.plain)
-        .contentShape(Circle())
-        .accessibilityLabel(session.paused ? "继续" : "暂停")
-    }
-
-    private var endButton: some View {
-        Button(action: onRequestEnd) {
-            Image(systemName: "stop.fill")
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(SkyTheme.Color.onPrimary)
-                .frame(width: CGFloat(StartMapChrome.toolDiameter), height: CGFloat(StartMapChrome.toolDiameter))
-                .background(SkyTheme.Color.danger, in: Circle())
-                .shadow(color: Color.black.opacity(0.12), radius: 8, y: 2)
-        }
-        .buttonStyle(.plain)
-        .contentShape(Circle())
-        .accessibilityLabel("结束")
     }
 }
 
