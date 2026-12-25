@@ -164,16 +164,16 @@ struct CommunityView: View {
     }
 
     private func countBar(_ count: Int) -> some View {
-        Text("\(count) 位好友")
-            .font(.system(size: statsSize, weight: .bold))
-            .foregroundStyle(SkyTheme.Color.ink)
-            .lineLimit(1)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, SkyTheme.Spacing.screenInset)
-            .frame(height: CGFloat(RecordListCardLayout.headerBarHeight), alignment: .center)
-            .background(SkyTheme.Color.grouped, ignoresSafeAreaEdges: .top)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(count) 位好友")
+        SkyTopBar {
+            Text("\(count) 位好友")
+                .font(.system(size: statsSize, weight: .bold))
+                .foregroundStyle(SkyTheme.Color.ink)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, SkyTheme.Spacing.screenInset)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(count) 位好友")
     }
 
     private var searchBar: some View {

@@ -415,7 +415,7 @@ check(
     "a 320pt phone shrinks the information track instead of covering the map"
 )
 check(RecordListCardLayout.headerGap == 8, "month header keeps an 8pt trailing gap")
-check(RecordListCardLayout.headerBarHeight == 40, "records / analysis / routes share a 40pt top bar")
+check(RecordListCardLayout.headerBarHeight == 48, "shared top bar is 48pt")
 check(RecordListCardLayout.filterBarBottom == 10, "legacy chip-row bottom inset stays 10pt")
 check(RecordListCardLayout.analysisPeriodCell == 28, "analysis period cell is 28pt")
 check(RecordListCardLayout.analysisPeriodFont == 12, "analysis period label is 12pt")
@@ -425,7 +425,7 @@ check(
     RecordListCardLayout.analysisPeriodCell
         + RecordListCardLayout.analysisPeriodCapsulePad * 2
         <= RecordListCardLayout.headerBarHeight,
-    "period switcher fits inside the shared 40pt top bar"
+    "period switcher fits inside the shared 48pt top bar"
 )
 check(RecordListCardLayout.analysisYearValueFont == 15, "总 year-card value is 15pt")
 check(

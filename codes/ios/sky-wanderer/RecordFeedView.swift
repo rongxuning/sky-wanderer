@@ -311,47 +311,47 @@ struct RecordFeedView: View {
     /// Sticky month title on the grouped light band. Sport filter lives on the left compass tool.
     /// Merge selection puts the count after the month and 取消 on the trailing edge, above the tab bar.
     private var monthTitleBar: some View {
-        HStack(alignment: .center, spacing: CGFloat(RecordListCardLayout.headerGap)) {
-            RecordMonthTitle(title: displayedMonthTitle)
-                .layoutPriority(1)
-            if mergeSelecting {
-                Text("已选 \(selectedWorkoutIDs.count) 条")
+        SkyTopBar {
+            HStack(alignment: .center, spacing: CGFloat(RecordListCardLayout.headerGap)) {
+                RecordMonthTitle(title: displayedMonthTitle)
+                    .layoutPriority(1)
+                if mergeSelecting {
+                    Text("已选 \(selectedWorkoutIDs.count) 条")
+                        .font(SkyTheme.Font.subheadline)
+                        .foregroundStyle(SkyTheme.Color.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
+                Spacer(minLength: 0)
+                if mergeSelecting {
+                    Button("预览合并") {
+                        showMergePreview = true
+                    }
                     .font(SkyTheme.Font.subheadline)
-                    .foregroundStyle(SkyTheme.Color.secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-            }
-            Spacer(minLength: 0)
-            if mergeSelecting {
-                Button("预览合并") {
-                    showMergePreview = true
+                    .fontWeight(.semibold)
+                    .foregroundStyle(
+                        selectedWorkoutIDs.count < 2
+                            ? SkyTheme.Color.tertiary
+                            : SkyTheme.Color.primary
+                    )
+                    .disabled(selectedWorkoutIDs.count < 2)
+                    .buttonStyle(.plain)
+                    .frame(minHeight: CGFloat(RecordListCardLayout.headerBarHeight))
+                    .contentShape(Rectangle())
+                    Button("取消") {
+                        exitMergeSelection()
+                    }
+                    .font(SkyTheme.Font.subheadline)
+                    .foregroundStyle(SkyTheme.Color.starryGray)
+                    .buttonStyle(.plain)
+                    .frame(minHeight: CGFloat(RecordListCardLayout.headerBarHeight))
+                    .contentShape(Rectangle())
+                    .accessibilityHint("退出合并模式")
                 }
-                .font(SkyTheme.Font.subheadline)
-                .fontWeight(.semibold)
-                .foregroundStyle(
-                    selectedWorkoutIDs.count < 2
-                        ? SkyTheme.Color.tertiary
-                        : SkyTheme.Color.primary
-                )
-                .disabled(selectedWorkoutIDs.count < 2)
-                .buttonStyle(.plain)
-                .frame(minHeight: CGFloat(RecordListCardLayout.headerBarHeight))
-                .contentShape(Rectangle())
-                Button("取消") {
-                    exitMergeSelection()
-                }
-                .font(SkyTheme.Font.subheadline)
-                .foregroundStyle(SkyTheme.Color.starryGray)
-                .buttonStyle(.plain)
-                .frame(minHeight: CGFloat(RecordListCardLayout.headerBarHeight))
-                .contentShape(Rectangle())
-                .accessibilityHint("退出合并模式")
             }
+            .padding(.leading, SkyTheme.Spacing.screenInset)
+            .padding(.trailing, SkyTheme.Spacing.screenInset)
         }
-        .padding(.leading, SkyTheme.Spacing.screenInset)
-        .padding(.trailing, SkyTheme.Spacing.screenInset)
-        .frame(height: CGFloat(RecordListCardLayout.headerBarHeight), alignment: .center)
-        .background(SkyTheme.Color.grouped, ignoresSafeAreaEdges: .top)
         .zIndex(1)
     }
 
