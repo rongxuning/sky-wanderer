@@ -1,0 +1,796 @@
+import SwiftUI
+
+enum AnalysisBoardChrome {
+    static let cardRadius = SkyTheme.Radius.card
+    static let moduleGap: CGFloat = 12
+}
+
+extension View {
+    func analysisDashboardCard() -> some View {
+        padding(SkyTheme.Spacing.cardPadding)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(SkyTheme.Color.card, in: RoundedRectangle(cornerRadius: AnalysisBoardChrome.cardRadius, style: .continuous))
+            .shadow(color: SkyTheme.Shadow.card.color.opacity(0.06), radius: 8, y: 2)
+    }
+}
+
+struct AnalysisModuleHeader: View {
+    var title: String
+    var expanded: Bool
+    var onToggle: () -> Void
+    var trailing: AnyView? = nil
+
+    var body: some View {
+        HStack(spacing: 8) {
+            RoundedRectangle(cornerRadius: 2, style: .continuous)
+                .fill(SkyTheme.Color.primary)
+                .frame(width: 4, height: 14)
+            Text(title)
+                .font(SkyTheme.Font.headline)
+                .foregroundStyle(SkyTheme.Color.ink)
+            Spacer(minLength: 8)
+            if let trailing { trailing }
+            Button(action: onToggle) {
+                Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(SkyTheme.Color.secondary)
+                    .frame(width: 28, height: 28)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(expanded ? "收起\(title)" : "展开\(title)")
+        }
+    }
+}
+
+struct AnalysisDeltaLabel: View {
+    var delta: AnalysisDelta?
+
+    var body: some View {
+        if let delta {
+            HStack(spacing: 2) {
+                Image(systemName: delta.percent >= 0 ? "arrowtriangle.up.fill" : "arrowtriangle.down.fill")
+                    .font(.system(size: 8, weight: .bold))
+                Text(String(format: "%+.0f%%", delta.percent.rounded()))
+                    .font(.system(size: 11, weight: .semibold))
+                    .monospacedDigit()
+            }
+            .foregroundStyle(color(delta.tone))
+        } else {
+            Text("—")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(SkyTheme.Color.tertiary)
+        }
+    }
+
+    private func color(_ tone: AnalysisDeltaTone) -> Color {
+        switch tone {
+        case .positive: return SkyTheme.Color.success
+        case .negative: return SkyTheme.Color.danger
+        case .flat, .neutral: return SkyTheme.Color.secondary
+        }
+    }
+}
+
+struct AnalysisOverviewRow: View {
+    var overview: AnalysisOverview
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            cell(
+                icon: "figure.run",
+                tint: SkyTheme.Color.primary,
+                value: overview.distanceMeters > 1 ? String(format: "%.1f", overview.distanceMeters / 1000) : "—",
+                unit: "km",
+                title: "总距离",
+                delta: overview.distanceDelta
+            )
+            cell(
+                icon: "clock",
+                tint: SkyTheme.Color.Metric.duration,
+                value: overview.durationSeconds > 0 ? Format.clock(overview.durationSeconds) : "—",
+                unit: "",
+                title: "总时长",
+                delta: overview.durationDelta
+            )
+            cell(
+                icon: "flame.fill",
+                tint: SkyTheme.Color.warning,
+                value: overview.energyKilocalories > 0 ? "\(Int(overview.energyKilocalories.rounded()))" : "—",
+                unit: "kcal",
+                title: "总消耗",
+                delta: overview.energyDelta
+            )
+            cell(
+                icon: "chart.bar.fill",
+                tint: SkyTheme.Color.primary,
+                value: overview.trainingScore > 0 ? "\(Int(overview.trainingScore.rounded()))" : "—",
+                unit: "",
+                title: "训练评分",
+                delta: overview.scoreDelta
+            )
+        }
+        .analysisDashboardCard()
+    }
+
+    private func cell(
+        icon: String,
+        tint: Color,
+        value: String,
+        unit: String,
+        title: String,
+        delta: AnalysisDelta?
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Image(systemName: icon)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(tint)
+                .frame(width: 22, height: 22)
+                .background(tint.opacity(0.12), in: Circle())
+            HStack(alignment: .firstTextBaseline, spacing: 2) {
+                Text(value)
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundStyle(SkyTheme.Color.ink)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                if !unit.isEmpty {
+                    Text(unit)
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(SkyTheme.Color.secondary)
+                }
+            }
+            Text(title)
+                .font(.system(size: 11))
+                .foregroundStyle(SkyTheme.Color.secondary)
+                .lineLimit(1)
+            AnalysisDeltaLabel(delta: delta)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+struct AnalysisTrendCard: View {
+    var series: AnalysisTrendSeries
+    @Binding var metric: AnalysisTrendMetric
+    @Binding var comparePrevious: Bool
+    @Binding var selectedIndex: Int?
+    var expanded: Bool
+    var onToggle: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            AnalysisModuleHeader(title: "训练趋势", expanded: expanded, onToggle: onToggle)
+            if expanded {
+                metricPicker
+                if series.points.allSatisfy({ $0.value == 0 }) {
+                    emptyChart
+                } else {
+                    AnalysisLineChart(
+                        points: series.points,
+                        previous: comparePrevious ? series.previousPoints : [],
+                        selectedIndex: $selectedIndex,
+                        unit: series.metric.unit
+                    )
+                    .frame(height: 196)
+                    footer
+                }
+            }
+        }
+        .analysisDashboardCard()
+    }
+
+    private var metricPicker: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(AnalysisTrendMetric.allCases) { item in
+                    Button {
+                        metric = item
+                        selectedIndex = nil
+                    } label: {
+                        Text(item.rawValue)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(metric == item ? SkyTheme.Color.onPrimary : SkyTheme.Color.ink)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(metric == item ? SkyTheme.Color.ink : SkyTheme.Color.grouped, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+                Button {
+                    comparePrevious.toggle()
+                } label: {
+                    Text("对比上期")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(comparePrevious ? SkyTheme.Color.onPrimary : SkyTheme.Color.ink)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(comparePrevious ? SkyTheme.Color.primary : SkyTheme.Color.grouped, in: Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private var emptyChart: some View {
+        Text(AnalysisDashboard.missing)
+            .font(SkyTheme.Font.subheadline)
+            .foregroundStyle(SkyTheme.Color.secondary)
+            .frame(maxWidth: .infinity, minHeight: 120)
+    }
+
+    private var footer: some View {
+        HStack {
+            Text("平均 \(format(series.average))")
+            Spacer()
+            Text("峰值 \(format(series.peak))")
+            if let selectedIndex, series.points.indices.contains(selectedIndex) {
+                Spacer()
+                Text(format(series.points[selectedIndex].value))
+                    .foregroundStyle(SkyTheme.Color.primary)
+            }
+        }
+        .font(SkyTheme.Font.caption)
+        .foregroundStyle(SkyTheme.Color.secondary)
+        .monospacedDigit()
+    }
+
+    private func format(_ value: Double) -> String {
+        switch series.metric {
+        case .distance: return String(format: "%.1f km", value)
+        case .duration: return "\(Int(value.rounded())) 分钟"
+        case .energy: return "\(Int(value.rounded())) kcal"
+        case .count: return "\(Int(value.rounded())) 次"
+        case .score, .load: return "\(Int(value.rounded()))"
+        }
+    }
+}
+
+struct AnalysisLineChart: View {
+    var points: [AnalysisTrendPoint]
+    var previous: [AnalysisTrendPoint]
+    @Binding var selectedIndex: Int?
+    var unit: String
+
+    var body: some View {
+        let values = points.map(\.value) + previous.map(\.value)
+        let top = AnalysisDashboard.axisMaximum(values)
+        let slot: CGFloat = points.count > 8 ? 36 : 0
+        return GeometryReader { geo in
+            let width = slot > 0 ? max(geo.size.width, CGFloat(points.count) * slot) : geo.size.width
+            ScrollView(.horizontal, showsIndicators: false) {
+                chartBody(width: width, height: geo.size.height, top: top)
+                    .frame(width: width, height: geo.size.height)
+            }
+        }
+    }
+
+    private func chartBody(width: CGFloat, height: CGFloat, top: Double) -> some View {
+        let plot = CGRect(x: 28, y: 8, width: max(width - 36, 1), height: max(height - 36, 1))
+        return ZStack(alignment: .topLeading) {
+            Canvas { context, _ in
+                drawGrid(context: context, plot: plot, top: top)
+                if previous.count == points.count, !previous.isEmpty {
+                    drawSeries(context: context, plot: plot, values: previous.map(\.value), top: top, color: SkyTheme.Color.tertiary, fill: false)
+                }
+                drawSeries(context: context, plot: plot, values: points.map(\.value), top: top, color: SkyTheme.Color.primary, fill: true)
+            }
+            ForEach(Array(points.enumerated()), id: \.offset) { index, point in
+                let x = xPosition(index: index, count: points.count, plot: plot)
+                let y = yPosition(point.value, top: top, plot: plot)
+                Circle()
+                    .fill(SkyTheme.Color.card)
+                    .overlay(Circle().stroke(SkyTheme.Color.primary, lineWidth: 2))
+                    .frame(width: 8, height: 8)
+                    .position(x: x, y: y)
+                    .onTapGesture { selectedIndex = index }
+                if selectedIndex == index {
+                    Text(callout(point))
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(SkyTheme.Color.onPrimary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                        .background(SkyTheme.Color.primary, in: Capsule())
+                        .position(x: min(max(x, 36), width - 36), y: max(y - 16, 12))
+                }
+                Text(point.label)
+                    .font(.system(size: 9))
+                    .foregroundStyle(SkyTheme.Color.secondary)
+                    .multilineTextAlignment(.center)
+                    .position(x: x, y: plot.maxY + 16)
+            }
+            ForEach([0.0, 0.5, 1.0], id: \.self) { fraction in
+                Text(axisLabel(top * fraction))
+                    .font(.system(size: 9))
+                    .foregroundStyle(SkyTheme.Color.secondary)
+                    .position(x: 14, y: plot.maxY - CGFloat(fraction) * plot.height)
+            }
+        }
+        .contentShape(Rectangle())
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .onEnded { value in
+                    selectedIndex = nearestIndex(x: value.location.x, plot: plot, count: points.count)
+                }
+        )
+    }
+
+    private func drawGrid(context: GraphicsContext, plot: CGRect, top: Double) {
+        _ = top
+        for fraction in [0.0, 0.5, 1.0] {
+            var line = Path()
+            let y = plot.maxY - CGFloat(fraction) * plot.height
+            line.move(to: CGPoint(x: plot.minX, y: y))
+            line.addLine(to: CGPoint(x: plot.maxX, y: y))
+            context.stroke(line, with: .color(SkyTheme.Color.grouped), style: StrokeStyle(lineWidth: 1))
+        }
+    }
+
+    private func drawSeries(
+        context: GraphicsContext,
+        plot: CGRect,
+        values: [Double],
+        top: Double,
+        color: Color,
+        fill: Bool
+    ) {
+        guard values.count >= 1 else { return }
+        var line = Path()
+        var area = Path()
+        for (index, value) in values.enumerated() {
+            let point = CGPoint(
+                x: xPosition(index: index, count: values.count, plot: plot),
+                y: yPosition(value, top: top, plot: plot)
+            )
+            if index == 0 {
+                line.move(to: point)
+                area.move(to: CGPoint(x: point.x, y: plot.maxY))
+                area.addLine(to: point)
+            } else {
+                line.addLine(to: point)
+                area.addLine(to: point)
+            }
+        }
+        if fill, let last = values.indices.last {
+            let lastX = xPosition(index: last, count: values.count, plot: plot)
+            area.addLine(to: CGPoint(x: lastX, y: plot.maxY))
+            area.closeSubpath()
+            context.fill(area, with: .color(color.opacity(0.16)))
+        }
+        context.stroke(line, with: .color(color), style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+    }
+
+    private func xPosition(index: Int, count: Int, plot: CGRect) -> CGFloat {
+        guard count > 1 else { return plot.midX }
+        return plot.minX + CGFloat(index) / CGFloat(count - 1) * plot.width
+    }
+
+    private func yPosition(_ value: Double, top: Double, plot: CGRect) -> CGFloat {
+        let fraction = top > 0 ? min(1, max(0, value / top)) : 0
+        return plot.maxY - CGFloat(fraction) * plot.height
+    }
+
+    private func nearestIndex(x: CGFloat, plot: CGRect, count: Int) -> Int? {
+        guard count > 0 else { return nil }
+        if count == 1 { return 0 }
+        let fraction = min(1, max(0, (x - plot.minX) / plot.width))
+        return Int((fraction * CGFloat(count - 1)).rounded())
+    }
+
+    private func callout(_ point: AnalysisTrendPoint) -> String {
+        if unit.isEmpty { return String(format: "%.1f", point.value) }
+        return String(format: "%.1f %@", point.value, unit)
+    }
+
+    private func axisLabel(_ value: Double) -> String {
+        if value >= 10 { return "\(Int(value.rounded()))" }
+        return String(format: "%.1f", value)
+    }
+}
+
+struct AnalysisSportMixCard: View {
+    var slices: [AnalysisSportSlice]
+    var selected: SportKind?
+    var onSelect: (SportKind?) -> Void
+    var expanded: Bool
+    var onToggle: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            AnalysisModuleHeader(title: "运动结构", expanded: expanded, onToggle: onToggle)
+            if expanded {
+                if slices.isEmpty {
+                    Text(AnalysisDashboard.missing)
+                        .font(SkyTheme.Font.subheadline)
+                        .foregroundStyle(SkyTheme.Color.secondary)
+                } else {
+                    HStack(alignment: .center, spacing: 10) {
+                        AnalysisDonutChart(slices: slices, selected: selected, onSelect: onSelect)
+                            .frame(width: 108, height: 108)
+                        VStack(alignment: .leading, spacing: 6) {
+                            ForEach(slices) { slice in
+                                Button {
+                                    onSelect(selected == slice.sport ? nil : slice.sport)
+                                } label: {
+                                    HStack(spacing: 6) {
+                                        Circle()
+                                            .fill(SkyTheme.Color.sport(slice.sport))
+                                            .frame(width: 7, height: 7)
+                                        Text(slice.sport.title)
+                                            .font(.system(size: 11, weight: selected == slice.sport ? .semibold : .regular))
+                                            .foregroundStyle(SkyTheme.Color.ink)
+                                            .lineLimit(1)
+                                        Spacer(minLength: 4)
+                                        Text("\(Int((slice.share * 100).rounded()))%")
+                                            .font(.system(size: 11, weight: .semibold))
+                                            .foregroundStyle(SkyTheme.Color.secondary)
+                                            .monospacedDigit()
+                                    }
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                    if let selected, let slice = slices.first(where: { $0.sport == selected }) {
+                        Text("\(slice.count) 次 · \(Format.clock(slice.durationSeconds)) · \(Int(slice.energyKilocalories.rounded())) kcal")
+                            .font(SkyTheme.Font.caption)
+                            .foregroundStyle(SkyTheme.Color.secondary)
+                    } else {
+                        Text("\(slices.reduce(0) { $0 + $1.count }) 次训练")
+                            .font(SkyTheme.Font.caption)
+                            .foregroundStyle(SkyTheme.Color.secondary)
+                    }
+                }
+            }
+        }
+        .analysisDashboardCard()
+    }
+}
+
+struct AnalysisDonutChart: View {
+    var slices: [AnalysisSportSlice]
+    var selected: SportKind?
+    var onSelect: (SportKind?) -> Void
+
+    var body: some View {
+        let total = max(slices.reduce(0) { $0 + $1.count }, 1)
+        return ZStack {
+            Canvas { context, size in
+                let rect = CGRect(origin: .zero, size: size).insetBy(dx: 8, dy: 8)
+                var start = Angle.degrees(-90)
+                for slice in slices {
+                    let sweep = Angle.degrees(360 * Double(slice.count) / Double(total))
+                    var path = Path()
+                    path.addArc(center: CGPoint(x: rect.midX, y: rect.midY), radius: rect.width / 2, startAngle: start, endAngle: start + sweep, clockwise: false)
+                    context.stroke(
+                        path,
+                        with: .color(SkyTheme.Color.sport(slice.sport).opacity(selected == nil || selected == slice.sport ? 1 : 0.28)),
+                        style: StrokeStyle(lineWidth: 16, lineCap: .butt)
+                    )
+                    start += sweep
+                }
+            }
+            VStack(spacing: 0) {
+                Text("\(total)")
+                    .font(.system(size: 20, weight: .bold))
+                    .foregroundStyle(SkyTheme.Color.ink)
+                    .monospacedDigit()
+                Text("次")
+                    .font(.system(size: 11))
+                    .foregroundStyle(SkyTheme.Color.secondary)
+            }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { onSelect(nil) }
+    }
+}
+
+struct AnalysisAbilityCard: View {
+    var report: AnalysisAbilityReport
+    @Binding var selected: AnalysisScoreDimension?
+    var expanded: Bool
+    var onToggle: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            AnalysisModuleHeader(
+                title: "能力表现",
+                expanded: expanded,
+                onToggle: onToggle,
+                trailing: AnyView(
+                    Text(report.composite.map(String.init) ?? AnalysisDashboard.missing)
+                        .font(SkyTheme.Font.headline)
+                        .foregroundStyle(SkyTheme.Color.primary)
+                        .monospacedDigit()
+                )
+            )
+            if expanded {
+                AnalysisRadarChart(
+                    scores: report.axes.map { $0.score ?? 0 },
+                    labels: report.axes.map { axis in
+                        if let score = axis.score { return "\(axis.dimension.title)\n\(score)" }
+                        return "\(axis.dimension.title)\n暂无"
+                    },
+                    onSelect: { index in
+                        guard report.axes.indices.contains(index) else { return }
+                        selected = report.axes[index].dimension
+                    }
+                )
+                if let selected, let axis = report.axes.first(where: { $0.dimension == selected }) {
+                    abilityDetail(axis)
+                }
+            }
+        }
+        .analysisDashboardCard()
+    }
+
+    private func abilityDetail(_ axis: AnalysisAbilityAxis) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(axis.dimension.title)
+                    .font(SkyTheme.Font.subheadline)
+                    .fontWeight(.semibold)
+                Spacer()
+                Text(axis.score.map(String.init) ?? AnalysisDashboard.missing)
+                    .font(SkyTheme.Font.subheadline)
+                    .monospacedDigit()
+                if let score = axis.score, let previous = axis.previousScore {
+                    AnalysisDeltaLabel(delta: AnalysisDashboard.delta(Double(score), previous: Double(previous), rule: .higherBetter))
+                }
+            }
+            Text(axis.note)
+                .font(SkyTheme.Font.caption)
+                .foregroundStyle(SkyTheme.Color.secondary)
+            if let trend = report.trends.first(where: { $0.dimension == axis.dimension }), axis.score != nil {
+                Text(trend.samples.suffix(4).map { "\($0.score)" }.joined(separator: " → "))
+                    .font(SkyTheme.Font.caption)
+                    .foregroundStyle(SkyTheme.Color.nickname)
+                    .monospacedDigit()
+            }
+        }
+    }
+}
+
+struct AnalysisPerformanceCard: View {
+    var report: AnalysisPerformanceReport
+    @Binding var compare: AnalysisCompareTarget
+    var window: StatsWindow
+    var expanded: Bool
+    var onToggle: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            AnalysisModuleHeader(title: "关键指标对比", expanded: expanded, onToggle: onToggle)
+            if expanded {
+                HStack(spacing: 6) {
+                    ForEach(compareTargets) { item in
+                        Button {
+                            compare = item
+                        } label: {
+                            Text(label(item))
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(compare == item ? SkyTheme.Color.onPrimary : SkyTheme.Color.ink)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(compare == item ? SkyTheme.Color.ink : SkyTheme.Color.grouped, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    Spacer()
+                }
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
+                    ForEach(report.metrics) { metric in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(metric.value)
+                                .font(.system(size: 16, weight: .bold))
+                                .foregroundStyle(metric.value == AnalysisDashboard.missing ? SkyTheme.Color.secondary : SkyTheme.Color.ink)
+                                .monospacedDigit()
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.7)
+                            AnalysisDeltaLabel(delta: metric.delta)
+                            Text(metric.title)
+                                .font(SkyTheme.Font.caption)
+                                .foregroundStyle(SkyTheme.Color.secondary)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                if report.zoneShares.isEmpty {
+                    Text("心率区间 \(AnalysisDashboard.missing)")
+                        .font(SkyTheme.Font.caption)
+                        .foregroundStyle(SkyTheme.Color.secondary)
+                } else {
+                    zoneBars
+                }
+            }
+        }
+        .analysisDashboardCard()
+    }
+
+    private var compareTargets: [AnalysisCompareTarget] {
+        switch window {
+        case .week: return [.previous, .lastWeek, .lastMonth]
+        case .month: return [.previous, .lastWeek, .lastMonth]
+        case .year, .all: return [.previous, .lastMonth]
+        }
+    }
+
+    private func label(_ item: AnalysisCompareTarget) -> String {
+        switch (window, item) {
+        case (.week, .previous): return "上周"
+        case (.month, .previous): return "上月"
+        case (.year, .previous): return "上年"
+        default: return item.rawValue
+        }
+    }
+
+    private var zoneBars: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("心率区间")
+                .font(SkyTheme.Font.caption)
+                .foregroundStyle(SkyTheme.Color.secondary)
+            ForEach(Array(report.zoneShares.enumerated()), id: \.offset) { index, share in
+                HStack(spacing: 8) {
+                    Text(share.name)
+                        .font(.system(size: 11))
+                        .foregroundStyle(SkyTheme.Color.secondary)
+                        .frame(width: 64, alignment: .leading)
+                    GeometryReader { geo in
+                        Capsule()
+                            .fill(SkyTheme.Color.Zone.marks(forZoneCount: report.zoneShares.count)[min(index, 6)])
+                            .frame(width: max(4, geo.size.width * share.fraction))
+                    }
+                    .frame(height: 6)
+                    Text("\(Int((share.fraction * 100).rounded()))%")
+                        .font(.system(size: 11, weight: .semibold))
+                        .monospacedDigit()
+                        .frame(width: 36, alignment: .trailing)
+                }
+            }
+        }
+    }
+}
+
+struct AnalysisLoadCard: View {
+    var load: AnalysisLoadReport
+    var health: AnalysisRecoveryHealth
+    var expanded: Bool
+    var onToggle: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            AnalysisModuleHeader(title: "训练负荷与恢复", expanded: expanded, onToggle: onToggle)
+            if expanded {
+                HStack(alignment: .center, spacing: 12) {
+                    loadRing
+                    VStack(alignment: .leading, spacing: 8) {
+                        metric("周负荷", load.weeklyLoad > 0 ? "\(Int(load.weeklyLoad.rounded()))" : AnalysisDashboard.missing)
+                        metric("急性负荷", load.acute.map { String(Int($0.rounded())) } ?? AnalysisDashboard.missing)
+                        metric("慢性负荷", load.chronic.map { String(Int($0.rounded())) } ?? AnalysisDashboard.missing)
+                    }
+                    Spacer(minLength: 0)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(load.fatigue ?? AnalysisDashboard.missing)
+                            .font(SkyTheme.Font.subheadline)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(SkyTheme.Color.ink)
+                        Text(load.recovery ?? AnalysisDashboard.missing)
+                            .font(SkyTheme.Font.caption)
+                            .foregroundStyle(SkyTheme.Color.secondary)
+                    }
+                }
+                if load.daily.contains(where: { $0.value > 0 }) {
+                    AnalysisLineChart(
+                        points: load.daily,
+                        previous: [],
+                        selectedIndex: .constant(nil),
+                        unit: ""
+                    )
+                    .frame(height: 120)
+                }
+                healthRow
+            }
+        }
+        .analysisDashboardCard()
+    }
+
+    private var loadRing: some View {
+        ZStack {
+            Circle()
+                .stroke(SkyTheme.Color.grouped, lineWidth: 8)
+            Circle()
+                .trim(from: 0, to: CGFloat(load.loadScore ?? 0) / 100)
+                .stroke(SkyTheme.Color.primary, style: StrokeStyle(lineWidth: 8, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+            VStack(spacing: 0) {
+                Text(load.loadScore.map(String.init) ?? "—")
+                    .font(.system(size: 20, weight: .bold))
+                    .monospacedDigit()
+                Text("训练负荷")
+                    .font(.system(size: 10))
+                    .foregroundStyle(SkyTheme.Color.secondary)
+            }
+        }
+        .frame(width: 84, height: 84)
+    }
+
+    private func metric(_ title: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(value)
+                .font(.system(size: 14, weight: .bold))
+                .foregroundStyle(value == AnalysisDashboard.missing ? SkyTheme.Color.secondary : SkyTheme.Color.ink)
+                .monospacedDigit()
+            Text(title)
+                .font(.system(size: 11))
+                .foregroundStyle(SkyTheme.Color.secondary)
+        }
+    }
+
+    private var healthRow: some View {
+        HStack(spacing: 8) {
+            healthCell("HRV", health.hrvMilliseconds.map { "\(Int($0.rounded())) ms" })
+            healthCell("静息心率", health.restingHeartRate.map { "\(Int($0.rounded())) bpm" })
+            healthCell("睡眠", health.sleepHours.map { String(format: "%.1f 小时", $0) })
+        }
+    }
+
+    private func healthCell(_ title: String, _ value: String?) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(value ?? AnalysisDashboard.missing)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(value == nil ? SkyTheme.Color.secondary : SkyTheme.Color.ink)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+            Text(title)
+                .font(.system(size: 11))
+                .foregroundStyle(SkyTheme.Color.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct AnalysisRecordsCard: View {
+    var records: [AnalysisPersonalRecord]
+    var expanded: Bool
+    var onToggle: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            AnalysisModuleHeader(title: "个人纪录", expanded: expanded, onToggle: onToggle)
+            if expanded {
+                ForEach(records) { record in
+                    if let id = record.workoutID {
+                        NavigationLink(value: RecordRoute.detail(id)) {
+                            recordRow(record, linked: true)
+                        }
+                        .buttonStyle(.plain)
+                    } else {
+                        recordRow(record, linked: false)
+                    }
+                }
+            }
+        }
+        .analysisDashboardCard()
+    }
+
+    private func recordRow(_ record: AnalysisPersonalRecord, linked: Bool) -> some View {
+        HStack {
+            Text(record.title)
+                .font(SkyTheme.Font.subheadline)
+                .foregroundStyle(SkyTheme.Color.ink)
+            Spacer()
+            Text(record.value)
+                .font(SkyTheme.Font.subheadline)
+                .fontWeight(.semibold)
+                .foregroundStyle(record.value == AnalysisDashboard.missing ? SkyTheme.Color.secondary : SkyTheme.Color.ink)
+                .monospacedDigit()
+            if linked {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(SkyTheme.Color.tertiary)
+            }
+        }
+        .padding(.vertical, 6)
+    }
+}

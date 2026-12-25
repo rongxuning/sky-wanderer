@@ -34,6 +34,9 @@ final class PhoneAppState: ObservableObject {
     private var healthFinishSession: LiveSession?
     /// Local heart-rate zones. List and analysis load read the same UserDefaults key.
     let heartRateZones = HeartRateZoneStore()
+    /// HealthKit HRV, resting heart rate, and sleep for the analysis period.
+    /// Sample placeholders from 「我」 are not copied here.
+    @Published var analysisRecovery = AnalysisRecoveryHealth.empty
 
     private let filename = "phone.json"
     private var pendingResetEmail: String?
@@ -1486,6 +1489,10 @@ final class PhoneAppState: ObservableObject {
         schedulePersist(copy, generation: generation)
         banner = "已合并为 1 条记录"
         return merged.id
+    }
+
+    func refreshAnalysisRecovery(start: Date, end: Date) async {
+        analysisRecovery = await AppleHealth.recoverySnapshot(start: start, end: end)
     }
 
     func importFromApple() async {

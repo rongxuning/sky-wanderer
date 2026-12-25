@@ -65,6 +65,7 @@ enum AnalysisPeriodAnchor {
     }
 
     /// Adjacent week or month. `delta` +1 is later. Year and total do not page here.
+    /// Header arrows use `page`, which also moves 年.
     static func shift(
         anchor: Date,
         window: StatsWindow,
@@ -78,6 +79,25 @@ enum AnalysisPeriodAnchor {
         case .month:
             return calendar.date(byAdding: .month, value: delta, to: anchor)
         case .year, .all:
+            return nil
+        }
+    }
+
+    /// Header chevrons. Week / month match `shift`. Year moves one calendar year.
+    /// 总 has no neighbor period.
+    static func page(
+        anchor: Date,
+        window: StatsWindow,
+        by delta: Int,
+        calendar: Calendar = AnalysisPeriodCalendar.shanghai
+    ) -> Date? {
+        guard delta != 0 else { return nil }
+        switch window {
+        case .week, .month:
+            return shift(anchor: anchor, window: window, by: delta, calendar: calendar)
+        case .year:
+            return calendar.date(byAdding: .year, value: delta, to: anchor)
+        case .all:
             return nil
         }
     }
@@ -126,8 +146,8 @@ enum AnalysisPeriodPaging {
 
 /// Top-leading date copy beside the period switcher.
 enum AnalysisPeriodTitle {
-    /// Week: `yyyy年M月d日 ~ d日` (same month) or expands the end when the week crosses months.
-    /// Month: `yyyy年M月`. Year: `yyyy年`. Total: `yyyy年M月d日 ~ 至今` from the earliest workout.
+    /// Week: `yyyy年M月d日 – d日` (same month) or expands the end when the week crosses months.
+    /// Month: `yyyy年M月`. Year: `yyyy年`. Total: `yyyy年M月d日 – 至今` from the earliest workout.
     static func make(
         window: StatsWindow,
         anchor: Date,
@@ -156,12 +176,12 @@ enum AnalysisPeriodTitle {
               let ey = endParts.year, let em = endParts.month, let ed = endParts.day
         else { return "" }
         if sy == ey, sm == em {
-            return "\(sy)年\(sm)月\(sd)日 ~ \(ed)日"
+            return "\(sy)年\(sm)月\(sd)日 – \(ed)日"
         }
         if sy == ey {
-            return "\(sy)年\(sm)月\(sd)日 ~ \(em)月\(ed)日"
+            return "\(sy)年\(sm)月\(sd)日 – \(em)月\(ed)日"
         }
-        return "\(sy)年\(sm)月\(sd)日 ~ \(ey)年\(em)月\(ed)日"
+        return "\(sy)年\(sm)月\(sd)日 – \(ey)年\(em)月\(ed)日"
     }
 
     private static func monthTitle(anchor: Date, calendar: Calendar) -> String {
@@ -179,11 +199,11 @@ enum AnalysisPeriodTitle {
         guard let earliest = earliestWorkout else {
             let parts = calendar.dateComponents([.year, .month, .day], from: now)
             guard let y = parts.year, let m = parts.month, let d = parts.day else { return "至今" }
-            return "\(y)年\(m)月\(d)日 ~ 至今"
+            return "\(y)年\(m)月\(d)日 – 至今"
         }
         let parts = calendar.dateComponents([.year, .month, .day], from: earliest)
         guard let y = parts.year, let m = parts.month, let d = parts.day else { return "至今" }
-        return "\(y)年\(m)月\(d)日 ~ 至今"
+        return "\(y)年\(m)月\(d)日 – 至今"
     }
 }
 

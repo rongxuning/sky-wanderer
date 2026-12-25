@@ -1,0 +1,217 @@
+import Foundation
+
+// swiftc -swift-version 5 \
+//   codes/ios/Shared/Models.swift \
+//   codes/ios/Shared/Formatting.swift \
+//   codes/ios/Shared/TrainingEstimate.swift \
+//   codes/ios/Shared/ZoneDwell.swift \
+//   codes/ios/Shared/HeartRateZoneProfile.swift \
+//   codes/ios/Shared/HeartRateZoneMath.swift \
+//   codes/ios/Shared/HeartRateZoneStore.swift \
+//   codes/ios/Shared/WorkoutTrackStore.swift \
+//   codes/ios/Shared/SampleLibrary.swift \
+//   codes/ios/Shared/AnalysisScorePlaceholder.swift \
+//   codes/ios/Shared/AnalysisScore.swift \
+//   codes/ios/Shared/AnalysisPeriod.swift \
+//   codes/ios/Shared/AnalysisDashboard.swift \
+//   codes/ios/analysis-dashboard-check/main.swift \
+//   -o /tmp/analysis-dashboard-check && /tmp/analysis-dashboard-check
+
+enum MapOrigin {
+    static let fallback = GeoPoint(latitude: 31.24, longitude: 121.49, altitude: 12, timestamp: nil)
+}
+
+enum RouteClimbMethod: String, Codable, Hashable {
+    case step
+    case smoothed
+}
+
+enum AppFiles {
+    static func directory() throws -> URL {
+        FileManager.default.temporaryDirectory
+    }
+}
+
+var failures: [String] = []
+
+func check(_ condition: @autoclosure () -> Bool, _ message: String) {
+    if !condition() { failures.append(message) }
+}
+
+func near(_ actual: Double, _ expected: Double, _ tolerance: Double, _ message: String) {
+    check(abs(actual - expected) <= tolerance, "\(message): \(actual) !~ \(expected)")
+}
+
+let calendar = AnalysisPeriodCalendar.shanghai
+UserDefaults.standard.removeObject(forKey: HeartRateZoneStore.storageKey)
+
+func shanghai(_ year: Int, _ month: Int, _ day: Int, _ hour: Int = 8) -> Date {
+    calendar.date(from: DateComponents(year: year, month: month, day: day, hour: hour))!
+}
+
+func workout(
+    start: Date,
+    sport: SportKind = .outdoorRunning,
+    meters: Double = 5_000,
+    minutes: Double = 30,
+    heart: Double = 140,
+    energy: Double = 300,
+    climb: Double = 40,
+    cadence: Double = 170
+) -> WorkoutRecord {
+    WorkoutRecord(
+        id: UUID(),
+        sport: sport,
+        start: start,
+        end: start.addingTimeInterval(minutes * 60),
+        distanceMeters: meters,
+        energyKilocalories: energy,
+        averageHeartRate: heart,
+        averageCadence: cadence,
+        elevationGainMeters: climb,
+        route: [],
+        splits: [
+            KilometerSplit(
+                index: 1,
+                paceSecPerKm: 360,
+                cadence: cadence,
+                heartRate: heart,
+                partial: false,
+                energyKilocalories: 60,
+                distanceMeters: 1_000,
+                durationSeconds: 360
+            )
+        ],
+        heartRate: heart > 0 ? [SeriesPoint(second: 0, value: heart), SeriesPoint(second: minutes * 60, value: heart)] : [],
+        cadenceSeries: [],
+        paceSeries: [],
+        stride: [],
+        elevation: [],
+        groundContact: [],
+        power: [],
+        origin: .apple,
+        healthKitUUID: UUID().uuidString
+    )
+}
+
+let anchor = shanghai(2026, 11, 11)
+let monday = shanghai(2026, 11, 9)
+let tuesday = shanghai(2026, 11, 10)
+let previousMonday = shanghai(2026, 11, 2)
+let workouts = [
+    workout(start: monday, meters: 4_400, minutes: 32, heart: 140, energy: 400, climb: 80),
+    workout(start: tuesday, sport: .functionalStrength, meters: 0, minutes: 40, heart: 120, energy: 280, climb: 0, cadence: 0),
+    workout(start: previousMonday, meters: 2_000, minutes: 20, heart: 130, energy: 180, climb: 10)
+]
+
+let overview = AnalysisDashboard.overview(workouts: workouts, window: .week, anchor: anchor, calendar: calendar)
+near(overview.distanceMeters, 4_400, 0.1, "week distance is only this week's runs")
+near(overview.energyKilocalories, 680, 0.1, "week energy sums both sports")
+check(overview.durationSeconds == 72 * 60, "week duration is 32 + 40 minutes, got \(overview.durationSeconds)")
+check(overview.distanceDelta != nil, "week distance compares with the previous week")
+check((overview.distanceDelta?.percent ?? 0) > 0, "more distance than last week is a positive percent")
+check(overview.distanceDelta?.tone == .positive, "distance growth is positive")
+
+let paceDelta = AnalysisDashboard.delta(300, previous: 360, rule: .lowerBetter)
+check(paceDelta?.tone == .positive, "a faster pace is positive even though the number fell")
+let heartDelta = AnalysisDashboard.delta(150, previous: 120, rule: .neutral)
+check(heartDelta?.tone == .neutral, "a higher heart rate is not scored as progress")
+check(AnalysisDashboard.delta(10, previous: 0, rule: .higherBetter) == nil, "a zero baseline does not invent a percent")
+check(AnalysisDashboard.delta(10, previous: nil, rule: .higherBetter) == nil, "总览 has no previous period")
+
+let empty = AnalysisDashboard.overview(workouts: [], window: .week, anchor: anchor, calendar: calendar)
+check(empty.distanceMeters == 0 && empty.trainingScore == 0, "empty history stays at zero")
+check(AnalysisDashboard.sportMix([]) .isEmpty, "no workouts means no sport slices")
+
+let mix = AnalysisDashboard.sportMix(AnalysisDashboard.workouts(workouts, window: .week, anchor: anchor))
+check(mix.map(\.sport) == [.outdoorRunning, .functionalStrength], "slices follow SportKind order, got \(mix.map(\.sport))")
+check(!mix.contains { $0.sport == .hiit }, "综合训练 is not invented")
+near(mix[0].share, 0.5, 0.001, "one of two sessions is half")
+
+let ability = AnalysisDashboard.ability(workouts: workouts, window: .week, anchor: anchor, now: anchor, calendar: calendar)
+let stamina = ability.axes.first { $0.dimension == .stamina }
+check(stamina?.score != nil, "heart-rate workouts support 体力")
+let noHeart = [workout(start: monday, sport: .functionalStrength, meters: 0, minutes: 20, heart: 0, energy: 100, climb: 0, cadence: 0)]
+let blankAbility = AnalysisDashboard.ability(workouts: noHeart, window: .week, anchor: anchor, now: anchor, calendar: calendar)
+check(blankAbility.axes.first { $0.dimension == .stamina }?.score == nil, "no heart rate leaves 体力 empty")
+check(blankAbility.axes.first { $0.dimension == .recovery }?.score == nil, "no heart rate or 综合训练 leaves 恢复 empty")
+check(blankAbility.composite == nil || blankAbility.axes.contains { $0.score != nil }, "composite needs a supported axis")
+check(AnalysisDashboard.ability(workouts: [], window: .week, anchor: anchor, now: anchor, calendar: calendar).composite == nil, "no workouts is 暂无, not a zero score")
+
+let trend = AnalysisDashboard.trend(
+    workouts: workouts,
+    window: .week,
+    anchor: anchor,
+    metric: .distance,
+    comparePrevious: true,
+    calendar: calendar
+)
+check(trend.points.count == 7, "a week has seven trend points, got \(trend.points.count)")
+check(trend.previousPoints.count == 7, "previous week also has seven points")
+near(trend.points.map(\.value).reduce(0, +), 4.4, 0.01, "week distance trend sums to 4.4 km")
+check(trend.points.contains { $0.value == 0 }, "rest days stay on the chart as zero")
+check(AnalysisDashboard.axisMaximum([0, 0]) == 1, "an empty axis still has a top")
+check(AnalysisDashboard.axisMaximum([4.4]) > 4.4, "the axis sits above the peak")
+
+let month = AnalysisDashboard.trend(workouts: workouts, window: .month, anchor: anchor, metric: .count, comparePrevious: false, calendar: calendar)
+check(month.points.count == 30, "November 2026 has 30 day buckets, got \(month.points.count)")
+let year = AnalysisDashboard.trend(workouts: workouts, window: .year, anchor: anchor, metric: .energy, comparePrevious: false, calendar: calendar)
+check(year.points.count == 12, "a year has twelve buckets")
+
+let nextYear = AnalysisPeriodAnchor.page(anchor: anchor, window: .year, by: 1, calendar: calendar)
+let nextYearParts = calendar.dateComponents([.year], from: nextYear!)
+check(nextYearParts.year == 2027, "year chevron moves one year, got \(nextYearParts)")
+check(AnalysisPeriodAnchor.page(anchor: anchor, window: .all, by: 1, calendar: calendar) == nil, "总览 has no next period")
+check(AnalysisPeriodAnchor.shift(anchor: anchor, window: .year, by: 1, calendar: calendar) == nil, "calendar swipe still does not page a year")
+
+let runPerformance = AnalysisDashboard.performance(
+    workouts: workouts,
+    window: .week,
+    anchor: anchor,
+    sport: .outdoorRunning,
+    compare: .previous,
+    calendar: calendar
+)
+check(runPerformance.family == .route, "running uses route metrics")
+check(runPerformance.metrics.contains { $0.title == "平均配速" && $0.value != AnalysisDashboard.missing }, "pace comes from the run")
+check(runPerformance.zoneShares.contains { $0.seconds > 0 }, "heart-rate series fills a zone")
+
+let gym = AnalysisDashboard.performance(
+    workouts: workouts,
+    window: .week,
+    anchor: anchor,
+    sport: .functionalStrength,
+    compare: .previous,
+    calendar: calendar
+)
+check(gym.family == .mixed, "力量训练 uses mixed metrics")
+check(gym.metrics.contains { $0.title == "卡路里" }, "mixed metrics include calories")
+check(!gym.metrics.contains { $0.title == "平均配速" }, "力量训练 does not invent pace")
+
+let load = AnalysisDashboard.load(workouts: workouts, window: .week, anchor: anchor, now: anchor, calendar: calendar)
+check(load.daily.contains { $0.value > 0 }, "daily load follows sessions with heart rate")
+check(load.weeklyLoad > 0, "weekly load is the sum of session loads")
+check(load.acute != nil && load.chronic != nil, "acute and chronic come from the load series")
+
+let records = AnalysisDashboard.records(workouts: workouts, window: .week, anchor: anchor, calendar: calendar)
+check(records.first { $0.title == "最长距离" }?.workoutID != nil, "longest distance points at a workout")
+check(records.first { $0.title == "连续训练天数" }?.value == "2 天", "Monday and Tuesday are a two-day streak, got \(records.first { $0.title == "连续训练天数" }?.value ?? "")")
+check(records.first { $0.title == "个人最佳成绩" }?.value.contains("1 km") == true, "best split is a real kilometer")
+
+let none = AnalysisDashboard.records(workouts: [], window: .all, anchor: anchor, calendar: calendar)
+check(none.allSatisfy { $0.value == AnalysisDashboard.missing }, "empty records say 暂无数据")
+check(none.allSatisfy { $0.workoutID == nil }, "empty records do not link a fake workout")
+
+let health = AnalysisRecoveryHealth.empty
+check(!health.hasAnySample, "missing HRV, sleep, and resting heart rate stay empty")
+check(AnalysisDashboard.missing == "暂无数据", "the empty label stays 暂无数据")
+
+let title = AnalysisPeriodTitle.make(window: .week, anchor: anchor, earliestWorkout: nil, now: anchor, calendar: calendar)
+check(title == "2026年11月9日 – 15日", "week title keeps the year and the end day, got \(title)")
+
+if failures.isEmpty {
+    print("analysis-dashboard-check ok")
+} else {
+    for failure in failures { print("FAIL \(failure)") }
+    exit(1)
+}
