@@ -1517,18 +1517,33 @@ final class AppleWorkoutRecorder: NSObject, HKWorkoutSessionDelegate, HKLiveWork
         // in 健身「训练与练习」, and without the brand name the row uses the
         // system activity title. The watch usually saves; finish stamps again.
         await stampFitnessMetadata(on: builder, sport: recordedSport)
+        // `alreadyRunning` is only the start decision. Stamp and collection both
+        // await, and the mirror can end during either wait. An ended session is
+        // not an adoption, even when it was running on entry.
+        if session.state == .ended || session.state == .stopped {
+            releaseEndedMirror()
+            throw RecorderError.failed
+        }
         do {
             try await collect(builder, from: start)
-            collecting = true
         } catch {
-            let running = alreadyRunning || session.state == .running || session.state == .paused
+            let running = session.state == .running || session.state == .paused
             if running {
                 collecting = true
                 return
             }
-            discard()
+            if session.state == .ended || session.state == .stopped {
+                releaseEndedMirror()
+            } else {
+                discard()
+            }
             throw error
         }
+        if session.state == .ended || session.state == .stopped {
+            releaseEndedMirror()
+            throw RecorderError.failed
+        }
+        collecting = true
     }
 
     static func makeDataSource(_ configuration: HKWorkoutConfiguration) -> HKLiveWorkoutDataSource {
