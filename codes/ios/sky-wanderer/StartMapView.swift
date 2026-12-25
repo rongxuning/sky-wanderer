@@ -251,25 +251,39 @@ struct StartMapView: View {
             screenWidth: ChromeLength(geo.size.width),
             screenHeight: ChromeLength(geo.size.height)
         )
+        let flying = typeToolFlight > 0.01 || showSportRoulette
         return ZStack(alignment: .topLeading) {
-            companionToolColumn
-                .offset(
-                    x: CGFloat(StartMapChrome.toolLeading),
-                    y: toolColumnOrigin(in: geo)
-                )
-                .opacity(companionToolsVisible ? 1 : 0)
-                .allowsHitTesting(companionToolsVisible && !showSportRoulette)
-                .accessibilityHidden(!companionToolsVisible || showSportRoulette)
+            if !flying {
+                SkyLeftNavigation(
+                    expanded: true,
+                    collapses: false,
+                    screenSize: geo.size,
+                    toolCount: StartMapChrome.toolCount,
+                    onExpand: {}
+                ) {
+                    startMapTool(draft.sport.symbol, StartMapChrome.typeTool.label)
+                    ForEach(StartMapChrome.companionTools, id: \.label) { tool in
+                        startMapTool(tool.symbol, tool.label)
+                    }
+                }
+            } else {
+                companionToolColumn
+                    .offset(
+                        x: CGFloat(StartMapChrome.toolLeading),
+                        y: toolColumnOrigin(in: geo)
+                    )
+                    .opacity(companionToolsVisible ? 1 : 0)
+                    .allowsHitTesting(companionToolsVisible && !showSportRoulette)
+                    .accessibilityHidden(!companionToolsVisible || showSportRoulette)
 
-            toolButton(draft.sport.symbol, StartMapChrome.typeTool.label) {
-                performTool("类型")
+                startMapTool(draft.sport.symbol, StartMapChrome.typeTool.label)
+                    // Match the roulette midline scale so the handoff does not pop.
+                    .scaleEffect(1 + CGFloat(SportRouletteGeometry.centerScale - 1) * typeToolFlight)
+                    .opacity(showSportRoulette ? 0 : 1)
+                    .allowsHitTesting(!showSportRoulette)
+                    .accessibilityHidden(showSportRoulette)
+                    .position(x: CGFloat(typePoint.x), y: CGFloat(typePoint.y))
             }
-            // Match the roulette midline scale so the handoff does not pop.
-            .scaleEffect(1 + CGFloat(SportRouletteGeometry.centerScale - 1) * typeToolFlight)
-            .opacity(showSportRoulette ? 0 : 1)
-            .allowsHitTesting(!showSportRoulette)
-            .accessibilityHidden(showSportRoulette)
-            .position(x: CGFloat(typePoint.x), y: CGFloat(typePoint.y))
         }
         // Full-bleed so `.position` uses screen coordinates; empty areas pass hits through.
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -285,24 +299,19 @@ struct StartMapView: View {
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
             ForEach(StartMapChrome.companionTools, id: \.label) { tool in
-                toolButton(tool.symbol, tool.label) {
-                    performTool(tool.label)
-                }
+                startMapTool(tool.symbol, tool.label)
             }
         }
     }
 
-    private func toolButton(_ symbol: String, _ label: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(SkyTheme.Color.ink)
-                .frame(width: CGFloat(StartMapChrome.toolDiameter), height: CGFloat(StartMapChrome.toolDiameter))
-                .skyMapToolPlate()
+    private func startMapTool(_ symbol: String, _ label: String) -> some View {
+        SkyLeftToolButton(
+            surface: .map,
+            glyph: .symbol(symbol),
+            label: label
+        ) {
+            performTool(label)
         }
-        .buttonStyle(.plain)
-        .contentShape(Circle())
-        .accessibilityLabel(label)
     }
 
     private var startButton: some View {

@@ -146,8 +146,8 @@ struct RecordFeedView: View {
 
     private func filterToolChrome(in geo: GeometryProxy) -> some View {
         // Docked: top edge on the shared 35% line. Flight ends at screen center
-        // so the roulette arc midline matches. After scroll, the docked tool
-        // collapses to a 5pt leading rail until tapped open.
+        // so the roulette arc midline matches. After scroll, the docked tools
+        // collapse to the shared leading grip until tapped open.
         let point = StartMapChrome.filterToolPosition(
             progress: ChromeLength(filterToolFlight),
             screenWidth: ChromeLength(geo.size.width),
@@ -155,62 +155,48 @@ struct RecordFeedView: View {
         )
         let flying = filterToolFlight > 0.01
         let showExpanded = leftToolsExpanded || flying || showSportRoulette
-        let x = showExpanded
-            ? CGFloat(point.x)
-            : CGFloat(StartMapChrome.collapsedRailCenterX)
-        let diameter = CGFloat(StartMapChrome.toolDiameter)
-        let gap = CGFloat(StartMapChrome.toolGap)
-        let columnShift = (diameter + gap) / 2
-        return SkyCollapsibleLeftTools(
+        let columnShift = (CGFloat(StartMapChrome.toolDiameter) + CGFloat(StartMapChrome.toolGap)) / 2
+        let flightCenter = (flying || showSportRoulette)
+            ? CGPoint(x: CGFloat(point.x), y: CGFloat(point.y) + columnShift)
+            : nil
+        return SkyLeftNavigation(
             expanded: showExpanded,
+            screenSize: geo.size,
+            toolCount: 2,
+            expandedCenter: flightCenter,
             onExpand: {
                 withAnimation(.easeInOut(duration: 0.22)) {
                     leftToolsExpanded = true
                 }
             }
         ) {
-            VStack(spacing: gap) {
-                Button {
-                    if showSportRoulette || filterToolFlight > 0.01 {
-                        closeSportRoulette(animated: true)
-                    } else {
-                        openSportRoulette()
-                    }
-                } label: {
-                    Image(systemName: filterSymbol)
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(SkyTheme.Color.onStarryGray)
-                        .frame(width: diameter, height: diameter)
-                        .background(SkyTheme.Color.starryGray, in: Circle())
-                        .shadow(color: Color.black.opacity(0.12), radius: 8, y: 2)
+            SkyLeftToolButton(
+                surface: .list,
+                glyph: .symbol(filterSymbol),
+                label: filterAccessibilityLabel,
+                hint: "筛选运动类型"
+            ) {
+                if showSportRoulette || filterToolFlight > 0.01 {
+                    closeSportRoulette(animated: true)
+                } else {
+                    openSportRoulette()
                 }
-                .buttonStyle(.plain)
-                .contentShape(Circle())
-                .accessibilityLabel(filterAccessibilityLabel)
-                .accessibilityHint("筛选运动类型")
-                .scaleEffect(1 + CGFloat(SportRouletteGeometry.centerScale - 1) * filterToolFlight)
-                .opacity(showSportRoulette ? 0 : 1)
-                .disabled(mergeSelecting)
-
-                Button {
-                    revealedWorkoutID = nil
-                    mergeSelecting = true
-                } label: {
-                    Image(systemName: "arrow.triangle.merge")
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(SkyTheme.Color.onStarryGray)
-                        .frame(width: diameter, height: diameter)
-                        .background(SkyTheme.Color.starryGray, in: Circle())
-                        .shadow(color: Color.black.opacity(0.12), radius: 8, y: 2)
-                }
-                .buttonStyle(.plain)
-                .contentShape(Circle())
-                .accessibilityLabel("合并")
-                .disabled(app.workouts.count < 2 || mergeSelecting)
-                .opacity(app.workouts.count < 2 ? 0.4 : 1)
             }
+            .scaleEffect(1 + CGFloat(SportRouletteGeometry.centerScale - 1) * filterToolFlight)
+            .opacity(showSportRoulette ? 0 : 1)
+            .disabled(mergeSelecting)
+
+            SkyLeftToolButton(
+                surface: .list,
+                glyph: .symbol("arrow.triangle.merge"),
+                label: "合并"
+            ) {
+                revealedWorkoutID = nil
+                mergeSelecting = true
+            }
+            .disabled(app.workouts.count < 2 || mergeSelecting)
+            .opacity(app.workouts.count < 2 ? 0.4 : 1)
         }
-        .position(x: x, y: CGFloat(point.y) + columnShift)
         .zIndex(2)
     }
 

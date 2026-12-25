@@ -111,26 +111,27 @@ struct RoutesLibraryView: View {
         }
     }
 
-    /// Import only. Top sits on the shared 35% line. After the list scrolls,
-    /// the column collapses to a 5pt leading rail.
+    /// Import only. The shared left navigation docks on the 35% line and
+    /// collapses to the leading grip after the list scrolls.
     private func leftToolsChrome(in geo: GeometryProxy) -> some View {
-        let leading = CGFloat(StartMapChrome.toolLeading)
-        let top = CGFloat(StartMapChrome.toolColumnOriginY(screenHeight: ChromeLength(geo.size.height)))
-        return SkyCollapsibleLeftTools(
+        SkyLeftNavigation(
             expanded: leftToolsExpanded,
+            screenSize: geo.size,
+            toolCount: 1,
             onExpand: {
                 withAnimation(.easeInOut(duration: 0.22)) {
                     leftToolsExpanded = true
                 }
             }
         ) {
-            toolCircleButton(imageName: "RouteImport", label: "导入 GPX") {
+            SkyLeftToolButton(
+                surface: .list,
+                glyph: .asset("RouteImport"),
+                label: "导入 GPX"
+            ) {
                 importing = true
             }
         }
-        .padding(.leading, leftToolsExpanded ? leading : 0)
-        .padding(.top, top)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .zIndex(2)
     }
 
@@ -174,30 +175,6 @@ struct RoutesLibraryView: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel("搜索路线名称")
         .zIndex(1)
-    }
-
-    private func toolCircleButton(
-        imageName: String,
-        label: String,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            Image(imageName)
-                .renderingMode(.template)
-                .resizable()
-                .scaledToFit()
-                .frame(width: 22, height: 22)
-                .foregroundStyle(SkyTheme.Color.onStarryGray)
-                .frame(
-                    width: CGFloat(StartMapChrome.toolDiameter),
-                    height: CGFloat(StartMapChrome.toolDiameter)
-                )
-                .background(SkyTheme.Color.starryGray, in: Circle())
-                .shadow(color: Color.black.opacity(0.12), radius: 8, y: 2)
-        }
-        .buttonStyle(.plain)
-        .contentShape(Circle())
-        .accessibilityLabel(label)
     }
 
     /// One sentence. The floating import control is the only call to action.
@@ -1494,7 +1471,6 @@ struct RouteDetailView: View {
         onSegments: @escaping () -> Void,
         onLocate: @escaping () -> Void
     ) -> some View {
-        let diameter = CGFloat(StartMapChrome.toolDiameter)
         let gap = CGFloat(StartMapChrome.toolGap)
         let floor = topInset + SkyTheme.Spacing.related + SkyTheme.Spacing.touchMin
         let screenBottom = geo.size.height + geo.safeAreaInsets.bottom
@@ -1503,107 +1479,58 @@ struct RouteDetailView: View {
         let cardTop = screenBottom - plate - SkyTheme.Radius.sheet
         let band = cardTop - SkyTheme.Spacing.related - floor
         // Zoom, segments, locate. Kilometer discs stay on the track, so there is no toggle.
-        let fixedHeight = CGFloat(3) * diameter + CGFloat(2) * gap
+        let fixedHeight = CGFloat(
+            StartMapChrome.leftToolColumnHeight(toolCount: 3)
+        )
         let sliderHeight = zoomArmed
             ? min(RouteDetailChrome.zoomTrackHeight, max(RouteDetailChrome.zoomTrackMinHeight, band - fixedHeight - gap))
             : 0
         let extraZoom: CGFloat = zoomArmed ? sliderHeight + gap : 0
-        let columnHeight = fixedHeight + extraZoom
-        // First tool button top on the shared 35% line (same as workout detail /
-        // `StartMapChrome.toolColumnOriginY`); optional chrome above it shifts the column up.
-        let aboveFirstButton = extraZoom
-        let idealFirstButtonTop = CGFloat(
-            StartMapChrome.toolColumnOriginY(screenHeight: ChromeLength(geo.size.height))
-        )
-        let idealTop = idealFirstButtonTop - aboveFirstButton
-        // Keep at least `related` (8pt) between the tool column and the summary card.
-        let top = max(floor, min(idealTop, cardTop - columnHeight - SkyTheme.Spacing.related))
-        let midY = top + columnHeight / 2
-        return SkyCollapsibleLeftTools(
+        return SkyLeftNavigation(
             expanded: leftToolsExpanded,
-            floatsOnMap: true,
+            screenSize: geo.size,
+            toolCount: 3,
+            leadingChromeHeight: extraZoom,
+            minimumTop: floor,
+            bottomLimit: cardTop,
             onExpand: {
                 withAnimation(.easeInOut(duration: 0.22)) {
                     leftToolsExpanded = true
                 }
             }
         ) {
-            VStack(spacing: gap) {
-                if zoomArmed {
-                    zoomScaleLine(height: sliderHeight)
-                }
-                toolButton(
-                    system: "plus.magnifyingglass",
-                    label: "缩放",
-                    hint: zoomArmed ? "再点一次结束滑动" : "点按后上下滑动调整比例",
-                    active: zoomArmed,
-                    title: zoomArmed ? nil : zoomScaleText
-                ) {
-                    zoomDragBase = nil
-                    zoomArmed.toggle()
-                }
-                .accessibilityValue(String(format: "%.1f倍", multiplier))
-                toolButton(
-                    system: "list.number",
-                    label: "分段信息",
-                    hint: "查看检查点分段",
-                    active: false
-                ) {
-                    onSegments()
-                }
-                toolButton(
-                    system: "location.viewfinder",
-                    label: "定位",
-                    hint: "回到顶部并重新框住整条轨迹",
-                    active: false
-                ) {
-                    onLocate()
-                }
+            if zoomArmed {
+                zoomScaleLine(height: sliderHeight)
+            }
+            SkyLeftToolButton(
+                surface: .map,
+                glyph: zoomArmed ? .symbol("plus.magnifyingglass") : .text(zoomScaleText),
+                label: "缩放",
+                hint: zoomArmed ? "再点一次结束滑动" : "点按后上下滑动调整比例",
+                active: zoomArmed
+            ) {
+                zoomDragBase = nil
+                zoomArmed.toggle()
+            }
+            .accessibilityValue(String(format: "%.1f倍", multiplier))
+            SkyLeftToolButton(
+                surface: .map,
+                glyph: .symbol("list.number"),
+                label: "分段信息",
+                hint: "查看检查点分段"
+            ) {
+                onSegments()
+            }
+            SkyLeftToolButton(
+                surface: .map,
+                glyph: .symbol("location.viewfinder"),
+                label: "定位",
+                hint: "回到顶部并重新框住整条轨迹"
+            ) {
+                onLocate()
             }
         }
-        .position(
-            x: leftToolsExpanded
-                ? CGFloat(StartMapChrome.toolLeading) + diameter / 2
-                : CGFloat(StartMapChrome.collapsedRailCenterX),
-            y: midY
-        )
         .zIndex(2)
-    }
-
-    private func toolButton(
-        system: String,
-        label: String,
-        hint: String,
-        active: Bool,
-        title: String? = nil,
-        action: @escaping () -> Void
-    ) -> some View {
-        let diameter = CGFloat(StartMapChrome.toolDiameter)
-        let foreground = active ? SkyTheme.Color.onPrimary : SkyTheme.Color.ink
-        return Button(action: action) {
-            Group {
-                if let title {
-                    Text(title)
-                        .font(.system(size: 11, weight: .bold))
-                        .monospacedDigit()
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.5)
-                        .allowsTightening(true)
-                        .fixedSize(horizontal: false, vertical: true)
-                } else {
-                    Image(systemName: system)
-                        .font(.system(size: 17, weight: .semibold))
-                }
-            }
-            .foregroundStyle(foreground)
-            .frame(width: diameter, height: diameter)
-            .skyMapToolPlate(fill: active ? SkyTheme.Color.primary : nil)
-        }
-        .buttonStyle(.plain)
-        .contentShape(Circle())
-        .accessibilityLabel(label)
-        .accessibilityHint(hint)
-        .accessibilityAddTraits(active ? .isSelected : [])
     }
 
     private func handleZoomDrag(_ phase: ZoomDragPhase) {

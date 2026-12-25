@@ -526,7 +526,7 @@ struct WorkoutDetailView: View {
     /// the workout has a usable GPS track. The top of the first button sits on
     /// the screen’s vertical midpoint. It moves up only when the summary card
     /// would otherwise cover it; the back button is a floor. After the user
-    /// scrolls by hand, the column collapses to a 5pt leading rail.
+    /// scrolls by hand, the column collapses to the shared leading grip.
     private func detailToolColumn(
         _ workout: WorkoutRecord,
         in geo: GeometryProxy,
@@ -535,70 +535,65 @@ struct WorkoutDetailView: View {
         onReplayToggle: @escaping () -> Void
     ) -> some View {
         let route = app.routePoints(for: workout)
-        let diameter = CGFloat(StartMapChrome.toolDiameter)
-        let gap = CGFloat(StartMapChrome.toolGap)
         let showRoute = route.count >= 2
         let showFit = route.count >= 2
         let showReplay = route.count >= 2
         let replaying = replayToken != nil
         let count = 1 + (showRoute ? 1 : 0) + (showFit ? 1 : 0) + (showReplay ? 1 : 0)
-        let columnHeight = CGFloat(count) * diameter + CGFloat(max(0, count - 1)) * gap
         let floor = topInset + SkyTheme.Spacing.related + SkyTheme.Spacing.touchMin
         let screenBottom = geo.size.height + geo.safeAreaInsets.bottom
         let plate = summaryHeight > 1 ? summaryHeight : DetailHeroMetrics.summaryFallback
         // Clear the drawn card top (layout plate + sheet overlap).
         let cardTop = screenBottom - plate - SkyTheme.Radius.sheet
-        // Top edge of the first button = shared 35% line (`StartMapChrome.toolColumnOriginY`).
-        let idealTop = CGFloat(StartMapChrome.toolColumnOriginY(screenHeight: ChromeLength(geo.size.height)))
-        // Keep at least `related` (8pt) between the tool column and the summary card.
-        let top = max(floor, min(idealTop, cardTop - columnHeight - SkyTheme.Spacing.related))
-        let midY = top + columnHeight / 2
-        return SkyCollapsibleLeftTools(
+        return SkyLeftNavigation(
             expanded: leftToolsExpanded,
-            floatsOnMap: true,
+            screenSize: geo.size,
+            toolCount: count,
+            minimumTop: floor,
+            bottomLimit: cardTop,
             onExpand: {
                 withAnimation(.easeInOut(duration: 0.22)) {
                     leftToolsExpanded = true
                 }
             }
         ) {
-            VStack(spacing: gap) {
-                detailToolButton(system: "square.and.arrow.up", label: "分享", hint: "选择首屏、全图或自定义分享图") {
-                    showShare = true
-                }
-                .disabled(exporting)
-                if showRoute {
-                    detailToolButton(
-                        system: "point.topleft.down.to.point.bottomright.curvepath",
-                        label: "路线",
-                        hint: "将本次训练轨迹保存为路线",
-                        action: onSaveAsRoute
-                    )
-                }
-                if showFit {
-                    detailToolButton(
-                        system: "location.fill",
-                        label: "回到轨迹",
-                        hint: "重新框住整条轨迹并回到顶部",
-                        action: onFitTrack
-                    )
-                }
-                if showReplay {
-                    detailToolButton(
-                        system: replaying ? "stop.fill" : "play.fill",
-                        label: replaying ? "停止回放" : "轨迹回放",
-                        hint: replaying ? "停止并恢复完整轨迹" : "从头回放轨迹与公里点",
-                        action: onReplayToggle
-                    )
-                }
+            SkyLeftToolButton(
+                surface: .map,
+                glyph: .symbol("square.and.arrow.up"),
+                label: "分享",
+                hint: "选择首屏、全图或自定义分享图"
+            ) {
+                showShare = true
+            }
+            .disabled(exporting)
+            if showRoute {
+                SkyLeftToolButton(
+                    surface: .map,
+                    glyph: .symbol("point.topleft.down.to.point.bottomright.curvepath"),
+                    label: "路线",
+                    hint: "将本次训练轨迹保存为路线",
+                    action: onSaveAsRoute
+                )
+            }
+            if showFit {
+                SkyLeftToolButton(
+                    surface: .map,
+                    glyph: .symbol("location.fill"),
+                    label: "回到轨迹",
+                    hint: "重新框住整条轨迹并回到顶部",
+                    action: onFitTrack
+                )
+            }
+            if showReplay {
+                SkyLeftToolButton(
+                    surface: .map,
+                    glyph: .symbol(replaying ? "stop.fill" : "play.fill"),
+                    label: replaying ? "停止回放" : "轨迹回放",
+                    hint: replaying ? "停止并恢复完整轨迹" : "从头回放轨迹与公里点",
+                    action: onReplayToggle
+                )
             }
         }
-        .position(
-            x: leftToolsExpanded
-                ? CGFloat(StartMapChrome.toolLeading) + diameter / 2
-                : CGFloat(StartMapChrome.collapsedRailCenterX),
-            y: midY
-        )
         .zIndex(2)
     }
 
@@ -613,28 +608,6 @@ struct WorkoutDetailView: View {
 
     private func stopTrackReplay() {
         replayToken = nil
-    }
-
-    private func detailToolButton(
-        system: String,
-        label: String,
-        hint: String,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            Image(systemName: system)
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(SkyTheme.Color.ink)
-                .frame(
-                    width: CGFloat(StartMapChrome.toolDiameter),
-                    height: CGFloat(StartMapChrome.toolDiameter)
-                )
-                .skyMapToolPlate()
-        }
-        .buttonStyle(.plain)
-        .contentShape(Circle())
-        .accessibilityLabel(label)
-        .accessibilityHint(hint)
     }
 
     /// Always three equal columns so a lone trailing metric (能量) stays in column one.
