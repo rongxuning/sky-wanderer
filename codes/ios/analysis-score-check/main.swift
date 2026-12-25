@@ -571,7 +571,7 @@ check(
 )
 check(
     AnalysisPeriodTitle.make(window: .week, anchor: now, earliestWorkout: nil, now: now, calendar: periodCalendar)
-        == "2026年11月9日 ~ 15日",
+        == "2026年11月9日 – 15日",
     "week title shortens the end day in the same month"
 )
 check(
@@ -587,7 +587,7 @@ check(
 let earliest = shanghai(2024, 3, 15)
 check(
     AnalysisPeriodTitle.make(window: .all, anchor: now, earliestWorkout: earliest, now: now, calendar: periodCalendar)
-        == "2024年3月15日 ~ 至今",
+        == "2024年3月15日 – 至今",
     "total title is earliest day through 至今"
 )
 
@@ -683,7 +683,7 @@ check(
         earliestWorkout: nil,
         now: now,
         calendar: periodCalendar
-    ) == "2026年11月16日 ~ 22日",
+    ) == "2026年11月16日 – 22日",
     "the next week title follows the shifted anchor"
 )
 let previousWeek = AnalysisPeriodAnchor.shift(anchor: now, window: .week, by: -1, calendar: periodCalendar)

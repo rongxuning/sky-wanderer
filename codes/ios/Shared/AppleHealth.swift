@@ -500,6 +500,20 @@ enum AppleHealth {
         return await DayHealth(heartRate: heart, sleepHours: sleep, steps: steps)
     }
 
+    /// HRV, resting heart rate, and average nightly sleep inside `[start, end)`.
+    /// Missing types stay nil. Workout count and calories are never used as stand-ins.
+    static func recoverySnapshot(start: Date, end: Date) async -> AnalysisRecoveryHealth {
+        guard available, end > start else { return .empty }
+        async let hrv = averageQuantity(.heartRateVariabilitySDNN, unit: HKUnit.secondUnit(with: .milli), start: start, end: end)
+        async let resting = averageQuantity(.restingHeartRate, unit: beatsPerMinute, start: start, end: end)
+        async let sleep = averageNightlySleepHours(start: start, end: end)
+        return await AnalysisRecoveryHealth(
+            hrvMilliseconds: hrv,
+            restingHeartRate: resting,
+            sleepHours: sleep
+        )
+    }
+
     /// Steps per minute from the workout's step count, divided by moving time.
     /// `HKWorkout.duration` excludes pauses and is the same value stored as `trainingDurationSeconds`.
     /// Elapsed wall-clock time is only the fallback when that duration was not recorded.
@@ -1128,9 +1142,36 @@ enum AppleHealth {
     }
 
     private static func sleepHours() async -> Double? {
-        guard let type = HKObjectType.categoryType(forIdentifier: .sleepAnalysis) else { return nil }
-        let start = Date().addingTimeInterval(-36 * 60 * 60)
-        let predicate = HKQuery.predicateForSamples(withStart: start, end: Date(), options: .strictStartDate)
+        await sleepHours(start: Date().addingTimeInterval(-36 * 60 * 60), end: Date())
+    }
+
+    private static func sleepHours(start: Date, end: Date) async -> Double? {
+        let samples = await asleepIntervals(start: start, end: end, overlapping: false)
+        let seconds = samples.reduce(0.0) { partial, sample in
+            let overlapStart = max(sample.start, start)
+            let overlapEnd = min(sample.end, end)
+            return partial + max(0, overlapEnd.timeIntervalSince(overlapStart))
+        }
+        return seconds > 0 ? seconds / 3600 : nil
+    }
+
+    /// Overlapping nights are kept, then clipped. The result is the average
+    /// night in the period, not the sum of every night.
+    private static func averageNightlySleepHours(start: Date, end: Date) async -> Double? {
+        let samples = await asleepIntervals(start: start, end: end, overlapping: true)
+        return AnalysisDashboard.averageSleepHours(samples: samples, start: start, end: end)
+    }
+
+    private static func asleepIntervals(
+        start: Date,
+        end: Date,
+        overlapping: Bool
+    ) async -> [(start: Date, end: Date)] {
+        guard let type = HKObjectType.categoryType(forIdentifier: .sleepAnalysis) else { return [] }
+        // Empty options match a sample that overlaps the range. `.strictStartDate`
+        // drops a night that began before the period and ended inside it.
+        let options: HKQueryOptions = overlapping ? [] : .strictStartDate
+        let predicate = HKQuery.predicateForSamples(withStart: start, end: end, options: options)
         return await withCheckedContinuation { continuation in
             let query = HKSampleQuery(sampleType: type, predicate: predicate, limit: HKObjectQueryNoLimit, sortDescriptors: nil) { _, samples, _ in
                 let asleep: Set<Int> = [
@@ -1140,11 +1181,36 @@ enum AppleHealth {
                     HKCategoryValueSleepAnalysis.asleepREM.rawValue,
                     1 // older asleep samples
                 ]
-                let seconds = (samples as? [HKCategorySample] ?? []).reduce(0.0) { partial, sample in
-                    guard asleep.contains(sample.value) else { return partial }
-                    return partial + sample.endDate.timeIntervalSince(sample.startDate)
+                let intervals = (samples as? [HKCategorySample] ?? []).compactMap { sample -> (start: Date, end: Date)? in
+                    guard asleep.contains(sample.value) else { return nil }
+                    return (sample.startDate, sample.endDate)
                 }
-                continuation.resume(returning: seconds > 0 ? seconds / 3600 : nil)
+                continuation.resume(returning: intervals)
+            }
+            store.execute(query)
+        }
+    }
+
+    private static func averageQuantity(
+        _ identifier: HKQuantityTypeIdentifier,
+        unit: HKUnit,
+        start: Date,
+        end: Date
+    ) async -> Double? {
+        guard let type = HKQuantityType.quantityType(forIdentifier: identifier) else { return nil }
+        let predicate = HKQuery.predicateForSamples(withStart: start, end: end, options: .strictStartDate)
+        return await withCheckedContinuation { continuation in
+            let query = HKStatisticsQuery(
+                quantityType: type,
+                quantitySamplePredicate: predicate,
+                options: .discreteAverage
+            ) { _, stats, _ in
+                let value = stats?.averageQuantity()?.doubleValue(for: unit)
+                if let value, value.isFinite, value > 0 {
+                    continuation.resume(returning: value)
+                } else {
+                    continuation.resume(returning: nil)
+                }
             }
             store.execute(query)
         }
@@ -1293,7 +1359,7 @@ enum AppleHealth {
     private static var readTypes: Set<HKObjectType> {
         var types: Set<HKObjectType> = [HKObjectType.workoutType(), HKSeriesType.workoutRoute()]
         let quantities: [HKQuantityTypeIdentifier] = [
-            .heartRate, .restingHeartRate, .activeEnergyBurned, .distanceWalkingRunning, .stepCount,
+            .heartRate, .restingHeartRate, .heartRateVariabilitySDNN, .activeEnergyBurned, .distanceWalkingRunning, .stepCount,
             .runningPower, .runningStrideLength, .runningGroundContactTime,
             .runningVerticalOscillation, .flightsClimbed,
             .vo2Max, .heartRateRecoveryOneMinute

@@ -11,7 +11,7 @@ struct ZoneBand {
     }
 }
 
-struct ZoneShare: Identifiable {
+struct ZoneShare: Identifiable, Equatable {
     var name: String
     var range: String
     var seconds: Double
