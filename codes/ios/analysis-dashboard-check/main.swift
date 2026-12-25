@@ -238,6 +238,57 @@ let pastMonthWeek = AnalysisDashboard.performance(
 )
 check(pastMonthWeek.metrics.contains { $0.title == "总距离" && $0.value == "3.0 km" }, "a past month 上周 does not count the next month, got \(pastMonthWeek.metrics.first { $0.title == "总距离" }?.value ?? "")")
 
+let octoberSunday = workout(start: shanghai(2026, 10, 25), meters: 5_000, minutes: 30, heart: 134, energy: 220, climb: 12)
+let octoberTuesday = workout(start: shanghai(2026, 10, 20), meters: 10_000, minutes: 55, heart: 136, energy: 480, climb: 18)
+let equalPastMonthWeek = AnalysisDashboard.performance(
+    workouts: [octoberTuesday, octoberSunday, lateOctober, novemberSpill],
+    window: .month,
+    anchor: octoberEnd,
+    sport: .outdoorRunning,
+    compare: .lastWeek,
+    now: shanghai(2026, 12, 20),
+    calendar: calendar
+)
+let equalPastMonthDistance = equalPastMonthWeek.metrics.first { $0.title == "总距离" }
+check(equalPastMonthDistance?.value == "3.0 km", "past month 上周 still drops the next month, got \(equalPastMonthDistance?.value ?? "")")
+near(equalPastMonthDistance?.delta?.percent ?? 999, -70, 0.5, "past month 上周 compares the same weekdays, got \(equalPastMonthDistance?.delta?.percent ?? 999)")
+
+let decemberFirst = AnalysisDashboard.performance(
+    workouts: [
+        workout(start: shanghai(2026, 11, 23), meters: 7_000, minutes: 40, heart: 135, energy: 300, climb: 10),
+        workout(start: shanghai(2026, 11, 25), meters: 10_000, minutes: 55, heart: 136, energy: 480, climb: 18),
+        workout(start: shanghai(2026, 11, 30), meters: 4_000, minutes: 24, heart: 134, energy: 180, climb: 8),
+        workout(start: shanghai(2026, 12, 1), meters: 2_000, minutes: 16, heart: 132, energy: 120, climb: 6)
+    ],
+    window: .month,
+    anchor: shanghai(2026, 12, 1),
+    sport: .outdoorRunning,
+    compare: .lastWeek,
+    now: shanghai(2026, 12, 1),
+    calendar: calendar
+)
+let decemberFirstDistance = decemberFirst.metrics.first { $0.title == "总距离" }
+check(decemberFirstDistance?.value == "2.0 km", "month start 上周 keeps only days inside the month, got \(decemberFirstDistance?.value ?? "")")
+near(decemberFirstDistance?.delta?.percent ?? 999, -80, 0.5, "month start 上周 still compares the previous week's same days, got \(decemberFirstDistance?.delta?.percent ?? 999)")
+
+let pastYearWeek = AnalysisDashboard.performance(
+    workouts: [
+        workout(start: shanghai(2025, 12, 23), meters: 10_000, minutes: 55, heart: 136, energy: 480, climb: 18),
+        workout(start: shanghai(2025, 12, 25), meters: 5_000, minutes: 30, heart: 134, energy: 220, climb: 12),
+        workout(start: shanghai(2025, 12, 30), meters: 3_000, minutes: 20, heart: 136, energy: 160, climb: 8),
+        workout(start: shanghai(2026, 1, 1), meters: 8_000, minutes: 45, heart: 138, energy: 360, climb: 15)
+    ],
+    window: .year,
+    anchor: shanghai(2025, 1, 1),
+    sport: .outdoorRunning,
+    compare: .lastWeek,
+    now: shanghai(2026, 12, 20),
+    calendar: calendar
+)
+let pastYearDistance = pastYearWeek.metrics.first { $0.title == "总距离" }
+check(pastYearDistance?.value == "3.0 km", "past year 上周 does not count the next year, got \(pastYearDistance?.value ?? "")")
+near(pastYearDistance?.delta?.percent ?? 999, -70, 0.5, "past year 上周 compares the same weekdays, got \(pastYearDistance?.delta?.percent ?? 999)")
+
 let januaryStrength = workout(start: shanghai(2026, 1, 5), sport: .functionalStrength, meters: 0, minutes: 40, heart: 120, energy: 200, climb: 0, cadence: 0)
 let decemberRun = workout(start: shanghai(2026, 12, 20), meters: 5_000, minutes: 30, heart: 140, energy: 300, climb: 10)
 let lateYear = AnalysisDashboard.ability(
@@ -284,6 +335,18 @@ let gapped = AnalysisDashboard.averageSleepHours(
     calendar: calendar
 )
 near(gapped ?? -1, 7.5, 0.05, "an awake gap between stages is not counted as sleep, got \(gapped ?? -1)")
+
+let overlapped = AnalysisDashboard.averageSleepHours(
+    samples: [
+        (shanghai(2026, 11, 9, 23), shanghai(2026, 11, 10, 7)),
+        (shanghai(2026, 11, 9, 23).addingTimeInterval(30 * 60), shanghai(2026, 11, 10, 0).addingTimeInterval(30 * 60)),
+        (shanghai(2026, 11, 10, 4), shanghai(2026, 11, 10, 7))
+    ],
+    start: weekStart,
+    end: weekEnd,
+    calendar: calendar
+)
+near(overlapped ?? -1, 8, 0.05, "overlapping stages stay one night and are not counted twice, got \(overlapped ?? -1)")
 
 let load = AnalysisDashboard.load(workouts: workouts, window: .week, anchor: anchor, now: anchor, calendar: calendar)
 check(load.daily.contains { $0.value > 0 }, "daily load follows sessions with heart rate")

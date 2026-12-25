@@ -490,10 +490,17 @@ enum AnalysisDashboard {
             baselineRows = []
         }
         // A week that starts in the displayed month or year can run past its end.
-        // 上周 from those pages keeps only the days the page is showing.
-        if compare == .lastWeek, window == .month || window == .year {
-            currentRows = RecordStats.matching(currentRows, window: window, now: anchor)
-            baselineRows = RecordStats.matching(baselineRows, window: window, now: anchor)
+        // 上周 from those pages keeps only the days the page is showing, and the
+        // previous week keeps the same weekdays so the two sides stay the same length.
+        if compare == .lastWeek, window == .month || window == .year,
+           let ranges = alignedLastWeekRanges(
+            currentAnchor: scope.currentAnchor,
+            window: window,
+            periodAnchor: anchor,
+            calendar: calendar
+           ) {
+            currentRows = currentRows.filter { ranges.current.contains($0.start) }
+            baselineRows = baselineRows.filter { ranges.baseline.contains($0.start) }
         }
         let family: AnalysisPerformanceFamily
         if let sport {
@@ -595,6 +602,41 @@ enum AnalysisDashboard {
         case .all:
             return now
         }
+    }
+
+    /// Days of the current week that fall inside the displayed month or year,
+    /// and the same span one week earlier.
+    private static func alignedLastWeekRanges(
+        currentAnchor: Date,
+        window: StatsWindow,
+        periodAnchor: Date,
+        calendar: Calendar
+    ) -> (current: Range<Date>, baseline: Range<Date>)? {
+        guard let week = calendar.dateInterval(of: .weekOfYear, for: currentAnchor) else { return nil }
+        let periodStart: Date
+        let periodEnd: Date
+        switch window {
+        case .month:
+            let parts = calendar.dateComponents([.year, .month], from: periodAnchor)
+            guard let start = calendar.date(from: parts),
+                  let end = calendar.date(byAdding: .month, value: 1, to: start) else { return nil }
+            periodStart = start
+            periodEnd = end
+        case .year:
+            let parts = calendar.dateComponents([.year], from: periodAnchor)
+            guard let start = calendar.date(from: parts),
+                  let end = calendar.date(byAdding: .year, value: 1, to: start) else { return nil }
+            periodStart = start
+            periodEnd = end
+        case .week, .all:
+            return nil
+        }
+        let currentStart = max(week.start, periodStart)
+        let currentEnd = min(week.end, periodEnd)
+        guard currentEnd > currentStart,
+              let baselineStart = calendar.date(byAdding: .day, value: -7, to: currentStart),
+              let baselineEnd = calendar.date(byAdding: .day, value: -7, to: currentEnd) else { return nil }
+        return (currentStart..<currentEnd, baselineStart..<baselineEnd)
     }
 
     private static func filtered(
@@ -903,8 +945,10 @@ enum AnalysisDashboard {
         let mergeGap: TimeInterval = 3 * 60 * 60
         var nights: [[(start: Date, end: Date)]] = []
         for sample in clipped {
-            if let lastNight = nights.last, let last = lastNight.last,
-               sample.start.timeIntervalSince(last.end) <= mergeGap {
+            // Use the latest end already in the night. A nested stage can end
+            // earlier than a longer sample that started before it.
+            if let lastNight = nights.last, let nightEnd = lastNight.map(\.end).max(),
+               sample.start.timeIntervalSince(nightEnd) <= mergeGap {
                 nights[nights.count - 1].append(sample)
             } else {
                 nights.append([sample])
