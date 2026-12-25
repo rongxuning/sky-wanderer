@@ -1954,19 +1954,17 @@ struct LayoutEditor: View {
         .environment(\.editMode, .constant(.active))
         .scrollContentBackground(.hidden)
         .background(SkyTheme.Color.grouped)
-        .navigationTitle("调整展示位置")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.visible, for: .navigationBar)
-        .tint(SkyTheme.Color.primary)
-        .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-                Button("完成") {
-                    app.setMetricOrder(order)
-                    dismiss()
-                }
-                .font(SkyTheme.Font.headline)
+        .skyPushedNavigationBar(title: "调整展示位置") {
+            Button("完成") {
+                app.setMetricOrder(order)
+                dismiss()
             }
+            .font(SkyTheme.Font.headline)
+            .foregroundStyle(SkyTheme.Color.primary)
+            .frame(minHeight: SkyTheme.Spacing.touchMin)
+            .contentShape(Rectangle())
         }
+        .tint(SkyTheme.Color.primary)
         .onAppear {
             if order.isEmpty {
                 order = app.metricOrder

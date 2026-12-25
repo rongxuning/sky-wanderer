@@ -65,10 +65,10 @@ struct RoutesLibraryView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(SkyTheme.Color.grouped.ignoresSafeArea())
-        .navigationTitle(embeddedInHome ? "" : "路线")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(embeddedInHome ? .hidden : .visible, for: .navigationBar)
-        .navigationBarHidden(embeddedInHome)
+        .navigationTitle("")
+        .toolbar(.hidden, for: .navigationBar)
+        .navigationBarHidden(true)
+        .modifier(RoutesLibraryPushChrome(embeddedInHome: embeddedInHome))
         .fileImporter(isPresented: $importing, allowedContentTypes: GPXFile.types) { result in
             importFile(result)
         }
@@ -973,10 +973,12 @@ struct RouteDetailView: View {
                 // Last overlay: hit-test the back target before segment cards that
                 // scroll underneath and open the edit sheet on tap.
                 .overlay(alignment: .topLeading) {
-                    backButton
-                        .padding(.leading, SkyTheme.Spacing.screenInset)
-                        .padding(.top, SkyTheme.Spacing.related)
-                        .zIndex(3)
+                    SkyMapBackButton {
+                        dismiss()
+                    }
+                    .padding(.leading, SkyTheme.Spacing.screenInset)
+                    .padding(.top, SkyTheme.Spacing.related)
+                    .zIndex(3)
                 }
             }
             .onAppear { topInset = top }
@@ -1032,23 +1034,6 @@ struct RouteDetailView: View {
             )
             .environmentObject(app)
         }
-    }
-
-    private var backButton: some View {
-        Button {
-            dismiss()
-        } label: {
-            Image(systemName: "chevron.left")
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(SkyTheme.Color.ink)
-                .frame(width: SkyTheme.Spacing.touchMin, height: SkyTheme.Spacing.touchMin)
-                .skyMapToolPlate()
-                // Plain glass buttons otherwise hit-test only the chevron pixels.
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .contentShape(Circle())
-        .accessibilityLabel("返回")
     }
 
     private func detail(

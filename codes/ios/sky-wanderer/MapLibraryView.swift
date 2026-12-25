@@ -24,14 +24,7 @@ struct PresetRouteEditor: View {
 
             VStack {
                 HStack {
-                    Button { dismiss() } label: {
-                        Image(systemName: "chevron.left")
-                            .font(.system(size: 18, weight: .semibold))
-                            .foregroundStyle(SkyTheme.Color.ink)
-                            .frame(width: SkyTheme.Spacing.touchMin, height: SkyTheme.Spacing.touchMin)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("返回")
+                    SkyPlainBackButton { dismiss() }
                     Text("编辑路线")
                         .font(SkyTheme.Font.headline)
                         .foregroundStyle(SkyTheme.Color.ink)
@@ -80,6 +73,12 @@ struct PresetRouteEditor: View {
             .padding(.bottom, 12)
         }
         .navigationBarHidden(true)
+        .navigationBarBackButtonHidden(true)
+        .background {
+            InteractivePopGestureEnabler()
+                .frame(width: 0, height: 0)
+                .allowsHitTesting(false)
+        }
         .onAppear {
             guard !loaded else { return }
             loaded = true

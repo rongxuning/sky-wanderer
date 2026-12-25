@@ -125,24 +125,6 @@ struct StartMapView: View {
                     .transition(.opacity)
                 }
             }
-            .overlay(alignment: .topLeading) {
-                if showsBackButton {
-                    Button {
-                        cancelArming()
-                        path = NavigationPath()
-                    } label: {
-                        Image(systemName: "chevron.left")
-                            .font(.system(size: 18, weight: .semibold))
-                            .foregroundStyle(SkyTheme.Color.ink)
-                            .frame(width: SkyTheme.Spacing.touchMin, height: SkyTheme.Spacing.touchMin)
-                            .skyMapToolPlate()
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("返回")
-                    .padding(.leading, SkyTheme.Spacing.related)
-                    .padding(.top, geo.safeAreaInsets.top)
-                }
-            }
             .overlay {
                 // Absolute layout so「类型」can fly between the column and screen center.
                 toolChrome(in: geo)
@@ -165,9 +147,26 @@ struct StartMapView: View {
                         dimensions[.bottom] + startBottomPadding(in: geo)
                     }
             }
+            // Last overlay so the glass circle wins over the map and tool chrome.
+            .overlay(alignment: .topLeading) {
+                if showsBackButton {
+                    SkyMapBackButton {
+                        cancelArming()
+                        path = NavigationPath()
+                    }
+                    .padding(.leading, SkyTheme.Spacing.related)
+                    .padding(.top, geo.safeAreaInsets.top)
+                }
+            }
         }
         .ignoresSafeArea()
         .navigationBarHidden(true)
+        .navigationBarBackButtonHidden(true)
+        .background {
+            InteractivePopGestureEnabler()
+                .frame(width: 0, height: 0)
+                .allowsHitTesting(false)
+        }
         .tint(SkyTheme.Color.primary)
         .task(id: isActive && path.isEmpty) {
             guard isActive, path.isEmpty, app.isLoggedIn, !SkyAuthConfig.usesLocalDirectory else { return }
@@ -950,19 +949,11 @@ struct CreateRouteMapView: View {
                 )
                 .ignoresSafeArea()
 
-                Button {
+                SkyMapBackButton {
                     if !path.isEmpty {
                         path.removeLast()
                     }
-                } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(SkyTheme.Color.ink)
-                        .frame(width: SkyTheme.Spacing.touchMin, height: SkyTheme.Spacing.touchMin)
-                        .skyMapToolPlate()
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("返回")
                 .padding(.leading, SkyTheme.Spacing.related)
                 .padding(.top, geo.safeAreaInsets.top)
             }
@@ -970,6 +961,12 @@ struct CreateRouteMapView: View {
         .ignoresSafeArea()
         .navigationBarHidden(true)
         .toolbar(.hidden, for: .navigationBar)
+        .navigationBarBackButtonHidden(true)
+        .background {
+            InteractivePopGestureEnabler()
+                .frame(width: 0, height: 0)
+                .allowsHitTesting(false)
+        }
         .onAppear {
             location.request()
             // Seeded non-fallback origin: street-level frame once while waiting for a live fix.
@@ -1090,8 +1087,7 @@ struct TeamPickerView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(SkyTheme.Color.grouped.ignoresSafeArea())
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.visible, for: .navigationBar)
+        .skyPushedNavigationBar(title: "")
         .tint(SkyTheme.Color.primary)
         .task {
             if let room = app.liveInbox.current, room.id == draft.liveSessionID {

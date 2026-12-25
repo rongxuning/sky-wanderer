@@ -40,12 +40,7 @@ struct MePushScreen<Content: View>: View {
         content()
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .background(SkyTheme.Color.grouped.ignoresSafeArea())
-            .navigationTitle(title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar(.visible, for: .navigationBar)
-            .navigationBarHidden(false)
-            .toolbarBackground(SkyTheme.Color.grouped, for: .navigationBar)
-            .toolbarBackground(.visible, for: .navigationBar)
+            .skyPushedNavigationBar(title: title)
             .tint(SkyTheme.Color.primary)
     }
 }
