@@ -679,12 +679,14 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
         builder.delegate = self
         self.session = session
         self.builder = builder
+        // Start before the stamp await. `finishPrimary` ignores a session that
+        // is not yet running, so a phone finish during that await would be dropped.
+        session.startActivity(with: start)
         // The replacement builder starts empty. A workout saved without
         // IndoorWorkout shows a blank icon in 健身「训练与练习」, and without the
         // brand name the row falls back to the system activity title.
         // Finish stamps again with the phone's sport, pin, and route flag.
         await stamp(builder, sport: sportKind, startPin: nil, hasRoute: true)
-        session.startActivity(with: start)
         do {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
                 builder.beginCollection(withStart: start) { success, error in
