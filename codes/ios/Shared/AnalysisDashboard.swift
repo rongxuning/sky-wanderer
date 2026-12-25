@@ -482,12 +482,18 @@ enum AnalysisDashboard {
         calendar: Calendar = AnalysisPeriodCalendar.shanghai
     ) -> AnalysisPerformanceReport {
         let scope = compareScope(window: window, anchor: anchor, compare: compare, now: now, calendar: calendar)
-        let currentRows = filtered(workouts, window: scope.currentWindow, anchor: scope.currentAnchor, sport: sport)
-        let baselineRows: [WorkoutRecord]
+        var currentRows = filtered(workouts, window: scope.currentWindow, anchor: scope.currentAnchor, sport: sport)
+        var baselineRows: [WorkoutRecord]
         if let baselineAnchor = scope.baselineAnchor {
             baselineRows = filtered(workouts, window: scope.baselineWindow, anchor: baselineAnchor, sport: sport)
         } else {
             baselineRows = []
+        }
+        // A week that starts in the displayed month or year can run past its end.
+        // 上周 from those pages keeps only the days the page is showing.
+        if compare == .lastWeek, window == .month || window == .year {
+            currentRows = RecordStats.matching(currentRows, window: window, now: anchor)
+            baselineRows = RecordStats.matching(baselineRows, window: window, now: anchor)
         }
         let family: AnalysisPerformanceFamily
         if let sport {
@@ -875,9 +881,9 @@ enum AnalysisDashboard {
     }
 
     /// Mean asleep hours per night. Overlap is clipped to `[start, end)`.
-    /// HealthKit stores one night as separate stage samples, so stages are
-    /// merged when the gap is at most three hours, then the whole night is
-    /// counted on the wake day. A week of eight-hour nights stays near 8, not 56.
+    /// HealthKit stores one night as separate stage samples, so stages whose
+    /// gap is at most three hours belong to the same night. Only asleep time
+    /// is summed; awake gaps stay out. The night is counted on the wake day.
     static func averageSleepHours(
         samples: [(start: Date, end: Date)],
         start: Date,
@@ -895,24 +901,39 @@ enum AnalysisDashboard {
         guard !clipped.isEmpty else { return nil }
         clipped.sort { $0.start < $1.start }
         let mergeGap: TimeInterval = 3 * 60 * 60
-        var nights: [(start: Date, end: Date)] = []
+        var nights: [[(start: Date, end: Date)]] = []
         for sample in clipped {
-            if let last = nights.last, sample.start.timeIntervalSince(last.end) <= mergeGap {
-                nights[nights.count - 1].end = max(last.end, sample.end)
+            if let lastNight = nights.last, let last = lastNight.last,
+               sample.start.timeIntervalSince(last.end) <= mergeGap {
+                nights[nights.count - 1].append(sample)
             } else {
-                nights.append(sample)
+                nights.append([sample])
             }
         }
         var byDay: [Date: TimeInterval] = [:]
         for night in nights {
-            let seconds = night.end.timeIntervalSince(night.start)
-            guard seconds > 0 else { continue }
-            let wakeDay = calendar.startOfDay(for: night.end.addingTimeInterval(-1))
+            let seconds = asleepSeconds(night)
+            guard seconds > 0, let wake = night.map(\.end).max() else { continue }
+            let wakeDay = calendar.startOfDay(for: wake.addingTimeInterval(-1))
             byDay[wakeDay, default: 0] += seconds
         }
         guard !byDay.isEmpty else { return nil }
         let total = byDay.values.reduce(0, +)
         return (total / Double(byDay.count)) / 3600
+    }
+
+    /// Union of asleep intervals. Overlapping stages are not counted twice.
+    private static func asleepSeconds(_ samples: [(start: Date, end: Date)]) -> TimeInterval {
+        let ordered = samples.sorted { $0.start < $1.start }
+        var merged: [(start: Date, end: Date)] = []
+        for sample in ordered {
+            if let last = merged.last, sample.start <= last.end {
+                merged[merged.count - 1].end = max(last.end, sample.end)
+            } else {
+                merged.append(sample)
+            }
+        }
+        return merged.reduce(0) { $0 + $1.end.timeIntervalSince($1.start) }
     }
 }
 

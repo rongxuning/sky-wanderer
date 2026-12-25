@@ -224,6 +224,20 @@ let lastMonthFromYear = AnalysisDashboard.performance(
 )
 check(lastMonthFromYear.metrics.contains { $0.title == "总距离" && $0.value == "6.4 km" }, "year mode 上月 uses the current month, not January, got \(lastMonthFromYear.metrics.first { $0.title == "总距离" }?.value ?? "")")
 
+let octoberEnd = shanghai(2026, 10, 31)
+let lateOctober = workout(start: shanghai(2026, 10, 30), meters: 3_000, minutes: 20, heart: 136, energy: 160, climb: 8)
+let novemberSpill = workout(start: shanghai(2026, 11, 1), meters: 8_000, minutes: 45, heart: 138, energy: 360, climb: 15)
+let pastMonthWeek = AnalysisDashboard.performance(
+    workouts: monthScoped + [lateOctober, novemberSpill],
+    window: .month,
+    anchor: octoberEnd,
+    sport: .outdoorRunning,
+    compare: .lastWeek,
+    now: shanghai(2026, 12, 20),
+    calendar: calendar
+)
+check(pastMonthWeek.metrics.contains { $0.title == "总距离" && $0.value == "3.0 km" }, "a past month 上周 does not count the next month, got \(pastMonthWeek.metrics.first { $0.title == "总距离" }?.value ?? "")")
+
 let januaryStrength = workout(start: shanghai(2026, 1, 5), sport: .functionalStrength, meters: 0, minutes: 40, heart: 120, energy: 200, climb: 0, cadence: 0)
 let decemberRun = workout(start: shanghai(2026, 12, 20), meters: 5_000, minutes: 30, heart: 140, energy: 300, climb: 10)
 let lateYear = AnalysisDashboard.ability(
@@ -259,6 +273,17 @@ let staged = AnalysisDashboard.averageSleepHours(
     calendar: calendar
 )
 near(staged ?? -1, 8, 0.05, "sleep stages across midnight stay one night, got \(staged ?? -1)")
+
+let gapped = AnalysisDashboard.averageSleepHours(
+    samples: [
+        (shanghai(2026, 11, 9, 23), shanghai(2026, 11, 10, 1)),
+        (shanghai(2026, 11, 10, 1).addingTimeInterval(30 * 60), shanghai(2026, 11, 10, 7))
+    ],
+    start: weekStart,
+    end: weekEnd,
+    calendar: calendar
+)
+near(gapped ?? -1, 7.5, 0.05, "an awake gap between stages is not counted as sleep, got \(gapped ?? -1)")
 
 let load = AnalysisDashboard.load(workouts: workouts, window: .week, anchor: anchor, now: anchor, calendar: calendar)
 check(load.daily.contains { $0.value > 0 }, "daily load follows sessions with heart rate")
