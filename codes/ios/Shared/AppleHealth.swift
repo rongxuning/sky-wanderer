@@ -500,13 +500,13 @@ enum AppleHealth {
         return await DayHealth(heartRate: heart, sleepHours: sleep, steps: steps)
     }
 
-    /// HRV, resting heart rate, and sleep inside `[start, end)`. Missing types stay nil.
-    /// Workout count and calories are never used as stand-ins.
+    /// HRV, resting heart rate, and average nightly sleep inside `[start, end)`.
+    /// Missing types stay nil. Workout count and calories are never used as stand-ins.
     static func recoverySnapshot(start: Date, end: Date) async -> AnalysisRecoveryHealth {
         guard available, end > start else { return .empty }
         async let hrv = averageQuantity(.heartRateVariabilitySDNN, unit: HKUnit.secondUnit(with: .milli), start: start, end: end)
         async let resting = averageQuantity(.restingHeartRate, unit: beatsPerMinute, start: start, end: end)
-        async let sleep = sleepHours(start: start, end: end)
+        async let sleep = averageNightlySleepHours(start: start, end: end)
         return await AnalysisRecoveryHealth(
             hrvMilliseconds: hrv,
             restingHeartRate: resting,
@@ -1146,8 +1146,32 @@ enum AppleHealth {
     }
 
     private static func sleepHours(start: Date, end: Date) async -> Double? {
-        guard let type = HKObjectType.categoryType(forIdentifier: .sleepAnalysis) else { return nil }
-        let predicate = HKQuery.predicateForSamples(withStart: start, end: end, options: .strictStartDate)
+        let samples = await asleepIntervals(start: start, end: end, overlapping: false)
+        let seconds = samples.reduce(0.0) { partial, sample in
+            let overlapStart = max(sample.start, start)
+            let overlapEnd = min(sample.end, end)
+            return partial + max(0, overlapEnd.timeIntervalSince(overlapStart))
+        }
+        return seconds > 0 ? seconds / 3600 : nil
+    }
+
+    /// Overlapping nights are kept, then clipped. The result is the average
+    /// night in the period, not the sum of every night.
+    private static func averageNightlySleepHours(start: Date, end: Date) async -> Double? {
+        let samples = await asleepIntervals(start: start, end: end, overlapping: true)
+        return AnalysisDashboard.averageSleepHours(samples: samples, start: start, end: end)
+    }
+
+    private static func asleepIntervals(
+        start: Date,
+        end: Date,
+        overlapping: Bool
+    ) async -> [(start: Date, end: Date)] {
+        guard let type = HKObjectType.categoryType(forIdentifier: .sleepAnalysis) else { return [] }
+        // Empty options match a sample that overlaps the range. `.strictStartDate`
+        // drops a night that began before the period and ended inside it.
+        let options: HKQueryOptions = overlapping ? [] : .strictStartDate
+        let predicate = HKQuery.predicateForSamples(withStart: start, end: end, options: options)
         return await withCheckedContinuation { continuation in
             let query = HKSampleQuery(sampleType: type, predicate: predicate, limit: HKObjectQueryNoLimit, sortDescriptors: nil) { _, samples, _ in
                 let asleep: Set<Int> = [
@@ -1157,13 +1181,11 @@ enum AppleHealth {
                     HKCategoryValueSleepAnalysis.asleepREM.rawValue,
                     1 // older asleep samples
                 ]
-                let seconds = (samples as? [HKCategorySample] ?? []).reduce(0.0) { partial, sample in
-                    guard asleep.contains(sample.value) else { return partial }
-                    let overlapStart = max(sample.startDate, start)
-                    let overlapEnd = min(sample.endDate, end)
-                    return partial + max(0, overlapEnd.timeIntervalSince(overlapStart))
+                let intervals = (samples as? [HKCategorySample] ?? []).compactMap { sample -> (start: Date, end: Date)? in
+                    guard asleep.contains(sample.value) else { return nil }
+                    return (sample.startDate, sample.endDate)
                 }
-                continuation.resume(returning: seconds > 0 ? seconds / 3600 : nil)
+                continuation.resume(returning: intervals)
             }
             store.execute(query)
         }

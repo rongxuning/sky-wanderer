@@ -334,13 +334,23 @@ enum AnalysisDashboard {
         } else {
             previous = nil
         }
+        let currentAsOf = scoreAsOf(window: window, anchor: anchor, earliestWorkout: workouts.map(\.start).min(), now: now, calendar: calendar)
         let axes = AnalysisScoreDimension.allCases.map { dimension in
-            let supported = supports(dimension, workouts: matched)
+            let supported = supports(dimension, workouts: matched, asOf: currentAsOf, calendar: calendar)
             let score = supported ? current.current[dimension] : nil
             let previousScore: Int?
             if let previous, let previousAnchor = previousAnchor(window: window, anchor: anchor, calendar: calendar) {
                 let previousMatched = RecordStats.matching(workouts, window: window, now: previousAnchor)
-                previousScore = supports(dimension, workouts: previousMatched) ? previous.current[dimension] : nil
+                let previousAsOf = scoreAsOf(
+                    window: window,
+                    anchor: previousAnchor,
+                    earliestWorkout: workouts.map(\.start).min(),
+                    now: now,
+                    calendar: calendar
+                )
+                previousScore = supports(dimension, workouts: previousMatched, asOf: previousAsOf, calendar: calendar)
+                    ? previous.current[dimension]
+                    : nil
             } else {
                 previousScore = nil
             }
@@ -369,34 +379,69 @@ enum AnalysisDashboard {
         )
     }
 
-    /// A dimension is supported only when the period contains the signal that
-    /// `AnalysisScore` actually reads. A computed 0 with no signal is not a score.
-    static func supports(_ dimension: AnalysisScoreDimension, workouts: [WorkoutRecord]) -> Bool {
-        guard !workouts.isEmpty else { return false }
+    /// Instant `AnalysisScore` uses when scoring this period: now, or the last
+    /// moment of a period that has already ended.
+    static func scoreAsOf(
+        window: StatsWindow,
+        anchor: Date,
+        earliestWorkout: Date?,
+        now: Date = Date(),
+        calendar: Calendar = AnalysisPeriodCalendar.shanghai
+    ) -> Date {
+        let range = bounds(window: window, anchor: anchor, earliestWorkout: earliestWorkout, now: now, calendar: calendar)
+        return range.end > now ? now : range.end.addingTimeInterval(-1)
+    }
+
+    /// A dimension is supported only when `AnalysisScore` would actually read
+    /// that signal. Strength, power, variety, and technique look at the last
+    /// 28 days before `asOf`; 意志 looks at 84 days. A computed 0 with no
+    /// signal is not a score.
+    static func supports(
+        _ dimension: AnalysisScoreDimension,
+        workouts: [WorkoutRecord],
+        asOf: Date,
+        calendar: Calendar = AnalysisPeriodCalendar.shanghai
+    ) -> Bool {
+        let seen = workouts.filter { $0.start <= asOf }
+        guard !seen.isEmpty else { return false }
+        let recentStart = calendar.date(
+            byAdding: .day,
+            value: -(AnalysisScore.recentDays - 1),
+            to: calendar.startOfDay(for: asOf)
+        ) ?? asOf
+        let willStart = calendar.date(
+            byAdding: .day,
+            value: -(AnalysisScore.willDays - 1),
+            to: calendar.startOfDay(for: asOf)
+        ) ?? asOf
+        let recent = seen.filter { $0.start >= recentStart }
+        let willing = seen.filter { $0.start >= willStart }
         switch dimension {
         case .stamina:
-            return workouts.contains { $0.resolvedAverageHeartRate > 0 }
+            return seen.contains { $0.resolvedAverageHeartRate > 0 }
         case .strength:
-            return workouts.contains { $0.sport == .functionalStrength || $0.elevationGainMeters >= 30 }
+            return recent.contains { $0.sport == .functionalStrength || $0.elevationGainMeters >= 30 }
         case .power:
-            return workouts.contains { workout in
+            return recent.contains { workout in
                 if workout.sport == .hiit { return true }
                 return AnalysisScore.impulse(of: workout).anaerobic > 0
             }
         case .variety:
-            return true
+            return !recent.isEmpty
         case .technique:
-            return workouts.contains { workout in
+            return recent.contains { workout in
                 guard workout.sport.isRunFamily else { return false }
                 if workout.resolvedAverageCadence > 0 { return true }
                 if workout.groundContact.contains(where: { $0.value > 0 }) { return true }
                 if workout.verticalOscillation.contains(where: { $0.value > 0 }) { return true }
                 return workout.paceSeries.filter { $0.value > 0 }.count >= 5
             }
-        case .experience, .will:
+        case .experience:
             return true
+        case .will:
+            return !willing.isEmpty
         case .recovery:
-            return workouts.contains { workout in
+            return seen.contains { workout in
                 workout.resolvedAverageHeartRate > 0
                     || workout.sport == .hiit
                     || workout.aerobicRecoveryHeartRate > 0
@@ -435,12 +480,11 @@ enum AnalysisDashboard {
         compare: AnalysisCompareTarget,
         calendar: Calendar = AnalysisPeriodCalendar.shanghai
     ) -> AnalysisPerformanceReport {
-        let currentRows = filtered(workouts, window: window, anchor: anchor, sport: sport)
-        let baselineAnchor = compareAnchor(window: window, anchor: anchor, target: compare, calendar: calendar)
+        let scope = compareScope(window: window, anchor: anchor, compare: compare, calendar: calendar)
+        let currentRows = filtered(workouts, window: scope.currentWindow, anchor: scope.currentAnchor, sport: sport)
         let baselineRows: [WorkoutRecord]
-        if let baselineAnchor {
-            let baselineWindow = compare == .lastMonth ? .month : window
-            baselineRows = filtered(workouts, window: baselineWindow, anchor: baselineAnchor, sport: sport)
+        if let baselineAnchor = scope.baselineAnchor {
+            baselineRows = filtered(workouts, window: scope.baselineWindow, anchor: baselineAnchor, sport: sport)
         } else {
             baselineRows = []
         }
@@ -455,10 +499,44 @@ enum AnalysisDashboard {
         return AnalysisPerformanceReport(
             family: family,
             metrics: family == .route
-                ? routeMetrics(current: currentRows, baseline: baselineRows, hasBaseline: baselineAnchor != nil)
-                : mixedMetrics(current: currentRows, baseline: baselineRows, hasBaseline: baselineAnchor != nil),
+                ? routeMetrics(current: currentRows, baseline: baselineRows, hasBaseline: scope.baselineAnchor != nil)
+                : mixedMetrics(current: currentRows, baseline: baselineRows, hasBaseline: scope.baselineAnchor != nil),
             zoneShares: zoneShares(currentRows)
         )
+    }
+
+    /// 上期 keeps the page window. 上周 always compares week with week.
+    /// 上月 always compares month with month, so a week total is never set
+    /// against a whole month.
+    private static func compareScope(
+        window: StatsWindow,
+        anchor: Date,
+        compare: AnalysisCompareTarget,
+        calendar: Calendar
+    ) -> (currentWindow: StatsWindow, currentAnchor: Date, baselineWindow: StatsWindow, baselineAnchor: Date?) {
+        switch compare {
+        case .previous:
+            return (
+                window,
+                anchor,
+                window,
+                previousAnchor(window: window, anchor: anchor, calendar: calendar)
+            )
+        case .lastWeek:
+            return (
+                .week,
+                anchor,
+                .week,
+                calendar.date(byAdding: .day, value: -7, to: anchor)
+            )
+        case .lastMonth:
+            return (
+                .month,
+                anchor,
+                .month,
+                calendar.date(byAdding: .month, value: -1, to: anchor)
+            )
+        }
     }
 
     private static func filtered(
@@ -470,22 +548,6 @@ enum AnalysisDashboard {
         let matched = RecordStats.matching(workouts, window: window, now: anchor)
         guard let sport else { return matched }
         return matched.filter { $0.sport == sport }
-    }
-
-    private static func compareAnchor(
-        window: StatsWindow,
-        anchor: Date,
-        target: AnalysisCompareTarget,
-        calendar: Calendar
-    ) -> Date? {
-        switch target {
-        case .previous:
-            return previousAnchor(window: window, anchor: anchor, calendar: calendar)
-        case .lastWeek:
-            return calendar.date(byAdding: .day, value: -7, to: anchor)
-        case .lastMonth:
-            return calendar.date(byAdding: .month, value: -1, to: anchor)
-        }
     }
 
     private static func routeMetrics(
@@ -759,6 +821,29 @@ enum AnalysisDashboard {
         }
         return best
     }
+
+    /// Mean asleep hours per wake day. Overlap is clipped to `[start, end)`.
+    /// A week of eight-hour nights stays near 8, not 56.
+    static func averageSleepHours(
+        samples: [(start: Date, end: Date)],
+        start: Date,
+        end: Date,
+        calendar: Calendar = AnalysisPeriodCalendar.shanghai
+    ) -> Double? {
+        guard end > start else { return nil }
+        var byDay: [Date: TimeInterval] = [:]
+        for sample in samples {
+            let overlapStart = max(sample.start, start)
+            let overlapEnd = min(sample.end, end)
+            let seconds = overlapEnd.timeIntervalSince(overlapStart)
+            guard seconds > 0 else { continue }
+            let wakeDay = calendar.startOfDay(for: overlapEnd.addingTimeInterval(-1))
+            byDay[wakeDay, default: 0] += seconds
+        }
+        guard !byDay.isEmpty else { return nil }
+        let total = byDay.values.reduce(0, +)
+        return (total / Double(byDay.count)) / 3600
+    }
 }
 
 enum AnalysisTrendMetric: String, CaseIterable, Identifiable {
@@ -895,6 +980,7 @@ struct AnalysisPersonalRecord: Equatable, Identifiable {
 
 /// HealthKit recovery readings for the analysis period. Nil means HealthKit
 /// had no sample. These fields are never filled from workout count or calories.
+/// `sleepHours` is the average night, not the period sum.
 struct AnalysisRecoveryHealth: Equatable {
     var hrvMilliseconds: Double?
     var restingHeartRate: Double?

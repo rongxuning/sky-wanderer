@@ -271,7 +271,7 @@ struct AnalysisLineChart: View {
         return ZStack(alignment: .topLeading) {
             Canvas { context, _ in
                 drawGrid(context: context, plot: plot, top: top)
-                if previous.count == points.count, !previous.isEmpty {
+                if !previous.isEmpty {
                     drawSeries(context: context, plot: plot, values: previous.map(\.value), top: top, color: SkyTheme.Color.tertiary, fill: false)
                 }
                 drawSeries(context: context, plot: plot, values: points.map(\.value), top: top, color: SkyTheme.Color.primary, fill: true)
@@ -308,12 +308,9 @@ struct AnalysisLineChart: View {
             }
         }
         .contentShape(Rectangle())
-        .gesture(
-            DragGesture(minimumDistance: 0)
-                .onEnded { value in
-                    selectedIndex = nearestIndex(x: value.location.x, plot: plot, count: points.count)
-                }
-        )
+        .onTapGesture { location in
+            selectedIndex = nearestIndex(x: location.x, plot: plot, count: points.count)
+        }
     }
 
     private func drawGrid(context: GraphicsContext, plot: CGRect, top: Double) {
@@ -508,6 +505,7 @@ struct AnalysisAbilityCard: View {
             if expanded {
                 AnalysisRadarChart(
                     scores: report.axes.map { $0.score ?? 0 },
+                    missingIndices: Set(report.axes.enumerated().compactMap { $0.element.score == nil ? $0.offset : nil }),
                     labels: report.axes.map { axis in
                         if let score = axis.score { return "\(axis.dimension.title)\n\(score)" }
                         return "\(axis.dimension.title)\n暂无"
@@ -610,9 +608,10 @@ struct AnalysisPerformanceCard: View {
 
     private var compareTargets: [AnalysisCompareTarget] {
         switch window {
-        case .week: return [.previous, .lastWeek, .lastMonth]
-        case .month: return [.previous, .lastWeek, .lastMonth]
-        case .year, .all: return [.previous, .lastMonth]
+        case .week: return [.previous, .lastMonth]
+        case .month: return [.previous, .lastWeek]
+        case .year: return [.previous, .lastMonth]
+        case .all: return [.lastWeek, .lastMonth]
         }
     }
 

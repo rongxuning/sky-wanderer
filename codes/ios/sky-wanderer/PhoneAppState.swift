@@ -37,6 +37,8 @@ final class PhoneAppState: ObservableObject {
     /// HealthKit HRV, resting heart rate, and sleep for the analysis period.
     /// Sample placeholders from 「我」 are not copied here.
     @Published var analysisRecovery = AnalysisRecoveryHealth.empty
+    /// Drops a slower HealthKit read after the analysis period has already changed.
+    private var analysisRecoveryGeneration = 0
 
     private let filename = "phone.json"
     private var pendingResetEmail: String?
@@ -1492,7 +1494,11 @@ final class PhoneAppState: ObservableObject {
     }
 
     func refreshAnalysisRecovery(start: Date, end: Date) async {
-        analysisRecovery = await AppleHealth.recoverySnapshot(start: start, end: end)
+        analysisRecoveryGeneration += 1
+        let generation = analysisRecoveryGeneration
+        let snapshot = await AppleHealth.recoverySnapshot(start: start, end: end)
+        guard generation == analysisRecoveryGeneration else { return }
+        analysisRecovery = snapshot
     }
 
     func importFromApple() async {

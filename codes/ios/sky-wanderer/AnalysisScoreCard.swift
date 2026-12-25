@@ -205,14 +205,17 @@ struct AnalysisBoard: View {
         .onChange(of: window) { _, _ in
             selectedTrendIndex = nil
             selectedSport = nil
+            compareTarget = window == .all ? .lastMonth : .previous
         }
         .onChange(of: periodAnchor) { _, _ in
             selectedTrendIndex = nil
+            selectedSport = nil
         }
     }
 
     private var recoveryTaskID: String {
-        "\(window.rawValue)-\(periodAnchor.timeIntervalSince1970)"
+        let earliest = earliestWorkout?.timeIntervalSince1970 ?? 0
+        return "\(window.rawValue)-\(periodAnchor.timeIntervalSince1970)-\(earliest)-\(app.workouts.count)"
     }
 
     private var periodHeader: some View {
@@ -280,6 +283,7 @@ struct AnalysisBoard: View {
                 DatePicker(
                     "选择日期",
                     selection: $periodAnchor,
+                    in: ...Date(),
                     displayedComponents: .date
                 )
                 .datePickerStyle(.graphical)
@@ -300,6 +304,7 @@ struct AnalysisBoard: View {
                 highlightedMonth: highlightedPickerMonth,
                 canRetreatYear: pickerYear > selectableYears.lowerBound,
                 canAdvanceYear: pickerYear < selectableYears.upperBound,
+                latestMonth: latestSelectableMonth,
                 onRetreatYear: { movePickerYear(by: -1) },
                 onAdvanceYear: { movePickerYear(by: 1) },
                 onSelectMonth: selectPickerMonth
@@ -360,7 +365,17 @@ struct AnalysisBoard: View {
         }
     }
 
+    private var latestSelectableMonth: Int {
+        let calendar = AnalysisPeriodCalendar.shanghai
+        let now = Date()
+        let nowYear = calendar.component(.year, from: now)
+        if pickerYear < nowYear { return 12 }
+        if pickerYear > nowYear { return 0 }
+        return calendar.component(.month, from: now)
+    }
+
     private func selectPickerMonth(_ month: Int) {
+        guard month <= latestSelectableMonth else { return }
         periodAnchor = AnalysisPeriodAnchor.anchored(
             year: pickerYear,
             month: month,
@@ -428,7 +443,14 @@ struct AnalysisBoard: View {
                     )
                 ),
                 onSelectMonth: { month in
-                    let year = AnalysisPeriodCalendar.shanghai.component(.year, from: periodAnchor)
+                    let calendar = AnalysisPeriodCalendar.shanghai
+                    let year = calendar.component(.year, from: periodAnchor)
+                    let now = Date()
+                    if year > calendar.component(.year, from: now) { return }
+                    if year == calendar.component(.year, from: now),
+                       month > calendar.component(.month, from: now) {
+                        return
+                    }
                     periodAnchor = AnalysisPeriodAnchor.month(year: year, month: month)
                     window = .month
                 }
@@ -772,6 +794,7 @@ private struct AnalysisYearMonthPicker: View {
     var highlightedMonth: Int?
     var canRetreatYear: Bool
     var canAdvanceYear: Bool
+    var latestMonth: Int
     var onRetreatYear: () -> Void
     var onAdvanceYear: () -> Void
     var onSelectMonth: (Int) -> Void
@@ -838,13 +861,14 @@ private struct AnalysisYearMonthPicker: View {
 
     private func monthCell(_ month: Int) -> some View {
         let selected = highlightedMonth == month
+        let enabled = month <= latestMonth
         return Button {
             onSelectMonth(month)
         } label: {
             Text("\(month)月")
                 .font(SkyTheme.Font.subheadline)
                 .fontWeight(selected ? .semibold : .regular)
-                .foregroundStyle(selected ? SkyTheme.Color.primary : SkyTheme.Color.ink)
+                .foregroundStyle(selected ? SkyTheme.Color.primary : (enabled ? SkyTheme.Color.ink : SkyTheme.Color.tertiary))
                 .frame(maxWidth: .infinity, minHeight: 44)
                 .background {
                     if selected {
@@ -855,6 +879,7 @@ private struct AnalysisYearMonthPicker: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .disabled(!enabled)
         .accessibilityLabel("\(year)年\(month)月")
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
@@ -863,17 +888,20 @@ private struct AnalysisYearMonthPicker: View {
 struct AnalysisRadarChart: View {
     /// Clockwise from the top: 体力 through 恢复. Full scale is 100.
     var scores: [Int]
+    /// Axes with no supporting signal. Drawn as gaps, not as zero.
+    var missingIndices: Set<Int> = []
     var labels: [String]? = nil
     var onSelect: ((Int) -> Void)? = nil
 
     var body: some View {
         let axisScores = scores
+        let gaps = missingIndices
         return GeometryReader { geo in
             let frame = AnalysisRadarFrame.make(in: geo.size)
             ZStack {
                 Canvas { context, _ in
                     AnalysisRadarDrawing.grid(in: context, frame: frame)
-                    AnalysisRadarDrawing.polygon(in: context, frame: frame, scores: axisScores)
+                    AnalysisRadarDrawing.polygon(in: context, frame: frame, scores: axisScores, missing: gaps)
                 }
                 ForEach(Array(AnalysisScoreDimension.allCases.enumerated()), id: \.element.id) { index, dimension in
                     Text(labels?[safe: index] ?? dimension.title)
@@ -892,8 +920,12 @@ struct AnalysisRadarChart: View {
     }
 
     private var summary: String {
-        let parts = zip(AnalysisScoreDimension.allCases, scores).map { dimension, score in
-            "\(dimension.title) \(score)"
+        let parts = AnalysisScoreDimension.allCases.enumerated().map { index, dimension in
+            if missingIndices.contains(index) {
+                return "\(dimension.title) 暂无"
+            }
+            let score = scores.indices.contains(index) ? scores[index] : 0
+            return "\(dimension.title) \(score)"
         }
         return "八维评分，" + parts.joined(separator: "，")
     }
@@ -924,8 +956,16 @@ private enum AnalysisRadarDrawing {
         }
     }
 
-    static func polygon(in context: GraphicsContext, frame: AnalysisRadarFrame, scores: [Int]) {
-        let vertices = AnalysisRadarLayout.polygon(scores: scores)
+    static func polygon(in context: GraphicsContext, frame: AnalysisRadarFrame, scores: [Int], missing: Set<Int> = []) {
+        let vertices = scores.enumerated().compactMap { index, score -> AnalysisChartPoint? in
+            guard !missing.contains(index) else { return nil }
+            return AnalysisRadarLayout.point(index: index, score: score)
+        }
+        for vertex in vertices {
+            let point = frame.screen(vertex, scale: 1)
+            let dot = CGRect(x: point.x - 2.5, y: point.y - 2.5, width: 5, height: 5)
+            context.fill(Path(ellipseIn: dot), with: .color(SkyTheme.Color.primary))
+        }
         guard vertices.count >= 3 else { return }
         var path = Path()
         for (index, vertex) in vertices.enumerated() {
@@ -943,11 +983,6 @@ private enum AnalysisRadarDrawing {
             with: .color(SkyTheme.Color.primary),
             style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round)
         )
-        for vertex in vertices {
-            let point = frame.screen(vertex, scale: 1)
-            let dot = CGRect(x: point.x - 2.5, y: point.y - 2.5, width: 5, height: 5)
-            context.fill(Path(ellipseIn: dot), with: .color(SkyTheme.Color.primary))
-        }
     }
 }
 

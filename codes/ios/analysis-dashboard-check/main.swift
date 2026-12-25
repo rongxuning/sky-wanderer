@@ -153,8 +153,9 @@ check(trend.points.contains { $0.value == 0 }, "rest days stay on the chart as z
 check(AnalysisDashboard.axisMaximum([0, 0]) == 1, "an empty axis still has a top")
 check(AnalysisDashboard.axisMaximum([4.4]) > 4.4, "the axis sits above the peak")
 
-let month = AnalysisDashboard.trend(workouts: workouts, window: .month, anchor: anchor, metric: .count, comparePrevious: false, calendar: calendar)
+let month = AnalysisDashboard.trend(workouts: workouts, window: .month, anchor: anchor, metric: .count, comparePrevious: true, calendar: calendar)
 check(month.points.count == 30, "November 2026 has 30 day buckets, got \(month.points.count)")
+check(month.previousPoints.count == 31, "October 2026 has 31 day buckets, got \(month.previousPoints.count)")
 let year = AnalysisDashboard.trend(workouts: workouts, window: .year, anchor: anchor, metric: .energy, comparePrevious: false, calendar: calendar)
 check(year.points.count == 12, "a year has twelve buckets")
 
@@ -187,6 +188,53 @@ let gym = AnalysisDashboard.performance(
 check(gym.family == .mixed, "力量训练 uses mixed metrics")
 check(gym.metrics.contains { $0.title == "卡路里" }, "mixed metrics include calories")
 check(!gym.metrics.contains { $0.title == "平均配速" }, "力量训练 does not invent pace")
+
+let octoberRun = workout(start: shanghai(2026, 10, 12), meters: 10_000, minutes: 60, heart: 135, energy: 500, climb: 20)
+let monthScoped = workouts + [octoberRun]
+let lastMonthFromWeek = AnalysisDashboard.performance(
+    workouts: monthScoped,
+    window: .week,
+    anchor: anchor,
+    sport: .outdoorRunning,
+    compare: .lastMonth,
+    calendar: calendar
+)
+check(lastMonthFromWeek.metrics.contains { $0.title == "总距离" && $0.value == "6.4 km" }, "上月 compares this month, not this week, got \(lastMonthFromWeek.metrics.first { $0.title == "总距离" }?.value ?? "")")
+check(lastMonthFromWeek.metrics.first { $0.title == "总距离" }?.delta != nil, "上月 has a same-length baseline")
+
+let lastWeekFromMonth = AnalysisDashboard.performance(
+    workouts: monthScoped,
+    window: .month,
+    anchor: anchor,
+    sport: .outdoorRunning,
+    compare: .lastWeek,
+    calendar: calendar
+)
+check(lastWeekFromMonth.metrics.contains { $0.title == "总距离" && $0.value == "4.4 km" }, "上周 compares this week, not this month, got \(lastWeekFromMonth.metrics.first { $0.title == "总距离" }?.value ?? "")")
+
+let januaryStrength = workout(start: shanghai(2026, 1, 5), sport: .functionalStrength, meters: 0, minutes: 40, heart: 120, energy: 200, climb: 0, cadence: 0)
+let decemberRun = workout(start: shanghai(2026, 12, 20), meters: 5_000, minutes: 30, heart: 140, energy: 300, climb: 10)
+let lateYear = AnalysisDashboard.ability(
+    workouts: [januaryStrength, decemberRun],
+    window: .year,
+    anchor: shanghai(2026, 12, 20),
+    now: shanghai(2026, 12, 20),
+    calendar: calendar
+)
+check(lateYear.axes.first { $0.dimension == .strength }?.score == nil, "January strength is outside the 28-day score window")
+check(lateYear.axes.first { $0.dimension == .stamina }?.score != nil, "December heart rate still supports 体力")
+
+let nightStart = shanghai(2026, 11, 8, 23)
+let nightEnd = shanghai(2026, 11, 9, 7)
+let weekStart = shanghai(2026, 11, 9, 0)
+let weekEnd = shanghai(2026, 11, 16, 0)
+let clipped = AnalysisDashboard.averageSleepHours(
+    samples: [(nightStart, nightEnd), (shanghai(2026, 11, 9, 23), shanghai(2026, 11, 10, 7))],
+    start: weekStart,
+    end: weekEnd,
+    calendar: calendar
+)
+near(clipped ?? -1, 7.5, 0.05, "sleep is the average night, and a night that started before the week still counts")
 
 let load = AnalysisDashboard.load(workouts: workouts, window: .week, anchor: anchor, now: anchor, calendar: calendar)
 check(load.daily.contains { $0.value > 0 }, "daily load follows sessions with heart rate")
