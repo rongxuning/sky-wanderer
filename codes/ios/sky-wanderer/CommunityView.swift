@@ -274,13 +274,12 @@ struct CommunityView: View {
             } label: {
                 Image(systemName: "person.badge.plus")
                     .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(SkyTheme.Color.onStarryGray)
+                    .foregroundStyle(SkyTheme.Color.ink)
                     .frame(
                         width: CGFloat(StartMapChrome.toolDiameter),
                         height: CGFloat(StartMapChrome.toolDiameter)
                     )
-                    .background(SkyTheme.Color.starryGray, in: Circle())
-                    .shadow(color: Color.black.opacity(0.12), radius: 8, y: 2)
+                    .skyListToolPlate()
             }
             .buttonStyle(.plain)
             .contentShape(Circle())

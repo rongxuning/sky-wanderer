@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// Liquid Glass for the home tab bar, the avatar, and controls that float on a map.
-/// List filters, the analysis period control, cards, charts, and rows stay opaque.
+/// List left tools stay opaque light plates. The analysis period control, cards,
+/// charts, and rows also stay opaque.
 private struct SkyControlGlassModifier<S: Shape>: ViewModifier {
     var shape: S
     var fallback: Color
@@ -34,6 +35,16 @@ extension View {
         } else {
             skyControlGlass(in: Circle())
         }
+    }
+
+    /// Opaque light circle for list-page left tools. Glass stays on map overlays.
+    func skyListToolPlate() -> some View {
+        background(SkyTheme.Color.card, in: Circle())
+            .overlay {
+                Circle()
+                    .strokeBorder(SkyTheme.Color.cardBorder, lineWidth: 1)
+            }
+            .shadow(color: Color.black.opacity(0.12), radius: 8, y: 2)
     }
 }
 

@@ -187,13 +187,12 @@ struct RoutesLibraryView: View {
                 .resizable()
                 .scaledToFit()
                 .frame(width: 22, height: 22)
-                .foregroundStyle(SkyTheme.Color.onStarryGray)
+                .foregroundStyle(SkyTheme.Color.ink)
                 .frame(
                     width: CGFloat(StartMapChrome.toolDiameter),
                     height: CGFloat(StartMapChrome.toolDiameter)
                 )
-                .background(SkyTheme.Color.starryGray, in: Circle())
-                .shadow(color: Color.black.opacity(0.12), radius: 8, y: 2)
+                .skyListToolPlate()
         }
         .buttonStyle(.plain)
         .contentShape(Circle())

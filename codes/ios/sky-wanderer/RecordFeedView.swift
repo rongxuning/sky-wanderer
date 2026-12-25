@@ -179,10 +179,9 @@ struct RecordFeedView: View {
                 } label: {
                     Image(systemName: filterSymbol)
                         .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(SkyTheme.Color.onStarryGray)
+                        .foregroundStyle(SkyTheme.Color.ink)
                         .frame(width: diameter, height: diameter)
-                        .background(SkyTheme.Color.starryGray, in: Circle())
-                        .shadow(color: Color.black.opacity(0.12), radius: 8, y: 2)
+                        .skyListToolPlate()
                 }
                 .buttonStyle(.plain)
                 .contentShape(Circle())
@@ -198,10 +197,9 @@ struct RecordFeedView: View {
                 } label: {
                     Image(systemName: "arrow.triangle.merge")
                         .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(SkyTheme.Color.onStarryGray)
+                        .foregroundStyle(SkyTheme.Color.ink)
                         .frame(width: diameter, height: diameter)
-                        .background(SkyTheme.Color.starryGray, in: Circle())
-                        .shadow(color: Color.black.opacity(0.12), radius: 8, y: 2)
+                        .skyListToolPlate()
                 }
                 .buttonStyle(.plain)
                 .contentShape(Circle())
