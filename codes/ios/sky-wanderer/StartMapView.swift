@@ -163,9 +163,13 @@ struct StartMapView: View {
         .navigationBarHidden(true)
         .navigationBarBackButtonHidden(true)
         .background {
-            InteractivePopGestureEnabler()
-                .frame(width: 0, height: 0)
-                .allowsHitTesting(false)
+            // Tab-root training map stays under the live screen. Re-enabling pop
+            // there would undo LivePopLock and let an active workout swipe away.
+            if showsBackButton {
+                InteractivePopGestureEnabler()
+                    .frame(width: 0, height: 0)
+                    .allowsHitTesting(false)
+            }
         }
         .tint(SkyTheme.Color.primary)
         .task(id: isActive && path.isEmpty) {
