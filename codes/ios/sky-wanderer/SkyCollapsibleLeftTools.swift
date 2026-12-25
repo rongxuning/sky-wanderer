@@ -24,7 +24,7 @@ struct SkyCollapsibleLeftTools<Content: View>: View {
                         Color.clear
                             .frame(width: hitWidth, height: hitHeight)
                         rail
-                            .frame(width: visibleWidth, height: drawnHeight)
+                            .frame(width: visibleWidth, height: drawnHeight, alignment: .leading)
                     }
                     .frame(width: hitWidth, height: hitHeight, alignment: .leading)
                     .contentShape(Rectangle())
@@ -55,7 +55,11 @@ struct SkyCollapsibleLeftTools<Content: View>: View {
             }
             .frame(width: visibleWidth, height: drawnHeight)
         }
-        .frame(width: visibleWidth, height: drawnHeight)
+        // The capsule is wider than this strip. Leading alignment keeps the
+        // visible half and the dots on the screen edge; a centered frame would
+        // shift the overflowing stack left.
+        .frame(width: visibleWidth, height: drawnHeight, alignment: .leading)
+        .clipped()
         .accessibilityHidden(true)
     }
 }
