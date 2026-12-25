@@ -102,14 +102,16 @@ struct LoginView: View {
     }
 
     private var topBar: some View {
-        HStack {
-            barButton(systemName: "xmark", label: "关闭", action: onClose)
-            Spacer()
-            barButton(systemName: "info.circle", label: "登录说明") {
-                showNote = true
+        SkyTopBar(height: SkyTheme.Spacing.touchMin, fallback: SkyTheme.Color.background) {
+            HStack {
+                barButton(systemName: "xmark", label: "关闭", action: onClose)
+                Spacer()
+                barButton(systemName: "info.circle", label: "登录说明") {
+                    showNote = true
+                }
             }
+            .padding(.horizontal, SkyTheme.Spacing.screenInset)
         }
-        .padding(.horizontal, SkyTheme.Spacing.screenInset)
     }
 
     private func barButton(systemName: String, label: String, action: @escaping () -> Void) -> some View {

@@ -189,24 +189,24 @@ struct RoutesLibraryView: View {
 
     /// Sticky counts above the list. Same type size as the records month title.
     private var routeStatsBar: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 16) {
-            Text("\(app.importedRoutes.count) 条路线")
-                .font(.system(size: statsSize, weight: .bold))
-                .foregroundStyle(SkyTheme.Color.ink)
-                .lineLimit(1)
-                .truncationMode(.tail)
-            Text("\(TrainingRouteDraft.usageCount(in: app.workouts)) 次使用")
-                .font(.system(size: statsSize, weight: .bold))
-                .foregroundStyle(SkyTheme.Color.ink)
-                .lineLimit(1)
-                .truncationMode(.tail)
-            Spacer(minLength: 0)
+        SkyTopBar(height: CGFloat(RecordListCardLayout.headerBarHeight)) {
+            HStack(alignment: .firstTextBaseline, spacing: 16) {
+                Text("\(app.importedRoutes.count) 条路线")
+                    .font(.system(size: statsSize, weight: .bold))
+                    .foregroundStyle(SkyTheme.Color.ink)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Text("\(TrainingRouteDraft.usageCount(in: app.workouts)) 次使用")
+                    .font(.system(size: statsSize, weight: .bold))
+                    .foregroundStyle(SkyTheme.Color.ink)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: 0)
+            }
+            .padding(.leading, SkyTheme.Spacing.screenInset)
+            .padding(.trailing, SkyTheme.Spacing.screenInset)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.leading, SkyTheme.Spacing.screenInset)
-        .padding(.trailing, SkyTheme.Spacing.screenInset)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .frame(height: CGFloat(RecordListCardLayout.headerBarHeight), alignment: .center)
-        .background(SkyTheme.Color.grouped, ignoresSafeAreaEdges: .top)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(
             "\(app.importedRoutes.count) 条路线，\(TrainingRouteDraft.usageCount(in: app.workouts)) 次使用"

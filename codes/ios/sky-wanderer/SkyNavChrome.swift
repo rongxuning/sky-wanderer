@@ -46,24 +46,23 @@ struct SkyPushedTopBar<Trailing: View>: View {
     @ViewBuilder var trailing: () -> Trailing
 
     var body: some View {
-        ZStack {
-            if !title.isEmpty {
-                Text(title)
-                    .font(SkyTheme.Font.headline)
-                    .foregroundStyle(SkyTheme.Color.ink)
-                    .lineLimit(1)
-                    .accessibilityAddTraits(.isHeader)
+        SkyTopBar(height: SkyTheme.Spacing.touchMin, fallback: background) {
+            ZStack {
+                if !title.isEmpty {
+                    Text(title)
+                        .font(SkyTheme.Font.headline)
+                        .foregroundStyle(SkyTheme.Color.ink)
+                        .lineLimit(1)
+                        .accessibilityAddTraits(.isHeader)
+                }
+                HStack(spacing: 0) {
+                    SkyPlainBackButton(action: onBack)
+                    Spacer(minLength: 0)
+                    trailing()
+                }
             }
-            HStack(spacing: 0) {
-                SkyPlainBackButton(action: onBack)
-                Spacer(minLength: 0)
-                trailing()
-            }
+            .padding(.horizontal, SkyTheme.Spacing.related)
         }
-        .padding(.horizontal, SkyTheme.Spacing.related)
-        .frame(maxWidth: .infinity)
-        .frame(height: SkyTheme.Spacing.touchMin)
-        .background(background.ignoresSafeArea(edges: .top))
     }
 }
 
