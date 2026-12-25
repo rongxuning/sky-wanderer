@@ -574,10 +574,7 @@ struct SkySettingsView: View {
                 }
             }
         }
-        .navigationTitle("设置")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.visible, for: .navigationBar)
-        .navigationBarHidden(false)
+        .skyPushedNavigationBar(title: "设置")
     }
 }
 
@@ -601,9 +598,6 @@ struct ScanQRView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(SkyHomeColor.page.ignoresSafeArea())
-        .navigationTitle("扫一扫")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.visible, for: .navigationBar)
-        .navigationBarHidden(false)
+        .skyPushedNavigationBar(title: "扫一扫", background: SkyHomeColor.page)
     }
 }

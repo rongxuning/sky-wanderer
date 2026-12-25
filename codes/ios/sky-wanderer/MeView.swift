@@ -20,12 +20,7 @@ struct MeView: View {
             }
         }
         .background(SkyTheme.Color.grouped.ignoresSafeArea())
-        .navigationTitle("我的")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.visible, for: .navigationBar)
-        .navigationBarHidden(false)
-        .toolbarBackground(SkyTheme.Color.grouped, for: .navigationBar)
-        .toolbarBackground(.visible, for: .navigationBar)
+        .skyPushedNavigationBar(title: "我的")
         .tint(SkyTheme.Color.primary)
         .sheet(isPresented: $confirmLogout) {
             MeLogoutSheet {

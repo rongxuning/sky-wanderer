@@ -93,15 +93,6 @@ struct WorkoutDetailView: View {
                     fitToken += 1
                 }
                 .background(SkyTheme.Color.grouped)
-                .overlay(alignment: .topLeading) {
-                    // Fixed above the scroll view so it stays put while the map scrolls away.
-                    mapButton(system: "chevron.left", label: "返回") {
-                        dismiss()
-                    }
-                    .padding(.leading, SkyTheme.Spacing.screenInset)
-                    .padding(.top, SkyTheme.Spacing.related)
-                    .zIndex(3)
-                }
                 .overlay(alignment: .top) {
                     Group {
                         if let workout, showsPersistentMileage, let kilometers = persistentKilometers(workout) {
@@ -259,6 +250,15 @@ struct WorkoutDetailView: View {
                     .accessibilityLabel("隐藏坐标")
                     .accessibilityAddTraits(.isButton)
             }
+        }
+        // Last overlay: 返回 stays above the map, scrolled charts, tool column,
+        // and the full-screen coordinates dismiss layer.
+        .overlay(alignment: .topLeading) {
+            SkyMapBackButton {
+                dismiss()
+            }
+            .padding(.leading, SkyTheme.Spacing.screenInset)
+            .padding(.top, SkyTheme.Spacing.related)
         }
         .background {
             InteractivePopGestureEnabler()
@@ -519,18 +519,6 @@ struct WorkoutDetailView: View {
             max(0, Double(toolbarBottom / height)),
             max(0, Double(coveredBottom / height))
         )
-    }
-
-    private func mapButton(system: String, label: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: system)
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(SkyTheme.Color.ink)
-                .frame(width: SkyTheme.Spacing.touchMin, height: SkyTheme.Spacing.touchMin)
-                .skyMapToolPlate()
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(label)
     }
 
     /// Circular tools floating on the detail map.

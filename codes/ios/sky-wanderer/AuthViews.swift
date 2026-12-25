@@ -577,26 +577,7 @@ struct PhoneVerifyView: View {
         .scrollDismissesKeyboard(.interactively)
         .scrollContentBackground(.hidden)
         .background(SkyTheme.Color.background.ignoresSafeArea())
-        .navigationBarBackButtonHidden(true)
-        .toolbar(.visible, for: .navigationBar)
-        .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                Button(action: { dismiss() }) {
-                    HStack(spacing: 4) {
-                        Image(systemName: "chevron.left")
-                            .font(SkyTheme.Font.headline)
-                        Text("返回")
-                            .font(SkyTheme.Font.body)
-                    }
-                    .foregroundStyle(SkyTheme.Color.primary)
-                    .frame(minHeight: SkyTheme.Spacing.touchMin)
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .toolbarBackground(SkyTheme.Color.background, for: .navigationBar)
-        .toolbarBackground(.visible, for: .navigationBar)
-        .navigationBarTitleDisplayMode(.inline)
+        .skyPushedNavigationBar(title: "", background: SkyTheme.Color.background)
     }
 
     private func requestCode() {
