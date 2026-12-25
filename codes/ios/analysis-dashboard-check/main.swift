@@ -205,12 +205,24 @@ check(lastMonthFromWeek.metrics.first { $0.title == "总距离" }?.delta != nil,
 let lastWeekFromMonth = AnalysisDashboard.performance(
     workouts: monthScoped,
     window: .month,
-    anchor: anchor,
+    anchor: shanghai(2026, 11, 1),
     sport: .outdoorRunning,
     compare: .lastWeek,
+    now: anchor,
     calendar: calendar
 )
-check(lastWeekFromMonth.metrics.contains { $0.title == "总距离" && $0.value == "4.4 km" }, "上周 compares this week, not this month, got \(lastWeekFromMonth.metrics.first { $0.title == "总距离" }?.value ?? "")")
+check(lastWeekFromMonth.metrics.contains { $0.title == "总距离" && $0.value == "4.4 km" }, "month opened on day 1 still compares the latest week, got \(lastWeekFromMonth.metrics.first { $0.title == "总距离" }?.value ?? "")")
+
+let lastMonthFromYear = AnalysisDashboard.performance(
+    workouts: monthScoped,
+    window: .year,
+    anchor: shanghai(2026, 1, 1),
+    sport: .outdoorRunning,
+    compare: .lastMonth,
+    now: anchor,
+    calendar: calendar
+)
+check(lastMonthFromYear.metrics.contains { $0.title == "总距离" && $0.value == "6.4 km" }, "year mode 上月 uses the current month, not January, got \(lastMonthFromYear.metrics.first { $0.title == "总距离" }?.value ?? "")")
 
 let januaryStrength = workout(start: shanghai(2026, 1, 5), sport: .functionalStrength, meters: 0, minutes: 40, heart: 120, energy: 200, climb: 0, cadence: 0)
 let decemberRun = workout(start: shanghai(2026, 12, 20), meters: 5_000, minutes: 30, heart: 140, energy: 300, climb: 10)
@@ -235,6 +247,18 @@ let clipped = AnalysisDashboard.averageSleepHours(
     calendar: calendar
 )
 near(clipped ?? -1, 7.5, 0.05, "sleep is the average night, and a night that started before the week still counts")
+
+let staged = AnalysisDashboard.averageSleepHours(
+    samples: [
+        (shanghai(2026, 11, 9, 23), shanghai(2026, 11, 9, 23).addingTimeInterval(40 * 60)),
+        (shanghai(2026, 11, 9, 23).addingTimeInterval(40 * 60), shanghai(2026, 11, 10, 7)),
+        (shanghai(2026, 11, 10, 23), shanghai(2026, 11, 11, 7))
+    ],
+    start: weekStart,
+    end: weekEnd,
+    calendar: calendar
+)
+near(staged ?? -1, 8, 0.05, "sleep stages across midnight stay one night, got \(staged ?? -1)")
 
 let load = AnalysisDashboard.load(workouts: workouts, window: .week, anchor: anchor, now: anchor, calendar: calendar)
 check(load.daily.contains { $0.value > 0 }, "daily load follows sessions with heart rate")

@@ -101,7 +101,8 @@ struct AnalysisBoard: View {
             window: window,
             anchor: periodAnchor,
             sport: selectedSport,
-            compare: compareTarget
+            compare: compareTarget,
+            now: Date()
         )
     }
 

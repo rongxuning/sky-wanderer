@@ -478,9 +478,10 @@ enum AnalysisDashboard {
         anchor: Date,
         sport: SportKind?,
         compare: AnalysisCompareTarget,
+        now: Date = Date(),
         calendar: Calendar = AnalysisPeriodCalendar.shanghai
     ) -> AnalysisPerformanceReport {
-        let scope = compareScope(window: window, anchor: anchor, compare: compare, calendar: calendar)
+        let scope = compareScope(window: window, anchor: anchor, compare: compare, now: now, calendar: calendar)
         let currentRows = filtered(workouts, window: scope.currentWindow, anchor: scope.currentAnchor, sport: sport)
         let baselineRows: [WorkoutRecord]
         if let baselineAnchor = scope.baselineAnchor {
@@ -508,10 +509,15 @@ enum AnalysisDashboard {
     /// 上期 keeps the page window. 上周 always compares week with week.
     /// 上月 always compares month with month, so a week total is never set
     /// against a whole month.
+    ///
+    /// Year mode stores January 1, and a month opened from the year calendar
+    /// stores day 1. 上周 / 上月 therefore resolve against the period on screen,
+    /// not against that stored day.
     private static func compareScope(
         window: StatsWindow,
         anchor: Date,
         compare: AnalysisCompareTarget,
+        now: Date,
         calendar: Calendar
     ) -> (currentWindow: StatsWindow, currentAnchor: Date, baselineWindow: StatsWindow, baselineAnchor: Date?) {
         switch compare {
@@ -523,19 +529,65 @@ enum AnalysisDashboard {
                 previousAnchor(window: window, anchor: anchor, calendar: calendar)
             )
         case .lastWeek:
+            let current = weekAnchor(for: window, anchor: anchor, now: now, calendar: calendar)
             return (
                 .week,
-                anchor,
+                current,
                 .week,
-                calendar.date(byAdding: .day, value: -7, to: anchor)
+                calendar.date(byAdding: .day, value: -7, to: current)
             )
         case .lastMonth:
+            let current = monthAnchor(for: window, anchor: anchor, now: now, calendar: calendar)
             return (
                 .month,
-                anchor,
+                current,
                 .month,
-                calendar.date(byAdding: .month, value: -1, to: anchor)
+                calendar.date(byAdding: .month, value: -1, to: current)
             )
+        }
+    }
+
+    /// The week 上周 should treat as current for the page on screen.
+    private static func weekAnchor(
+        for window: StatsWindow,
+        anchor: Date,
+        now: Date,
+        calendar: Calendar
+    ) -> Date {
+        switch window {
+        case .week:
+            return anchor
+        case .month:
+            let monthStart = calendar.date(from: calendar.dateComponents([.year, .month], from: anchor)) ?? anchor
+            let monthEnd = calendar.date(byAdding: .month, value: 1, to: monthStart) ?? monthStart
+            let lastInstant = monthEnd.addingTimeInterval(-1)
+            if now >= monthStart && now < monthEnd { return min(now, lastInstant) }
+            return lastInstant
+        case .year, .all:
+            let year = calendar.component(.year, from: window == .all ? now : anchor)
+            let nowYear = calendar.component(.year, from: now)
+            if year == nowYear { return now }
+            return calendar.date(from: DateComponents(year: year, month: 12, day: 31)) ?? anchor
+        }
+    }
+
+    /// The month 上月 should treat as current for the page on screen.
+    private static func monthAnchor(
+        for window: StatsWindow,
+        anchor: Date,
+        now: Date,
+        calendar: Calendar
+    ) -> Date {
+        switch window {
+        case .week, .month:
+            return anchor
+        case .year:
+            let year = calendar.component(.year, from: anchor)
+            let nowYear = calendar.component(.year, from: now)
+            if year == nowYear { return now }
+            return calendar.date(from: DateComponents(year: year, month: 12, day: 1)) ?? anchor
+        case .all:
+            return now
         }
     }
 
@@ -822,8 +874,10 @@ enum AnalysisDashboard {
         return best
     }
 
-    /// Mean asleep hours per wake day. Overlap is clipped to `[start, end)`.
-    /// A week of eight-hour nights stays near 8, not 56.
+    /// Mean asleep hours per night. Overlap is clipped to `[start, end)`.
+    /// HealthKit stores one night as separate stage samples, so stages are
+    /// merged when the gap is at most three hours, then the whole night is
+    /// counted on the wake day. A week of eight-hour nights stays near 8, not 56.
     static func averageSleepHours(
         samples: [(start: Date, end: Date)],
         start: Date,
@@ -831,13 +885,29 @@ enum AnalysisDashboard {
         calendar: Calendar = AnalysisPeriodCalendar.shanghai
     ) -> Double? {
         guard end > start else { return nil }
-        var byDay: [Date: TimeInterval] = [:]
+        var clipped: [(start: Date, end: Date)] = []
         for sample in samples {
             let overlapStart = max(sample.start, start)
             let overlapEnd = min(sample.end, end)
-            let seconds = overlapEnd.timeIntervalSince(overlapStart)
+            guard overlapEnd > overlapStart else { continue }
+            clipped.append((overlapStart, overlapEnd))
+        }
+        guard !clipped.isEmpty else { return nil }
+        clipped.sort { $0.start < $1.start }
+        let mergeGap: TimeInterval = 3 * 60 * 60
+        var nights: [(start: Date, end: Date)] = []
+        for sample in clipped {
+            if let last = nights.last, sample.start.timeIntervalSince(last.end) <= mergeGap {
+                nights[nights.count - 1].end = max(last.end, sample.end)
+            } else {
+                nights.append(sample)
+            }
+        }
+        var byDay: [Date: TimeInterval] = [:]
+        for night in nights {
+            let seconds = night.end.timeIntervalSince(night.start)
             guard seconds > 0 else { continue }
-            let wakeDay = calendar.startOfDay(for: overlapEnd.addingTimeInterval(-1))
+            let wakeDay = calendar.startOfDay(for: night.end.addingTimeInterval(-1))
             byDay[wakeDay, default: 0] += seconds
         }
         guard !byDay.isEmpty else { return nil }
