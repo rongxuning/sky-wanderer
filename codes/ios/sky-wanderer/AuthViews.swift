@@ -102,7 +102,7 @@ struct LoginView: View {
     }
 
     private var topBar: some View {
-        SkyTopBar(height: SkyTheme.Spacing.touchMin, fallback: SkyTheme.Color.background) {
+        SkyTopBar(fallback: SkyTheme.Color.background) {
             HStack {
                 barButton(systemName: "xmark", label: "关闭", action: onClose)
                 Spacer()

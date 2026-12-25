@@ -1,32 +1,21 @@
 import SwiftUI
 
 /// Shared top chrome. Each page puts its own title and tools in `content`.
-/// Pass the page’s current height so list, analysis, and pushed bars stay the same size.
+/// Height is fixed at `RecordListCardLayout.headerBarHeight` (48).
 struct SkyTopBar<Content: View>: View {
-    var height: CGFloat? = nil
+    static var height: CGFloat { CGFloat(RecordListCardLayout.headerBarHeight) }
+
     var fallback: Color = SkyTheme.Color.grouped
     @ViewBuilder var content: () -> Content
 
     var body: some View {
         content()
             .frame(maxWidth: .infinity)
-            .modifier(SkyTopBarHeightLock(height: height))
+            .frame(height: Self.height, alignment: .center)
             .background {
                 SkyTopBarBackground(fallback: fallback)
                     .ignoresSafeArea(edges: .top)
             }
-    }
-}
-
-private struct SkyTopBarHeightLock: ViewModifier {
-    var height: CGFloat?
-
-    func body(content: Content) -> some View {
-        if let height {
-            content.frame(height: height, alignment: .center)
-        } else {
-            content
-        }
     }
 }
 

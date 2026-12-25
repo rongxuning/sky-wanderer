@@ -189,7 +189,7 @@ struct RoutesLibraryView: View {
 
     /// Sticky counts above the list. Same type size as the records month title.
     private var routeStatsBar: some View {
-        SkyTopBar(height: CGFloat(RecordListCardLayout.headerBarHeight)) {
+        SkyTopBar {
             HStack(alignment: .firstTextBaseline, spacing: 16) {
                 Text("\(app.importedRoutes.count) 条路线")
                     .font(.system(size: statsSize, weight: .bold))

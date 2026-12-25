@@ -38,7 +38,7 @@ struct SkyPlainBackButton: View {
     }
 }
 
-/// Custom leading bar for pushed list pages. Height fits the 44pt back target.
+/// Custom leading bar for pushed list pages. The 44pt back target sits in the shared 48pt bar.
 struct SkyPushedTopBar<Trailing: View>: View {
     var title: String
     var background: Color
@@ -46,7 +46,7 @@ struct SkyPushedTopBar<Trailing: View>: View {
     @ViewBuilder var trailing: () -> Trailing
 
     var body: some View {
-        SkyTopBar(height: SkyTheme.Spacing.touchMin, fallback: background) {
+        SkyTopBar(fallback: background) {
             ZStack {
                 if !title.isEmpty {
                     Text(title)

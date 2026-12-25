@@ -164,7 +164,7 @@ struct CommunityView: View {
     }
 
     private func countBar(_ count: Int) -> some View {
-        SkyTopBar(height: CGFloat(RecordListCardLayout.headerBarHeight)) {
+        SkyTopBar {
             Text("\(count) 位好友")
                 .font(.system(size: statsSize, weight: .bold))
                 .foregroundStyle(SkyTheme.Color.ink)

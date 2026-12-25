@@ -311,7 +311,7 @@ struct RecordFeedView: View {
     /// Sticky month title on the grouped light band. Sport filter lives on the left compass tool.
     /// Merge selection puts the count after the month and 取消 on the trailing edge, above the tab bar.
     private var monthTitleBar: some View {
-        SkyTopBar(height: CGFloat(RecordListCardLayout.headerBarHeight)) {
+        SkyTopBar {
             HStack(alignment: .center, spacing: CGFloat(RecordListCardLayout.headerGap)) {
                 RecordMonthTitle(title: displayedMonthTitle)
                     .layoutPriority(1)
