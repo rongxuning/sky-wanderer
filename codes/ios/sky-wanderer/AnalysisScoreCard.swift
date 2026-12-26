@@ -34,8 +34,9 @@ private struct AnalysisPeriodSwitcher: View {
     }
 }
 
-/// Analysis tab. One header row holds 周/月/年/总 and the date range.
-/// Stats, charts, and records all recompute from `app.workouts` for that period.
+/// Analysis tab. The solar-term banner stays on `SkyTopBar`. 周/月/年/总 and the
+/// date range sit on the row below it. Stats, charts, and records all recompute
+/// from `app.workouts` for that period.
 struct AnalysisBoard: View {
     @EnvironmentObject private var app: PhoneAppState
     @State private var window: StatsWindow = .week
@@ -131,6 +132,7 @@ struct AnalysisBoard: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            SkyTopBar { Color.clear }
             periodHeader
             ScrollView {
                 VStack(spacing: AnalysisBoardChrome.moduleGap) {
@@ -220,60 +222,59 @@ struct AnalysisBoard: View {
     }
 
     private var periodHeader: some View {
-        SkyTopBar {
-            HStack(spacing: 8) {
-                AnalysisPeriodSwitcher(window: $window)
-                Rectangle()
-                    .fill(SkyTheme.Color.separator)
-                    .frame(width: 1, height: 18)
-                Button {
-                    page(by: -1)
-                } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(canPageBack ? SkyTheme.Color.ink : SkyTheme.Color.tertiary)
-                        .frame(width: 28, height: 32)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .disabled(!canPageBack)
-                .accessibilityLabel("上一周期")
-                Button {
-                    pickerYear = AnalysisPeriodCalendar.shanghai.component(.year, from: periodAnchor)
-                    showsPeriodPicker = true
-                } label: {
-                    HStack(spacing: 3) {
-                        Text(periodTitle)
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(SkyTheme.Color.ink)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.65)
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 9, weight: .bold))
-                            .foregroundStyle(SkyTheme.Color.secondary)
-                    }
-                    .frame(maxWidth: .infinity)
+        HStack(spacing: 8) {
+            AnalysisPeriodSwitcher(window: $window)
+            Rectangle()
+                .fill(SkyTheme.Color.separator)
+                .frame(width: 1, height: 18)
+            Button {
+                page(by: -1)
+            } label: {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(canPageBack ? SkyTheme.Color.ink : SkyTheme.Color.tertiary)
+                    .frame(width: 28, height: 32)
                     .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(periodTitle)
-                .accessibilityHint("选择日期")
-                Button {
-                    page(by: 1)
-                } label: {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(canPageForward ? SkyTheme.Color.ink : SkyTheme.Color.tertiary)
-                        .frame(width: 28, height: 32)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .disabled(!canPageForward)
-                .accessibilityLabel("下一周期")
             }
-            .padding(.horizontal, SkyTheme.Spacing.screenInset)
-            .padding(.vertical, 8)
+            .buttonStyle(.plain)
+            .disabled(!canPageBack)
+            .accessibilityLabel("上一周期")
+            Button {
+                pickerYear = AnalysisPeriodCalendar.shanghai.component(.year, from: periodAnchor)
+                showsPeriodPicker = true
+            } label: {
+                HStack(spacing: 3) {
+                    Text(periodTitle)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(SkyTheme.Color.ink)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.65)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(SkyTheme.Color.secondary)
+                }
+                .frame(maxWidth: .infinity)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(periodTitle)
+            .accessibilityHint("选择日期")
+            Button {
+                page(by: 1)
+            } label: {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(canPageForward ? SkyTheme.Color.ink : SkyTheme.Color.tertiary)
+                    .frame(width: 28, height: 32)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!canPageForward)
+            .accessibilityLabel("下一周期")
         }
+        .padding(.horizontal, SkyTheme.Spacing.screenInset)
+        .padding(.vertical, 8)
+        .background(SkyTheme.Color.grouped)
         .zIndex(1)
     }
 

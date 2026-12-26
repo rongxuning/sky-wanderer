@@ -81,17 +81,42 @@ enum AnalysisDashboard {
         } else {
             previousDuration = nil
         }
+        let matched = Self.workouts(workouts, window: window, anchor: anchor)
         return AnalysisOverview(
             distanceMeters: current.distanceMeters,
             durationSeconds: duration,
             energyKilocalories: current.totalEnergyKilocalories,
             trainingScore: current.trainingScore,
             count: current.count,
+            elevationGainMeters: current.elevationGainMeters,
+            totalLoad: current.totalSessionLoad,
+            averageHeartRate: current.averageHeartRate,
+            averageCadence: current.averageCadence,
+            averageStrideMeters: current.averageStrideMeters,
+            averageVerticalOscillationCm: durationWeighted(matched) { seriesMean($0.verticalOscillation) / 10 },
+            averageGroundContactMs: durationWeighted(matched) { seriesMean($0.groundContact) },
             distanceDelta: delta(current.distanceMeters, previous: previous?.distanceMeters, rule: .higherBetter),
             durationDelta: delta(duration, previous: previousDuration, rule: .higherBetter),
             energyDelta: delta(current.totalEnergyKilocalories, previous: previous?.totalEnergyKilocalories, rule: .higherBetter),
             scoreDelta: delta(current.trainingScore, previous: previous?.trainingScore, rule: .higherBetter)
         )
+    }
+
+    /// Mean of positive samples. Empty series stays 0 so the page can say 暂无数据.
+    private static func seriesMean(_ points: [SeriesPoint]) -> Double {
+        let values = points.map(\.value).filter { $0.isFinite && $0 > 0 }
+        guard !values.isEmpty else { return 0 }
+        return values.reduce(0, +) / Double(values.count)
+    }
+
+    private static func durationWeighted(
+        _ workouts: [WorkoutRecord],
+        value: (WorkoutRecord) -> Double
+    ) -> Double {
+        let pool = workouts.filter { value($0) > 0 && $0.trainingDuration > 0 }
+        let duration = pool.reduce(0) { $0 + $1.trainingDuration }
+        guard duration > 0 else { return 0 }
+        return pool.reduce(0) { $0 + value($1) * $1.trainingDuration } / duration
     }
 
     /// Percent change versus the previous period. Nil when there is no previous
@@ -199,6 +224,18 @@ enum AnalysisDashboard {
             return RecordStats.trainingScore(of: workouts)
         case .load:
             return Double(workouts.reduce(0) { $0 + $1.sessionLoad })
+        case .climb:
+            return workouts.reduce(0) { $0 + $1.elevationGainMeters }
+        case .heartRate:
+            return durationWeighted(workouts) { $0.resolvedAverageHeartRate }
+        case .cadence:
+            return durationWeighted(workouts) { $0.resolvedAverageCadence }
+        case .stride:
+            return durationWeighted(workouts) { $0.averageStrideMeters }
+        case .oscillation:
+            return durationWeighted(workouts) { seriesMean($0.verticalOscillation) / 10 }
+        case .groundContact:
+            return durationWeighted(workouts) { seriesMean($0.groundContact) }
         }
     }
 
@@ -988,6 +1025,12 @@ enum AnalysisTrendMetric: String, CaseIterable, Identifiable {
     case count = "次数"
     case score = "评分"
     case load = "负荷"
+    case climb = "爬升"
+    case heartRate = "心率"
+    case cadence = "步频"
+    case stride = "步幅"
+    case oscillation = "振幅"
+    case groundContact = "触地"
 
     var id: String { rawValue }
 
@@ -997,10 +1040,17 @@ enum AnalysisTrendMetric: String, CaseIterable, Identifiable {
         case .duration: return "分钟"
         case .energy: return "kcal"
         case .count: return "次"
-        case .score: return ""
-        case .load: return ""
+        case .score, .load: return ""
+        case .climb: return "m"
+        case .heartRate: return "次/分"
+        case .cadence: return "步/分"
+        case .stride: return "m"
+        case .oscillation: return "cm"
+        case .groundContact: return "ms"
         }
     }
+
+    var usesIntegerAxis: Bool { self == .count }
 }
 
 enum AnalysisDeltaRule {
@@ -1027,6 +1077,13 @@ struct AnalysisOverview: Equatable {
     var energyKilocalories: Double
     var trainingScore: Double
     var count: Int
+    var elevationGainMeters: Double
+    var totalLoad: Double
+    var averageHeartRate: Double
+    var averageCadence: Double
+    var averageStrideMeters: Double
+    var averageVerticalOscillationCm: Double
+    var averageGroundContactMs: Double
     var distanceDelta: AnalysisDelta?
     var durationDelta: AnalysisDelta?
     var energyDelta: AnalysisDelta?
