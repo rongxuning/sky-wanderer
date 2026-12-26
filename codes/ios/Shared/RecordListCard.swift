@@ -53,6 +53,9 @@ enum RecordListCardLayout {
     /// `SkyTopBar`, including records, analysis, routes, community, login,
     /// and pushed pages.
     static let headerBarHeight = 48.0
+    /// Analysis banner under the status bar. Taller than the shared 48pt bar
+    /// so the solar date, lunar date, and 今天 fit on the solar-term picture.
+    static let analysisBannerHeight = 72.0
     /// Legacy bottom inset under the old chip header row. Prefer
     /// `headerBarHeight` for the sticky chrome.
     static let filterBarBottom = 10.0
