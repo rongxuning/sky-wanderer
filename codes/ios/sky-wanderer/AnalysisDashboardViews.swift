@@ -7,7 +7,8 @@ enum AnalysisBoardChrome {
 
 extension View {
     func analysisDashboardCard() -> some View {
-        padding(SkyTheme.Spacing.cardPadding)
+        padding(.horizontal, CGFloat(RecordListCardLayout.analysisModuleContentInset))
+            .padding(.vertical, CGFloat(RecordListCardLayout.analysisModuleContentInsetVertical))
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(SkyTheme.Color.card, in: RoundedRectangle(cornerRadius: AnalysisBoardChrome.cardRadius, style: .continuous))
             .shadow(color: SkyTheme.Shadow.card.color.opacity(0.06), radius: 8, y: 2)
@@ -28,6 +29,8 @@ struct AnalysisModuleHeader: View {
             Text(title)
                 .font(SkyTheme.Font.headline)
                 .foregroundStyle(SkyTheme.Color.ink)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
             Spacer(minLength: 8)
             if let trailing { trailing }
             Button(action: onToggle) {
@@ -203,6 +206,8 @@ struct AnalysisTrendCard: View {
                             Text(item.rawValue)
                                 .font(.system(size: 12, weight: .semibold))
                                 .foregroundStyle(metric == item ? SkyTheme.Color.onPrimary : SkyTheme.Color.ink)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.7)
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 6)
                                 .background(metric == item ? SkyTheme.Color.ink : SkyTheme.Color.grouped, in: Capsule())
@@ -235,6 +240,8 @@ struct AnalysisTrendCard: View {
         .font(SkyTheme.Font.caption)
         .foregroundStyle(SkyTheme.Color.secondary)
         .monospacedDigit()
+        .lineLimit(1)
+        .minimumScaleFactor(0.75)
     }
 
     private func format(_ value: Double) -> String {
@@ -414,6 +421,7 @@ struct AnalysisSportMixCard: View {
     var onSelect: (SportKind?) -> Void
     var expanded: Bool
     var onToggle: () -> Void
+    @State private var cardWidth: CGFloat = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -424,37 +432,13 @@ struct AnalysisSportMixCard: View {
                         .font(SkyTheme.Font.subheadline)
                         .foregroundStyle(SkyTheme.Color.secondary)
                 } else {
-                    HStack(alignment: .center, spacing: 10) {
-                        AnalysisDonutChart(slices: slices, selected: selected, onSelect: onSelect)
-                            .frame(width: 108, height: 108)
-                        VStack(alignment: .leading, spacing: 6) {
-                            ForEach(slices) { slice in
-                                Button {
-                                    onSelect(selected == slice.sport ? nil : slice.sport)
-                                } label: {
-                                    HStack(spacing: 6) {
-                                        Circle()
-                                            .fill(SkyTheme.Color.sport(slice.sport))
-                                            .frame(width: 7, height: 7)
-                                        Text(slice.sport.title)
-                                            .font(.system(size: 11, weight: selected == slice.sport ? .semibold : .regular))
-                                            .foregroundStyle(SkyTheme.Color.ink)
-                                            .lineLimit(1)
-                                        Spacer(minLength: 4)
-                                        Text("\(Int((slice.share * 100).rounded()))%")
-                                            .font(.system(size: 11, weight: .semibold))
-                                            .foregroundStyle(SkyTheme.Color.secondary)
-                                            .monospacedDigit()
-                                    }
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                    }
+                    mixBody
                     if let selected, let slice = slices.first(where: { $0.sport == selected }) {
                         Text("\(slice.count) 次 · \(Format.clock(slice.durationSeconds)) · \(Int(slice.energyKilocalories.rounded())) kcal")
                             .font(SkyTheme.Font.caption)
                             .foregroundStyle(SkyTheme.Color.secondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
                     } else {
                         Text("\(slices.reduce(0) { $0 + $1.count }) 次训练")
                             .font(SkyTheme.Font.caption)
@@ -464,6 +448,65 @@ struct AnalysisSportMixCard: View {
             }
         }
         .analysisDashboardCard()
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.width
+        } action: { width in
+            cardWidth = width
+        }
+    }
+
+    private var mixBody: some View {
+        let beside = cardWidth > 0
+            && RecordListCardLayout.analysisMixLegendFitsBesideDonut(cardWidth: Double(cardWidth))
+        return Group {
+            if beside {
+                HStack(alignment: .center, spacing: CGFloat(RecordListCardLayout.analysisMixSideGap)) {
+                    donut
+                    legend
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 8) {
+                    donut
+                        .frame(maxWidth: .infinity)
+                    legend
+                }
+            }
+        }
+    }
+
+    private var donut: some View {
+        AnalysisDonutChart(slices: slices, selected: selected, onSelect: onSelect)
+            .frame(
+                width: CGFloat(RecordListCardLayout.analysisDonutSide),
+                height: CGFloat(RecordListCardLayout.analysisDonutSide)
+            )
+    }
+
+    private var legend: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(slices) { slice in
+                Button {
+                    onSelect(selected == slice.sport ? nil : slice.sport)
+                } label: {
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(SkyTheme.Color.sport(slice.sport))
+                            .frame(width: 7, height: 7)
+                        Text(slice.sport.title)
+                            .font(.system(size: 11, weight: selected == slice.sport ? .semibold : .regular))
+                            .foregroundStyle(SkyTheme.Color.ink)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                        Spacer(minLength: 4)
+                        Text("\(Int((slice.share * 100).rounded()))%")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(SkyTheme.Color.secondary)
+                            .monospacedDigit()
+                    }
+                }
+                .buttonStyle(.plain)
+            }
+        }
     }
 }
 
@@ -696,9 +739,13 @@ struct AnalysisLoadCard: View {
                             .font(SkyTheme.Font.subheadline)
                             .fontWeight(.semibold)
                             .foregroundStyle(SkyTheme.Color.ink)
+                            .lineLimit(2)
+                            .minimumScaleFactor(0.8)
                         Text(load.recovery ?? AnalysisDashboard.missing)
                             .font(SkyTheme.Font.caption)
                             .foregroundStyle(SkyTheme.Color.secondary)
+                            .lineLimit(2)
+                            .minimumScaleFactor(0.8)
                     }
                 }
                 if load.daily.contains(where: { $0.value > 0 }) {

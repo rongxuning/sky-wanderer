@@ -56,6 +56,7 @@ struct AnalysisBoard: View {
     @State private var expandedLoad = true
     @State private var expandedRecords = true
     @State private var expandedCalendar = false
+    @State private var boardWidth: CGFloat = 0
 
     private var earliestWorkout: Date? {
         app.workouts.map(\.start).min()
@@ -145,21 +146,7 @@ struct AnalysisBoard: View {
                         expanded: expandedTrend,
                         onToggle: { expandedTrend.toggle() }
                     )
-                    HStack(alignment: .top, spacing: 10) {
-                        AnalysisSportMixCard(
-                            slices: mix,
-                            selected: selectedSport,
-                            onSelect: { selectedSport = $0 },
-                            expanded: expandedMix,
-                            onToggle: { expandedMix.toggle() }
-                        )
-                        AnalysisAbilityCard(
-                            report: ability,
-                            selected: $selectedAbility,
-                            expanded: expandedAbility,
-                            onToggle: { expandedAbility.toggle() }
-                        )
-                    }
+                    mixAndAbility
                     AnalysisPerformanceCard(
                         report: performance,
                         compare: $compareTarget,
@@ -180,10 +167,15 @@ struct AnalysisBoard: View {
                     )
                     calendarCard
                 }
-                .padding(.horizontal, SkyTheme.Spacing.screenInset)
+                .padding(.horizontal, CGFloat(RecordListCardLayout.analysisModuleHorizontalInset))
                 .padding(.top, 8)
                 .padding(.bottom, 96)
                 .frame(maxWidth: .infinity)
+                .onGeometryChange(for: CGFloat.self) { proxy in
+                    proxy.size.width
+                } action: { width in
+                    boardWidth = width
+                }
             }
             .scrollIndicators(.hidden)
             .scrollEdgeEffectStyle(.hard, for: .top)
@@ -328,6 +320,43 @@ struct AnalysisBoard: View {
             .presentationDragIndicator(.visible)
             .presentationBackground(SkyTheme.Color.background)
         }
+    }
+
+    private var mixAndAbility: some View {
+        let sideBySide = boardWidth == 0
+            || RecordListCardLayout.analysisPairFitsSideBySide(boardWidth: Double(boardWidth))
+        return Group {
+            if sideBySide {
+                HStack(alignment: .top, spacing: CGFloat(RecordListCardLayout.analysisPairGap)) {
+                    sportMixCard
+                    abilityCard
+                }
+            } else {
+                VStack(spacing: AnalysisBoardChrome.moduleGap) {
+                    sportMixCard
+                    abilityCard
+                }
+            }
+        }
+    }
+
+    private var sportMixCard: some View {
+        AnalysisSportMixCard(
+            slices: mix,
+            selected: selectedSport,
+            onSelect: { selectedSport = $0 },
+            expanded: expandedMix,
+            onToggle: { expandedMix.toggle() }
+        )
+    }
+
+    private var abilityCard: some View {
+        AnalysisAbilityCard(
+            report: ability,
+            selected: $selectedAbility,
+            expanded: expandedAbility,
+            onToggle: { expandedAbility.toggle() }
+        )
     }
 
     private var calendarCard: some View {
@@ -911,12 +940,16 @@ struct AnalysisRadarChart: View {
                         .font(SkyTheme.Font.caption)
                         .foregroundStyle(SkyTheme.Color.secondary)
                         .multilineTextAlignment(.center)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.5)
+                        .frame(width: frame.labelWidth(index))
                         .position(frame.label(index))
                         .onTapGesture { onSelect?(index) }
                         .accessibilityHidden(true)
                 }
             }
         }
+        .frame(maxWidth: .infinity)
         .frame(height: 220)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(summary)
@@ -992,11 +1025,13 @@ private enum AnalysisRadarDrawing {
 private struct AnalysisRadarFrame {
     var center: CGPoint
     var radius: CGFloat
+    var size: CGSize
 
     static func make(in size: CGSize) -> AnalysisRadarFrame {
         AnalysisRadarFrame(
             center: CGPoint(x: size.width / 2, y: size.height / 2),
-            radius: max(0, min(size.width, size.height) / 2 - 28)
+            radius: max(0, min(size.width, size.height) / 2 - 28),
+            size: size
         )
     }
 
@@ -1014,6 +1049,14 @@ private struct AnalysisRadarFrame {
             x: center.x + CGFloat(unit.x) * reach,
             y: center.y - CGFloat(unit.y) * reach
         )
+    }
+
+    /// Width that stays inside the chart. Side labels only have about 24pt
+    /// before they reach the card edge, so the text can shrink instead of spilling out.
+    func labelWidth(_ index: Int) -> CGFloat {
+        let point = label(index)
+        let edge = min(point.x, size.width - point.x)
+        return max(1, edge * 2)
     }
 }
 
@@ -1210,9 +1253,10 @@ private extension Array {
 
 private extension View {
     /// Full-bleed white module, matching record-detail `detailCard`: no side margin
-    /// or rounded frame. Content keeps `cardPadding` so text clears the screen edge.
+    /// or rounded frame. Content uses the record-list inset so text clears the screen edge.
     func analysisCardSurface() -> some View {
-        padding(SkyTheme.Spacing.cardPadding)
+        padding(.horizontal, CGFloat(RecordListCardLayout.analysisModuleContentInset))
+            .padding(.vertical, CGFloat(RecordListCardLayout.analysisModuleContentInsetVertical))
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(SkyTheme.Color.card)
     }

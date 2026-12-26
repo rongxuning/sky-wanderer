@@ -437,6 +437,38 @@ check(RecordListCardLayout.filterChipGap == 8, "legacy chip gap stays 8pt for ro
 check(RecordListCardLayout.filterChipPaddingH == 12, "legacy chip horizontal padding is 12pt")
 check(RecordListCardLayout.filterChipPaddingV == 7, "legacy chip vertical padding is 7pt")
 check(RecordListCardLayout.firstCardGap == 4, "first card sits 4pt below the header")
+check(
+    RecordListCardLayout.analysisModuleHorizontalInset == 0,
+    "analysis modules share the record-list card edge, got \(RecordListCardLayout.analysisModuleHorizontalInset)"
+)
+check(
+    RecordListCardLayout.analysisModuleContentInset == RecordListCardLayout.mapLeading,
+    "analysis module text uses the same 10pt inset as record-list content"
+)
+check(
+    RecordListCardLayout.analysisModuleContentInset == RecordListCardLayout.contentTrailing,
+    "analysis module trailing inset matches record-list content"
+)
+check(
+    RecordListCardLayout.analysisModuleContentInsetVertical == 16,
+    "analysis module vertical padding stays 16pt"
+)
+check(
+    !RecordListCardLayout.analysisPairFitsSideBySide(boardWidth: 320),
+    "320pt boards stack 运动结构 and 能力表现"
+)
+check(
+    RecordListCardLayout.analysisPairFitsSideBySide(boardWidth: 375),
+    "375pt boards keep 运动结构 and 能力表现 side by side"
+)
+check(
+    !RecordListCardLayout.analysisMixLegendFitsBesideDonut(cardWidth: 182),
+    "a half-width sport card stacks the legend under the donut"
+)
+check(
+    RecordListCardLayout.analysisMixLegendFitsBesideDonut(cardWidth: 320),
+    "a full-width sport card keeps the legend beside the donut"
+)
 check(RecordListCardLayout.monthSectionTop == 12, "in-list month top inset is half of section")
 check(RecordListCardLayout.monthSectionBottom == 8, "in-list month bottom inset matches the related gap")
 check(
