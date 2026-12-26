@@ -942,7 +942,6 @@ struct AnalysisRadarChart: View {
                         .multilineTextAlignment(.center)
                         .lineLimit(2)
                         .minimumScaleFactor(0.7)
-                        .frame(width: 44)
                         .position(frame.label(index))
                         .onTapGesture { onSelect?(index) }
                         .accessibilityHidden(true)
@@ -1025,14 +1024,11 @@ private enum AnalysisRadarDrawing {
 private struct AnalysisRadarFrame {
     var center: CGPoint
     var radius: CGFloat
-    var size: CGSize
 
     static func make(in size: CGSize) -> AnalysisRadarFrame {
-        let margin = min(28, max(20, min(size.width, size.height) * 0.2))
-        return AnalysisRadarFrame(
+        AnalysisRadarFrame(
             center: CGPoint(x: size.width / 2, y: size.height / 2),
-            radius: max(0, min(size.width, size.height) / 2 - margin),
-            size: size
+            radius: max(0, min(size.width, size.height) / 2 - 28)
         )
     }
 
@@ -1046,15 +1042,9 @@ private struct AnalysisRadarFrame {
     func label(_ index: Int) -> CGPoint {
         let unit = AnalysisRadarLayout.unitVertex(index: index)
         let reach = radius + 16
-        let raw = CGPoint(
+        return CGPoint(
             x: center.x + CGFloat(unit.x) * reach,
             y: center.y - CGFloat(unit.y) * reach
-        )
-        let insetX = min(22, size.width / 2)
-        let insetY = min(16, size.height / 2)
-        return CGPoint(
-            x: min(max(raw.x, insetX), max(insetX, size.width - insetX)),
-            y: min(max(raw.y, insetY), max(insetY, size.height - insetY))
         )
     }
 }
