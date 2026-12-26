@@ -9,12 +9,18 @@ final class WatchCompanionMirror: NSObject, ObservableObject {
     static let shared = WatchCompanionMirror()
 
     @Published private(set) var snapshot = PhoneWatchLiveSnapshot.idle()
+    /// Watch-started metrics until the phone snapshot takes over.
+    @Published private(set) var localLive = PhoneWatchLiveSnapshot.idle()
     @Published private(set) var userAvatar: UIImage?
     @Published private(set) var userName = ""
     @Published var showingPhoneWorkout = false
+    /// Bumps when the mirrored primary finishes so the watch live page can leave.
+    @Published private(set) var watchWorkoutEndedToken = 0
     /// Heart-rate zone profile from the phone (zone-only userInfo / message).
     /// WatchAppState applies this to the local store.
     @MainActor var onHeartRateZoneProfile: ((HeartRateZoneProfile) -> Void)?
+    /// Watch primary finished. Local list keeps a copy; Health was already written once.
+    @MainActor var onLocalWorkoutFinished: ((WorkoutRecord) -> Void)?
 
     /// Newest zone profile received before `onHeartRateZoneProfile` is installed.
     private var pendingHeartRateZoneProfile: HeartRateZoneProfile?
@@ -186,6 +192,25 @@ final class WatchCompanionMirror: NSObject, ObservableObject {
 
     func sendHealthPayload(_ data: Data) {
         sendToPhone([PhoneWatchHealthFinish.wcKey: data], alsoUpdateContext: true, sensorGeneration: nil, onSuccess: nil)
+    }
+
+    func noteLocalLive(_ next: PhoneWatchLiveSnapshot) {
+        localLive = next
+    }
+
+    func noteWatchWorkoutEnded() {
+        localLive = .idle()
+        watchWorkoutEndedToken += 1
+    }
+
+    /// Queued so the phone still gets the row if it was unreachable at finish.
+    func sendFinishedWorkout(_ finished: PhoneWatchFinishedWorkout) {
+        let payload = finished.message()
+        guard !payload.isEmpty, WCSession.isSupported() else { return }
+        let session = WCSession.default
+        guard session.activationState == .activated else { return }
+        _ = session.transferUserInfo(payload)
+        sendToPhone(payload, alsoUpdateContext: true, sensorGeneration: nil, onSuccess: nil)
     }
 
     private func sendToPhone(

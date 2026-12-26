@@ -904,6 +904,20 @@ final class LiveSession: ObservableObject {
     }
     #endif
 
+    /// Takes the mirror the phone held because the watch started the workout.
+    func adoptWatchStartedMirror() async {
+        #if os(iOS)
+        guard let mirrored = WatchMirrorGate.shared.takeWatchStartedMirror() else { return }
+        let heldPreference = preferWatchMetrics
+        // `joinRunningWatch` already prefers watch metrics. Adoption must still take this mirror.
+        preferWatchMetrics = false
+        let adopted = await takeOverMirrored(mirrored)
+        if !adopted {
+            preferWatchMetrics = heldPreference
+        }
+        #endif
+    }
+
     /// Phone was killed and came back while the watch was still recording.
     func joinRunningWatch(startedAt start: Date) {
         guard phase == .idle else { return }

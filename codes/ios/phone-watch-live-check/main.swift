@@ -213,6 +213,10 @@ check(
 )
 check(PhoneWatchSessionMark.sessionActive(phoneJoinedLive: false) == nil, "prewarm omits sessionActive")
 check(PhoneWatchSessionMark.sessionActive(phoneJoinedLive: true) == true, "GO marks the watch session live")
+check(
+    PhoneWatchSessionMark.sessionActive(phoneJoinedLive: false, watchInitiated: true) == true,
+    "a watch-started workout marks sessionActive before the phone joins"
+)
 
 check(
     WatchRemoteEndPolicy.decide(phoneJoinedLive: true, finishing: false, alreadySaved: false, explicitAbort: false) == .keep,
@@ -222,6 +226,46 @@ check(
     WatchRemoteEndPolicy.decide(phoneJoinedLive: false, finishing: false, alreadySaved: false, explicitAbort: false) == .discard,
     "prewarm cancel discards"
 )
+check(
+    WatchRemoteEndPolicy.decide(
+        phoneJoinedLive: false,
+        finishing: false,
+        alreadySaved: false,
+        explicitAbort: false,
+        watchInitiated: true
+    ) == .keep,
+    "watch-started workout stays if the phone never joined"
+)
+check(
+    PhoneWatchFinishCatchUp.shouldInsert(
+        liveSessionOpen: false,
+        closingHealthSession: false,
+        healthUUIDAlreadySaved: false,
+        matchingRecentWorkout: false
+    ),
+    "phone inserts a watch finish it never showed live"
+)
+check(
+    PhoneWatchFinishCatchUp.shouldInsert(
+        liveSessionOpen: true,
+        closingHealthSession: false,
+        healthUUIDAlreadySaved: false,
+        matchingRecentWorkout: false
+    ) == false,
+    "an open live session writes the watch finish itself"
+)
+let finished = PhoneWatchFinishedWorkout(
+    sportRaw: SportKind.outdoorRunning.rawValue,
+    start: 1_700_000_000,
+    end: 1_700_000_600,
+    distanceMeters: 2_000,
+    energyKilocalories: 140,
+    averageHeartRate: 150,
+    averageCadence: 170,
+    healthKitUUID: "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE",
+    route: [PhoneWatchCoord(lat: 31.24, lon: 121.49, alt: 12)]
+)
+check(PhoneWatchFinishedWorkout.parse(finished.message()) == finished, "watch finish catch-up round-trips")
 check(
     WatchRemoteEndPolicy.decide(phoneJoinedLive: true, finishing: false, alreadySaved: false, explicitAbort: true) == .discard,
     "explicit abort discards"

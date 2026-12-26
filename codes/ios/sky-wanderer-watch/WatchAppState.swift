@@ -34,6 +34,14 @@ final class WatchAppState: ObservableObject {
         mirror.onHeartRateZoneProfile = { [weak self] remote in
             self?.applyRemoteHeartRateZone(remote)
         }
+        mirror.onLocalWorkoutFinished = { [weak self] record in
+            guard let self else { return }
+            self.add(record)
+            if let healthID = record.healthKitUUID {
+                self.attachHealthKitWrite(workoutID: record.id, healthKitUUID: healthID)
+            }
+            Task { await self.importFromApple() }
+        }
         // A profile can arrive before this handler exists. Apply it on `self` here;
         // the closure's weak capture is not used until `init` has returned.
         if let pending = mirror.consumePendingHeartRateZoneProfile() {

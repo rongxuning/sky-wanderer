@@ -56,6 +56,8 @@ final class WatchLink: NSObject, WCSessionDelegate, PhoneWatchLiveSink {
     @MainActor var onUnownedWatchWorkout: ((PhoneWatchSensorPush.Reading) -> Void)?
     /// Watch ended the workout this phone was showing.
     @MainActor var onWatchWorkoutEnded: ((TimeInterval?) -> Void)?
+    /// Watch finished a primary. Used when this phone never opened the live session.
+    @MainActor var onWatchFinishedWorkout: ((PhoneWatchFinishedWorkout) -> Void)?
     /// Heart-rate zone profile from the watch (zone-only userInfo / message).
     @MainActor var onHeartRateZoneProfile: ((HeartRateZoneProfile) -> Void)?
     /// UUID the watch saved, delivered over WatchConnectivity when the mirror is already dead.
@@ -73,6 +75,18 @@ final class WatchLink: NSObject, WCSessionDelegate, PhoneWatchLiveSink {
         guard WCSession.isSupported() else { return false }
         let session = WCSession.default
         return session.activationState == .activated && session.isReachable
+    }
+
+    /// Phone launch: listen for a watch-started workout before the user opens GPS.
+    @MainActor
+    func activateAtLaunch() {
+        Task { @MainActor in
+            guard await self.activateIfNeeded() else { return }
+            let context = WCSession.default.receivedApplicationContext
+            if !context.isEmpty {
+                self.ingestWatchPayload(context)
+            }
+        }
     }
 
     func canLaunchWatchApp() async -> Bool {
@@ -236,6 +250,11 @@ final class WatchLink: NSObject, WCSessionDelegate, PhoneWatchLiveSink {
            let uuid = PhoneWatchHealthFinish.parseResult(data) {
             Task { @MainActor in
                 WatchLink.shared.deliverFinishUUID(uuid)
+            }
+        }
+        if let finished = PhoneWatchFinishedWorkout.parse(message) {
+            Task { @MainActor in
+                WatchLink.shared.onWatchFinishedWorkout?(finished)
             }
         }
         ingestGPSWarmup(message)
@@ -413,6 +432,10 @@ final class WatchMirrorGate {
     /// After the initial wait gives up, LiveSession can still adopt a late mirror
     /// instead of ending the watch workout that just arrived.
     var onLateMirror: ((HKWorkoutSession) -> Void)?
+    /// Unsolicited mirror from a watch-started workout. Not ended on arrival.
+    private var watchStartedMirror: HKWorkoutSession?
+    /// Live page is already open and can adopt a mirror that arrives after the first WC mark.
+    var onWatchStartedMirror: (() -> Void)?
 
     /// Starts `startWatchApp` during GPS (or GO). LiveSession joins via `awaitMirror`.
     func prewarm(_ sport: SportKind) {
@@ -580,14 +603,41 @@ final class WatchMirrorGate {
         }
     }
 
+    /// Hold mirrors as soon as the phone process starts. A watch-started workout
+    /// arrives without `startWatchApp`, and ending that session would drop the run.
+    func installLaunchHandler() {
+        AppleHealth.store.workoutSessionMirroringStartHandler = { session in
+            Task { @MainActor in
+                WatchMirrorGate.shared.receive(session)
+            }
+        }
+    }
+
+    /// Mirror held because the watch started the workout and the phone had not launched it.
+    func takeWatchStartedMirror() -> HKWorkoutSession? {
+        let session = watchStartedMirror
+        watchStartedMirror = nil
+        if let session {
+            adoptedSession = session
+            delivered = session
+        }
+        return session
+    }
+
     private func receive(_ session: HKWorkoutSession) {
-        if session === delivered || session === held || session === adoptedSession { return }
+        if session === delivered || session === held || session === adoptedSession || session === watchStartedMirror { return }
         if accept {
             if waiter != nil {
                 deliver(session)
             } else {
                 held = session
             }
+            return
+        }
+        // Phone did not launch this workout. Keep the mirror for the live page.
+        if inFlight == nil, onLateMirror == nil, adoptedSession == nil {
+            watchStartedMirror = session
+            onWatchStartedMirror?()
             return
         }
         handOffLate(session)

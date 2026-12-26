@@ -104,85 +104,68 @@ struct WatchTeamView: View {
 struct WatchLiveView: View {
     @EnvironmentObject private var app: WatchAppState
     @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var companion = WatchCompanionMirror.shared
     var sport: SportKind
-    @StateObject private var session: LiveSession
     @State private var started = false
-    @State private var routeWarning: String?
+    @State private var ending = false
+    @State private var startedAt = Date()
 
     init(sport: SportKind, teammates: [TeammateProfile]) {
         self.sport = sport
-        _session = StateObject(wrappedValue: LiveSession(
-            sport: sport,
-            plannedRoute: [],
-            teammates: teammates
-        ))
+        _ = teammates
     }
 
     var body: some View {
-        TabView {
-            WatchLiveMetricsPage(
-                sportTitle: sport.title,
-                elapsed: session.elapsed,
-                distanceMeters: session.distanceMeters,
-                paceSecPerKm: session.paceSecPerKm,
-                heartRate: session.heartRate,
-                cadence: session.cadence,
-                altitudeMeters: session.altitudeMeters,
-                paused: session.paused,
-                status: session.simulating ? "本地模拟" : (session.statusText.isEmpty ? nil : session.statusText),
-                onEnd: { Task { await end() } }
-            )
-            .background(CanvasBackground())
+        let live = companion.snapshot.active ? companion.snapshot : companion.localLive
+        TimelineView(.periodic(from: .now, by: 1)) { _ in
+            TabView {
+                WatchLiveMetricsPage(
+                    sportTitle: sport.title,
+                    elapsed: companion.snapshot.active ? live.elapsed : max(live.elapsed, Date().timeIntervalSince(startedAt)),
+                    distanceMeters: live.distanceMeters,
+                    paceSecPerKm: live.paceSecPerKm,
+                    heartRate: live.heartRate,
+                    cadence: live.cadence,
+                    altitudeMeters: live.altitudeMeters,
+                    paused: live.paused,
+                    status: companion.snapshot.active ? "手机同步" : nil,
+                    onEnd: { Task { await end() } }
+                )
+                .background(CanvasBackground())
+                .navigationBarBackButtonHidden(true)
+                WatchLiveMapPage(
+                    route: live.routePoints,
+                    kilometers: live.kilometerMarks,
+                    showsUser: live.userFix != nil,
+                    userFix: live.userFix,
+                    courseDegrees: live.courseDegrees,
+                    accuracyMeters: live.accuracyMeters,
+                    userName: app.database.accounts.first(where: { $0.retiredAt == nil })?.name ?? ""
+                )
+                .navigationBarBackButtonHidden(true)
+            }
+            .tabViewStyle(.verticalPage)
             .navigationBarBackButtonHidden(true)
-            WatchLiveMapPage(
-                route: session.route,
-                kilometers: session.kilometerMarks,
-                showsUser: !session.simulating,
-                userFix: session.userFix,
-                courseDegrees: session.courseDegrees,
-                accuracyMeters: session.accuracyMeters,
-                userName: app.database.accounts.first(where: { $0.retiredAt == nil })?.name ?? ""
-            )
-            .navigationBarBackButtonHidden(true)
-        }
-        .tabViewStyle(.verticalPage)
-        .navigationBarBackButtonHidden(true)
-        .task {
-            guard !started else { return }
-            started = true
-            await session.start()
-        }
-        .alert("路线没有写入健康", isPresented: Binding(
-            get: { routeWarning != nil },
-            set: { if !$0 { routeWarning = nil } }
-        )) {
-            Button("好") { dismiss() }
-        } message: {
-            Text(routeWarning ?? "")
+            .task {
+                guard !started else { return }
+                started = true
+                startedAt = Date()
+                WatchMirroredWorkout.shared.startFromWatch(sport)
+            }
+            .onChange(of: companion.watchWorkoutEndedToken) { _, token in
+                guard token > 0 else { return }
+                dismiss()
+            }
         }
     }
 
     private func end() async {
-        let record = session.stopLocal()
-        app.add(record)
-        app.markPendingHealthWrite(workoutID: record.id)
-        if let healthID = await session.commitHealthWrite() {
-            app.attachHealthKitWrite(workoutID: record.id, healthKitUUID: healthID)
-            var anchored = record
-            anchored.healthKitUUID = healthID
-            _ = await app.foldParallelHealthWorkouts(around: anchored)
-            await app.importFromApple()
-            if let latest = app.workouts.first(where: { $0.id == record.id }) {
-                _ = await app.foldParallelHealthWorkouts(around: latest)
-            }
-        } else {
-            session.abandonHealthWrite()
-            app.clearPendingHealthWrite(workoutID: record.id)
-        }
-        if let warning = session.routeSaveWarning {
-            routeWarning = warning
-        } else {
-            dismiss()
+        guard !ending else { return }
+        ending = true
+        await WatchMirroredWorkout.shared.finishFromWatch()
+        // Stay on the live page if the primary is still recording.
+        if companion.watchWorkoutEndedToken == 0 {
+            ending = false
         }
     }
 }
@@ -221,6 +204,10 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
     private var startedAt: Date?
     /// Phone has pushed a live snapshot, so this is past GO and not a prewarm.
     private var phoneJoinedLive = false
+    /// This primary was started on the watch, not by phone `startWatchApp`.
+    private var watchInitiated = false
+    /// Sport the watch user picked. HealthKit configuration cannot carry trail running.
+    private var watchSport: SportKind?
     /// Phone mirror died. The replacement session is local; finish comes over WC.
     private var mirrorDetached = false
     private var distanceOffset = 0.0
@@ -241,6 +228,29 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
     private var launchGeneration = 0
     private var joinedGeneration = 0
 
+    /// Watch 训练 tap. Builds the HealthKit primary, mirrors to the phone, and marks the session live.
+    @MainActor
+    func startFromWatch(_ sport: SportKind) {
+        guard session == nil, !beginInFlight else { return }
+        watchInitiated = true
+        watchSport = sport
+        let configuration = HKWorkoutConfiguration()
+        configuration.activityType = sport.hkActivity
+        configuration.locationType = sport.hkLocationType
+        start(configuration)
+    }
+
+    @MainActor
+    func finishFromWatch() async {
+        let points = WatchCompanionMirror.shared.routePoints()
+        await finishPrimary(
+            sport: watchSport ?? sportKind,
+            startPin: points.first,
+            hasRoute: points.count >= 2,
+            saveRoute: true
+        )
+    }
+
     @MainActor
     func start(_ configuration: HKWorkoutConfiguration) {
         if beginInFlight {
@@ -250,6 +260,10 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
         guard session == nil else { return }
         beginInFlight = true
         launchGeneration += 1
+        // Phone launch is a prewarm until GO. Watch start is already live.
+        if watchSport == nil {
+            watchInitiated = false
+        }
         // A new launch starts unjoined. A GO snapshot that arrives during this
         // begin is kept, because `notePhoneJoinedLive` stamps `joinedGeneration`.
         phoneJoinedLive = false
@@ -283,7 +297,7 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
         energyOffset = 0
         remoteEndGrace?.cancel()
         remoteEndGrace = nil
-        sportKind = SportKind.from(configuration)
+        sportKind = watchSport ?? SportKind.from(configuration)
         workoutConfiguration = configuration
         do {
             // Skip the permission sheet when share is already allowed so the
@@ -310,7 +324,7 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
             // blank icon in 健身「训练与练习」 even when 摘要 already has the App Icon.
             // The glyph itself is the watch App Icon; the phone reads the companion-settings size.
             // The route is not known yet. Finish stamps again with the phone's flag.
-            await stamp(builder, sport: SportKind.from(configuration), startPin: nil, hasRoute: true)
+            await stamp(builder, sport: sportKind, startPin: nil, hasRoute: true)
             // Warm sensors, then mirror before beginCollection so the phone
             // adopts this session without waiting on the collection handshake.
             session.prepare()
@@ -320,6 +334,8 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
                     // A late failure after the workout is underway is a dropped phone,
                     // not a reason to throw away the run.
                     guard let self, !self.collecting, !self.mirrorDetached else { return }
+                    // Watch-started runs keep recording when the phone is not there to mirror.
+                    if self.watchInitiated { return }
                     self.discard()
                 }
             }
@@ -341,6 +357,9 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
                 }
             }
             collecting = true
+            if watchInitiated {
+                publishJoinedSession()
+            }
         } catch {
             discard()
         }
@@ -362,6 +381,8 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
         phoneJoinedLive = false
         joinedGeneration = 0
         mirrorDetached = false
+        watchInitiated = false
+        watchSport = nil
         if !saved {
             savedHealthID = nil
             savedSession = nil
@@ -371,6 +392,7 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
         lastPushed = PhoneWatchSensorPush.Reading()
         WatchCompanionMirror.shared.endLiveLocation()
         WatchCompanionMirror.shared.apply(.idle())
+        WatchCompanionMirror.shared.noteWatchWorkoutEnded()
         // A saved primary must not be discarded — that deletes the one Health workout.
         // discardWorkout after the session has ended throws an exception the app cannot catch.
         if wasCollecting, !saved, let target {
@@ -422,7 +444,8 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
             phoneJoinedLive: phoneJoinedLive,
             finishing: finishing,
             alreadySaved: savedHealthID != nil,
-            explicitAbort: abortRequested
+            explicitAbort: abortRequested,
+            watchInitiated: watchInitiated
         )
         switch decision {
         case .finishInProgress:
@@ -442,7 +465,8 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
                     phoneJoinedLive: self.phoneJoinedLive,
                     finishing: self.finishing,
                     alreadySaved: self.savedHealthID != nil,
-                    explicitAbort: self.abortRequested
+                    explicitAbort: self.abortRequested,
+                    watchInitiated: self.watchInitiated
                 )
                 switch again {
                 case .keep:
@@ -620,6 +644,7 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
         push.sessionStartedAt = startedAt?.timeIntervalSince1970
         lastPushed = push
         WatchCompanionMirror.shared.pushSensors(push)
+        publishLocalLive(push)
     }
 
     @MainActor
@@ -665,11 +690,14 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
         phoneJoinedLive = false
         joinedGeneration = 0
         mirrorDetached = false
+        watchInitiated = false
+        watchSport = nil
         // Keep `savedHealthID` and `savedSession`. The phone's abort often arrives after
         // these live refs are gone, and it still needs the UUID resent.
         let endedAt = startedAt
         lastPushed = PhoneWatchSensorPush.Reading()
         WatchCompanionMirror.shared.endLiveLocation()
+        WatchCompanionMirror.shared.noteWatchWorkoutEnded()
         var ended = PhoneWatchSensorPush.Reading(sessionActive: false)
         ended.sessionStartedAt = endedAt?.timeIntervalSince1970
         ended.sessionSportRaw = sportKind.rawValue
@@ -763,7 +791,75 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
         }
         finishing = false
         sendFinished(uuid: id, session: session)
+        publishFinishedWorkout(healthID: id, workout: workout)
         clearSessionRefs()
+    }
+
+    /// Local watch row plus a catch-up payload. Health was already written once by this primary.
+    @MainActor
+    private func publishFinishedWorkout(healthID: String, workout: HKWorkout?) {
+        let start = startedAt ?? workout?.startDate ?? Date()
+        let end = workout?.endDate ?? Date()
+        let points = WatchCompanionMirror.shared.routePoints()
+        let distance = lastPushed.distance ?? workout?.totalDistance?.doubleValue(for: .meter()) ?? 0
+        let energy = lastPushed.energy
+            ?? workout?.totalEnergyBurned?.doubleValue(for: .kilocalorie())
+            ?? 0
+        let heart = lastPushed.heartRate ?? 0
+        let elapsed = max(1, end.timeIntervalSince(start))
+        let steps = lastPushed.steps ?? 0
+        let cadence = steps > 0 ? steps / (elapsed / 60) : 0
+        let finished = PhoneWatchFinishedWorkout(
+            sportRaw: sportKind.rawValue,
+            start: start.timeIntervalSince1970,
+            end: end.timeIntervalSince1970,
+            distanceMeters: distance,
+            energyKilocalories: energy,
+            averageHeartRate: heart,
+            averageCadence: cadence,
+            healthKitUUID: healthID,
+            route: PhoneWatchLiveSnapshot.compactRoute(points, limit: 80)
+        )
+        WatchCompanionMirror.shared.sendFinishedWorkout(finished)
+        WatchCompanionMirror.shared.onLocalWorkoutFinished?(finished.record())
+    }
+
+    @MainActor
+    private func publishLocalLive(_ reading: PhoneWatchSensorPush.Reading) {
+        let start = startedAt ?? Date()
+        let elapsed = max(0, Date().timeIntervalSince(start))
+        let distance = reading.distance ?? 0
+        let pace = distance > 1 ? elapsed / (distance / 1000) : 0
+        let steps = reading.steps ?? 0
+        let cadence = elapsed > 0 && steps > 0 ? steps / (elapsed / 60) : 0
+        let fix: GeoPoint?
+        if let latitude = reading.latitude, let longitude = reading.longitude {
+            fix = GeoPoint.valid(
+                latitude: latitude,
+                longitude: longitude,
+                altitude: reading.altitude ?? 0,
+                timestamp: nil
+            )
+        } else {
+            fix = nil
+        }
+        WatchCompanionMirror.shared.noteLocalLive(
+            PhoneWatchLiveSnapshot.from(
+                sport: sportKind,
+                elapsed: elapsed,
+                distanceMeters: distance,
+                paceSecPerKm: pace,
+                heartRate: reading.heartRate ?? 0,
+                cadence: cadence,
+                altitudeMeters: reading.altitude ?? 0,
+                paused: false,
+                userFix: fix,
+                courseDegrees: reading.courseDegrees,
+                accuracyMeters: reading.horizontalAccuracy,
+                route: WatchCompanionMirror.shared.routePoints(),
+                kilometers: []
+            )
+        )
     }
 
     /// WatchConnectivity delivery goes through the main-actor mirror.
@@ -837,7 +933,7 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
     func workoutSession(_ workoutSession: HKWorkoutSession, didFailWithError error: Error) {
         Task { @MainActor in
             guard workoutSession === self.session else { return }
-            if self.phoneJoinedLive {
+            if self.phoneJoinedLive || self.watchInitiated {
                 await self.continueAfterMirrorLoss(force: true)
                 return
             }
@@ -871,8 +967,11 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
             // Prewarm collects HR/GPS before GO. Marking that live made the phone
             // skip GO and open the workout screen on its own.
             let joined = self.phoneJoinedLive && self.joinedGeneration == self.launchGeneration
-            push.sessionActive = PhoneWatchSessionMark.sessionActive(phoneJoinedLive: joined)
-            if joined {
+            push.sessionActive = PhoneWatchSessionMark.sessionActive(
+                phoneJoinedLive: joined,
+                watchInitiated: self.watchInitiated
+            )
+            if joined || self.watchInitiated {
                 push.sessionSportRaw = self.sportKind.rawValue
                 push.sessionStartedAt = self.startedAt?.timeIntervalSince1970
             }
@@ -882,6 +981,9 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
             guard push != self.lastPushed else { return }
             self.lastPushed = push
             WatchCompanionMirror.shared.pushSensors(push, ackToken: ackToken)
+            if self.watchInitiated || joined {
+                self.publishLocalLive(push)
+            }
         }
     }
 

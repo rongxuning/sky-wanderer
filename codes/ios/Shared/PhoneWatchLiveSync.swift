@@ -402,11 +402,12 @@ enum PhoneWatchUnownedResume {
     }
 }
 
-/// Watch marks a mirrored workout live only after the phone has joined GO.
+/// Watch marks a mirrored workout live only after the phone has joined GO,
+/// or as soon as the watch itself started the workout.
 /// Prewarm may still push heart rate and GPS. Those samples omit `sessionActive`.
 enum PhoneWatchSessionMark {
-    static func sessionActive(phoneJoinedLive: Bool) -> Bool? {
-        phoneJoinedLive ? true : nil
+    static func sessionActive(phoneJoinedLive: Bool, watchInitiated: Bool = false) -> Bool? {
+        (phoneJoinedLive || watchInitiated) ? true : nil
     }
 }
 
@@ -426,11 +427,130 @@ enum WatchRemoteEndPolicy {
         phoneJoinedLive: Bool,
         finishing: Bool,
         alreadySaved: Bool,
-        explicitAbort: Bool
+        explicitAbort: Bool,
+        watchInitiated: Bool = false
     ) -> Decision {
         if finishing || alreadySaved { return .finishInProgress }
-        if explicitAbort || !phoneJoinedLive { return .discard }
+        if explicitAbort { return .discard }
+        // A watch-started run is already the live workout. The phone may never join.
+        if !phoneJoinedLive && !watchInitiated { return .discard }
         return .keep
+    }
+}
+
+/// Watch finished a workout the phone may not have been showing.
+/// The phone inserts this through the same local write path as a phone-ended session.
+struct PhoneWatchFinishedWorkout: Equatable {
+    static let wcKey = "sky.watch.done.v1"
+
+    var sportRaw: String
+    var start: TimeInterval
+    var end: TimeInterval
+    var distanceMeters: Double
+    var energyKilocalories: Double
+    var averageHeartRate: Double
+    var averageCadence: Double
+    var healthKitUUID: String
+    var route: [PhoneWatchCoord]
+
+    var sport: SportKind {
+        SportKind(rawValue: sportRaw) ?? .outdoorRunning
+    }
+
+    func message() -> [String: Any] {
+        let body: [String: Any] = [
+            "sport": sportRaw,
+            "start": start,
+            "end": end,
+            "distance": distanceMeters,
+            "energy": energyKilocalories,
+            "hr": averageHeartRate,
+            "cadence": averageCadence,
+            "uuid": healthKitUUID,
+            "route": route.map { [$0.lat, $0.lon, $0.alt] }
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: body) else { return [:] }
+        return [Self.wcKey: data]
+    }
+
+    static func parse(_ dictionary: [String: Any]) -> PhoneWatchFinishedWorkout? {
+        guard let data = dictionary[wcKey] as? Data,
+              let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        let uuid = (body["uuid"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !uuid.isEmpty,
+              let start = number(body["start"]), start > 0,
+              let end = number(body["end"]), end >= start else { return nil }
+        let rawRoute = body["route"] as? [Any] ?? []
+        let route = rawRoute.compactMap { item -> PhoneWatchCoord? in
+            guard let sample = item as? [Any], sample.count >= 2,
+                  let lat = number(sample[0]), let lon = number(sample[1]) else { return nil }
+            let alt = sample.count > 2 ? (number(sample[2]) ?? 0) : 0
+            return PhoneWatchCoord(lat: lat, lon: lon, alt: alt)
+        }
+        return PhoneWatchFinishedWorkout(
+            sportRaw: body["sport"] as? String ?? SportKind.outdoorRunning.rawValue,
+            start: start,
+            end: end,
+            distanceMeters: max(0, number(body["distance"]) ?? 0),
+            energyKilocalories: max(0, number(body["energy"]) ?? 0),
+            averageHeartRate: max(0, number(body["hr"]) ?? 0),
+            averageCadence: max(0, number(body["cadence"]) ?? 0),
+            healthKitUUID: uuid,
+            route: route
+        )
+    }
+
+    func record() -> WorkoutRecord {
+        let started = Date(timeIntervalSince1970: start)
+        let ended = Date(timeIntervalSince1970: end)
+        let points = route.map {
+            GeoPoint(latitude: $0.lat, longitude: $0.lon, altitude: $0.alt, timestamp: nil)
+        }
+        return WorkoutRecord(
+            id: UUID(),
+            sport: sport,
+            start: started,
+            end: ended,
+            distanceMeters: distanceMeters,
+            energyKilocalories: energyKilocalories,
+            averageHeartRate: averageHeartRate,
+            averageCadence: averageCadence,
+            elevationGainMeters: 0,
+            route: points,
+            splits: [],
+            heartRate: [],
+            cadenceSeries: [],
+            paceSeries: [],
+            stride: [],
+            elevation: [],
+            groundContact: [],
+            power: [],
+            origin: .apple,
+            healthKitUUID: healthKitUUID,
+            trainingDurationSeconds: max(0, end - start)
+        )
+    }
+
+    private static func number(_ value: Any?) -> Double? {
+        if let number = value as? Double, number.isFinite { return number }
+        if let number = value as? Int { return Double(number) }
+        if let number = value as? NSNumber { return number.doubleValue }
+        return nil
+    }
+}
+
+/// Phone already owns the write when a live session is open or Health is still closing.
+/// A matching Health id, or the same sport starting within a few seconds, is that same workout.
+enum PhoneWatchFinishCatchUp {
+    static func shouldInsert(
+        liveSessionOpen: Bool,
+        closingHealthSession: Bool,
+        healthUUIDAlreadySaved: Bool,
+        matchingRecentWorkout: Bool
+    ) -> Bool {
+        if liveSessionOpen || closingHealthSession { return false }
+        if healthUUIDAlreadySaved || matchingRecentWorkout { return false }
+        return true
     }
 }
 
