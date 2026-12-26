@@ -63,6 +63,9 @@ enum RecordListCardLayout {
     /// Gap between the sticky header and the first scroll-area card.
     /// Shared by records, analysis, and routes.
     static let firstCardGap = 4.0
+    /// Analysis modules sit on the same left and right edge as record-list cards.
+    /// Record cards have no outer side margin, so this inset is 0.
+    static let analysisModuleHorizontalInset = 0.0
     /// Analysis 周/月/年/总 capsule cell (fits inside `headerBarHeight`).
     static let analysisPeriodCell = 28.0
     /// Label inside each analysis period cell.

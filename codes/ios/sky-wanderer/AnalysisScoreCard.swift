@@ -180,7 +180,7 @@ struct AnalysisBoard: View {
                     )
                     calendarCard
                 }
-                .padding(.horizontal, SkyTheme.Spacing.screenInset)
+                .padding(.horizontal, CGFloat(RecordListCardLayout.analysisModuleHorizontalInset))
                 .padding(.top, 8)
                 .padding(.bottom, 96)
                 .frame(maxWidth: .infinity)
