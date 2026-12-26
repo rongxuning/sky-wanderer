@@ -91,6 +91,44 @@ enum RecordListCardLayout {
         let inner = cardWidth - analysisModuleContentInset * 2
         return inner >= analysisDonutSide + analysisMixSideGap + analysisMixLegendMinimumWidth
     }
+    /// Overview grid. Four equal columns, matching the current 4×3 board.
+    static let analysisOverviewColumns = 4.0
+    static let analysisOverviewColumnGap = 8.0
+    /// 平均心率 icon, value, unit, and caption. Every overview cell uses these.
+    static let analysisOverviewIconSize = 11.0
+    static let analysisOverviewIconGap = 3.0
+    static let analysisOverviewValueFont = 15.0
+    static let analysisOverviewUnitFont = 9.0
+    static let analysisOverviewTitleFont = 10.0
+    /// Longest 总时长 the overview must show without shrinking one cell alone.
+    static let analysisOverviewDurationSample = "999:00:00"
+    /// Bold tabular digit width as a fraction of the value font size.
+    static let analysisOverviewDigitWidthFactor = 0.62
+    /// Gap between 训练趋势 and 对比.
+    static let analysisTrendTitleGap = 6.0
+    /// The selected point is drawn on the chart. The footer keeps 平均 and 峰值 only.
+    static let analysisTrendShowsSelectedBelowChart = false
+
+    static func analysisOverviewCellWidth(boardWidth: Double) -> Double {
+        let inner = boardWidth - analysisModuleContentInset * 2
+        let gaps = analysisOverviewColumnGap * (analysisOverviewColumns - 1)
+        return max(0, (inner - gaps) / analysisOverviewColumns)
+    }
+
+    /// One value size for every overview metric. Stays at the 平均心率 15pt
+    /// when `999:00:00` fits beside the icon; otherwise every value uses the
+    /// largest size that still fits that clock.
+    static func analysisOverviewValueFontSize(boardWidth: Double) -> Double {
+        let cell = analysisOverviewCellWidth(boardWidth: boardWidth)
+        let available = cell - analysisOverviewIconSize - analysisOverviewIconGap
+        let chars = Double(analysisOverviewDurationSample.count)
+        let natural = analysisOverviewValueFont * analysisOverviewDigitWidthFactor * chars
+        if natural <= available { return analysisOverviewValueFont }
+        guard chars > 0, analysisOverviewDigitWidthFactor > 0, available > 0 else {
+            return analysisOverviewValueFont
+        }
+        return available / (analysisOverviewDigitWidthFactor * chars)
+    }
     /// Analysis 周/月/年/总 capsule cell (fits inside `headerBarHeight`).
     static let analysisPeriodCell = 28.0
     /// Label inside each analysis period cell.

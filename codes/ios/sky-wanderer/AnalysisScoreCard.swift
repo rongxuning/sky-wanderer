@@ -137,7 +137,7 @@ struct AnalysisBoard: View {
             periodHeader
             ScrollView {
                 VStack(spacing: AnalysisBoardChrome.moduleGap) {
-                    AnalysisOverviewRow(overview: overview)
+                    AnalysisOverviewRow(overview: overview, boardWidth: boardWidth)
                     AnalysisTrendCard(
                         series: trend,
                         metric: $trendMetric,
@@ -251,6 +251,24 @@ struct AnalysisBoard: View {
             .buttonStyle(.plain)
             .accessibilityLabel(periodTitle)
             .accessibilityHint("选择日期")
+            if AnalysisPeriodAnchor.showsTodayButton(
+                window: window,
+                anchor: periodAnchor,
+                earliestWorkout: earliestWorkout
+            ) {
+                Button {
+                    periodAnchor = Date()
+                } label: {
+                    Text("今天")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(SkyTheme.Color.ink)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(SkyTheme.Color.card, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("回到今天所在的周期")
+            }
             Button {
                 page(by: 1)
             } label: {

@@ -22,7 +22,7 @@ struct AnalysisModuleHeader: View {
     var trailing: AnyView? = nil
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 0) {
             RoundedRectangle(cornerRadius: 2, style: .continuous)
                 .fill(SkyTheme.Color.primary)
                 .frame(width: 4, height: 14)
@@ -31,8 +31,12 @@ struct AnalysisModuleHeader: View {
                 .foregroundStyle(SkyTheme.Color.ink)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
+                .padding(.leading, 8)
+            if let trailing {
+                trailing
+                    .padding(.leading, CGFloat(RecordListCardLayout.analysisTrendTitleGap))
+            }
             Spacer(minLength: 8)
-            if let trailing { trailing }
             Button(action: onToggle) {
                 Image(systemName: expanded ? "chevron.up" : "chevron.down")
                     .font(.system(size: 12, weight: .semibold))
@@ -77,8 +81,17 @@ struct AnalysisDeltaLabel: View {
 
 struct AnalysisOverviewRow: View {
     var overview: AnalysisOverview
+    var boardWidth: CGFloat
 
-    private let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 4)
+    private let columns = Array(
+        repeating: GridItem(.flexible(), spacing: CGFloat(RecordListCardLayout.analysisOverviewColumnGap)),
+        count: Int(RecordListCardLayout.analysisOverviewColumns)
+    )
+
+    private var valueSize: CGFloat {
+        let width = boardWidth > 1 ? Double(boardWidth) : 375
+        return CGFloat(RecordListCardLayout.analysisOverviewValueFontSize(boardWidth: width))
+    }
 
     var body: some View {
         LazyVGrid(columns: columns, alignment: .leading, spacing: 12) {
@@ -105,29 +118,29 @@ struct AnalysisOverviewRow: View {
         unit: String,
         title: String
     ) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(alignment: .firstTextBaseline, spacing: 3) {
+        let iconSide = CGFloat(RecordListCardLayout.analysisOverviewIconSize)
+        return VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .firstTextBaseline, spacing: CGFloat(RecordListCardLayout.analysisOverviewIconGap)) {
                 Image(systemName: icon)
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.system(size: iconSide, weight: .semibold))
                     .foregroundStyle(tint)
+                    .frame(width: iconSide + 1, height: iconSide + 1)
                 Text(value)
-                    .font(.system(size: 15, weight: .bold))
+                    .font(.system(size: valueSize, weight: .bold))
                     .foregroundStyle(SkyTheme.Color.ink)
                     .monospacedDigit()
                     .lineLimit(1)
-                    .minimumScaleFactor(0.55)
                 if !unit.isEmpty, value != "—" {
                     Text(unit)
-                        .font(.system(size: 9, weight: .semibold))
+                        .font(.system(size: CGFloat(RecordListCardLayout.analysisOverviewUnitFont), weight: .semibold))
                         .foregroundStyle(SkyTheme.Color.secondary)
                         .lineLimit(1)
                 }
             }
             Text(title)
-                .font(.system(size: 10))
+                .font(.system(size: CGFloat(RecordListCardLayout.analysisOverviewTitleFont)))
                 .foregroundStyle(SkyTheme.Color.secondary)
                 .lineLimit(1)
-                .minimumScaleFactor(0.7)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
@@ -227,15 +240,11 @@ struct AnalysisTrendCard: View {
     }
 
     private var footer: some View {
-        HStack {
+        HStack(spacing: 8) {
             Text("平均 \(format(series.average))")
-            Spacer()
+                .frame(maxWidth: .infinity, alignment: .leading)
             Text("峰值 \(format(series.peak))")
-            if let selectedIndex, series.points.indices.contains(selectedIndex) {
-                Spacer()
-                Text(format(series.points[selectedIndex].value))
-                    .foregroundStyle(SkyTheme.Color.primary)
-            }
+                .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .font(SkyTheme.Font.caption)
         .foregroundStyle(SkyTheme.Color.secondary)

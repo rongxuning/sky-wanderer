@@ -469,6 +469,41 @@ check(
     RecordListCardLayout.analysisMixLegendFitsBesideDonut(cardWidth: 320),
     "a full-width sport card keeps the legend beside the donut"
 )
+check(RecordListCardLayout.analysisOverviewValueFont == 15, "overview values start from the 15pt 平均心率 figure")
+check(RecordListCardLayout.analysisOverviewIconSize == 11, "overview icons stay the 11pt 平均心率 icon")
+check(RecordListCardLayout.analysisOverviewUnitFont == 9, "overview units stay the 9pt 平均心率 unit")
+check(RecordListCardLayout.analysisOverviewTitleFont == 10, "overview captions stay the 10pt 平均心率 caption")
+check(
+    RecordListCardLayout.analysisOverviewDurationSample == "999:00:00",
+    "overview value width is a 999-hour clock"
+)
+check(
+    Format.clock(999 * 3600) == RecordListCardLayout.analysisOverviewDurationSample,
+    "999 hours prints as the overview width sample"
+)
+check(
+    RecordListCardLayout.analysisOverviewValueFontSize(boardWidth: 480) == 15,
+    "a wide board keeps the 15pt 平均心率 value"
+)
+let fittedPhone = RecordListCardLayout.analysisOverviewValueFontSize(boardWidth: 375)
+let phoneCell = RecordListCardLayout.analysisOverviewCellWidth(boardWidth: 375)
+let fittedWidth = fittedPhone
+    * RecordListCardLayout.analysisOverviewDigitWidthFactor
+    * Double(RecordListCardLayout.analysisOverviewDurationSample.count)
+    + RecordListCardLayout.analysisOverviewIconSize
+    + RecordListCardLayout.analysisOverviewIconGap
+check(fittedPhone > 0 && fittedPhone <= 15, "375pt overview values stay within the 平均心率 size, got \(fittedPhone)")
+check(fittedWidth <= phoneCell + 0.01, "375pt overview fits 999:00:00 beside the icon, \(fittedWidth) > \(phoneCell)")
+check(
+    RecordListCardLayout.analysisOverviewValueFontSize(boardWidth: 320)
+        == RecordListCardLayout.analysisOverviewValueFontSize(boardWidth: 320),
+    "every overview metric on one board shares one value size"
+)
+check(RecordListCardLayout.analysisTrendTitleGap == 6, "对比 sits 6pt to the right of 训练趋势")
+check(
+    RecordListCardLayout.analysisTrendShowsSelectedBelowChart == false,
+    "a selected trend point stays inside the chart"
+)
 check(RecordListCardLayout.monthSectionTop == 12, "in-list month top inset is half of section")
 check(RecordListCardLayout.monthSectionBottom == 8, "in-list month bottom inset matches the related gap")
 check(

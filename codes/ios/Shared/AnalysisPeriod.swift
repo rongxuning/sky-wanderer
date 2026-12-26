@@ -83,6 +83,51 @@ enum AnalysisPeriodAnchor {
         }
     }
 
+    /// True when `date` falls inside the period shown for `window` and `anchor`.
+    /// 总 runs from the earliest workout, or `anchor` when there is none, through the end of `now`.
+    static func contains(
+        window: StatsWindow,
+        anchor: Date,
+        date: Date,
+        earliestWorkout: Date? = nil,
+        now: Date = Date(),
+        calendar: Calendar = AnalysisPeriodCalendar.shanghai
+    ) -> Bool {
+        switch window {
+        case .week:
+            let start = AnalysisCalendarLayout.startOfWeek(containing: anchor, calendar: calendar)
+            let end = calendar.date(byAdding: .day, value: 7, to: start) ?? start
+            return date >= start && date < end
+        case .month:
+            return calendar.isDate(anchor, equalTo: date, toGranularity: .month)
+        case .year:
+            return calendar.isDate(anchor, equalTo: date, toGranularity: .year)
+        case .all:
+            let start = calendar.startOfDay(for: earliestWorkout ?? anchor)
+            let end = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now)) ?? now
+            return date >= start && date < end
+        }
+    }
+
+    /// 今天 appears only when the visible period does not already contain today.
+    /// 总 always runs through today, so the button stays hidden there.
+    static func showsTodayButton(
+        window: StatsWindow,
+        anchor: Date,
+        earliestWorkout: Date? = nil,
+        now: Date = Date(),
+        calendar: Calendar = AnalysisPeriodCalendar.shanghai
+    ) -> Bool {
+        !contains(
+            window: window,
+            anchor: anchor,
+            date: now,
+            earliestWorkout: earliestWorkout,
+            now: now,
+            calendar: calendar
+        )
+    }
+
     /// Header chevrons. Week / month match `shift`. Year moves one calendar year.
     /// 总 has no neighbor period.
     static func page(
