@@ -200,6 +200,7 @@ final class WatchCompanionMirror: NSObject, ObservableObject {
 
     func noteWatchWorkoutEnded() {
         localLive = .idle()
+        WatchLiveHistory.shared.reset()
         watchWorkoutEndedToken += 1
     }
 
@@ -265,6 +266,7 @@ final class WatchCompanionMirror: NSObject, ObservableObject {
             showingPhoneWorkout = false
             userAvatar = nil
             userName = ""
+            WatchLiveHistory.shared.reset()
         }
     }
 

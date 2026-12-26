@@ -26,8 +26,7 @@ struct WatchLiveSessionPage: View {
     var userAvatar: UIImage? = nil
     var onEnd: (() -> Void)? = nil
 
-    @State private var expanded = false
-    @State private var samples: [WatchLiveSample] = []
+    @ObservedObject private var history = WatchLiveHistory.shared
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
@@ -64,44 +63,44 @@ struct WatchLiveSessionPage: View {
                 .frame(maxWidth: .infinity)
                 .padding(.top, 6)
                 .contentShape(Rectangle())
-                .onTapGesture { expanded.toggle() }
+                .onTapGesture { history.expanded.toggle() }
                 .gesture(sheetDrag)
             header
             heroes(elapsed: elapsed)
                 .contentShape(Rectangle())
-                .onTapGesture { expanded.toggle() }
+                .onTapGesture { history.expanded.toggle() }
                 .gesture(sheetDrag)
-            if expanded {
+            if history.expanded {
                 ScrollView {
                     VStack(spacing: 6) {
                         chartCard(
                             title: "心率",
                             value: Format.integer(heartRate),
                             color: WatchRecordChrome.solar,
-                            points: samples.map(\.heartRate),
+                            points: history.samples.map(\.heartRate),
                             emphasized: true
                         )
                         chartCard(
                             title: "步频",
                             value: Format.integer(cadence),
                             color: WatchRecordChrome.accent,
-                            points: samples.map(\.cadence),
+                            points: history.samples.map(\.cadence),
                             emphasized: false
                         )
                         chartCard(
                             title: "配速",
                             value: Format.pace(paceSecPerKm),
                             color: WatchRecordChrome.accent,
-                            points: samples.map(\.paceSecPerKm),
+                            points: history.samples.map(\.paceSecPerKm),
                             emphasized: false
                         )
                         chartCard(
                             title: "海拔 / 爬升",
                             value: "\(altitudeText) · \(climbText)",
                             color: Color(red: 34 / 255, green: 197 / 255, blue: 94 / 255),
-                            points: samples.map(\.altitudeMeters),
+                            points: history.samples.map(\.altitudeMeters),
                             emphasized: false,
-                            skipNonPositive: false
+                            plotMissingAltitude: true
                         )
                     }
                     .padding(.bottom, 8)
@@ -115,13 +114,13 @@ struct WatchLiveSessionPage: View {
                     .padding(.bottom, 8)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
-                    .onTapGesture { expanded.toggle() }
+                    .onTapGesture { history.expanded.toggle() }
                     .gesture(sheetDrag)
             }
         }
         .padding(.horizontal, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .frame(maxHeight: expanded ? .infinity : nil, alignment: .top)
+        .frame(maxHeight: history.expanded ? .infinity : nil, alignment: .top)
         .background(WatchRecordChrome.canvas)
     }
 
@@ -175,7 +174,7 @@ struct WatchLiveSessionPage: View {
     }
 
     private var climbText: String {
-        let climb = WatchLiveSample.climbMeters(samples)
+        let climb = history.climbMeters
         guard climb > 0.5 else { return "—" }
         return String(Int(climb.rounded()))
     }
@@ -184,9 +183,9 @@ struct WatchLiveSessionPage: View {
         DragGesture(minimumDistance: 16)
             .onEnded { value in
                 if value.translation.height < -20 {
-                    expanded = true
+                    history.expanded = true
                 } else if value.translation.height > 20 {
-                    expanded = false
+                    history.expanded = false
                 }
             }
     }
@@ -212,7 +211,8 @@ struct WatchLiveSessionPage: View {
         color: Color,
         points: [Double],
         emphasized: Bool,
-        skipNonPositive: Bool = true
+        skipNonPositive: Bool = true,
+        plotMissingAltitude: Bool = false
     ) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(alignment: .firstTextBaseline) {
@@ -227,7 +227,12 @@ struct WatchLiveSessionPage: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
             }
-            WatchLiveSparkline(values: points, color: color, skipNonPositive: skipNonPositive)
+            WatchLiveSparkline(
+                values: points,
+                color: color,
+                skipNonPositive: skipNonPositive,
+                plotMissingAltitude: plotMissingAltitude
+            )
                 .frame(height: 22)
         }
         .padding(.horizontal, 8)
@@ -240,14 +245,42 @@ struct WatchLiveSessionPage: View {
     }
 
     private func noteSample(elapsed: TimeInterval) {
-        let next = WatchLiveSample(
-            elapsed: elapsed,
-            heartRate: heartRate,
-            cadence: cadence,
-            paceSecPerKm: paceSecPerKm,
-            altitudeMeters: altitudeMeters
+        history.note(
+            WatchLiveSample(
+                elapsed: elapsed,
+                heartRate: heartRate,
+                cadence: cadence,
+                paceSecPerKm: paceSecPerKm,
+                altitudeMeters: altitudeMeters
+            )
         )
-        if let last = samples.last, abs(last.elapsed - next.elapsed) < 0.8 {
+    }
+}
+
+/// Shared across the watch-started page and the phone live cover, so a handoff keeps charts and climb.
+@MainActor
+final class WatchLiveHistory: ObservableObject {
+    static let shared = WatchLiveHistory()
+
+    @Published private(set) var samples: [WatchLiveSample] = []
+    @Published private(set) var climbMeters: Double = 0
+    @Published var expanded = false
+
+    private var climbAnchor: Double?
+
+    func reset() {
+        samples = []
+        climbMeters = 0
+        expanded = false
+        climbAnchor = nil
+    }
+
+    func note(_ next: WatchLiveSample) {
+        noteClimb(next.altitudeMeters)
+        // Bucket by whole seconds. Replacing on every subsecond update would
+        // keep moving the last timestamp forward and never append a new point.
+        let bucket = floor(next.elapsed)
+        if let last = samples.last, floor(last.elapsed) == bucket {
             samples[samples.count - 1] = next
             return
         }
@@ -256,47 +289,47 @@ struct WatchLiveSessionPage: View {
             samples.removeFirst(samples.count - 240)
         }
     }
+
+    /// Climb stays cumulative after the chart buffer drops older samples.
+    private func noteClimb(_ altitude: Double) {
+        guard altitude.isFinite, abs(altitude) > 0.05 else { return }
+        guard let previous = climbAnchor else {
+            climbAnchor = altitude
+            return
+        }
+        let delta = altitude - previous
+        if delta >= 1 {
+            climbMeters += delta
+            climbAnchor = altitude
+        } else if delta <= -1 {
+            climbAnchor = altitude
+        }
+    }
 }
 
-private struct WatchLiveSample: Equatable {
+struct WatchLiveSample: Equatable {
     var elapsed: TimeInterval
     var heartRate: Double
     var cadence: Double
     var paceSecPerKm: Double
     var altitudeMeters: Double
-
-    /// Positive altitude steps of at least 1 m. Smaller GPS wander stays out of climb.
-    static func climbMeters(_ samples: [WatchLiveSample]) -> Double {
-        var gain = 0.0
-        var anchor: Double?
-        for sample in samples {
-            let altitude = sample.altitudeMeters
-            guard altitude.isFinite, abs(altitude) > 0.05 else { continue }
-            guard let previous = anchor else {
-                anchor = altitude
-                continue
-            }
-            let delta = altitude - previous
-            if delta >= 1 {
-                gain += delta
-                anchor = altitude
-            } else if delta <= -1 {
-                anchor = altitude
-            }
-        }
-        return gain
-    }
 }
 
 private struct WatchLiveSparkline: View {
     var values: [Double]
     var color: Color
     var skipNonPositive: Bool = true
+    /// Live altitude is stored as 0 when there is no reading. Near-zero is missing, not a drop to sea level.
+    var plotMissingAltitude: Bool = false
 
     private var plot: [(offset: Int, value: Double)] {
         let usable = values.enumerated().compactMap { index, value -> (Int, Double)? in
             guard value.isFinite else { return nil }
-            if skipNonPositive, value <= 0 { return nil }
+            if plotMissingAltitude {
+                guard abs(value) > 0.05 else { return nil }
+            } else if skipNonPositive, value <= 0 {
+                return nil
+            }
             return (index, value)
         }
         guard usable.count >= 2 else { return [] }

@@ -207,6 +207,7 @@ final class WatchMirroredWorkout: NSObject, HKWorkoutSessionDelegate, HKLiveWork
         }
         guard session == nil else { return }
         beginInFlight = true
+        WatchLiveHistory.shared.reset()
         launchGeneration += 1
         // Phone launch is a prewarm until GO. Watch start is already live.
         if watchSport == nil {
