@@ -1,7 +1,7 @@
 import Charts
 import SwiftUI
 
-private enum WatchRecordChrome {
+enum WatchRecordChrome {
     static let canvas = Color.black
     static let card = Color(red: 19 / 255, green: 23 / 255, blue: 30 / 255)
     static let cardBorder = Color.white.opacity(0.10)

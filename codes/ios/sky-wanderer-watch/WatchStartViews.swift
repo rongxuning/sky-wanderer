@@ -189,18 +189,43 @@ private struct WatchStartSettingSheet: View {
     }
 
     private var routeList: some View {
-        List {
-            if app.routes.isEmpty {
-                Text("还没有路线")
-                    .foregroundStyle(.secondary)
-            } else {
-                ForEach(app.routes) { route in
-                    NavigationLink(route.name) {
-                        WatchRouteDetailView(route: route)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 8) {
+                if app.routes.isEmpty {
+                    Text("还没有路线")
+                        .font(.system(size: 13, weight: .semibold, design: .rounded))
+                        .foregroundStyle(WatchRecordChrome.muted)
+                } else {
+                    ForEach(Array(app.routes.enumerated()), id: \.element.id) { index, route in
+                        NavigationLink {
+                            WatchRouteDetailView(route: route)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(route.name)
+                                    .font(.system(size: 16, weight: .heavy, design: .rounded))
+                                    .foregroundStyle(WatchRecordChrome.ink)
+                                    .lineLimit(1)
+                                Text(WatchRouteCopy.listMetrics(route))
+                                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                                    .foregroundStyle(WatchRecordChrome.muted)
+                                    .monospacedDigit()
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 8)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(WatchRecordChrome.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .stroke(index == 0 ? WatchRecordChrome.accent : WatchRecordChrome.cardBorder, lineWidth: index == 0 ? 1.5 : 1)
+                            )
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
             }
+            .padding(.horizontal, 2)
         }
+        .background(WatchRecordChrome.canvas)
     }
 
     private var zoneList: some View {
