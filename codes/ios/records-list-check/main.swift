@@ -499,11 +499,102 @@ let fittedWidth = fittedPhone
     + RecordListCardLayout.analysisOverviewIconGap
 check(fittedPhone > 0 && fittedPhone <= 15, "375pt overview values stay within the 平均心率 size, got \(fittedPhone)")
 check(fittedWidth <= phoneCell + 0.01, "375pt overview fits 999:00:00 beside the icon, \(fittedWidth) > \(phoneCell)")
+check(Format.clock(1000 * 3600) == "1000:00:00", "1000 hours prints one digit past the 999-hour sample")
+let thousandHourSize = RecordListCardLayout.analysisOverviewValueFontSize(
+    boardWidth: 375,
+    samples: [("1000:00:00", "")]
+)
+let thousandHourWidth = RecordListCardLayout.analysisOverviewValueLeading
+    + thousandHourSize * RecordListCardLayout.analysisOverviewDigitWidthFactor * 10
+check(
+    thousandHourWidth <= phoneCell + 0.01,
+    "375pt overview fits a 1000-hour clock, \(thousandHourWidth) > \(phoneCell)"
+)
+let unitSize = RecordListCardLayout.analysisOverviewValueFontSize(
+    boardWidth: 320,
+    samples: [("142", "次/分"), ("1932", "kcal")]
+)
+let heartWidth = RecordListCardLayout.analysisOverviewContentWidth(
+    value: "142",
+    unit: "次/分",
+    valueSize: unitSize
+)
+let energyWidth = RecordListCardLayout.analysisOverviewContentWidth(
+    value: "1932",
+    unit: "kcal",
+    valueSize: unitSize
+)
+let narrowCell = RecordListCardLayout.analysisOverviewCellWidth(boardWidth: 320)
+check(heartWidth <= narrowCell + 0.01, "320pt overview fits 平均心率 with its unit, \(heartWidth) > \(narrowCell)")
+check(energyWidth <= narrowCell + 0.01, "320pt overview fits 总消耗 with its unit, \(energyWidth) > \(narrowCell)")
+check(
+    RecordListCardLayout.analysisOverviewUnitWidth("m")
+        >= RecordListCardLayout.analysisOverviewUnitFont * 0.9,
+    "Latin unit m is budgeted wider than a tabular digit"
+)
+let climbSize = RecordListCardLayout.analysisOverviewValueFontSize(
+    boardWidth: 320,
+    samples: [("123456", "m")]
+)
+let climbWidth = RecordListCardLayout.analysisOverviewValueLeading
+    + climbSize * RecordListCardLayout.analysisOverviewDigitWidthFactor * 6
+    + RecordListCardLayout.analysisOverviewUnitGap
+    + RecordListCardLayout.analysisOverviewUnitFont * 0.9
+check(
+    climbWidth <= narrowCell + 0.01,
+    "320pt overview fits 总爬升 with a wide m, \(climbWidth) > \(narrowCell)"
+)
+check(
+    RecordListCardLayout.analysisOverviewValueFontSize(
+        boardWidth: 375,
+        samples: [("1000:00:00", ""), ("142", "次/分")]
+    ) == RecordListCardLayout.analysisOverviewValueFontSize(
+        boardWidth: 375,
+        samples: [("142", "次/分"), ("1000:00:00", "")]
+    ),
+    "overview values on one board still share one size after the fit"
+)
 check(
     RecordListCardLayout.analysisOverviewValueFontSize(boardWidth: 320)
         == RecordListCardLayout.analysisOverviewValueFontSize(boardWidth: 320),
     "every overview metric on one board shares one value size"
 )
+check(
+    RecordListCardLayout.analysisOverviewValueLeading
+        == RecordListCardLayout.analysisOverviewIconFrame + RecordListCardLayout.analysisOverviewIconGap,
+    "every overview value starts after the same icon slot and gap"
+)
+check(
+    RecordListCardLayout.analysisOverviewCaptionLeading == 0,
+    "overview captions stay on the left edge of the cell"
+)
+check(
+    RecordListCardLayout.analysisOverviewValueScalesPerCell == false,
+    "overview values keep one size instead of shrinking cell by cell"
+)
+check(RecordListCardLayout.analysisOverviewRowGap == 12, "overview rows keep a 12pt gap")
+let overviewViews = try String(
+    contentsOfFile: "codes/ios/sky-wanderer/AnalysisDashboardViews.swift",
+    encoding: .utf8
+)
+guard
+    let overviewStart = overviewViews.range(of: "struct AnalysisOverviewRow"),
+    let overviewEnd = overviewViews.range(of: "struct AnalysisTrendCard")
+else {
+    check(false, "AnalysisOverviewRow stays in AnalysisDashboardViews")
+    print("records-list-check: \(failures.count) failed")
+    for failure in failures { print("FAIL \(failure)") }
+    exit(1)
+}
+let overviewCell = String(overviewViews[overviewStart.lowerBound..<overviewEnd.lowerBound])
+check(overviewCell.contains("VStack(alignment: .leading"), "overview cells stack two leading rows")
+check(overviewCell.contains("analysisOverviewValueLeading"), "overview values start at the shared leading offset")
+check(overviewCell.contains("analysisOverviewCaptionLeading"), "overview captions start at the shared leading offset")
+check(overviewCell.contains("SkyTheme.Color.ink"), "overview values share the ink color")
+check(overviewCell.contains("valueSize"), "overview values share one computed size")
+check(overviewCell.contains("samples:"), "overview value size follows the values and units on the board")
+check(!overviewCell.contains("minimumScaleFactor"), "overview values do not scale cell by cell")
+check(overviewCell.contains("Grid(") || overviewCell.contains("LazyVGrid("), "overview metrics stay in a grid")
 check(RecordListCardLayout.analysisTrendTitleGap == 6, "对比 sits 6pt to the right of 训练趋势")
 check(
     RecordListCardLayout.analysisTrendShowsSelectedBelowChart == false,
