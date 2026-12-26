@@ -85,4 +85,10 @@ enum BannerWeatherSymbol {
         if let code = current["weather_code"] as? Double { return Int(code) }
         return nil
     }
+
+    /// A cancelled fetch must not replace the weather already on the banner.
+    /// Location updates cancel the Shanghai fallback request, and that request returns nil.
+    static func keptCode(current: Int?, fetched: Int?, cancelled: Bool) -> Int? {
+        cancelled ? current : fetched
+    }
 }

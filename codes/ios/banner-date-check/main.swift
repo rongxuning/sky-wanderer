@@ -51,6 +51,18 @@ let current = """
 """.data(using: .utf8)!
 check(BannerWeatherSymbol.code(from: current) == 2, "current Open-Meteo payload yields the weather code")
 check(BannerWeatherSymbol.code(from: Data("{}".utf8)) == nil, "a payload without current weather yields no code")
+check(
+    BannerWeatherSymbol.keptCode(current: 2, fetched: nil, cancelled: true) == 2,
+    "a cancelled weather fetch keeps the code already shown"
+)
+check(
+    BannerWeatherSymbol.keptCode(current: 2, fetched: 0, cancelled: false) == 0,
+    "a finished weather fetch replaces the shown code"
+)
+check(
+    BannerWeatherSymbol.keptCode(current: 2, fetched: nil, cancelled: false) == nil,
+    "a finished fetch with no code clears the icon"
+)
 
 if failures.isEmpty {
     print("banner-date-check: ok")

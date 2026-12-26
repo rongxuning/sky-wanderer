@@ -51,9 +51,15 @@ struct AnalysisBannerBar: View {
         }
         .onAppear { location.start() }
         .task(id: locationKey) {
-            weatherCode = await BannerWeatherLoader.code(
+            let fetched = await BannerWeatherLoader.code(
                 latitude: location.coordinate.latitude,
                 longitude: location.coordinate.longitude
+            )
+            guard !Task.isCancelled else { return }
+            weatherCode = BannerWeatherSymbol.keptCode(
+                current: weatherCode,
+                fetched: fetched,
+                cancelled: false
             )
         }
         .accessibilityElement(children: .contain)
