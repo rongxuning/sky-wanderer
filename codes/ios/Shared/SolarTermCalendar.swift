@@ -62,17 +62,6 @@ enum SolarTerm: Int, CaseIterable, Equatable {
         }
     }
 
-    /// Asset catalog name for this term’s top-bar banner. Nil keeps the current solid fill.
-    /// Add another term by returning its imageset name here.
-    var topBarBannerAssetName: String? {
-        switch self {
-        case .winterSolstice:
-            return "WinterSolsticeBanner"
-        default:
-            return nil
-        }
-    }
-
     var next: SolarTerm {
         SolarTerm(rawValue: (rawValue + 1) % SolarTerm.allCases.count) ?? .springEquinox
     }
@@ -96,10 +85,6 @@ enum SolarTermCalendar {
         let longitude = apparentSolarLongitude(at: date)
         let index = Int(floor(longitude / 15.0)) % SolarTerm.allCases.count
         return SolarTerm(rawValue: index) ?? .springEquinox
-    }
-
-    static func bannerAssetName(at date: Date) -> String? {
-        term(at: date).topBarBannerAssetName
     }
 
     /// Instant the given term starts in `year`, searched in Asia/Shanghai.

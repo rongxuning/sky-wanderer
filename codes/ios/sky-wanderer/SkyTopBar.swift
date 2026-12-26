@@ -26,7 +26,7 @@ struct SkyTopBarBackground: View {
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 60)) { context in
-            let asset = SolarTermCalendar.bannerAssetName(at: context.date)
+            let asset = SkySkinCatalog.backgroundAssetName(for: .topBar, at: context.date)
             GeometryReader { geo in
                 Group {
                     if let asset {
