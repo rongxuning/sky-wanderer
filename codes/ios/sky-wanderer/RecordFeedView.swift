@@ -313,15 +313,16 @@ struct RecordFeedView: View {
     private var monthTitleBar: some View {
         SkyTopBar {
             HStack(alignment: .center, spacing: CGFloat(RecordListCardLayout.headerGap)) {
-                RecordMonthTitle(title: displayedMonthTitle)
-                    .layoutPriority(1)
+                RecordMonthTitle(title: displayedMonthTitle, compresses: mergeSelecting)
+                    .layoutPriority(mergeSelecting ? 0 : 1)
                 if mergeSelecting {
                     Text("已选 \(selectedWorkoutIDs.count) 条")
                         .font(SkyTheme.Font.subheadline)
                         .fontWeight(.semibold)
                         .foregroundStyle(SkyTheme.Color.ink)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.8)
+                        .minimumScaleFactor(0.6)
+                        .layoutPriority(0)
                 }
                 Spacer(minLength: 0)
                 if mergeSelecting {
@@ -332,9 +333,11 @@ struct RecordFeedView: View {
                     ) {
                         showMergePreview = true
                     }
+                    .layoutPriority(1)
                     RecordMergeBarButton(title: "取消", kind: .secondary) {
                         exitMergeSelection()
                     }
+                    .layoutPriority(1)
                     .accessibilityHint("退出合并模式")
                 }
             }
@@ -475,6 +478,8 @@ struct AnalysisPage: View {
 /// Reduce Motion swaps the text with no animation. The opaque bar behind this view stays put.
 private struct RecordMonthTitle: View {
     var title: String
+    /// Merge selection shares the 48pt bar with the count and two capsules.
+    var compresses = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .title3) private var monthSize: CGFloat = 20
     @State private var front = ""
@@ -532,7 +537,8 @@ private struct RecordMonthTitle: View {
             .font(.system(size: monthSize, weight: .bold))
             .foregroundStyle(SkyTheme.Color.starryGray)
             .lineLimit(1)
-            .fixedSize(horizontal: true, vertical: false)
+            .minimumScaleFactor(compresses ? 0.6 : 1)
+            .fixedSize(horizontal: !compresses, vertical: false)
             .opacity(text.isEmpty ? 0 : opacity)
             .accessibilityHidden(true)
     }
@@ -550,6 +556,11 @@ private struct RecordMergeBarButton: View {
     var kind: Kind
     var enabled: Bool = true
     var action: () -> Void
+    @ScaledMetric(relativeTo: .footnote) private var capsuleHeight: CGFloat = 32
+
+    private var fittedCapsuleHeight: CGFloat {
+        min(max(capsuleHeight, 32), 40)
+    }
 
     var body: some View {
         Button(action: action) {
@@ -558,8 +569,9 @@ private struct RecordMergeBarButton: View {
                 .fontWeight(.semibold)
                 .foregroundStyle(foreground)
                 .lineLimit(1)
+                .minimumScaleFactor(0.7)
                 .padding(.horizontal, 10)
-                .frame(height: 32)
+                .frame(height: fittedCapsuleHeight)
                 .background(fill, in: Capsule())
                 .overlay {
                     if kind == .secondary || !enabled {
@@ -572,7 +584,6 @@ private struct RecordMergeBarButton: View {
         }
         .buttonStyle(.plain)
         .disabled(!enabled)
-        .fixedSize(horizontal: true, vertical: false)
         .accessibilityLabel(title)
     }
 
