@@ -318,34 +318,23 @@ struct RecordFeedView: View {
                 if mergeSelecting {
                     Text("已选 \(selectedWorkoutIDs.count) 条")
                         .font(SkyTheme.Font.subheadline)
-                        .foregroundStyle(SkyTheme.Color.secondary)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(SkyTheme.Color.ink)
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                 }
                 Spacer(minLength: 0)
                 if mergeSelecting {
-                    Button("预览合并") {
+                    RecordMergeBarButton(
+                        title: "预览合并",
+                        kind: .primary,
+                        enabled: selectedWorkoutIDs.count >= 2
+                    ) {
                         showMergePreview = true
                     }
-                    .font(SkyTheme.Font.subheadline)
-                    .fontWeight(.semibold)
-                    .foregroundStyle(
-                        selectedWorkoutIDs.count < 2
-                            ? SkyTheme.Color.tertiary
-                            : SkyTheme.Color.primary
-                    )
-                    .disabled(selectedWorkoutIDs.count < 2)
-                    .buttonStyle(.plain)
-                    .frame(minHeight: CGFloat(RecordListCardLayout.headerBarHeight))
-                    .contentShape(Rectangle())
-                    Button("取消") {
+                    RecordMergeBarButton(title: "取消", kind: .secondary) {
                         exitMergeSelection()
                     }
-                    .font(SkyTheme.Font.subheadline)
-                    .foregroundStyle(SkyTheme.Color.starryGray)
-                    .buttonStyle(.plain)
-                    .frame(minHeight: CGFloat(RecordListCardLayout.headerBarHeight))
-                    .contentShape(Rectangle())
                     .accessibilityHint("退出合并模式")
                 }
             }
@@ -546,6 +535,63 @@ private struct RecordMonthTitle: View {
             .fixedSize(horizontal: true, vertical: false)
             .opacity(text.isEmpty ? 0 : opacity)
             .accessibilityHidden(true)
+    }
+}
+
+/// Capsule control for merge selection. Fill and corner stay readable on the
+/// grouped bar and on a pictured solar-term wash. Height stays inside the 48pt bar.
+private struct RecordMergeBarButton: View {
+    enum Kind {
+        case primary
+        case secondary
+    }
+
+    var title: String
+    var kind: Kind
+    var enabled: Bool = true
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(SkyTheme.Font.footnote)
+                .fontWeight(.semibold)
+                .foregroundStyle(foreground)
+                .lineLimit(1)
+                .padding(.horizontal, 10)
+                .frame(height: 32)
+                .background(fill, in: Capsule())
+                .overlay {
+                    if kind == .secondary || !enabled {
+                        Capsule()
+                            .stroke(SkyTheme.Color.separator, lineWidth: 1)
+                    }
+                }
+                .frame(minHeight: CGFloat(RecordListCardLayout.headerBarHeight))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .fixedSize(horizontal: true, vertical: false)
+        .accessibilityLabel(title)
+    }
+
+    private var foreground: Color {
+        switch kind {
+        case .primary:
+            return enabled ? SkyTheme.Color.onPrimary : SkyTheme.Color.nickname
+        case .secondary:
+            return SkyTheme.Color.ink
+        }
+    }
+
+    private var fill: Color {
+        switch kind {
+        case .primary:
+            return enabled ? SkyTheme.Color.primary : SkyTheme.Color.card
+        case .secondary:
+            return SkyTheme.Color.card
+        }
     }
 }
 
