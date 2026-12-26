@@ -74,45 +74,36 @@ struct WatchLiveView: View {
 
     var body: some View {
         let live = companion.snapshot.active ? companion.snapshot : companion.localLive
-        TimelineView(.periodic(from: .now, by: 1)) { _ in
-            TabView {
-                WatchLiveMetricsPage(
-                    sportTitle: sport.title,
-                    elapsed: companion.snapshot.active ? live.elapsed : max(live.elapsed, Date().timeIntervalSince(startedAt)),
-                    distanceMeters: live.distanceMeters,
-                    paceSecPerKm: live.paceSecPerKm,
-                    heartRate: live.heartRate,
-                    cadence: live.cadence,
-                    altitudeMeters: live.altitudeMeters,
-                    paused: live.paused,
-                    status: companion.snapshot.active ? "手机同步" : nil,
-                    onEnd: { Task { await end() } }
-                )
-                .background(CanvasBackground())
-                .navigationBarBackButtonHidden(true)
-                WatchLiveMapPage(
-                    route: live.routePoints,
-                    kilometers: live.kilometerMarks,
-                    showsUser: live.userFix != nil,
-                    userFix: live.userFix,
-                    courseDegrees: live.courseDegrees,
-                    accuracyMeters: live.accuracyMeters,
-                    userName: app.database.accounts.first(where: { $0.retiredAt == nil })?.name ?? ""
-                )
-                .navigationBarBackButtonHidden(true)
-            }
-            .tabViewStyle(.verticalPage)
-            .navigationBarBackButtonHidden(true)
-            .task {
-                guard !started else { return }
-                started = true
-                startedAt = Date()
-                WatchMirroredWorkout.shared.startFromWatch(sport)
-            }
-            .onChange(of: companion.watchWorkoutEndedToken) { _, token in
-                guard token > 0 else { return }
-                dismiss()
-            }
+        WatchLiveSessionPage(
+            sportTitle: sport.title,
+            elapsed: live.elapsed,
+            localClockStart: companion.snapshot.active ? nil : startedAt,
+            distanceMeters: live.distanceMeters,
+            paceSecPerKm: live.paceSecPerKm,
+            heartRate: live.heartRate,
+            cadence: live.cadence,
+            altitudeMeters: live.altitudeMeters,
+            paused: live.paused,
+            status: companion.snapshot.active ? "手机同步" : nil,
+            route: live.routePoints,
+            kilometers: live.kilometerMarks,
+            showsUser: live.userFix != nil,
+            userFix: live.userFix,
+            courseDegrees: live.courseDegrees,
+            accuracyMeters: live.accuracyMeters,
+            userName: app.database.accounts.first(where: { $0.retiredAt == nil })?.name ?? "",
+            onEnd: { Task { await end() } }
+        )
+        .navigationBarBackButtonHidden(true)
+        .task {
+            guard !started else { return }
+            started = true
+            startedAt = Date()
+            WatchMirroredWorkout.shared.startFromWatch(sport)
+        }
+        .onChange(of: companion.watchWorkoutEndedToken) { _, token in
+            guard token > 0 else { return }
+            dismiss()
         }
     }
 

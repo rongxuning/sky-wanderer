@@ -1,10 +1,14 @@
+import Charts
 import SwiftUI
 import UIKit
 
-/// Shared live layout for phone-synced and watch-started workouts.
-struct WatchLiveMetricsPage: View {
+/// Map-first live page. Collapsed sheet shows time, distance, pace.
+/// Pull up for heart rate, cadence, pace, altitude, and climb with charts.
+struct WatchLiveSessionPage: View {
     var sportTitle: String
     var elapsed: TimeInterval
+    /// Watch-started clock. Nil when the phone snapshot already carries elapsed.
+    var localClockStart: Date? = nil
     var distanceMeters: Double
     var paceSecPerKm: Double
     var heartRate: Double
@@ -12,65 +16,157 @@ struct WatchLiveMetricsPage: View {
     var altitudeMeters: Double
     var paused: Bool
     var status: String? = nil
+    var route: [GeoPoint]
+    var kilometers: [KilometerMarker]
+    var showsUser: Bool
+    var userFix: GeoPoint?
+    var courseDegrees: Double? = nil
+    var accuracyMeters: Double? = nil
+    var userName: String = ""
+    var userAvatar: UIImage? = nil
     var onEnd: (() -> Void)? = nil
 
+    @State private var expanded = false
+    @State private var samples: [WatchLiveSample] = []
+
     var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            let shownElapsed = displayedElapsed(at: context.date)
+            ZStack(alignment: .bottom) {
+                WatchLiveMapPage(
+                    route: route,
+                    kilometers: kilometers,
+                    showsUser: showsUser,
+                    userFix: userFix,
+                    courseDegrees: courseDegrees,
+                    accuracyMeters: accuracyMeters,
+                    userName: userName,
+                    userAvatar: userAvatar
+                )
+                sheet(elapsed: shownElapsed)
+            }
+            .background(WatchRecordChrome.canvas.ignoresSafeArea())
+            .onAppear { noteSample(elapsed: shownElapsed) }
+            .onChange(of: shownElapsed) { _, next in noteSample(elapsed: next) }
+        }
+    }
+
+    private func displayedElapsed(at date: Date) -> TimeInterval {
+        guard let localClockStart else { return elapsed }
+        return max(elapsed, date.timeIntervalSince(localClockStart))
+    }
+
+    private func sheet(elapsed: TimeInterval) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text(sportTitle)
-                    .font(.system(size: 12, weight: .bold, design: .rounded))
-                    .foregroundStyle(Color.omniMuted)
-                if paused {
-                    Text("暂停")
-                        .font(.system(size: 11, weight: .heavy, design: .rounded))
-                        .foregroundStyle(Color.skyMetricDuration)
-                }
-                Spacer(minLength: 4)
-                if let onEnd {
-                    Button(action: onEnd) {
-                        Text("结束")
-                            .font(.system(size: 12, weight: .heavy, design: .rounded))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(Color.omniCoral, in: Capsule())
+            Capsule()
+                .fill(Color.white.opacity(0.35))
+                .frame(width: 28, height: 3)
+                .frame(maxWidth: .infinity)
+                .padding(.top, 6)
+                .contentShape(Rectangle())
+                .onTapGesture { expanded.toggle() }
+                .gesture(sheetDrag)
+            header
+            heroes(elapsed: elapsed)
+                .contentShape(Rectangle())
+                .onTapGesture { expanded.toggle() }
+                .gesture(sheetDrag)
+            if expanded {
+                ScrollView {
+                    VStack(spacing: 6) {
+                        chartCard(
+                            title: "心率",
+                            value: Format.integer(heartRate),
+                            color: WatchRecordChrome.solar,
+                            points: samples.map(\.heartRate),
+                            emphasized: true
+                        )
+                        chartCard(
+                            title: "步频",
+                            value: Format.integer(cadence),
+                            color: WatchRecordChrome.accent,
+                            points: samples.map(\.cadence),
+                            emphasized: false
+                        )
+                        chartCard(
+                            title: "配速",
+                            value: Format.pace(paceSecPerKm),
+                            color: WatchRecordChrome.accent,
+                            points: samples.map(\.paceSecPerKm),
+                            emphasized: false
+                        )
+                        chartCard(
+                            title: "海拔 / 爬升",
+                            value: "\(altitudeText) · \(climbText)",
+                            color: Color(red: 34 / 255, green: 197 / 255, blue: 94 / 255),
+                            points: samples.map(\.altitudeMeters),
+                            emphasized: false,
+                            skipNonPositive: false
+                        )
                     }
-                    .buttonStyle(.plain)
+                    .padding(.bottom, 8)
                 }
-            }
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text(Format.clock(elapsed))
-                    .font(.system(size: 28, weight: .heavy, design: .rounded))
-                    .monospacedDigit()
-                    .foregroundStyle(Color.skyMetricDuration)
-                    .minimumScaleFactor(0.55)
+            } else {
+                Text(collapsedLine)
+                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .foregroundStyle(WatchRecordChrome.muted)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .padding(.bottom, 8)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                Text(Format.kilometers(distanceMeters))
-                    .font(.system(size: 28, weight: .heavy, design: .rounded))
-                    .monospacedDigit()
-                    .foregroundStyle(Color.skyMetricDistance)
-                    .minimumScaleFactor(0.55)
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .onTapGesture { expanded.toggle() }
+                    .gesture(sheetDrag)
             }
-            HStack(alignment: .top, spacing: 8) {
-                watchMetric(Format.pace(paceSecPerKm), color: .skyMetricPace)
-                watchMetric(Format.integer(heartRate), color: .skyMetricHeart)
-            }
-            HStack(alignment: .top, spacing: 8) {
-                watchMetric(Format.integer(cadence), color: .skyMetricPace)
-                watchMetric(altitudeText, color: .skyMetricElevation)
+        }
+        .padding(.horizontal, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxHeight: expanded ? .infinity : nil, alignment: .top)
+        .background(WatchRecordChrome.canvas)
+    }
+
+    private var header: some View {
+        HStack(spacing: 6) {
+            Text(sportTitle)
+                .font(.system(size: 11, weight: .bold, design: .rounded))
+                .foregroundStyle(WatchRecordChrome.muted)
+                .lineLimit(1)
+            if paused {
+                Text("暂停")
+                    .font(.system(size: 11, weight: .heavy, design: .rounded))
+                    .foregroundStyle(WatchRecordChrome.solar)
             }
             if let status, !status.isEmpty {
                 Text(status)
-                    .font(.system(size: 10, weight: .bold, design: .rounded))
-                    .foregroundStyle(Color.omniMuted)
-                    .lineLimit(2)
+                    .font(.system(size: 11, weight: .bold, design: .rounded))
+                    .foregroundStyle(WatchRecordChrome.muted)
+                    .lineLimit(1)
             }
-            Spacer(minLength: 0)
+            Spacer(minLength: 4)
+            if let onEnd {
+                Button(action: onEnd) {
+                    Text("结束")
+                        .font(.system(size: 12, weight: .heavy, design: .rounded))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(Color.omniCoral, in: Capsule())
+                }
+                .buttonStyle(.plain)
+            }
         }
-        .padding(.horizontal, 4)
+    }
+
+    private func heroes(elapsed: TimeInterval) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            hero(Format.clock(elapsed), caption: "时间")
+            hero(Format.kilometers(distanceMeters), caption: "公里")
+            hero(Format.pace(paceSecPerKm), caption: "配速")
+        }
+    }
+
+    private var collapsedLine: String {
+        "心率 \(Format.integer(heartRate)) · 步频 \(Format.integer(cadence)) · 海拔 \(altitudeText)"
     }
 
     private var altitudeText: String {
@@ -78,14 +174,164 @@ struct WatchLiveMetricsPage: View {
         return String(Int(altitudeMeters.rounded()))
     }
 
-    private func watchMetric(_ value: String, color: Color) -> some View {
-        Text(value)
-            .font(.system(size: 16, weight: .heavy, design: .rounded))
-            .monospacedDigit()
-            .foregroundStyle(color)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .minimumScaleFactor(0.7)
-            .lineLimit(1)
+    private var climbText: String {
+        let climb = WatchLiveSample.climbMeters(samples)
+        guard climb > 0.5 else { return "—" }
+        return String(Int(climb.rounded()))
+    }
+
+    private var sheetDrag: some Gesture {
+        DragGesture(minimumDistance: 16)
+            .onEnded { value in
+                if value.translation.height < -20 {
+                    expanded = true
+                } else if value.translation.height > 20 {
+                    expanded = false
+                }
+            }
+    }
+
+    private func hero(_ value: String, caption: String) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(value)
+                .font(.system(size: 18, weight: .heavy, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(WatchRecordChrome.ink)
+                .minimumScaleFactor(0.6)
+                .lineLimit(1)
+            Text(caption)
+                .font(.system(size: 10, weight: .semibold, design: .rounded))
+                .foregroundStyle(WatchRecordChrome.muted)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func chartCard(
+        title: String,
+        value: String,
+        color: Color,
+        points: [Double],
+        emphasized: Bool,
+        skipNonPositive: Bool = true
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(title)
+                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .foregroundStyle(WatchRecordChrome.muted)
+                Spacer(minLength: 4)
+                Text(value)
+                    .font(.system(size: 16, weight: .heavy, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(color == WatchRecordChrome.solar ? color : WatchRecordChrome.ink)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+            }
+            WatchLiveSparkline(values: points, color: color, skipNonPositive: skipNonPositive)
+                .frame(height: 22)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(WatchRecordChrome.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(emphasized ? WatchRecordChrome.accent : WatchRecordChrome.cardBorder, lineWidth: emphasized ? 1.5 : 1)
+        )
+    }
+
+    private func noteSample(elapsed: TimeInterval) {
+        let next = WatchLiveSample(
+            elapsed: elapsed,
+            heartRate: heartRate,
+            cadence: cadence,
+            paceSecPerKm: paceSecPerKm,
+            altitudeMeters: altitudeMeters
+        )
+        if let last = samples.last, abs(last.elapsed - next.elapsed) < 0.8 {
+            samples[samples.count - 1] = next
+            return
+        }
+        samples.append(next)
+        if samples.count > 240 {
+            samples.removeFirst(samples.count - 240)
+        }
+    }
+}
+
+private struct WatchLiveSample: Equatable {
+    var elapsed: TimeInterval
+    var heartRate: Double
+    var cadence: Double
+    var paceSecPerKm: Double
+    var altitudeMeters: Double
+
+    /// Positive altitude steps of at least 1 m. Smaller GPS wander stays out of climb.
+    static func climbMeters(_ samples: [WatchLiveSample]) -> Double {
+        var gain = 0.0
+        var anchor: Double?
+        for sample in samples {
+            let altitude = sample.altitudeMeters
+            guard altitude.isFinite, abs(altitude) > 0.05 else { continue }
+            guard let previous = anchor else {
+                anchor = altitude
+                continue
+            }
+            let delta = altitude - previous
+            if delta >= 1 {
+                gain += delta
+                anchor = altitude
+            } else if delta <= -1 {
+                anchor = altitude
+            }
+        }
+        return gain
+    }
+}
+
+private struct WatchLiveSparkline: View {
+    var values: [Double]
+    var color: Color
+    var skipNonPositive: Bool = true
+
+    private var plot: [(offset: Int, value: Double)] {
+        let usable = values.enumerated().compactMap { index, value -> (Int, Double)? in
+            guard value.isFinite else { return nil }
+            if skipNonPositive, value <= 0 { return nil }
+            return (index, value)
+        }
+        guard usable.count >= 2 else { return [] }
+        if usable.count <= 40 { return usable.map { (offset: $0.0, value: $0.1) } }
+        let last = usable.count - 1
+        return (0..<40).map { slot in
+            let index = Int((Double(slot) * Double(last) / 39).rounded())
+            return (offset: slot, value: usable[index].1)
+        }
+    }
+
+    var body: some View {
+        if plot.count >= 2 {
+            Chart(plot, id: \.offset) { point in
+                LineMark(
+                    x: .value("t", point.offset),
+                    y: .value("v", point.value)
+                )
+                .foregroundStyle(color)
+                .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+            }
+            .chartXAxis(.hidden)
+            .chartYAxis(.hidden)
+            .chartYScale(domain: yDomain)
+        } else {
+            Color.clear
+        }
+    }
+
+    private var yDomain: ClosedRange<Double> {
+        let values = plot.map(\.value)
+        let low = values.min() ?? 0
+        let high = values.max() ?? 1
+        let pad = max((high - low) * 0.18, 1)
+        return (low - pad)...(high + pad)
     }
 }
 
@@ -111,7 +357,7 @@ struct WatchLiveMapPage: View {
             userName: userName,
             userAvatar: userAvatar,
             cornerRadius: 0,
-            routeColor: Color.omniCobalt,
+            routeColor: WatchRecordChrome.accent,
             routeLineWidth: 3,
             hidesMapControls: true,
             // Fit once, then let the crown / finger pan and zoom freely.
@@ -127,35 +373,29 @@ struct WatchPhoneLiveView: View {
 
     var body: some View {
         let snap = mirror.snapshot
-        TabView {
-            WatchLiveMetricsPage(
-                sportTitle: snap.sport.title,
-                elapsed: snap.elapsed,
-                distanceMeters: snap.distanceMeters,
-                paceSecPerKm: snap.paceSecPerKm,
-                heartRate: snap.heartRate,
-                cadence: snap.cadence,
-                altitudeMeters: snap.altitudeMeters,
-                paused: snap.paused,
-                status: "手机同步",
-                onEnd: {
-                    Task {
-                        await WatchMirroredWorkout.shared.finishFromWatch()
-                    }
+        WatchLiveSessionPage(
+            sportTitle: snap.sport.title,
+            elapsed: snap.elapsed,
+            distanceMeters: snap.distanceMeters,
+            paceSecPerKm: snap.paceSecPerKm,
+            heartRate: snap.heartRate,
+            cadence: snap.cadence,
+            altitudeMeters: snap.altitudeMeters,
+            paused: snap.paused,
+            status: "手机同步",
+            route: snap.routePoints,
+            kilometers: snap.kilometerMarks,
+            showsUser: snap.userFix != nil,
+            userFix: snap.userFix,
+            courseDegrees: snap.courseDegrees,
+            accuracyMeters: snap.accuracyMeters,
+            userName: mirror.userName,
+            userAvatar: mirror.userAvatar,
+            onEnd: {
+                Task {
+                    await WatchMirroredWorkout.shared.finishFromWatch()
                 }
-            )
-            .background(CanvasBackground())
-            WatchLiveMapPage(
-                route: snap.routePoints,
-                kilometers: snap.kilometerMarks,
-                showsUser: snap.userFix != nil,
-                userFix: snap.userFix,
-                courseDegrees: snap.courseDegrees,
-                accuracyMeters: snap.accuracyMeters,
-                userName: mirror.userName,
-                userAvatar: mirror.userAvatar
-            )
-        }
-        .tabViewStyle(.verticalPage)
+            }
+        )
     }
 }
