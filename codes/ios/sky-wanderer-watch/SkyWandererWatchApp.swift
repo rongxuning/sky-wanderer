@@ -19,11 +19,6 @@ struct SkyWandererWatchApp: App {
     }
 }
 
-enum WatchPush: Hashable {
-    case team
-    case live(SportKind)
-}
-
 struct WatchRoot: View {
     @ObservedObject private var companion = WatchCompanionMirror.shared
 
@@ -52,44 +47,6 @@ struct WatchRoot: View {
         .tabViewStyle(.verticalPage)
         .fullScreenCover(isPresented: $companion.showingPhoneWorkout) {
             WatchPhoneLiveView(mirror: companion)
-        }
-    }
-}
-
-struct WatchStartView: View {
-    var body: some View {
-        ScrollView {
-            VStack(spacing: 8) {
-                HStack {
-                    Label("训练", systemImage: "figure.run")
-                        .font(.system(size: 17, weight: .semibold, design: .rounded))
-                    Spacer()
-                    Text("同训在 iPhone")
-                        .font(.system(size: 12, weight: .bold, design: .rounded))
-                        .foregroundStyle(Color.omniCobalt)
-                }
-                ForEach(SportKind.allCases) { sport in
-                    NavigationLink(value: WatchPush.live(sport)) {
-                        Text(sport.title)
-                            .font(.system(size: 18, weight: .heavy, design: .rounded))
-                            .foregroundStyle(Color.omniCobalt)
-                            .frame(maxWidth: .infinity, minHeight: 44)
-                            .glass(radius: 20)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(.horizontal, 6)
-        }
-        .background(CanvasBackground())
-        .navigationTitle("训练")
-        .navigationDestination(for: WatchPush.self) { push in
-            switch push {
-            case .team:
-                WatchTeamView()
-            case .live(let sport):
-                WatchLiveView(sport: sport, teammates: [])
-            }
         }
     }
 }
