@@ -88,11 +88,20 @@ final class PhoneAppState: ObservableObject {
             RouteGPXStore.delete(filename: name)
         }
         SessionKeychain.store(SessionContinuity.credential(in: loaded))
+        WatchMirrorGate.shared.installLaunchHandler()
+        WatchMirrorGate.shared.onWatchStartedMirror = { [weak self] in
+            guard let live = self?.activeSession, live.phase == .running else { return }
+            Task { await live.adoptWatchStartedMirror() }
+        }
+        WatchLink.shared.activateAtLaunch()
         WatchLink.shared.onUnownedWatchWorkout = { [weak self] reading in
             self?.resumeWatchWorkout(from: reading)
         }
         WatchLink.shared.onWatchWorkoutEnded = { [weak self] startedAt in
             self?.watchEndedRemotely(startedAt: startedAt)
+        }
+        WatchLink.shared.onWatchFinishedWorkout = { [weak self] finished in
+            self?.catchUpWatchWorkout(finished)
         }
         WatchLink.shared.onHeartRateZoneProfile = { [weak self] remote in
             guard let self else { return }
@@ -118,6 +127,42 @@ final class PhoneAppState: ObservableObject {
         live.joinRunningWatch(startedAt: started)
         live.ingestWatchReading(reading)
         resumeWorkoutToken += 1
+        Task { await live.adoptWatchStartedMirror() }
+    }
+
+    /// Watch finished while this phone had no live session. Write through the phone list path.
+    private func catchUpWatchWorkout(_ finished: PhoneWatchFinishedWorkout) {
+        let record = finished.record()
+        let healthID = WorkoutDenylist.healthIdentity(record.healthKitUUID)
+        let uuidSaved = healthID != nil && database.workouts.contains {
+            WorkoutDenylist.healthIdentity($0.healthKitUUID) == healthID
+        }
+        let recent = database.workouts.contains {
+            $0.sport == record.sport && abs($0.start.timeIntervalSince(record.start)) < 3
+        }
+        guard PhoneWatchFinishCatchUp.shouldInsert(
+            liveSessionOpen: activeSession.map { $0.phase != .finished } ?? false,
+            closingHealthSession: isClosingHealthSession,
+            healthUUIDAlreadySaved: uuidSaved,
+            matchingRecentWorkout: recent
+        ) else { return }
+        addWorkout(record)
+        markPendingHealthWrite(workoutID: record.id)
+        if let healthID = record.healthKitUUID {
+            attachHealthKitWrite(workoutID: record.id, healthKitUUID: healthID)
+        }
+        Task { @MainActor in
+            if var anchored = self.database.workouts.first(where: { $0.id == record.id }) {
+                _ = await self.foldParallelHealthWorkouts(around: anchored)
+                await self.importFromApple()
+                if let latest = self.database.workouts.first(where: { $0.id == record.id }) {
+                    anchored = latest
+                    _ = await self.foldParallelHealthWorkouts(around: anchored)
+                }
+            } else {
+                await self.importFromApple()
+            }
+        }
     }
 
     /// Watch finished the workout. Save whatever track has arrived and leave the live screen.
