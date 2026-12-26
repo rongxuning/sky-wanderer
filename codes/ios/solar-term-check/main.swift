@@ -1,6 +1,7 @@
 import Foundation
 
 // swiftc -swift-version 5 codes/ios/Shared/SolarTermCalendar.swift \
+//   codes/ios/Shared/SkySkin.swift \
 //   codes/ios/solar-term-check/main.swift \
 //   -o /tmp/solar-term-check && /tmp/solar-term-check
 
@@ -32,12 +33,29 @@ check(SolarTerm.allCases.count == 24, "there are 24 solar terms")
 check(SolarTerm.winterSolstice.startLongitude == 270, "冬至 starts at 270°")
 check(SolarTerm.lesserCold.startLongitude == 285, "小寒 starts at 285°")
 check(SolarTerm.winterSolstice.next == .lesserCold, "冬至 is followed by 小寒")
+check(SkySkinCatalog.activeFamily == .solarTerm, "the current skin family is solar terms")
 check(
-    SolarTerm.winterSolstice.topBarBannerAssetName == "WinterSolsticeBanner",
+    SkySkinCatalog.appearance(at: shanghai(2026, 12, 26, 2, 46)).topBarBackgroundAssetName
+        == "WinterSolsticeBanner",
     "冬至 is the only pictured term for now"
 )
-check(SolarTerm.lesserCold.topBarBannerAssetName == nil, "小寒 has no banner yet")
-check(SolarTerm.greaterSnow.topBarBannerAssetName == nil, "大雪 has no banner yet")
+check(
+    SkySkinCatalog.backgroundAssetName(for: .topBar, at: shanghai(2026, 12, 26, 2, 46))
+        == "WinterSolsticeBanner",
+    "冬至 fills the top bar from the skin catalog"
+)
+check(
+    SkySkinCatalog.backgroundAssetName(for: .recordCard, at: shanghai(2026, 12, 26, 2, 46)) == nil,
+    "record cards are not skinned yet"
+)
+check(
+    SkySkinCatalog.backgroundAssetName(for: .tabBar, at: shanghai(2026, 12, 26, 2, 46)) == nil,
+    "the tab bar is not skinned yet"
+)
+check(
+    SkySkinCatalog.backgroundAssetName(for: .sideNavigation, at: shanghai(2026, 12, 26, 2, 46)) == nil,
+    "side navigation is not skinned yet"
+)
 
 guard let winterStart = SolarTermCalendar.start(of: .winterSolstice, year: 2026) else {
     fputs("solar-term-check: could not find 2026 冬至\n", stderr)
@@ -77,15 +95,15 @@ check(SolarTermCalendar.term(at: beforeLesserCold) == .winterSolstice, "冬至 l
 check(SolarTermCalendar.term(at: atLesserCold) == .lesserCold, "小寒 starts at its 交节")
 
 check(
-    SolarTermCalendar.bannerAssetName(at: midWinter) == "WinterSolsticeBanner",
+    SkySkinCatalog.backgroundAssetName(for: .topBar, at: midWinter) == "WinterSolsticeBanner",
     "冬至 uses the winter banner"
 )
 check(
-    SolarTermCalendar.bannerAssetName(at: shanghai(2026, 12, 21, 12, 0)) == nil,
+    SkySkinCatalog.backgroundAssetName(for: .topBar, at: shanghai(2026, 12, 21, 12, 0)) == nil,
     "大雪 keeps the current top-bar fill"
 )
 check(
-    SolarTermCalendar.bannerAssetName(at: shanghai(2027, 1, 6, 12, 0)) == nil,
+    SkySkinCatalog.backgroundAssetName(for: .topBar, at: shanghai(2027, 1, 6, 12, 0)) == nil,
     "小寒 keeps the current top-bar fill"
 )
 
