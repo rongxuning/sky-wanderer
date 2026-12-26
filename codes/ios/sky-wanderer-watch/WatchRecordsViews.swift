@@ -303,14 +303,22 @@ private struct HeartChartPoint: Identifiable {
     var bpm: Double
     var segment: Int
 
-    /// Splits the stroke on the same pause cutoff the zone shares use, including
-    /// the widened interval when HealthKit has thinned a long workout.
+    /// Splits the stroke on the same pause cutoff the zone shares use.
+    /// The 30-second rule stays in place whenever it still counts time.
+    /// Only a series whose gaps are all longer than that widens to 1.5× the median.
     static func segments(from points: [SeriesPoint]) -> [HeartChartPoint] {
         let ordered = points.sorted { $0.second < $1.second }
         guard ordered.count >= 2 else { return [] }
         let gaps = (1..<ordered.count).map { ordered[$0].second - ordered[$0 - 1].second }.filter { $0 > 0 }
-        let typical = median(gaps) ?? TrainingSeriesMath.pauseGapSeconds
-        let limit = max(TrainingSeriesMath.pauseGapSeconds, typical * 1.5)
+        let pause = TrainingSeriesMath.pauseGapSeconds
+        let limit: Double
+        if gaps.contains(where: { $0 <= pause }) {
+            limit = pause
+        } else if let typical = median(gaps) {
+            limit = max(pause, typical * 1.5)
+        } else {
+            limit = pause
+        }
         var segment = 0
         var result: [HeartChartPoint] = [
             HeartChartPoint(id: "0-0", minute: ordered[0].second / 60, bpm: ordered[0].value, segment: 0)
