@@ -1,0 +1,12 @@
+{
+  "images" : [
+    {
+      "filename" : "lesser-snow-banner.jpg",
+      "idiom" : "universal"
+    }
+  ],
+  "info" : {
+    "author" : "xcode",
+    "version" : 1
+  }
+}

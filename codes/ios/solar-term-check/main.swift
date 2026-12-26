@@ -28,7 +28,7 @@ func formatShanghai(_ date: Date) -> String {
     return formatter.string(from: date)
 }
 
-/// Expected top-bar asset for each term. Nil means the current solid fill.
+/// Expected top-bar asset for each term. Every solar term now has a picture.
 func expectedTopBarAsset(_ term: SolarTerm) -> String? {
     switch term {
     case .startOfSpring: return "StartOfSpringBanner"
@@ -43,11 +43,18 @@ func expectedTopBarAsset(_ term: SolarTerm) -> String? {
     case .summerSolstice: return "SummerSolsticeBanner"
     case .lesserHeat: return "LesserHeatBanner"
     case .greaterHeat: return "GreaterHeatBanner"
+    case .startOfAutumn: return "StartOfAutumnBanner"
+    case .endOfHeat: return "EndOfHeatBanner"
+    case .whiteDew: return "WhiteDewBanner"
+    case .autumnEquinox: return "AutumnEquinoxBanner"
+    case .coldDew: return "ColdDewBanner"
+    case .frostDescent: return "FrostDescentBanner"
+    case .startOfWinter: return "StartOfWinterBanner"
+    case .lesserSnow: return "LesserSnowBanner"
+    case .greaterSnow: return "GreaterSnowBanner"
     case .winterSolstice: return "WinterSolsticeBanner"
-    case .startOfAutumn, .endOfHeat, .whiteDew, .autumnEquinox, .coldDew,
-         .frostDescent, .startOfWinter, .lesserSnow, .greaterSnow,
-         .lesserCold, .greaterCold:
-        return nil
+    case .lesserCold: return "LesserColdBanner"
+    case .greaterCold: return "GreaterColdBanner"
     }
 }
 
@@ -122,12 +129,14 @@ check(
     "冬至 uses the winter banner"
 )
 check(
-    SkySkinCatalog.backgroundAssetName(for: .topBar, at: shanghai(2026, 12, 21, 12, 0)) == nil,
-    "大雪 keeps the current top-bar fill"
+    SkySkinCatalog.backgroundAssetName(for: .topBar, at: shanghai(2026, 12, 21, 12, 0))
+        == "GreaterSnowBanner",
+    "大雪 uses the greater-snow banner"
 )
 check(
-    SkySkinCatalog.backgroundAssetName(for: .topBar, at: shanghai(2027, 1, 6, 12, 0)) == nil,
-    "小寒 keeps the current top-bar fill"
+    SkySkinCatalog.backgroundAssetName(for: .topBar, at: shanghai(2027, 1, 6, 12, 0))
+        == "LesserColdBanner",
+    "小寒 uses the lesser-cold banner"
 )
 
 var picturedCount = 0
@@ -153,7 +162,7 @@ for term in SolarTerm.allCases {
     }
     if previousAsset != "unset" {
         check(
-            asset != previousAsset || (asset == nil && previousAsset == nil),
+            asset != previousAsset,
             "\(term.displayName) changes the top bar from the previous term"
         )
     }
@@ -175,7 +184,7 @@ for term in SolarTerm.allCases {
     )
 }
 
-check(picturedCount == 13, "13 solar terms have a top-bar picture, got \(picturedCount)")
+check(picturedCount == 24, "all 24 solar terms have a top-bar picture, got \(picturedCount)")
 
 if failures.isEmpty {
     print("solar-term-check: ok")

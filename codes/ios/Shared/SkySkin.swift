@@ -41,7 +41,8 @@ struct SkySkinAppearance: Equatable {
 /// Picks the active skin and the assets each surface should use.
 ///
 /// Today the only family is the 24 solar terms, timed in Asia/Shanghai.
-/// A term with no picture leaves every surface on the current solid style.
+/// Every term now has a top-bar picture. A missing picture would leave
+/// that surface on the current solid style.
 enum SkySkinCatalog {
     /// Later this can follow a user setting or a campaign window.
     static let activeFamily: SkySkinFamily = .solarTerm
@@ -69,8 +70,7 @@ enum SkySkinCatalog {
         )
     }
 
-    /// Add another pictured term by returning its imageset name here.
-    /// Terms without a picture stay on the current solid top-bar fill.
+    /// Each of the 24 solar terms has its own top-bar picture.
     private static func solarTermTopBarAsset(_ term: SolarTerm) -> String? {
         switch term {
         case .startOfSpring:
@@ -97,12 +97,30 @@ enum SkySkinCatalog {
             return "LesserHeatBanner"
         case .greaterHeat:
             return "GreaterHeatBanner"
+        case .startOfAutumn:
+            return "StartOfAutumnBanner"
+        case .endOfHeat:
+            return "EndOfHeatBanner"
+        case .whiteDew:
+            return "WhiteDewBanner"
+        case .autumnEquinox:
+            return "AutumnEquinoxBanner"
+        case .coldDew:
+            return "ColdDewBanner"
+        case .frostDescent:
+            return "FrostDescentBanner"
+        case .startOfWinter:
+            return "StartOfWinterBanner"
+        case .lesserSnow:
+            return "LesserSnowBanner"
+        case .greaterSnow:
+            return "GreaterSnowBanner"
         case .winterSolstice:
             return "WinterSolsticeBanner"
-        case .startOfAutumn, .endOfHeat, .whiteDew, .autumnEquinox, .coldDew,
-             .frostDescent, .startOfWinter, .lesserSnow, .greaterSnow,
-             .lesserCold, .greaterCold:
-            return nil
+        case .lesserCold:
+            return "LesserColdBanner"
+        case .greaterCold:
+            return "GreaterColdBanner"
         }
     }
 }
