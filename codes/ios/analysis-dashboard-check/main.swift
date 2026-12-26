@@ -172,9 +172,21 @@ let climbTrend = AnalysisDashboard.trend(workouts: workouts, window: .week, anch
 near(climbTrend.points[0].value, 80, 0.1, "Monday climb is the recorded elevation, got \(climbTrend.points[0].value)")
 let heartTrend = AnalysisDashboard.trend(workouts: workouts, window: .week, anchor: anchor, metric: .heartRate, comparePrevious: false, calendar: calendar)
 near(heartTrend.points[0].value, 140, 0.2, "Monday heart rate comes from the session, got \(heartTrend.points[0].value)")
+near(heartTrend.points[1].value, 120, 0.2, "Tuesday heart rate comes from the strength session, got \(heartTrend.points[1].value)")
+check(!heartTrend.points[2].value.isFinite, "a rest day leaves heart rate missing")
+near(heartTrend.average, 130, 0.2, "heart-rate average skips rest days, got \(heartTrend.average)")
 let cadenceTrend = AnalysisDashboard.trend(workouts: workouts, window: .week, anchor: anchor, metric: .cadence, comparePrevious: false, calendar: calendar)
 near(cadenceTrend.points[0].value, 170, 0.2, "Monday cadence comes from the session, got \(cadenceTrend.points[0].value)")
-check(cadenceTrend.points[1].value == 0, "a session without cadence leaves that day at zero")
+check(!cadenceTrend.points[1].value.isFinite, "a session without cadence leaves that day missing")
+near(cadenceTrend.average, 170, 0.2, "cadence average skips the day without steps, got \(cadenceTrend.average)")
+
+var paused = workout(start: monday, minutes: 40, heart: 160)
+paused.trainingDurationSeconds = 20 * 60
+let short = workout(start: monday.addingTimeInterval(3_600), minutes: 20, heart: 100)
+let pausedHeart = AnalysisDashboard.trend(workouts: [paused, short], window: .week, anchor: anchor, metric: .heartRate, comparePrevious: false, calendar: calendar)
+near(pausedHeart.points[0].value, (160 * 40 + 100 * 20) / 60, 0.2, "paused heart rate uses elapsed duration, got \(pausedHeart.points[0].value)")
+let pausedOverview = AnalysisDashboard.overview(workouts: [paused, short], window: .week, anchor: anchor, calendar: calendar)
+near(pausedOverview.averageHeartRate, pausedHeart.points[0].value, 0.2, "overview and trend heart rate share elapsed weighting")
 check(AnalysisDashboard.axisMaximum([0, 0]) == 1, "an empty axis still has a top")
 check(AnalysisDashboard.axisMaximum([4.4]) > 4.4, "the axis sits above the peak")
 

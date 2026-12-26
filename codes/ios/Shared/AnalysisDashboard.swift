@@ -109,14 +109,19 @@ enum AnalysisDashboard {
         return values.reduce(0, +) / Double(values.count)
     }
 
+    /// A rate with no sample stays non-finite so charts can leave a gap instead of dropping to zero.
+    private static func measured(_ value: Double) -> Double {
+        value.isFinite && value > 0 ? value : .nan
+    }
+
     private static func durationWeighted(
         _ workouts: [WorkoutRecord],
         value: (WorkoutRecord) -> Double
     ) -> Double {
-        let pool = workouts.filter { value($0) > 0 && $0.trainingDuration > 0 }
-        let duration = pool.reduce(0) { $0 + $1.trainingDuration }
+        let pool = workouts.filter { value($0) > 0 && $0.duration > 0 }
+        let duration = pool.reduce(0) { $0 + $1.duration }
         guard duration > 0 else { return 0 }
-        return pool.reduce(0) { $0 + value($1) * $1.trainingDuration } / duration
+        return pool.reduce(0) { $0 + value($1) * $1.duration } / duration
     }
 
     /// Percent change versus the previous period. Nil when there is no previous
@@ -180,8 +185,11 @@ enum AnalysisDashboard {
             previousPoints = []
         }
         let values = currentPoints.map(\.value)
-        let average = values.isEmpty ? 0 : values.reduce(0, +) / Double(values.count)
-        let peak = values.max() ?? 0
+        let measured = metric.ignoresEmptyBuckets
+            ? values.filter { $0.isFinite && $0 > 0 }
+            : values.filter(\.isFinite)
+        let average = measured.isEmpty ? 0 : measured.reduce(0, +) / Double(measured.count)
+        let peak = measured.max() ?? 0
         return AnalysisTrendSeries(
             metric: metric,
             points: currentPoints,
@@ -227,15 +235,15 @@ enum AnalysisDashboard {
         case .climb:
             return workouts.reduce(0) { $0 + $1.elevationGainMeters }
         case .heartRate:
-            return durationWeighted(workouts) { $0.resolvedAverageHeartRate }
+            return measured(durationWeighted(workouts) { $0.resolvedAverageHeartRate })
         case .cadence:
-            return durationWeighted(workouts) { $0.resolvedAverageCadence }
+            return measured(durationWeighted(workouts) { $0.resolvedAverageCadence })
         case .stride:
-            return durationWeighted(workouts) { $0.averageStrideMeters }
+            return measured(durationWeighted(workouts) { $0.averageStrideMeters })
         case .oscillation:
-            return durationWeighted(workouts) { seriesMean($0.verticalOscillation) / 10 }
+            return measured(durationWeighted(workouts) { seriesMean($0.verticalOscillation) / 10 })
         case .groundContact:
-            return durationWeighted(workouts) { seriesMean($0.groundContact) }
+            return measured(durationWeighted(workouts) { seriesMean($0.groundContact) })
         }
     }
 
@@ -1051,6 +1059,17 @@ enum AnalysisTrendMetric: String, CaseIterable, Identifiable {
     }
 
     var usesIntegerAxis: Bool { self == .count }
+
+    /// Heart rate, cadence, stride, oscillation, and contact time are readings.
+    /// A bucket without one is missing, not a zero that should pull the average or the line down.
+    var ignoresEmptyBuckets: Bool {
+        switch self {
+        case .heartRate, .cadence, .stride, .oscillation, .groundContact:
+            return true
+        case .distance, .duration, .energy, .count, .score, .load, .climb:
+            return false
+        }
+    }
 }
 
 enum AnalysisDeltaRule {

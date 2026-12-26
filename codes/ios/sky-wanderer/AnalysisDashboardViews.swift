@@ -150,7 +150,7 @@ struct AnalysisTrendCard: View {
             )
             if expanded {
                 metricPicker
-                if series.points.allSatisfy({ $0.value == 0 }) {
+                if !series.points.contains(where: { $0.value.isFinite && $0.value != 0 }) {
                     emptyChart
                 } else {
                     AnalysisLineChart(
@@ -238,6 +238,7 @@ struct AnalysisTrendCard: View {
     }
 
     private func format(_ value: Double) -> String {
+        guard value.isFinite else { return "—" }
         switch series.metric {
         case .distance: return String(format: "%.1f km", value)
         case .duration: return "\(Int(value.rounded())) 分钟"
@@ -286,14 +287,16 @@ struct AnalysisLineChart: View {
             }
             ForEach(Array(points.enumerated()), id: \.offset) { index, point in
                 let x = xPosition(index: index, count: points.count, plot: plot)
-                let y = yPosition(point.value, top: top, plot: plot)
-                Circle()
-                    .fill(SkyTheme.Color.card)
-                    .overlay(Circle().stroke(SkyTheme.Color.primary, lineWidth: 2))
-                    .frame(width: 8, height: 8)
-                    .position(x: x, y: y)
-                    .onTapGesture { selectedIndex = index }
-                if selectedIndex == index {
+                if point.value.isFinite {
+                    let y = yPosition(point.value, top: top, plot: plot)
+                    Circle()
+                        .fill(SkyTheme.Color.card)
+                        .overlay(Circle().stroke(SkyTheme.Color.primary, lineWidth: 2))
+                        .frame(width: 8, height: 8)
+                        .position(x: x, y: y)
+                        .onTapGesture { selectedIndex = index }
+                }
+                if selectedIndex == index, point.value.isFinite {
                     Text(callout(point))
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(SkyTheme.Color.onPrimary)
@@ -340,25 +343,33 @@ struct AnalysisLineChart: View {
         color: Color,
         fill: Bool
     ) {
-        guard values.count >= 1 else { return }
+        guard values.contains(where: \.isFinite) else { return }
         var line = Path()
         var area = Path()
+        var open = false
+        var lastX = plot.minX
+        let hasGap = values.contains { !$0.isFinite }
         for (index, value) in values.enumerated() {
+            guard value.isFinite else {
+                open = false
+                continue
+            }
             let point = CGPoint(
                 x: xPosition(index: index, count: values.count, plot: plot),
                 y: yPosition(value, top: top, plot: plot)
             )
-            if index == 0 {
+            if open {
+                line.addLine(to: point)
+                area.addLine(to: point)
+            } else {
                 line.move(to: point)
                 area.move(to: CGPoint(x: point.x, y: plot.maxY))
                 area.addLine(to: point)
-            } else {
-                line.addLine(to: point)
-                area.addLine(to: point)
+                open = true
             }
+            lastX = point.x
         }
-        if fill, let last = values.indices.last {
-            let lastX = xPosition(index: last, count: values.count, plot: plot)
+        if fill, !hasGap {
             area.addLine(to: CGPoint(x: lastX, y: plot.maxY))
             area.closeSubpath()
             context.fill(area, with: .color(color.opacity(0.16)))
@@ -384,6 +395,7 @@ struct AnalysisLineChart: View {
     }
 
     private func callout(_ point: AnalysisTrendPoint) -> String {
+        guard point.value.isFinite else { return "—" }
         if unit.isEmpty { return String(format: "%.1f", point.value) }
         return String(format: "%.1f %@", point.value, unit)
     }
