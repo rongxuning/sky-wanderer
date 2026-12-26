@@ -54,7 +54,7 @@ struct WatchListView: View {
             VStack(alignment: .leading, spacing: 8) {
                 header
                 if rows.isEmpty {
-                    Text("还没有训练记录")
+                    Text(app.workouts.isEmpty ? "还没有训练记录" : "\(windowTitle(window))还没有训练")
                         .font(.system(size: 13, weight: .semibold, design: .rounded))
                         .foregroundStyle(WatchRecordChrome.muted)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -180,22 +180,26 @@ struct WatchDetailView: View {
 private struct WatchDetailSummaryPage: View {
     var workout: WorkoutRecord
 
+    private var showsDistance: Bool {
+        WatchRecordCopy.showsDistance(workout)
+    }
+
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(WatchRecordCopy.hero(workout))
-                            .font(.system(size: 28, weight: .heavy, design: .rounded))
-                            .foregroundStyle(WatchRecordChrome.ink)
-                            .monospacedDigit()
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.6)
-                        Text(workout.sport.listShowsRouteMetrics ? "总距离" : "训练时长")
-                            .font(.system(size: 11, weight: .semibold, design: .rounded))
-                            .foregroundStyle(WatchRecordChrome.muted)
-                    }
-                    Spacer(minLength: 4)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(WatchRecordCopy.hero(workout))
+                        .font(.system(size: 24, weight: .heavy, design: .rounded))
+                        .foregroundStyle(WatchRecordChrome.ink)
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                    Text(showsDistance ? "总距离" : "训练时长")
+                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .foregroundStyle(WatchRecordChrome.muted)
+                }
+                Spacer(minLength: 4)
+                if showsDistance {
                     Text(Format.clock(workout.trainingDuration))
                         .font(.system(size: 12, weight: .bold, design: .rounded))
                         .foregroundStyle(WatchRecordChrome.ink)
@@ -204,29 +208,30 @@ private struct WatchDetailSummaryPage: View {
                         .padding(.vertical, 4)
                         .background(WatchRecordChrome.pill, in: Capsule())
                 }
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
-                    ForEach(WatchRecordCopy.kpis(workout), id: \.label) { item in
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(item.value)
-                                .font(.system(size: 14, weight: .heavy, design: .rounded))
-                                .foregroundStyle(WatchRecordChrome.ink)
-                                .monospacedDigit()
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.65)
-                            Text(item.label)
-                                .font(.system(size: 10, weight: .semibold, design: .rounded))
-                                .foregroundStyle(WatchRecordChrome.muted)
-                                .lineLimit(1)
-                        }
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 7)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(WatchRecordChrome.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 4), GridItem(.flexible(), spacing: 4)], spacing: 4) {
+                ForEach(WatchRecordCopy.kpis(workout), id: \.label) { item in
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(item.value)
+                            .font(.system(size: 13, weight: .heavy, design: .rounded))
+                            .foregroundStyle(WatchRecordChrome.ink)
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.65)
+                        Text(item.label)
+                            .font(.system(size: 9, weight: .semibold, design: .rounded))
+                            .foregroundStyle(WatchRecordChrome.muted)
+                            .lineLimit(1)
                     }
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 5)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(WatchRecordChrome.card, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
             }
-            .padding(.horizontal, 2)
+            Spacer(minLength: 0)
         }
+        .padding(.horizontal, 2)
         .background(WatchRecordChrome.canvas)
     }
 }
@@ -238,25 +243,45 @@ private struct WatchDetailHeartPage: View {
         ZoneDwell.positiveSamples(workout.heartRate)
     }
 
+    private var plotPoints: [HeartChartPoint] {
+        HeartChartPoint.segments(from: points)
+    }
+
+    private var yDomain: ClosedRange<Double> {
+        let values = points.map(\.value)
+        let low = values.min() ?? 0
+        let high = values.max() ?? 1
+        let span = high - low
+        let pad = span > 0 ? max(span * 0.18, 4) : max(abs(high) * 0.08, 4)
+        return (low - pad)...(high + pad)
+    }
+
+    private var canPlot: Bool {
+        Dictionary(grouping: plotPoints, by: \.segment).values.contains { $0.count >= 2 }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("训练趋势 / 心率")
                 .font(.system(size: 13, weight: .heavy, design: .rounded))
                 .foregroundStyle(WatchRecordChrome.ink)
-            if points.count >= 2 {
-                Chart(points) { point in
+            if canPlot {
+                Chart(plotPoints) { point in
                     AreaMark(
-                        x: .value("时间", point.second / 60),
-                        y: .value("心率", point.value)
+                        x: .value("时间", point.minute),
+                        y: .value("心率", point.bpm),
+                        series: .value("段", point.segment)
                     )
                     .foregroundStyle(WatchRecordChrome.accent.opacity(0.28))
                     LineMark(
-                        x: .value("时间", point.second / 60),
-                        y: .value("心率", point.value)
+                        x: .value("时间", point.minute),
+                        y: .value("心率", point.bpm),
+                        series: .value("段", point.segment)
                     )
                     .foregroundStyle(WatchRecordChrome.accent)
                     .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
                 }
+                .chartYScale(domain: yDomain)
                 .chartXAxis(.hidden)
                 .chartYAxis(.hidden)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -272,48 +297,105 @@ private struct WatchDetailHeartPage: View {
     }
 }
 
+private struct HeartChartPoint: Identifiable {
+    var id: String
+    var minute: Double
+    var bpm: Double
+    var segment: Int
+
+    /// Splits the stroke on the same pause cutoff the zone shares use, including
+    /// the widened interval when HealthKit has thinned a long workout.
+    static func segments(from points: [SeriesPoint]) -> [HeartChartPoint] {
+        let ordered = points.sorted { $0.second < $1.second }
+        guard ordered.count >= 2 else { return [] }
+        let gaps = (1..<ordered.count).map { ordered[$0].second - ordered[$0 - 1].second }.filter { $0 > 0 }
+        let typical = median(gaps) ?? TrainingSeriesMath.pauseGapSeconds
+        let limit = max(TrainingSeriesMath.pauseGapSeconds, typical * 1.5)
+        var segment = 0
+        var result: [HeartChartPoint] = [
+            HeartChartPoint(id: "0-0", minute: ordered[0].second / 60, bpm: ordered[0].value, segment: 0)
+        ]
+        for index in 1..<ordered.count {
+            let dt = ordered[index].second - ordered[index - 1].second
+            if dt > limit { segment += 1 }
+            result.append(
+                HeartChartPoint(
+                    id: "\(segment)-\(index)",
+                    minute: ordered[index].second / 60,
+                    bpm: ordered[index].value,
+                    segment: segment
+                )
+            )
+        }
+        return result
+    }
+
+    private static func median(_ values: [Double]) -> Double? {
+        guard !values.isEmpty else { return nil }
+        let sorted = values.sorted()
+        let mid = sorted.count / 2
+        if sorted.count.isMultiple(of: 2) {
+            return (sorted[mid - 1] + sorted[mid]) / 2
+        }
+        return sorted[mid]
+    }
+}
+
 private struct WatchDetailZonePage: View {
     var workout: WorkoutRecord
 
     private var shares: [ZoneShare] {
         let bands = HeartRateZoneMath.bands(HeartRateZoneStore.persisted())
-        return ZoneDwell.shares(points: workout.heartRate, bands: bands)
+        return ZoneDwell.shares(points: ZoneDwell.positiveSamples(workout.heartRate), bands: bands)
+    }
+
+    private var filledShares: [(offset: Int, element: ZoneShare)] {
+        Array(shares.enumerated()).filter { $0.element.fraction > 0 }
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("心率区间")
-                .font(.system(size: 13, weight: .heavy, design: .rounded))
-                .foregroundStyle(WatchRecordChrome.ink)
-            GeometryReader { geo in
-                HStack(spacing: 2) {
-                    ForEach(Array(shares.enumerated()), id: \.element.id) { index, share in
-                        WatchRecordChrome.zoneColor(index: index, count: shares.count)
-                            .frame(width: max(2, geo.size.width * share.fraction))
+        ScrollView {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("心率区间")
+                    .font(.system(size: 13, weight: .heavy, design: .rounded))
+                    .foregroundStyle(WatchRecordChrome.ink)
+                GeometryReader { geo in
+                    if filledShares.isEmpty {
+                        Capsule()
+                            .fill(WatchRecordChrome.pill)
+                    } else {
+                        let gap = CGFloat(max(0, filledShares.count - 1)) * 2
+                        let usable = max(0, geo.size.width - gap)
+                        HStack(spacing: 2) {
+                            ForEach(filledShares, id: \.element.id) { index, share in
+                                WatchRecordChrome.zoneColor(index: index, count: shares.count)
+                                    .frame(width: usable * share.fraction)
+                            }
+                        }
+                        .clipShape(Capsule())
                     }
                 }
-                .clipShape(Capsule())
-            }
-            .frame(height: 10)
-            ForEach(Array(shares.enumerated()), id: \.element.id) { index, share in
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(WatchRecordChrome.zoneColor(index: index, count: shares.count))
-                        .frame(width: 7, height: 7)
-                    Text(share.name)
-                        .font(.system(size: 11, weight: .semibold, design: .rounded))
-                        .foregroundStyle(WatchRecordChrome.ink)
-                        .lineLimit(1)
-                    Spacer(minLength: 4)
-                    Text(share.fraction > 0 ? "\(Int((share.fraction * 100).rounded()))%" : "—")
-                        .font(.system(size: 11, weight: .bold, design: .rounded))
-                        .foregroundStyle(WatchRecordChrome.muted)
-                        .monospacedDigit()
+                .frame(height: 8)
+                ForEach(Array(shares.enumerated()), id: \.element.id) { index, share in
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(WatchRecordChrome.zoneColor(index: index, count: shares.count))
+                            .frame(width: 6, height: 6)
+                        Text(share.name)
+                            .font(.system(size: 10, weight: .semibold, design: .rounded))
+                            .foregroundStyle(WatchRecordChrome.ink)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                        Spacer(minLength: 4)
+                        Text(share.fraction > 0 ? "\(Int((share.fraction * 100).rounded()))%" : "—")
+                            .font(.system(size: 10, weight: .bold, design: .rounded))
+                            .foregroundStyle(WatchRecordChrome.muted)
+                            .monospacedDigit()
+                    }
                 }
             }
-            Spacer(minLength: 0)
+            .padding(.horizontal, 2)
         }
-        .padding(.horizontal, 2)
         .background(WatchRecordChrome.canvas)
     }
 }
@@ -327,8 +409,12 @@ private enum WatchRecordCopy {
         "\(workout.sport.title) \(monthDay(workout.start))"
     }
 
+    static func showsDistance(_ workout: WorkoutRecord) -> Bool {
+        workout.sport.listShowsRouteMetrics && workout.distanceMeters > 1
+    }
+
     static func hero(_ workout: WorkoutRecord) -> String {
-        if workout.sport.listShowsRouteMetrics, workout.distanceMeters > 1 {
+        if showsDistance(workout) {
             return "\(Format.kilometers(workout.distanceMeters)) km"
         }
         return Format.clock(workout.trainingDuration)
