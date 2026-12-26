@@ -91,9 +91,27 @@ struct AnalysisOverviewRow: View {
         count: Int(RecordListCardLayout.analysisOverviewColumns)
     )
 
+    private var metrics: [(icon: String, tint: Color, value: String, unit: String, title: String)] {
+        [
+            ("figure.run", SkyTheme.Color.primary, overview.distanceMeters > 1 ? String(format: "%.1f", overview.distanceMeters / 1000) : "—", "km", "总距离"),
+            ("clock", SkyTheme.Color.Metric.duration, overview.durationSeconds > 0 ? Format.clock(overview.durationSeconds) : "—", "", "总时长"),
+            ("flame.fill", SkyTheme.Color.warning, overview.energyKilocalories > 0 ? "\(Int(overview.energyKilocalories.rounded()))" : "—", "kcal", "总消耗"),
+            ("figure.run", SkyTheme.Color.primary, overview.count > 0 ? "\(overview.count)" : "—", "次", "总训练次数"),
+            ("mountain.2.fill", SkyTheme.Color.danger, overview.elevationGainMeters > 0 ? "\(Int(overview.elevationGainMeters.rounded()))" : "—", "m", "总爬升"),
+            ("gauge.with.dots.needle.67percent", Color.pink, overview.totalLoad > 0 ? "\(Int(overview.totalLoad.rounded()))" : "—", "", "总负荷"),
+            ("chart.bar.fill", SkyTheme.Color.primary, overview.trainingScore > 0 ? "\(Int(overview.trainingScore.rounded()))" : "—", "", "训练评分"),
+            ("heart.fill", Color.pink, overview.averageHeartRate > 0 ? "\(Int(overview.averageHeartRate.rounded()))" : "—", "次/分", "平均心率"),
+            ("shoeprints.fill", SkyTheme.Color.primary, overview.averageCadence > 0 ? "\(Int(overview.averageCadence.rounded()))" : "—", "步/分", "平均步频"),
+            ("ruler", SkyTheme.Color.primary, overview.averageStrideMeters > 0 ? String(format: "%.2f", overview.averageStrideMeters) : "—", "m", "平均步幅"),
+            ("waveform.path.ecg", Color.purple, overview.averageVerticalOscillationCm > 0 ? String(format: "%.1f", overview.averageVerticalOscillationCm) : "—", "cm", "平均振幅"),
+            ("shoe.fill", SkyTheme.Color.primary, overview.averageGroundContactMs > 0 ? "\(Int(overview.averageGroundContactMs.rounded()))" : "—", "ms", "平均触地"),
+        ]
+    }
+
     private var valueSize: CGFloat {
         let width = boardWidth > 1 ? Double(boardWidth) : 375
-        return CGFloat(RecordListCardLayout.analysisOverviewValueFontSize(boardWidth: width))
+        let samples = metrics.map { ($0.value, $0.value == "—" ? "" : $0.unit) }
+        return CGFloat(RecordListCardLayout.analysisOverviewValueFontSize(boardWidth: width, samples: samples))
     }
 
     var body: some View {
@@ -102,18 +120,9 @@ struct AnalysisOverviewRow: View {
             alignment: .leading,
             spacing: CGFloat(RecordListCardLayout.analysisOverviewRowGap)
         ) {
-            cell(icon: "figure.run", tint: SkyTheme.Color.primary, value: overview.distanceMeters > 1 ? String(format: "%.1f", overview.distanceMeters / 1000) : "—", unit: "km", title: "总距离")
-            cell(icon: "clock", tint: SkyTheme.Color.Metric.duration, value: overview.durationSeconds > 0 ? Format.clock(overview.durationSeconds) : "—", unit: "", title: "总时长")
-            cell(icon: "flame.fill", tint: SkyTheme.Color.warning, value: overview.energyKilocalories > 0 ? "\(Int(overview.energyKilocalories.rounded()))" : "—", unit: "kcal", title: "总消耗")
-            cell(icon: "figure.run", tint: SkyTheme.Color.primary, value: overview.count > 0 ? "\(overview.count)" : "—", unit: "次", title: "总训练次数")
-            cell(icon: "mountain.2.fill", tint: SkyTheme.Color.danger, value: overview.elevationGainMeters > 0 ? "\(Int(overview.elevationGainMeters.rounded()))" : "—", unit: "m", title: "总爬升")
-            cell(icon: "gauge.with.dots.needle.67percent", tint: Color.pink, value: overview.totalLoad > 0 ? "\(Int(overview.totalLoad.rounded()))" : "—", unit: "", title: "总负荷")
-            cell(icon: "chart.bar.fill", tint: SkyTheme.Color.primary, value: overview.trainingScore > 0 ? "\(Int(overview.trainingScore.rounded()))" : "—", unit: "", title: "训练评分")
-            cell(icon: "heart.fill", tint: Color.pink, value: overview.averageHeartRate > 0 ? "\(Int(overview.averageHeartRate.rounded()))" : "—", unit: "次/分", title: "平均心率")
-            cell(icon: "shoeprints.fill", tint: SkyTheme.Color.primary, value: overview.averageCadence > 0 ? "\(Int(overview.averageCadence.rounded()))" : "—", unit: "步/分", title: "平均步频")
-            cell(icon: "ruler", tint: SkyTheme.Color.primary, value: overview.averageStrideMeters > 0 ? String(format: "%.2f", overview.averageStrideMeters) : "—", unit: "m", title: "平均步幅")
-            cell(icon: "waveform.path.ecg", tint: Color.purple, value: overview.averageVerticalOscillationCm > 0 ? String(format: "%.1f", overview.averageVerticalOscillationCm) : "—", unit: "cm", title: "平均振幅")
-            cell(icon: "shoe.fill", tint: SkyTheme.Color.primary, value: overview.averageGroundContactMs > 0 ? "\(Int(overview.averageGroundContactMs.rounded()))" : "—", unit: "ms", title: "平均触地")
+            ForEach(Array(metrics.enumerated()), id: \.offset) { _, metric in
+                cell(icon: metric.icon, tint: metric.tint, value: metric.value, unit: metric.unit, title: metric.title)
+            }
         }
         .analysisDashboardCard()
     }
@@ -138,7 +147,7 @@ struct AnalysisOverviewRow: View {
                         height: CGFloat(RecordListCardLayout.analysisOverviewIconFrame),
                         alignment: .center
                     )
-                HStack(alignment: .firstTextBaseline, spacing: 2) {
+                HStack(alignment: .firstTextBaseline, spacing: CGFloat(RecordListCardLayout.analysisOverviewUnitGap)) {
                     Text(value)
                         .font(.system(size: valueSize, weight: .bold))
                         .foregroundStyle(SkyTheme.Color.ink)

@@ -108,6 +108,8 @@ enum RecordListCardLayout {
     static let analysisOverviewRowGap = 12.0
     static let analysisOverviewValueFont = 15.0
     static let analysisOverviewUnitFont = 9.0
+    /// Gap between an overview value and its unit.
+    static let analysisOverviewUnitGap = 2.0
     static let analysisOverviewTitleFont = 10.0
     /// Longest 总时长 the overview must show without shrinking one cell alone.
     static let analysisOverviewDurationSample = "999:00:00"
@@ -124,19 +126,53 @@ enum RecordListCardLayout {
         return max(0, (inner - gaps) / analysisOverviewColumns)
     }
 
+    /// Width of one overview unit. Chinese units use a full em; Latin units use the digit factor.
+    static func analysisOverviewUnitWidth(_ unit: String) -> Double {
+        guard !unit.isEmpty else { return 0 }
+        let wide = unit.unicodeScalars.contains { !$0.isASCII }
+        let factor = wide ? 1.0 : analysisOverviewDigitWidthFactor
+        return analysisOverviewUnitFont * factor * Double(unit.count)
+    }
+
+    /// Laid-out width of one overview value, including the icon slot, gap, and unit.
+    static func analysisOverviewContentWidth(value: String, unit: String, valueSize: Double) -> Double {
+        let shownUnit = (unit.isEmpty || value == "—") ? "" : unit
+        let valueWidth = valueSize * analysisOverviewDigitWidthFactor * Double(value.count)
+        let unitWidth = shownUnit.isEmpty ? 0 : analysisOverviewUnitGap + analysisOverviewUnitWidth(shownUnit)
+        return analysisOverviewValueLeading + valueWidth + unitWidth
+    }
+
     /// One value size for every overview metric. Stays at the 平均心率 15pt
     /// when `999:00:00` fits beside the icon; otherwise every value uses the
     /// largest size that still fits that clock.
     static func analysisOverviewValueFontSize(boardWidth: Double) -> Double {
+        analysisOverviewValueFontSize(
+            boardWidth: boardWidth,
+            samples: [(analysisOverviewDurationSample, "")]
+        )
+    }
+
+    /// One value size for the metrics actually on this board. The size shrinks
+    /// together when a clock, a unit, or both would otherwise leave the cell.
+    static func analysisOverviewValueFontSize(boardWidth: Double, samples: [(String, String)]) -> Double {
         let cell = analysisOverviewCellWidth(boardWidth: boardWidth)
-        let available = cell - analysisOverviewIconFrame - analysisOverviewIconGap
-        let chars = Double(analysisOverviewDurationSample.count)
-        let natural = analysisOverviewValueFont * analysisOverviewDigitWidthFactor * chars
-        if natural <= available { return analysisOverviewValueFont }
-        guard chars > 0, analysisOverviewDigitWidthFactor > 0, available > 0 else {
-            return analysisOverviewValueFont
+        let pairs = samples.isEmpty ? [(analysisOverviewDurationSample, "")] : samples
+        var size = analysisOverviewValueFont
+        for (value, unit) in pairs {
+            let shownUnit = (unit.isEmpty || value == "—") ? "" : unit
+            let unitWidth = shownUnit.isEmpty ? 0 : analysisOverviewUnitGap + analysisOverviewUnitWidth(shownUnit)
+            let available = cell - analysisOverviewValueLeading - unitWidth
+            let chars = Double(max(value.count, 1))
+            guard analysisOverviewDigitWidthFactor > 0, chars > 0 else { continue }
+            if available <= 0 {
+                size = min(size, 1)
+                continue
+            }
+            let natural = analysisOverviewValueFont * analysisOverviewDigitWidthFactor * chars
+            if natural <= available { continue }
+            size = min(size, available / (analysisOverviewDigitWidthFactor * chars))
         }
-        return available / (analysisOverviewDigitWidthFactor * chars)
+        return max(size, 1)
     }
     /// Analysis 周/月/年/总 capsule cell (fits inside `headerBarHeight`).
     static let analysisPeriodCell = 28.0
