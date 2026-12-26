@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum AnalysisBoardChrome {
-    static let cardRadius = SkyTheme.Radius.card
+    static let cardRadius = CGFloat(RecordListCardLayout.analysisModuleCornerRadius)
     static let moduleGap: CGFloat = 12
 }
 
@@ -10,7 +10,10 @@ extension View {
         padding(.horizontal, CGFloat(RecordListCardLayout.analysisModuleContentInset))
             .padding(.vertical, CGFloat(RecordListCardLayout.analysisModuleContentInsetVertical))
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(SkyTheme.Color.card, in: RoundedRectangle(cornerRadius: AnalysisBoardChrome.cardRadius, style: .continuous))
+            .background(
+                SkyTheme.Color.card,
+                in: RoundedRectangle(cornerRadius: AnalysisBoardChrome.cardRadius, style: .circular)
+            )
             .shadow(color: SkyTheme.Shadow.card.color.opacity(0.06), radius: 8, y: 2)
     }
 }
