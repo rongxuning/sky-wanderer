@@ -471,6 +471,10 @@ check(
 )
 check(RecordListCardLayout.analysisOverviewValueFont == 15, "overview values start from the 15pt 平均心率 figure")
 check(RecordListCardLayout.analysisOverviewIconSize == 11, "overview icons stay the 11pt 平均心率 icon")
+check(
+    RecordListCardLayout.analysisOverviewIconFrame == RecordListCardLayout.analysisOverviewIconSize + 1,
+    "overview icon frame is the laid-out width reserved beside the value"
+)
 check(RecordListCardLayout.analysisOverviewUnitFont == 9, "overview units stay the 9pt 平均心率 unit")
 check(RecordListCardLayout.analysisOverviewTitleFont == 10, "overview captions stay the 10pt 平均心率 caption")
 check(
@@ -490,7 +494,7 @@ let phoneCell = RecordListCardLayout.analysisOverviewCellWidth(boardWidth: 375)
 let fittedWidth = fittedPhone
     * RecordListCardLayout.analysisOverviewDigitWidthFactor
     * Double(RecordListCardLayout.analysisOverviewDurationSample.count)
-    + RecordListCardLayout.analysisOverviewIconSize
+    + RecordListCardLayout.analysisOverviewIconFrame
     + RecordListCardLayout.analysisOverviewIconGap
 check(fittedPhone > 0 && fittedPhone <= 15, "375pt overview values stay within the 平均心率 size, got \(fittedPhone)")
 check(fittedWidth <= phoneCell + 0.01, "375pt overview fits 999:00:00 beside the icon, \(fittedWidth) > \(phoneCell)")

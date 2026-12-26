@@ -425,6 +425,16 @@ check(
     "总 already runs through today, so 今天 stays hidden"
 )
 check(
+    !AnalysisPeriodAnchor.showsTodayButton(
+        window: .all,
+        anchor: shanghai(2026, 12, 31, 12),
+        earliestWorkout: nil,
+        now: today,
+        calendar: calendar
+    ),
+    "总 hides 今天 even when there are no workouts and the anchor day is after today"
+)
+check(
     AnalysisPeriodAnchor.contains(
         window: .week,
         anchor: today,

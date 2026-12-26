@@ -118,7 +118,8 @@ enum AnalysisPeriodAnchor {
         now: Date = Date(),
         calendar: Calendar = AnalysisPeriodCalendar.shanghai
     ) -> Bool {
-        !contains(
+        if window == .all { return false }
+        return !contains(
             window: window,
             anchor: anchor,
             date: now,

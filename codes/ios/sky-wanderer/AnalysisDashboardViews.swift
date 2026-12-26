@@ -20,6 +20,8 @@ struct AnalysisModuleHeader: View {
     var expanded: Bool
     var onToggle: () -> Void
     var trailing: AnyView? = nil
+    /// Sits just after the title. 训练趋势 uses this for 对比. Other trailing values stay at the trailing edge.
+    var titleAccessory: AnyView? = nil
 
     var body: some View {
         HStack(spacing: 0) {
@@ -32,11 +34,12 @@ struct AnalysisModuleHeader: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
                 .padding(.leading, 8)
-            if let trailing {
-                trailing
+            if let titleAccessory {
+                titleAccessory
                     .padding(.leading, CGFloat(RecordListCardLayout.analysisTrendTitleGap))
             }
             Spacer(minLength: 8)
+            if let trailing { trailing }
             Button(action: onToggle) {
                 Image(systemName: expanded ? "chevron.up" : "chevron.down")
                     .font(.system(size: 12, weight: .semibold))
@@ -124,12 +127,16 @@ struct AnalysisOverviewRow: View {
                 Image(systemName: icon)
                     .font(.system(size: iconSide, weight: .semibold))
                     .foregroundStyle(tint)
-                    .frame(width: iconSide + 1, height: iconSide + 1)
+                    .frame(
+                        width: CGFloat(RecordListCardLayout.analysisOverviewIconFrame),
+                        height: CGFloat(RecordListCardLayout.analysisOverviewIconFrame)
+                    )
                 Text(value)
                     .font(.system(size: valueSize, weight: .bold))
                     .foregroundStyle(SkyTheme.Color.ink)
                     .monospacedDigit()
                     .lineLimit(1)
+                    .minimumScaleFactor(0.7)
                 if !unit.isEmpty, value != "—" {
                     Text(unit)
                         .font(.system(size: CGFloat(RecordListCardLayout.analysisOverviewUnitFont), weight: .semibold))
@@ -162,7 +169,7 @@ struct AnalysisTrendCard: View {
                 title: "训练趋势",
                 expanded: expanded,
                 onToggle: onToggle,
-                trailing: AnyView(compareButton)
+                titleAccessory: AnyView(compareButton)
             )
             if expanded {
                 metricPicker

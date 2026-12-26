@@ -96,6 +96,8 @@ enum RecordListCardLayout {
     static let analysisOverviewColumnGap = 8.0
     /// 平均心率 icon, value, unit, and caption. Every overview cell uses these.
     static let analysisOverviewIconSize = 11.0
+    /// Laid-out icon box. One point wider than the symbol so every glyph shares one slot.
+    static let analysisOverviewIconFrame = analysisOverviewIconSize + 1
     static let analysisOverviewIconGap = 3.0
     static let analysisOverviewValueFont = 15.0
     static let analysisOverviewUnitFont = 9.0
@@ -120,7 +122,7 @@ enum RecordListCardLayout {
     /// largest size that still fits that clock.
     static func analysisOverviewValueFontSize(boardWidth: Double) -> Double {
         let cell = analysisOverviewCellWidth(boardWidth: boardWidth)
-        let available = cell - analysisOverviewIconSize - analysisOverviewIconGap
+        let available = cell - analysisOverviewIconFrame - analysisOverviewIconGap
         let chars = Double(analysisOverviewDurationSample.count)
         let natural = analysisOverviewValueFont * analysisOverviewDigitWidthFactor * chars
         if natural <= available { return analysisOverviewValueFont }
