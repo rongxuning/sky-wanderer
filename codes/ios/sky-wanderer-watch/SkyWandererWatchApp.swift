@@ -28,7 +28,7 @@ struct WatchRoot: View {
     @ObservedObject private var companion = WatchCompanionMirror.shared
 
     var body: some View {
-        // Same SF Symbols as the phone glass tab bar: book / figure.run / map, plus 我的.
+        // Same SF Symbols as the phone glass tab bar: figure.run / book / map.
         TabView {
             NavigationStack {
                 WatchStartView()
@@ -47,12 +47,6 @@ struct WatchRoot: View {
             }
             .tabItem {
                 Label("路线", systemImage: "map")
-            }
-            NavigationStack {
-                WatchMeHomeView()
-            }
-            .tabItem {
-                Label("我的", systemImage: "person.crop.circle")
             }
         }
         .tabViewStyle(.verticalPage)
