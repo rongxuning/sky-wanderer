@@ -394,6 +394,56 @@ check(AnalysisDashboard.missing == "暂无数据", "the empty label stays 暂无
 let title = AnalysisPeriodTitle.make(window: .week, anchor: anchor, earliestWorkout: nil, now: anchor, calendar: calendar)
 check(title == "2026年11月9日 – 15日", "week title keeps the year and the end day, got \(title)")
 
+let today = shanghai(2026, 12, 26, 16)
+let pastWeek = shanghai(2026, 11, 23, 12)
+check(
+    AnalysisPeriodAnchor.showsTodayButton(window: .week, anchor: pastWeek, now: today, calendar: calendar),
+    "今天 shows when the week does not contain today"
+)
+check(
+    !AnalysisPeriodAnchor.showsTodayButton(window: .week, anchor: today, now: today, calendar: calendar),
+    "今天 hides when this week already contains today"
+)
+check(
+    AnalysisPeriodAnchor.showsTodayButton(window: .month, anchor: pastWeek, now: today, calendar: calendar),
+    "今天 shows for a month that is not the current month"
+)
+check(
+    !AnalysisPeriodAnchor.showsTodayButton(window: .month, anchor: today, now: today, calendar: calendar),
+    "今天 hides in the current month"
+)
+check(
+    AnalysisPeriodAnchor.showsTodayButton(window: .year, anchor: shanghai(2025, 6, 1), now: today, calendar: calendar),
+    "今天 shows for a year that is not the current year"
+)
+check(
+    !AnalysisPeriodAnchor.showsTodayButton(window: .year, anchor: today, now: today, calendar: calendar),
+    "今天 hides in the current year"
+)
+check(
+    !AnalysisPeriodAnchor.showsTodayButton(window: .all, anchor: pastWeek, now: today, calendar: calendar),
+    "总 already runs through today, so 今天 stays hidden"
+)
+check(
+    !AnalysisPeriodAnchor.showsTodayButton(
+        window: .all,
+        anchor: shanghai(2026, 12, 31, 12),
+        earliestWorkout: nil,
+        now: today,
+        calendar: calendar
+    ),
+    "总 hides 今天 even when there are no workouts and the anchor day is after today"
+)
+check(
+    AnalysisPeriodAnchor.contains(
+        window: .week,
+        anchor: today,
+        date: today,
+        calendar: calendar
+    ),
+    "returning the anchor to today puts today inside the current week"
+)
+
 if failures.isEmpty {
     print("analysis-dashboard-check ok")
 } else {
