@@ -126,12 +126,11 @@ enum RecordListCardLayout {
         return max(0, (inner - gaps) / analysisOverviewColumns)
     }
 
-    /// Width of one overview unit. Chinese units use a full em; Latin units use the digit factor.
+    /// Width of one overview unit. Each character is budgeted at a full em,
+    /// because Latin letters such as `m` are wider than a tabular digit.
     static func analysisOverviewUnitWidth(_ unit: String) -> Double {
         guard !unit.isEmpty else { return 0 }
-        let wide = unit.unicodeScalars.contains { !$0.isASCII }
-        let factor = wide ? 1.0 : analysisOverviewDigitWidthFactor
-        return analysisOverviewUnitFont * factor * Double(unit.count)
+        return analysisOverviewUnitFont * Double(unit.count)
     }
 
     /// Laid-out width of one overview value, including the icon slot, gap, and unit.

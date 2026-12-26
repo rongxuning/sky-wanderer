@@ -527,6 +527,23 @@ let narrowCell = RecordListCardLayout.analysisOverviewCellWidth(boardWidth: 320)
 check(heartWidth <= narrowCell + 0.01, "320pt overview fits 平均心率 with its unit, \(heartWidth) > \(narrowCell)")
 check(energyWidth <= narrowCell + 0.01, "320pt overview fits 总消耗 with its unit, \(energyWidth) > \(narrowCell)")
 check(
+    RecordListCardLayout.analysisOverviewUnitWidth("m")
+        >= RecordListCardLayout.analysisOverviewUnitFont * 0.9,
+    "Latin unit m is budgeted wider than a tabular digit"
+)
+let climbSize = RecordListCardLayout.analysisOverviewValueFontSize(
+    boardWidth: 320,
+    samples: [("123456", "m")]
+)
+let climbWidth = RecordListCardLayout.analysisOverviewValueLeading
+    + climbSize * RecordListCardLayout.analysisOverviewDigitWidthFactor * 6
+    + RecordListCardLayout.analysisOverviewUnitGap
+    + RecordListCardLayout.analysisOverviewUnitFont * 0.9
+check(
+    climbWidth <= narrowCell + 0.01,
+    "320pt overview fits 总爬升 with a wide m, \(climbWidth) > \(narrowCell)"
+)
+check(
     RecordListCardLayout.analysisOverviewValueFontSize(
         boardWidth: 375,
         samples: [("1000:00:00", ""), ("142", "次/分")]
