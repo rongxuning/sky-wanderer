@@ -1,0 +1,12 @@
+{
+  "images" : [
+    {
+      "filename" : "start-of-autumn-banner.jpg",
+      "idiom" : "universal"
+    }
+  ],
+  "info" : {
+    "author" : "xcode",
+    "version" : 1
+  }
+}

@@ -28,6 +28,36 @@ func formatShanghai(_ date: Date) -> String {
     return formatter.string(from: date)
 }
 
+/// Expected top-bar asset for each term. Every solar term now has a picture.
+func expectedTopBarAsset(_ term: SolarTerm) -> String? {
+    switch term {
+    case .startOfSpring: return "StartOfSpringBanner"
+    case .rainWater: return "RainWaterBanner"
+    case .awakeningOfInsects: return "AwakeningOfInsectsBanner"
+    case .springEquinox: return "SpringEquinoxBanner"
+    case .pureBrightness: return "PureBrightnessBanner"
+    case .grainRain: return "GrainRainBanner"
+    case .startOfSummer: return "StartOfSummerBanner"
+    case .grainBuds: return "GrainBudsBanner"
+    case .grainInEar: return "GrainInEarBanner"
+    case .summerSolstice: return "SummerSolsticeBanner"
+    case .lesserHeat: return "LesserHeatBanner"
+    case .greaterHeat: return "GreaterHeatBanner"
+    case .startOfAutumn: return "StartOfAutumnBanner"
+    case .endOfHeat: return "EndOfHeatBanner"
+    case .whiteDew: return "WhiteDewBanner"
+    case .autumnEquinox: return "AutumnEquinoxBanner"
+    case .coldDew: return "ColdDewBanner"
+    case .frostDescent: return "FrostDescentBanner"
+    case .startOfWinter: return "StartOfWinterBanner"
+    case .lesserSnow: return "LesserSnowBanner"
+    case .greaterSnow: return "GreaterSnowBanner"
+    case .winterSolstice: return "WinterSolsticeBanner"
+    case .lesserCold: return "LesserColdBanner"
+    case .greaterCold: return "GreaterColdBanner"
+    }
+}
+
 check(SolarTermCalendar.timeZone.identifier == "Asia/Shanghai", "solar terms use Asia/Shanghai")
 check(SolarTerm.allCases.count == 24, "there are 24 solar terms")
 check(SolarTerm.winterSolstice.startLongitude == 270, "冬至 starts at 270°")
@@ -37,7 +67,7 @@ check(SkySkinCatalog.activeFamily == .solarTerm, "the current skin family is sol
 check(
     SkySkinCatalog.appearance(at: shanghai(2026, 12, 26, 2, 46)).topBarBackgroundAssetName
         == "WinterSolsticeBanner",
-    "冬至 is the only pictured term for now"
+    "冬至 still uses the winter banner"
 )
 check(
     SkySkinCatalog.backgroundAssetName(for: .topBar, at: shanghai(2026, 12, 26, 2, 46))
@@ -99,13 +129,62 @@ check(
     "冬至 uses the winter banner"
 )
 check(
-    SkySkinCatalog.backgroundAssetName(for: .topBar, at: shanghai(2026, 12, 21, 12, 0)) == nil,
-    "大雪 keeps the current top-bar fill"
+    SkySkinCatalog.backgroundAssetName(for: .topBar, at: shanghai(2026, 12, 21, 12, 0))
+        == "GreaterSnowBanner",
+    "大雪 uses the greater-snow banner"
 )
 check(
-    SkySkinCatalog.backgroundAssetName(for: .topBar, at: shanghai(2027, 1, 6, 12, 0)) == nil,
-    "小寒 keeps the current top-bar fill"
+    SkySkinCatalog.backgroundAssetName(for: .topBar, at: shanghai(2027, 1, 6, 12, 0))
+        == "LesserColdBanner",
+    "小寒 uses the lesser-cold banner"
 )
+
+var picturedCount = 0
+var previousAsset: String? = "unset"
+for term in SolarTerm.allCases {
+    guard let start = SolarTermCalendar.start(of: term, year: 2026) else {
+        failures.append("could not find 2026 \(term.displayName)")
+        continue
+    }
+    let sample = start.addingTimeInterval(24 * 3600)
+    check(
+        SolarTermCalendar.term(at: sample) == term,
+        "\(term.displayName) still holds one day after 交节, got \(SolarTermCalendar.term(at: sample).displayName)"
+    )
+    let asset = SkySkinCatalog.backgroundAssetName(for: .topBar, at: sample)
+    let expected = expectedTopBarAsset(term)
+    check(
+        asset == expected,
+        "\(term.displayName) top bar is \(expected ?? "solid"), got \(asset ?? "solid")"
+    )
+    if expected != nil {
+        picturedCount += 1
+    }
+    if previousAsset != "unset" {
+        check(
+            asset != previousAsset,
+            "\(term.displayName) changes the top bar from the previous term"
+        )
+    }
+    previousAsset = asset
+
+    let before = start.addingTimeInterval(-60)
+    let previousTerm = SolarTerm(rawValue: (term.rawValue + SolarTerm.allCases.count - 1) % SolarTerm.allCases.count)!
+    check(
+        SolarTermCalendar.term(at: before) == previousTerm,
+        "the minute before \(term.displayName) is \(previousTerm.displayName)"
+    )
+    check(
+        SkySkinCatalog.backgroundAssetName(for: .topBar, at: before) == expectedTopBarAsset(previousTerm),
+        "the minute before \(term.displayName) still uses \(previousTerm.displayName)’s top bar"
+    )
+    check(
+        SkySkinCatalog.backgroundAssetName(for: .topBar, at: start) == expected,
+        "\(term.displayName) switches the top bar at 交节"
+    )
+}
+
+check(picturedCount == 24, "all 24 solar terms have a top-bar picture, got \(picturedCount)")
 
 if failures.isEmpty {
     print("solar-term-check: ok")

@@ -1,6 +1,6 @@
 # 皮肤系统
 
-> 状态：基本框架已落地；当前只覆盖顶栏背景。  
+> 状态：基本框架已落地；当前只覆盖顶栏背景。24 个节气都有顶栏图。  
 > 日期：2026-12-26（Asia/Shanghai）
 
 ## 1. 要做什么
@@ -15,8 +15,8 @@
 | --- | --- |
 | 皮肤类型 | 仅 24 节气 |
 | 已覆盖表面 | 共用顶栏 `SkyTopBar` 的背景 |
-| 已有素材 | 仅冬至图 `WinterSolsticeBanner` |
-| 无图时 | 用该页原来的底色，例如列表页 `grouped`、登录页白底 |
+| 已有素材 | 24 个节气各一张顶栏图 |
+| 无图时 | 用该页原来的底色，例如列表页 `grouped`、登录页白底。当前 24 节气都有图 |
 | 有图时 | 图铺满顶栏区域并裁切，不再盖一层底色 |
 | 顶栏高度 | 固定 48 |
 | 训练首页 | 本来没有顶栏，皮肤不加一条 |
@@ -46,7 +46,36 @@
 
 1. 把确认后的图放进 `Assets.xcassets`。
 2. 在 `SkySkinCatalog` 里给对应节气填 imageset 名。
-3. 没有图的节气继续走实心底。
+3. 没有图的节气继续走实心底。当前 24 个节气都有图。
+
+当前 imageset：
+
+| 节气 | imageset |
+| --- | --- |
+| 立春 | `StartOfSpringBanner` |
+| 雨水 | `RainWaterBanner` |
+| 惊蛰 | `AwakeningOfInsectsBanner` |
+| 春分 | `SpringEquinoxBanner` |
+| 清明 | `PureBrightnessBanner` |
+| 谷雨 | `GrainRainBanner` |
+| 立夏 | `StartOfSummerBanner` |
+| 小满 | `GrainBudsBanner` |
+| 芒种 | `GrainInEarBanner` |
+| 夏至 | `SummerSolsticeBanner` |
+| 小暑 | `LesserHeatBanner` |
+| 大暑 | `GreaterHeatBanner` |
+| 立秋 | `StartOfAutumnBanner` |
+| 处暑 | `EndOfHeatBanner` |
+| 白露 | `WhiteDewBanner` |
+| 秋分 | `AutumnEquinoxBanner` |
+| 寒露 | `ColdDewBanner` |
+| 霜降 | `FrostDescentBanner` |
+| 立冬 | `StartOfWinterBanner` |
+| 小雪 | `LesserSnowBanner` |
+| 大雪 | `GreaterSnowBanner` |
+| 冬至 | `WinterSolsticeBanner` |
+| 小寒 | `LesserColdBanner` |
+| 大寒 | `GreaterColdBanner` |
 
 ### 加另一类皮肤
 
@@ -62,7 +91,6 @@
 
 - 不做皮肤设置页，也不让用户手动切换。
 - 不给记录卡片、底栏、侧栏接皮肤。
-- 不补其余 23 个节气的图。
 - 不改数据库，不加依赖。
 
 ## 6. 代码位置

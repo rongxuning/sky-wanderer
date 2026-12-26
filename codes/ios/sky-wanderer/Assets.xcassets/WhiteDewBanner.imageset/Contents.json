@@ -1,0 +1,12 @@
+{
+  "images" : [
+    {
+      "filename" : "white-dew-banner.jpg",
+      "idiom" : "universal"
+    }
+  ],
+  "info" : {
+    "author" : "xcode",
+    "version" : 1
+  }
+}
