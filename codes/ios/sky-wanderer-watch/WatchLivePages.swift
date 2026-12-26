@@ -174,7 +174,7 @@ struct WatchLiveSessionPage: View {
     }
 
     private var climbText: String {
-        let climb = history.climbMeters
+        let climb = history.displayedClimbMeters
         guard climb > 0.5 else { return "—" }
         return String(Int(climb.rounded()))
     }
@@ -263,26 +263,34 @@ final class WatchLiveHistory: ObservableObject {
     static let shared = WatchLiveHistory()
 
     @Published private(set) var samples: [WatchLiveSample] = []
-    @Published private(set) var climbMeters: Double = 0
     @Published var expanded = false
 
+    /// Climb from seconds that have already closed. The open second is added only for display.
+    private var committedClimbMeters: Double = 0
     private var climbAnchor: Double?
+
+    /// Closed-second climb plus the current retained altitude, so a spike that is later replaced does not stick.
+    var displayedClimbMeters: Double {
+        previewClimb(samples.last?.altitudeMeters ?? 0).gain
+    }
 
     func reset() {
         samples = []
-        climbMeters = 0
+        committedClimbMeters = 0
         expanded = false
         climbAnchor = nil
     }
 
     func note(_ next: WatchLiveSample) {
-        noteClimb(next.altitudeMeters)
         // Bucket by whole seconds. Replacing on every subsecond update would
         // keep moving the last timestamp forward and never append a new point.
         let bucket = floor(next.elapsed)
         if let last = samples.last, floor(last.elapsed) == bucket {
             samples[samples.count - 1] = next
             return
+        }
+        if let last = samples.last {
+            commitClimb(last.altitudeMeters)
         }
         samples.append(next)
         if samples.count > 240 {
@@ -291,19 +299,27 @@ final class WatchLiveHistory: ObservableObject {
     }
 
     /// Climb stays cumulative after the chart buffer drops older samples.
-    private func noteClimb(_ altitude: Double) {
-        guard altitude.isFinite, abs(altitude) > 0.05 else { return }
+    private func commitClimb(_ altitude: Double) {
+        let next = previewClimb(altitude)
+        committedClimbMeters = next.gain
+        climbAnchor = next.anchor
+    }
+
+    private func previewClimb(_ altitude: Double) -> (gain: Double, anchor: Double?) {
+        guard altitude.isFinite, abs(altitude) > 0.05 else {
+            return (committedClimbMeters, climbAnchor)
+        }
         guard let previous = climbAnchor else {
-            climbAnchor = altitude
-            return
+            return (committedClimbMeters, altitude)
         }
         let delta = altitude - previous
         if delta >= 1 {
-            climbMeters += delta
-            climbAnchor = altitude
-        } else if delta <= -1 {
-            climbAnchor = altitude
+            return (committedClimbMeters + delta, altitude)
         }
+        if delta <= -1 {
+            return (committedClimbMeters, altitude)
+        }
+        return (committedClimbMeters, climbAnchor)
     }
 }
 
