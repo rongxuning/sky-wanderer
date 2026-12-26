@@ -1,6 +1,6 @@
 # 皮肤系统
 
-> 状态：基本框架已落地；当前只覆盖顶栏背景。  
+> 状态：基本框架已落地；当前只覆盖顶栏背景。已接入 13 个节气图。  
 > 日期：2026-12-26（Asia/Shanghai）
 
 ## 1. 要做什么
@@ -15,7 +15,7 @@
 | --- | --- |
 | 皮肤类型 | 仅 24 节气 |
 | 已覆盖表面 | 共用顶栏 `SkyTopBar` 的背景 |
-| 已有素材 | 仅冬至图 `WinterSolsticeBanner` |
+| 已有素材 | 立春、雨水、惊蛰、春分、清明、谷雨、立夏、小满、芒种、夏至、小暑、大暑、冬至 |
 | 无图时 | 用该页原来的底色，例如列表页 `grouped`、登录页白底 |
 | 有图时 | 图铺满顶栏区域并裁切，不再盖一层底色 |
 | 顶栏高度 | 固定 48 |
@@ -48,6 +48,24 @@
 2. 在 `SkySkinCatalog` 里给对应节气填 imageset 名。
 3. 没有图的节气继续走实心底。
 
+当前 imageset：
+
+| 节气 | imageset |
+| --- | --- |
+| 立春 | `StartOfSpringBanner` |
+| 雨水 | `RainWaterBanner` |
+| 惊蛰 | `AwakeningOfInsectsBanner` |
+| 春分 | `SpringEquinoxBanner` |
+| 清明 | `PureBrightnessBanner` |
+| 谷雨 | `GrainRainBanner` |
+| 立夏 | `StartOfSummerBanner` |
+| 小满 | `GrainBudsBanner` |
+| 芒种 | `GrainInEarBanner` |
+| 夏至 | `SummerSolsticeBanner` |
+| 小暑 | `LesserHeatBanner` |
+| 大暑 | `GreaterHeatBanner` |
+| 冬至 | `WinterSolsticeBanner` |
+
 ### 加另一类皮肤
 
 1. 在 `SkySkinFamily` 增加类型，例如节日、活动。
@@ -62,7 +80,7 @@
 
 - 不做皮肤设置页，也不让用户手动切换。
 - 不给记录卡片、底栏、侧栏接皮肤。
-- 不补其余 23 个节气的图。
+- 不补尚未提供的 11 个节气图：立秋、处暑、白露、秋分、寒露、霜降、立冬、小雪、大雪、小寒、大寒。
 - 不改数据库，不加依赖。
 
 ## 6. 代码位置

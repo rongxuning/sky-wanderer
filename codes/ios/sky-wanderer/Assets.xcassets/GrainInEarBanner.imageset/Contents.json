@@ -1,0 +1,12 @@
+{
+  "images" : [
+    {
+      "filename" : "grain-in-ear-banner.jpg",
+      "idiom" : "universal"
+    }
+  ],
+  "info" : {
+    "author" : "xcode",
+    "version" : 1
+  }
+}

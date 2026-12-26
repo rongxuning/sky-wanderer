@@ -70,11 +70,38 @@ enum SkySkinCatalog {
     }
 
     /// Add another pictured term by returning its imageset name here.
+    /// Terms without a picture stay on the current solid top-bar fill.
     private static func solarTermTopBarAsset(_ term: SolarTerm) -> String? {
         switch term {
+        case .startOfSpring:
+            return "StartOfSpringBanner"
+        case .rainWater:
+            return "RainWaterBanner"
+        case .awakeningOfInsects:
+            return "AwakeningOfInsectsBanner"
+        case .springEquinox:
+            return "SpringEquinoxBanner"
+        case .pureBrightness:
+            return "PureBrightnessBanner"
+        case .grainRain:
+            return "GrainRainBanner"
+        case .startOfSummer:
+            return "StartOfSummerBanner"
+        case .grainBuds:
+            return "GrainBudsBanner"
+        case .grainInEar:
+            return "GrainInEarBanner"
+        case .summerSolstice:
+            return "SummerSolsticeBanner"
+        case .lesserHeat:
+            return "LesserHeatBanner"
+        case .greaterHeat:
+            return "GreaterHeatBanner"
         case .winterSolstice:
             return "WinterSolsticeBanner"
-        default:
+        case .startOfAutumn, .endOfHeat, .whiteDew, .autumnEquinox, .coldDew,
+             .frostDescent, .startOfWinter, .lesserSnow, .greaterSnow,
+             .lesserCold, .greaterCold:
             return nil
         }
     }
