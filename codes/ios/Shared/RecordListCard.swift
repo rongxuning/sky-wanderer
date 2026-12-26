@@ -66,6 +66,31 @@ enum RecordListCardLayout {
     /// Analysis modules sit on the same left and right edge as record-list cards.
     /// Record cards have no outer side margin, so this inset is 0.
     static let analysisModuleHorizontalInset = 0.0
+    /// Inner horizontal inset of analysis modules. Matches record-list content
+    /// now that the module edge is the screen edge.
+    static let analysisModuleContentInset = mapLeading
+    /// Vertical padding inside analysis modules. Unchanged from the card token.
+    static let analysisModuleContentInsetVertical = 16.0
+    /// Gap between 运动结构 and 能力表现 when they sit side by side.
+    static let analysisPairGap = 10.0
+    /// Narrowest card that can keep the pair title, score, and collapse control.
+    static let analysisPairMinimumCardWidth = 168.0
+    static var analysisPairMinimumBoardWidth: Double {
+        analysisPairMinimumCardWidth * 2 + analysisPairGap
+    }
+    static let analysisDonutSide = 108.0
+    static let analysisMixSideGap = 10.0
+    /// Four-character sport title, swatch, and a percent, at the legend size.
+    static let analysisMixLegendMinimumWidth = 96.0
+
+    static func analysisPairFitsSideBySide(boardWidth: Double) -> Bool {
+        boardWidth >= analysisPairMinimumBoardWidth
+    }
+
+    static func analysisMixLegendFitsBesideDonut(cardWidth: Double) -> Bool {
+        let inner = cardWidth - analysisModuleContentInset * 2
+        return inner >= analysisDonutSide + analysisMixSideGap + analysisMixLegendMinimumWidth
+    }
     /// Analysis 周/月/年/总 capsule cell (fits inside `headerBarHeight`).
     static let analysisPeriodCell = 28.0
     /// Label inside each analysis period cell.
