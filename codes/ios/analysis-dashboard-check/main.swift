@@ -111,6 +111,21 @@ check(overview.durationSeconds == 72 * 60, "week duration is 32 + 40 minutes, go
 check(overview.distanceDelta != nil, "week distance compares with the previous week")
 check((overview.distanceDelta?.percent ?? 0) > 0, "more distance than last week is a positive percent")
 check(overview.distanceDelta?.tone == .positive, "distance growth is positive")
+check(overview.count == 2, "week count is both sessions, got \(overview.count)")
+near(overview.elevationGainMeters, 80, 0.1, "week climb sums the sessions, got \(overview.elevationGainMeters)")
+near(overview.averageHeartRate, (140 * 32 + 120 * 40) / 72, 0.2, "week heart rate is duration weighted, got \(overview.averageHeartRate)")
+near(overview.averageCadence, 170, 0.2, "week cadence ignores the session without steps, got \(overview.averageCadence)")
+check(overview.averageStrideMeters > 0.7 && overview.averageStrideMeters < 0.9, "week stride comes from distance and cadence, got \(overview.averageStrideMeters)")
+check(overview.totalLoad > 0, "week load sums session load, got \(overview.totalLoad)")
+check(overview.averageGroundContactMs == 0, "missing ground contact stays empty")
+check(overview.averageVerticalOscillationCm == 0, "missing oscillation stays empty")
+
+var contactRun = workouts[0]
+contactRun.groundContact = [SeriesPoint(second: 0, value: 248), SeriesPoint(second: 32 * 60, value: 248)]
+contactRun.verticalOscillation = [SeriesPoint(second: 0, value: 78), SeriesPoint(second: 32 * 60, value: 78)]
+let contactOverview = AnalysisDashboard.overview(workouts: [contactRun, workouts[1]], window: .week, anchor: anchor, calendar: calendar)
+near(contactOverview.averageGroundContactMs, 248, 0.2, "ground contact averages the recorded series, got \(contactOverview.averageGroundContactMs)")
+near(contactOverview.averageVerticalOscillationCm, 7.8, 0.05, "oscillation is shown in centimeters, got \(contactOverview.averageVerticalOscillationCm)")
 
 let paceDelta = AnalysisDashboard.delta(300, previous: 360, rule: .lowerBetter)
 check(paceDelta?.tone == .positive, "a faster pace is positive even though the number fell")
@@ -150,6 +165,16 @@ check(trend.points.count == 7, "a week has seven trend points, got \(trend.point
 check(trend.previousPoints.count == 7, "previous week also has seven points")
 near(trend.points.map(\.value).reduce(0, +), 4.4, 0.01, "week distance trend sums to 4.4 km")
 check(trend.points.contains { $0.value == 0 }, "rest days stay on the chart as zero")
+let countTrend = AnalysisDashboard.trend(workouts: workouts, window: .week, anchor: anchor, metric: .count, comparePrevious: false, calendar: calendar)
+near(countTrend.points[0].value, 1, 0.01, "Monday count is one session, got \(countTrend.points[0].value)")
+near(countTrend.peak, 1, 0.01, "count peak follows the busiest day, got \(countTrend.peak)")
+let climbTrend = AnalysisDashboard.trend(workouts: workouts, window: .week, anchor: anchor, metric: .climb, comparePrevious: false, calendar: calendar)
+near(climbTrend.points[0].value, 80, 0.1, "Monday climb is the recorded elevation, got \(climbTrend.points[0].value)")
+let heartTrend = AnalysisDashboard.trend(workouts: workouts, window: .week, anchor: anchor, metric: .heartRate, comparePrevious: false, calendar: calendar)
+near(heartTrend.points[0].value, 140, 0.2, "Monday heart rate comes from the session, got \(heartTrend.points[0].value)")
+let cadenceTrend = AnalysisDashboard.trend(workouts: workouts, window: .week, anchor: anchor, metric: .cadence, comparePrevious: false, calendar: calendar)
+near(cadenceTrend.points[0].value, 170, 0.2, "Monday cadence comes from the session, got \(cadenceTrend.points[0].value)")
+check(cadenceTrend.points[1].value == 0, "a session without cadence leaves that day at zero")
 check(AnalysisDashboard.axisMaximum([0, 0]) == 1, "an empty axis still has a top")
 check(AnalysisDashboard.axisMaximum([4.4]) > 4.4, "the axis sits above the peak")
 

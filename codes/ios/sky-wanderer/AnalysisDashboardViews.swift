@@ -75,40 +75,22 @@ struct AnalysisDeltaLabel: View {
 struct AnalysisOverviewRow: View {
     var overview: AnalysisOverview
 
+    private let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 4)
+
     var body: some View {
-        HStack(alignment: .top, spacing: 8) {
-            cell(
-                icon: "figure.run",
-                tint: SkyTheme.Color.primary,
-                value: overview.distanceMeters > 1 ? String(format: "%.1f", overview.distanceMeters / 1000) : "—",
-                unit: "km",
-                title: "总距离",
-                delta: overview.distanceDelta
-            )
-            cell(
-                icon: "clock",
-                tint: SkyTheme.Color.Metric.duration,
-                value: overview.durationSeconds > 0 ? Format.clock(overview.durationSeconds) : "—",
-                unit: "",
-                title: "总时长",
-                delta: overview.durationDelta
-            )
-            cell(
-                icon: "flame.fill",
-                tint: SkyTheme.Color.warning,
-                value: overview.energyKilocalories > 0 ? "\(Int(overview.energyKilocalories.rounded()))" : "—",
-                unit: "kcal",
-                title: "总消耗",
-                delta: overview.energyDelta
-            )
-            cell(
-                icon: "chart.bar.fill",
-                tint: SkyTheme.Color.primary,
-                value: overview.trainingScore > 0 ? "\(Int(overview.trainingScore.rounded()))" : "—",
-                unit: "",
-                title: "训练评分",
-                delta: overview.scoreDelta
-            )
+        LazyVGrid(columns: columns, alignment: .leading, spacing: 12) {
+            cell(icon: "figure.run", tint: SkyTheme.Color.primary, value: overview.distanceMeters > 1 ? String(format: "%.1f", overview.distanceMeters / 1000) : "—", unit: "km", title: "总距离")
+            cell(icon: "clock", tint: SkyTheme.Color.Metric.duration, value: overview.durationSeconds > 0 ? Format.clock(overview.durationSeconds) : "—", unit: "", title: "总时长")
+            cell(icon: "flame.fill", tint: SkyTheme.Color.warning, value: overview.energyKilocalories > 0 ? "\(Int(overview.energyKilocalories.rounded()))" : "—", unit: "kcal", title: "总消耗")
+            cell(icon: "figure.run", tint: SkyTheme.Color.primary, value: overview.count > 0 ? "\(overview.count)" : "—", unit: "次", title: "总训练次数")
+            cell(icon: "mountain.2.fill", tint: SkyTheme.Color.danger, value: overview.elevationGainMeters > 0 ? "\(Int(overview.elevationGainMeters.rounded()))" : "—", unit: "m", title: "总爬升")
+            cell(icon: "gauge.with.dots.needle.67percent", tint: Color.pink, value: overview.totalLoad > 0 ? "\(Int(overview.totalLoad.rounded()))" : "—", unit: "", title: "总负荷")
+            cell(icon: "chart.bar.fill", tint: SkyTheme.Color.primary, value: overview.trainingScore > 0 ? "\(Int(overview.trainingScore.rounded()))" : "—", unit: "", title: "训练评分")
+            cell(icon: "heart.fill", tint: Color.pink, value: overview.averageHeartRate > 0 ? "\(Int(overview.averageHeartRate.rounded()))" : "—", unit: "次/分", title: "平均心率")
+            cell(icon: "shoeprints.fill", tint: SkyTheme.Color.primary, value: overview.averageCadence > 0 ? "\(Int(overview.averageCadence.rounded()))" : "—", unit: "步/分", title: "平均步频")
+            cell(icon: "ruler", tint: SkyTheme.Color.primary, value: overview.averageStrideMeters > 0 ? String(format: "%.2f", overview.averageStrideMeters) : "—", unit: "m", title: "平均步幅")
+            cell(icon: "waveform.path.ecg", tint: Color.purple, value: overview.averageVerticalOscillationCm > 0 ? String(format: "%.1f", overview.averageVerticalOscillationCm) : "—", unit: "cm", title: "平均振幅")
+            cell(icon: "shoe.fill", tint: SkyTheme.Color.primary, value: overview.averageGroundContactMs > 0 ? "\(Int(overview.averageGroundContactMs.rounded()))" : "—", unit: "ms", title: "平均触地")
         }
         .analysisDashboardCard()
     }
@@ -118,36 +100,35 @@ struct AnalysisOverviewRow: View {
         tint: Color,
         value: String,
         unit: String,
-        title: String,
-        delta: AnalysisDelta?
+        title: String
     ) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Image(systemName: icon)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(tint)
-                .frame(width: 22, height: 22)
-                .background(tint.opacity(0.12), in: Circle())
-            HStack(alignment: .firstTextBaseline, spacing: 2) {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .firstTextBaseline, spacing: 3) {
+                Image(systemName: icon)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(tint)
                 Text(value)
-                    .font(.system(size: 16, weight: .bold))
+                    .font(.system(size: 15, weight: .bold))
                     .foregroundStyle(SkyTheme.Color.ink)
                     .monospacedDigit()
                     .lineLimit(1)
-                    .minimumScaleFactor(0.6)
-                if !unit.isEmpty {
+                    .minimumScaleFactor(0.55)
+                if !unit.isEmpty, value != "—" {
                     Text(unit)
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(.system(size: 9, weight: .semibold))
                         .foregroundStyle(SkyTheme.Color.secondary)
+                        .lineLimit(1)
                 }
             }
             Text(title)
-                .font(.system(size: 11))
+                .font(.system(size: 10))
                 .foregroundStyle(SkyTheme.Color.secondary)
                 .lineLimit(1)
-            AnalysisDeltaLabel(delta: delta)
+                .minimumScaleFactor(0.7)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(title) \(value) \(unit)")
     }
 }
 
@@ -161,7 +142,12 @@ struct AnalysisTrendCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            AnalysisModuleHeader(title: "训练趋势", expanded: expanded, onToggle: onToggle)
+            AnalysisModuleHeader(
+                title: "训练趋势",
+                expanded: expanded,
+                onToggle: onToggle,
+                trailing: AnyView(compareButton)
+            )
             if expanded {
                 metricPicker
                 if series.points.allSatisfy({ $0.value == 0 }) {
@@ -171,7 +157,8 @@ struct AnalysisTrendCard: View {
                         points: series.points,
                         previous: comparePrevious ? series.previousPoints : [],
                         selectedIndex: $selectedIndex,
-                        unit: series.metric.unit
+                        unit: series.metric.unit,
+                        integerAxis: series.metric.usesIntegerAxis
                     )
                     .frame(height: 196)
                     footer
@@ -181,34 +168,48 @@ struct AnalysisTrendCard: View {
         .analysisDashboardCard()
     }
 
+    private var compareButton: some View {
+        Button {
+            comparePrevious.toggle()
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "chart.line.uptrend.xyaxis")
+                    .font(.system(size: 11, weight: .semibold))
+                Text("对比")
+                    .font(.system(size: 12, weight: .semibold))
+            }
+            .foregroundStyle(comparePrevious ? SkyTheme.Color.onPrimary : SkyTheme.Color.ink)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(comparePrevious ? SkyTheme.Color.ink : SkyTheme.Color.grouped, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(comparePrevious ? "关闭对比" : "对比上期")
+    }
+
     private var metricPicker: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                ForEach(AnalysisTrendMetric.allCases) { item in
-                    Button {
-                        metric = item
-                        selectedIndex = nil
-                    } label: {
-                        Text(item.rawValue)
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(metric == item ? SkyTheme.Color.onPrimary : SkyTheme.Color.ink)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .background(metric == item ? SkyTheme.Color.ink : SkyTheme.Color.grouped, in: Capsule())
+        let rows = [
+            Array(AnalysisTrendMetric.allCases.prefix(6)),
+            Array(AnalysisTrendMetric.allCases.dropFirst(6))
+        ]
+        return VStack(alignment: .leading, spacing: 6) {
+            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                HStack(spacing: 6) {
+                    ForEach(row) { item in
+                        Button {
+                            metric = item
+                            selectedIndex = nil
+                        } label: {
+                            Text(item.rawValue)
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(metric == item ? SkyTheme.Color.onPrimary : SkyTheme.Color.ink)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 6)
+                                .background(metric == item ? SkyTheme.Color.ink : SkyTheme.Color.grouped, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
                 }
-                Button {
-                    comparePrevious.toggle()
-                } label: {
-                    Text("对比上期")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(comparePrevious ? SkyTheme.Color.onPrimary : SkyTheme.Color.ink)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(comparePrevious ? SkyTheme.Color.primary : SkyTheme.Color.grouped, in: Capsule())
-                }
-                .buttonStyle(.plain)
             }
         }
     }
@@ -243,6 +244,12 @@ struct AnalysisTrendCard: View {
         case .energy: return "\(Int(value.rounded())) kcal"
         case .count: return "\(Int(value.rounded())) 次"
         case .score, .load: return "\(Int(value.rounded()))"
+        case .climb: return "\(Int(value.rounded())) m"
+        case .heartRate: return "\(Int(value.rounded())) 次/分"
+        case .cadence: return "\(Int(value.rounded())) 步/分"
+        case .stride: return String(format: "%.2f m", value)
+        case .oscillation: return String(format: "%.1f cm", value)
+        case .groundContact: return "\(Int(value.rounded())) ms"
         }
     }
 }
@@ -252,10 +259,11 @@ struct AnalysisLineChart: View {
     var previous: [AnalysisTrendPoint]
     @Binding var selectedIndex: Int?
     var unit: String
+    var integerAxis: Bool = false
 
     var body: some View {
         let values = points.map(\.value) + previous.map(\.value)
-        let top = AnalysisDashboard.axisMaximum(values)
+        let top = integerAxis ? Self.integerAxisTop(values) : AnalysisDashboard.axisMaximum(values)
         let slot: CGFloat = points.count > 8 ? 36 : 0
         return GeometryReader { geo in
             let width = slot > 0 ? max(geo.size.width, CGFloat(points.count) * slot) : geo.size.width
@@ -300,7 +308,7 @@ struct AnalysisLineChart: View {
                     .multilineTextAlignment(.center)
                     .position(x: x, y: plot.maxY + 16)
             }
-            ForEach([0.0, 0.5, 1.0], id: \.self) { fraction in
+            ForEach(axisFractions, id: \.self) { fraction in
                 Text(axisLabel(top * fraction))
                     .font(.system(size: 9))
                     .foregroundStyle(SkyTheme.Color.secondary)
@@ -315,7 +323,7 @@ struct AnalysisLineChart: View {
 
     private func drawGrid(context: GraphicsContext, plot: CGRect, top: Double) {
         _ = top
-        for fraction in [0.0, 0.5, 1.0] {
+        for fraction in axisFractions {
             var line = Path()
             let y = plot.maxY - CGFloat(fraction) * plot.height
             line.move(to: CGPoint(x: plot.minX, y: y))
@@ -380,8 +388,22 @@ struct AnalysisLineChart: View {
         return String(format: "%.1f %@", point.value, unit)
     }
 
+    private var axisFractions: [Double] {
+        integerAxis ? [0, 1.0 / 3.0, 2.0 / 3.0, 1] : [0, 0.5, 1]
+    }
+
+    /// Count charts keep four integer ticks. The top is at least 3 and a multiple of 3,
+    /// so a peak of 1 still reads 0, 1, 2, 3 instead of rounding 1/3 and 2/3 onto 0 and 1.
+    private static func integerAxisTop(_ values: [Double]) -> Double {
+        let peak = ceil(values.filter(\.isFinite).max() ?? 0)
+        let floor = max(3, peak)
+        return ceil(floor / 3) * 3
+    }
+
     private func axisLabel(_ value: Double) -> String {
-        if value >= 10 { return "\(Int(value.rounded()))" }
+        if integerAxis || value >= 10 || abs(value - value.rounded()) < 0.05 {
+            return "\(Int(value.rounded()))"
+        }
         return String(format: "%.1f", value)
     }
 }
