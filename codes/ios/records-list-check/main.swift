@@ -416,6 +416,7 @@ check(
 )
 check(RecordListCardLayout.headerGap == 8, "month header keeps an 8pt trailing gap")
 check(RecordListCardLayout.headerBarHeight == 48, "shared top bar is 48pt")
+check(RecordListCardLayout.analysisBannerHeight == 72, "analysis banner is tall enough for the date and lunar lines")
 check(RecordListCardLayout.filterBarBottom == 10, "legacy chip-row bottom inset stays 10pt")
 check(RecordListCardLayout.analysisPeriodCell == 28, "analysis period cell is 28pt")
 check(RecordListCardLayout.analysisPeriodFont == 12, "analysis period label is 12pt")
