@@ -941,7 +941,8 @@ struct AnalysisRadarChart: View {
                         .foregroundStyle(SkyTheme.Color.secondary)
                         .multilineTextAlignment(.center)
                         .lineLimit(2)
-                        .minimumScaleFactor(0.7)
+                        .minimumScaleFactor(0.5)
+                        .frame(width: frame.labelWidth(index))
                         .position(frame.label(index))
                         .onTapGesture { onSelect?(index) }
                         .accessibilityHidden(true)
@@ -1024,11 +1025,13 @@ private enum AnalysisRadarDrawing {
 private struct AnalysisRadarFrame {
     var center: CGPoint
     var radius: CGFloat
+    var size: CGSize
 
     static func make(in size: CGSize) -> AnalysisRadarFrame {
         AnalysisRadarFrame(
             center: CGPoint(x: size.width / 2, y: size.height / 2),
-            radius: max(0, min(size.width, size.height) / 2 - 28)
+            radius: max(0, min(size.width, size.height) / 2 - 28),
+            size: size
         )
     }
 
@@ -1046,6 +1049,14 @@ private struct AnalysisRadarFrame {
             x: center.x + CGFloat(unit.x) * reach,
             y: center.y - CGFloat(unit.y) * reach
         )
+    }
+
+    /// Width that stays inside the chart. Side labels only have about 24pt
+    /// before they reach the card edge, so the text can shrink instead of spilling out.
+    func labelWidth(_ index: Int) -> CGFloat {
+        let point = label(index)
+        let edge = min(point.x, size.width - point.x)
+        return max(1, edge * 2)
     }
 }
 
