@@ -19,8 +19,8 @@ struct SkyTopBar<Content: View>: View {
     }
 }
 
-/// Solid fill outside a pictured solar term. During a term that has a banner,
-/// the image fills this region and is cropped; a wash of `fallback` keeps ink readable.
+/// Solid fill when the current solar term has no banner. A pictured term
+/// shows only the cropped image.
 struct SkyTopBarBackground: View {
     var fallback: Color
 
@@ -28,15 +28,15 @@ struct SkyTopBarBackground: View {
         TimelineView(.periodic(from: .now, by: 60)) { context in
             let asset = SolarTermCalendar.bannerAssetName(at: context.date)
             GeometryReader { geo in
-                ZStack {
-                    fallback
+                Group {
                     if let asset {
                         Image(asset)
                             .resizable()
                             .scaledToFill()
                             .frame(width: geo.size.width, height: geo.size.height)
                             .clipped()
-                        fallback.opacity(0.58)
+                    } else {
+                        fallback
                     }
                 }
                 .frame(width: geo.size.width, height: geo.size.height)
