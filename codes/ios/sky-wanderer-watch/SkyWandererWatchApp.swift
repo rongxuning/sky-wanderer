@@ -28,7 +28,7 @@ struct WatchRoot: View {
     @ObservedObject private var companion = WatchCompanionMirror.shared
 
     var body: some View {
-        // Same SF Symbols as the phone glass tab bar: book / figure.run / map, plus 我的.
+        // Same SF Symbols as the phone glass tab bar: figure.run / book / map.
         TabView {
             NavigationStack {
                 WatchStartView()
@@ -47,12 +47,6 @@ struct WatchRoot: View {
             }
             .tabItem {
                 Label("路线", systemImage: "map")
-            }
-            NavigationStack {
-                WatchMeHomeView()
-            }
-            .tabItem {
-                Label("我的", systemImage: "person.crop.circle")
             }
         }
         .tabViewStyle(.verticalPage)
@@ -190,133 +184,6 @@ struct WatchLiveView: View {
         } else {
             dismiss()
         }
-    }
-}
-
-struct WatchListView: View {
-    @EnvironmentObject private var app: WatchAppState
-    @State private var window: StatsWindow = .week
-
-    private var stats: TrainingStats {
-        app.stats(for: window)
-    }
-
-    var body: some View {
-        List {
-            Section {
-                Picker("范围", selection: $window) {
-                    ForEach(StatsWindow.allCases) { item in
-                        Text(item.rawValue).tag(item)
-                    }
-                }
-                .pickerStyle(.navigationLink)
-                Text("距离 \(Format.kilometers(stats.distanceMeters)) 公里")
-                    .foregroundStyle(Color.skyMetricDistance)
-                Text("心率 \(Format.integer(stats.averageHeartRate))")
-                    .foregroundStyle(Color.skyMetricHeart)
-                Text("爬升 \(stats.elevationGainMeters > 0 ? String(Int(stats.elevationGainMeters.rounded())) : "—") 米")
-                    .foregroundStyle(Color.skyMetricElevation)
-                Text("步频 \(Format.integer(stats.averageCadence))")
-                    .foregroundStyle(Color.skyMetricPace)
-            }
-            if app.workouts.isEmpty {
-                Text("还没有训练记录")
-                    .foregroundStyle(Color.omniMuted)
-            } else {
-                ForEach(app.workouts) { workout in
-                    NavigationLink(value: workout.id) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("\(workout.sport.title) · \(Format.relativeDayTime(workout.start))")
-                                .font(.system(size: 13, weight: .semibold, design: .rounded))
-                                .foregroundStyle(Color.omniMuted)
-                            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                Text(Format.kilometers(workout.distanceMeters))
-                                    .font(.system(size: 22, weight: .heavy, design: .rounded))
-                                    .foregroundStyle(Color.skyMetricDistance)
-                                Text(Format.clock(workout.trainingDuration))
-                                    .font(.system(size: 14, weight: .bold, design: .rounded))
-                                    .foregroundStyle(Color.skyMetricDuration)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        .navigationTitle("记录")
-        .navigationDestination(for: UUID.self) { id in
-            if let workout = app.workouts.first(where: { $0.id == id }) {
-                WatchDetailView(workout: workout)
-            }
-        }
-        .task {
-            await app.importFromApple()
-        }
-    }
-}
-
-struct WatchDetailView: View {
-    var workout: WorkoutRecord
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(workout.sport.title)
-                    .font(.system(size: 16, weight: .semibold, design: .rounded))
-                Text("\(Format.dayTime(workout.start)) · \(Format.duration(workout.trainingDuration))")
-                    .font(.system(size: 11, weight: .bold, design: .rounded))
-                    .foregroundStyle(Color.omniMuted)
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    Text(Format.clock(workout.trainingDuration))
-                        .font(.system(size: 26, weight: .heavy, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(Color.skyMetricDuration)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    Text(Format.kilometers(workout.distanceMeters))
-                        .font(.system(size: 26, weight: .heavy, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(Color.skyMetricDistance)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                HStack(spacing: 8) {
-                    detailMetric(Format.pace(workout.averagePaceSecPerKm), color: .skyMetricPace)
-                    detailMetric(Format.integer(workout.resolvedAverageHeartRate), color: .skyMetricHeart)
-                }
-                HStack(spacing: 8) {
-                    detailMetric(Format.integer(workout.averageCadence), color: .skyMetricPace)
-                    detailMetric(climbText, color: .skyMetricElevation)
-                }
-                RouteMap(
-                    route: workout.route,
-                    kilometers: RouteKilometers.markers(along: workout.route),
-                    cornerRadius: 12,
-                    hidesMapControls: true
-                )
-                .frame(height: 90)
-                if workout.origin != .apple {
-                    Text(workout.origin == .sample ? "示例" : "本地模拟")
-                        .font(.system(size: 10, weight: .bold, design: .rounded))
-                        .foregroundStyle(Color.omniMuted)
-                }
-            }
-            .padding(.horizontal, 4)
-        }
-        .background(CanvasBackground())
-        .navigationTitle("详情")
-    }
-
-    private var climbText: String {
-        guard workout.elevationGainMeters > 0.5 else { return "—" }
-        return String(Int(workout.elevationGainMeters.rounded()))
-    }
-
-    private func detailMetric(_ value: String, color: Color) -> some View {
-        Text(value)
-            .font(.system(size: 16, weight: .heavy, design: .rounded))
-            .monospacedDigit()
-            .foregroundStyle(color)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .minimumScaleFactor(0.7)
-            .lineLimit(1)
     }
 }
 

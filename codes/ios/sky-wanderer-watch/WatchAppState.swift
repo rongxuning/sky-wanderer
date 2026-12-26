@@ -4,10 +4,8 @@ import Foundation
 @MainActor
 final class WatchAppState: ObservableObject {
     @Published private(set) var database: Database
-    /// Local heart-rate zones. Settings and remote ingest share this instance.
+    /// Phone-synced heart-rate zones. Kept so remote ingest still lands after the Me UI is gone.
     let heartRateZones = HeartRateZoneStore()
-    /// Bumped after a local save or a newer remote profile so the settings list redraws.
-    @Published private(set) var heartRateZoneRevision = 0
 
     private let filename = "watch.json"
 
@@ -46,7 +44,6 @@ final class WatchAppState: ObservableObject {
     private func applyRemoteHeartRateZone(_ remote: HeartRateZoneProfile) {
         guard heartRateZones.applyRemote(remote) else { return }
         objectWillChange.send()
-        heartRateZoneRevision += 1
     }
 
     var workouts: [WorkoutRecord] {
@@ -73,61 +70,6 @@ final class WatchAppState: ObservableObject {
 
     func stats(for window: StatsWindow) -> TrainingStats {
         RecordStats.make(workouts: workouts, window: window)
-    }
-
-    func estimate() -> TrainingEstimateSummary {
-        TrainingEstimate.summarize(workouts: workouts)
-    }
-
-    /// Stamps `updatedAt`, writes UserDefaults, refreshes observers, and pushes a
-    /// zone-only WatchConnectivity payload (`transferUserInfo` / `sendMessage`).
-    @discardableResult
-    func saveHeartRateZoneProfile(_ profile: HeartRateZoneProfile) -> HeartRateZoneProfile {
-        var stamped = profile
-        stamped.updatedAt = Date()
-        heartRateZones.save(stamped)
-        objectWillChange.send()
-        heartRateZoneRevision += 1
-        WatchCompanionMirror.shared.pushHeartRateZoneProfile(stamped)
-        return stamped
-    }
-
-    /// Recomputes automatic anchors from HealthKit resting samples and saved workouts, then saves.
-    /// Manual values stay. When daily resting samples are missing, falls back to
-    /// night/sleep heart rates via `resolveResting`. `constrain` drops illegal values.
-    func recalculateHeartRateZones(keeping profile: HeartRateZoneProfile) async -> HeartRateZoneProfile {
-        try? await AppleHealth.authorize()
-        let days = HeartRateAnchorMath.restingWindowDays
-        let daily = await AppleHealth.recentRestingHeartRates(days: days)
-        var night: [Double] = []
-        if HeartRateAnchorMath.computeResting(dailyResting: daily).value == nil {
-            night = await AppleHealth.recentNightHeartRates(days: days)
-        }
-        let now = Date()
-        let workouts = self.workouts
-        let resting = HeartRateAnchorMath.resolveResting(dailyResting: daily, nightHeartRates: night)
-        let maxResult = HeartRateAnchorMath.computeMax(workouts: workouts, now: now)
-        let lthr = HeartRateAnchorMath.computeLTHR(
-            workouts: workouts,
-            now: now,
-            maxHR: maxResult.value
-        )
-        let constrained = HeartRateAnchorMath.constrain(
-            resting: resting.value,
-            max: maxResult.value,
-            lthr: lthr.value
-        )
-        var next = profile
-        next.resting.computed = constrained.resting
-        next.resting.note = Self.restingAnchorNote(computed: resting, kept: constrained.resting)
-        next.max.computed = constrained.max
-        next.max.note = Self.maxAnchorNote(computed: maxResult, kept: constrained.max, workouts: workouts)
-        next.lactateThreshold.computed = constrained.lthr
-        next.lactateThreshold.note = Self.lthrAnchorNote(computed: lthr, kept: constrained.lthr, workouts: workouts)
-        let ftpa = PaceAnchorMath.computeFTPa(workouts: workouts, now: now)
-        next.thresholdPace.computed = ftpa.value
-        next.thresholdPace.note = Self.ftpaAnchorNote(computed: ftpa, workouts: workouts)
-        return saveHeartRateZoneProfile(next)
     }
 
     func route(id: String) -> SavedRoute? {
@@ -281,85 +223,5 @@ final class WatchAppState: ObservableObject {
         body(&copy)
         database = copy
         AppFiles.save(copy, name: filename)
-    }
-
-    private static func restingAnchorNote(
-        computed: (value: Double?, note: String),
-        kept: Double?
-    ) -> String {
-        if kept != nil { return computed.note }
-        if computed.value != nil { return "静息心率需在 35–100 次/分" }
-        return computed.note
-    }
-
-    private static func maxAnchorNote(
-        computed: (value: Double?, workoutID: UUID?, note: String),
-        kept: Double?,
-        workouts: [WorkoutRecord]
-    ) -> String {
-        if let kept {
-            var note = computed.note
-            if let id = computed.workoutID, let workout = workouts.first(where: { $0.id == id }) {
-                note += "。\(anchorWorkoutLine(workout, bpm: kept))"
-            }
-            return note
-        }
-        if computed.value != nil {
-            return "最大心率需在 120–220，且比静息心率至少高 20 次/分"
-        }
-        return computed.note
-    }
-
-    private static func ftpaAnchorNote(
-        computed: (value: Double?, note: String, workoutID: UUID?, sourcePaceSecPerKm: Double?),
-        workouts: [WorkoutRecord]
-    ) -> String {
-        if computed.value != nil {
-            var note = computed.note
-            if let id = computed.workoutID,
-               let workout = workouts.first(where: { $0.id == id }),
-               let sourcePace = computed.sourcePaceSecPerKm {
-                note += "。\(anchorWorkoutPaceLine(workout, paceSecPerKm: sourcePace))"
-            }
-            return note
-        }
-        return computed.note
-    }
-
-    private static func anchorWorkoutPaceLine(_ workout: WorkoutRecord, paceSecPerKm: Double) -> String {
-        let minutes = max(1, Int((workout.trainingDuration / 60).rounded()))
-        var line = "\(Format.dayTime(workout.start)) \(workout.sport.title)，\(minutes) 分钟，\(Format.pace(paceSecPerKm))"
-        if workout.distanceMeters > 1 {
-            line += "，\(Format.kilometers(workout.distanceMeters)) 公里"
-        }
-        return line
-    }
-
-    private static func lthrAnchorNote(
-        computed: (value: Double?, candidates: [(id: UUID, contribution: Double)], note: String),
-        kept: Double?,
-        workouts: [WorkoutRecord]
-    ) -> String {
-        if kept != nil {
-            var lines = [computed.note]
-            for candidate in computed.candidates.prefix(5) {
-                guard let workout = workouts.first(where: { $0.id == candidate.id }) else { continue }
-                lines.append(anchorWorkoutLine(workout, bpm: candidate.contribution))
-            }
-            return lines.joined(separator: "\n")
-        }
-        if computed.value != nil {
-            return "乳酸阈心率需不低于静息 + 30，且不超过最大心率 − 5"
-        }
-        return computed.note
-    }
-
-    private static func anchorWorkoutLine(_ workout: WorkoutRecord, bpm: Double) -> String {
-        let minutes = max(1, Int((workout.trainingDuration / 60).rounded()))
-        var line = "\(Format.dayTime(workout.start)) \(workout.sport.title)，\(minutes) 分钟，\(Int(bpm.rounded())) 次/分"
-        if workout.distanceMeters > 1 {
-            line += "，\(Format.kilometers(workout.distanceMeters)) 公里"
-        }
-        return line
     }
 }
