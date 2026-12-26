@@ -97,7 +97,11 @@ struct AnalysisOverviewRow: View {
     }
 
     var body: some View {
-        LazyVGrid(columns: columns, alignment: .leading, spacing: 12) {
+        LazyVGrid(
+            columns: columns,
+            alignment: .leading,
+            spacing: CGFloat(RecordListCardLayout.analysisOverviewRowGap)
+        ) {
             cell(icon: "figure.run", tint: SkyTheme.Color.primary, value: overview.distanceMeters > 1 ? String(format: "%.1f", overview.distanceMeters / 1000) : "—", unit: "km", title: "总距离")
             cell(icon: "clock", tint: SkyTheme.Color.Metric.duration, value: overview.durationSeconds > 0 ? Format.clock(overview.durationSeconds) : "—", unit: "", title: "总时长")
             cell(icon: "flame.fill", tint: SkyTheme.Color.warning, value: overview.energyKilocalories > 0 ? "\(Int(overview.energyKilocalories.rounded()))" : "—", unit: "kcal", title: "总消耗")
@@ -122,32 +126,40 @@ struct AnalysisOverviewRow: View {
         title: String
     ) -> some View {
         let iconSide = CGFloat(RecordListCardLayout.analysisOverviewIconSize)
+        let valueLeading = CGFloat(RecordListCardLayout.analysisOverviewValueLeading)
+        let captionLeading = CGFloat(RecordListCardLayout.analysisOverviewCaptionLeading)
         return VStack(alignment: .leading, spacing: 3) {
-            HStack(alignment: .firstTextBaseline, spacing: CGFloat(RecordListCardLayout.analysisOverviewIconGap)) {
+            ZStack(alignment: .leading) {
                 Image(systemName: icon)
                     .font(.system(size: iconSide, weight: .semibold))
                     .foregroundStyle(tint)
                     .frame(
                         width: CGFloat(RecordListCardLayout.analysisOverviewIconFrame),
-                        height: CGFloat(RecordListCardLayout.analysisOverviewIconFrame)
+                        height: CGFloat(RecordListCardLayout.analysisOverviewIconFrame),
+                        alignment: .center
                     )
-                Text(value)
-                    .font(.system(size: valueSize, weight: .bold))
-                    .foregroundStyle(SkyTheme.Color.ink)
-                    .monospacedDigit()
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                if !unit.isEmpty, value != "—" {
-                    Text(unit)
-                        .font(.system(size: CGFloat(RecordListCardLayout.analysisOverviewUnitFont), weight: .semibold))
-                        .foregroundStyle(SkyTheme.Color.secondary)
+                HStack(alignment: .firstTextBaseline, spacing: 2) {
+                    Text(value)
+                        .font(.system(size: valueSize, weight: .bold))
+                        .foregroundStyle(SkyTheme.Color.ink)
+                        .monospacedDigit()
                         .lineLimit(1)
+                    if !unit.isEmpty, value != "—" {
+                        Text(unit)
+                            .font(.system(size: CGFloat(RecordListCardLayout.analysisOverviewUnitFont), weight: .semibold))
+                            .foregroundStyle(SkyTheme.Color.secondary)
+                            .lineLimit(1)
+                    }
                 }
+                .padding(.leading, valueLeading)
             }
+            .frame(maxWidth: .infinity, minHeight: valueSize, alignment: .leading)
             Text(title)
                 .font(.system(size: CGFloat(RecordListCardLayout.analysisOverviewTitleFont)))
                 .foregroundStyle(SkyTheme.Color.secondary)
                 .lineLimit(1)
+                .padding(.leading, captionLeading)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)

@@ -503,6 +503,41 @@ check(
         == RecordListCardLayout.analysisOverviewValueFontSize(boardWidth: 320),
     "every overview metric on one board shares one value size"
 )
+check(
+    RecordListCardLayout.analysisOverviewValueLeading
+        == RecordListCardLayout.analysisOverviewIconFrame + RecordListCardLayout.analysisOverviewIconGap,
+    "every overview value starts after the same icon slot and gap"
+)
+check(
+    RecordListCardLayout.analysisOverviewCaptionLeading == 0,
+    "overview captions stay on the left edge of the cell"
+)
+check(
+    RecordListCardLayout.analysisOverviewValueScalesPerCell == false,
+    "overview values keep one size instead of shrinking cell by cell"
+)
+check(RecordListCardLayout.analysisOverviewRowGap == 12, "overview rows keep a 12pt gap")
+let overviewViews = try String(
+    contentsOfFile: "codes/ios/sky-wanderer/AnalysisDashboardViews.swift",
+    encoding: .utf8
+)
+guard
+    let overviewStart = overviewViews.range(of: "struct AnalysisOverviewRow"),
+    let overviewEnd = overviewViews.range(of: "struct AnalysisTrendCard")
+else {
+    check(false, "AnalysisOverviewRow stays in AnalysisDashboardViews")
+    print("records-list-check: \(failures.count) failed")
+    for failure in failures { print("FAIL \(failure)") }
+    exit(1)
+}
+let overviewCell = String(overviewViews[overviewStart.lowerBound..<overviewEnd.lowerBound])
+check(overviewCell.contains("VStack(alignment: .leading"), "overview cells stack two leading rows")
+check(overviewCell.contains("analysisOverviewValueLeading"), "overview values start at the shared leading offset")
+check(overviewCell.contains("analysisOverviewCaptionLeading"), "overview captions start at the shared leading offset")
+check(overviewCell.contains("SkyTheme.Color.ink"), "overview values share the ink color")
+check(overviewCell.contains("valueSize"), "overview values share one computed size")
+check(!overviewCell.contains("minimumScaleFactor"), "overview values do not scale cell by cell")
+check(overviewCell.contains("Grid(") || overviewCell.contains("LazyVGrid("), "overview metrics stay in a grid")
 check(RecordListCardLayout.analysisTrendTitleGap == 6, "对比 sits 6pt to the right of 训练趋势")
 check(
     RecordListCardLayout.analysisTrendShowsSelectedBelowChart == false,

@@ -99,6 +99,13 @@ enum RecordListCardLayout {
     /// Laid-out icon box. One point wider than the symbol so every glyph shares one slot.
     static let analysisOverviewIconFrame = analysisOverviewIconSize + 1
     static let analysisOverviewIconGap = 3.0
+    /// Value text starts after the shared icon slot and the shared icon gap.
+    static let analysisOverviewValueLeading = analysisOverviewIconFrame + analysisOverviewIconGap
+    /// Caption sits on the cell’s left edge, under the icon row.
+    static let analysisOverviewCaptionLeading = 0.0
+    /// Every overview value uses the shared board size. One long clock does not shrink alone.
+    static let analysisOverviewValueScalesPerCell = false
+    static let analysisOverviewRowGap = 12.0
     static let analysisOverviewValueFont = 15.0
     static let analysisOverviewUnitFont = 9.0
     static let analysisOverviewTitleFont = 10.0
