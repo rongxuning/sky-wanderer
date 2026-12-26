@@ -455,6 +455,10 @@ check(
     "analysis module vertical padding stays 16pt"
 )
 check(
+    RecordListCardLayout.analysisModuleCornerRadius == 0,
+    "analysis modules use square corners, got \(RecordListCardLayout.analysisModuleCornerRadius)"
+)
+check(
     !RecordListCardLayout.analysisPairFitsSideBySide(boardWidth: 320),
     "320pt boards stack 运动结构 and 能力表现"
 )

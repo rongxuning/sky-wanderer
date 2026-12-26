@@ -74,6 +74,8 @@ enum RecordListCardLayout {
     static let analysisModuleContentInset = mapLeading
     /// Vertical padding inside analysis modules. Unchanged from the card token.
     static let analysisModuleContentInsetVertical = 16.0
+    /// Analysis modules meet the screen with square corners.
+    static let analysisModuleCornerRadius = 0.0
     /// Gap between 运动结构 and 能力表现 when they sit side by side.
     static let analysisPairGap = 10.0
     /// Narrowest card that can keep the pair title, score, and collapse control.
