@@ -13,9 +13,9 @@ enum SkyTheme {
         static let grouped = SkyHex.color(0xF5F5F7)
         static let card = SkyHex.color(0xFFFFFF)
         static let cardBorder = SkyHex.color(0xE4F1FF)
-        /// Pale blue fill for a record-list card. Not a white `card`.
+        /// Pale blue fill for today's record-list card.
         static let recordCard = SkyHex.color(0xE6F1FE)
-        /// Retained token. Today's record-list card stays white; the date weight marks the day.
+        /// Retained token. Today's card uses the pale `recordCard` fill.
         static let recordCardToday = SkyHex.color(0x88ACD8)
         static let ink = SkyHex.color(0x1C1C1E)
         static let secondary = SkyHex.color(0x8E8E93)

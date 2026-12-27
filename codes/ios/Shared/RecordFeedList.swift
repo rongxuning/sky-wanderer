@@ -9,21 +9,20 @@ enum RecordFeedDay {
     }
 }
 
-/// Newest-first record list. The sticky month bar is separate and is not one of these rows.
+/// Newest-first record list. The sticky date bar is separate and is not one of these rows.
 enum RecordFeedList {
     enum Row: Equatable {
         case monthHeader(String)
         case card(index: Int)
     }
 
-    /// The first span is the newest month and has no in-list header, so it does not repeat the sticky title.
-    /// Each later span gets its 「yyyy年M月」 label immediately before that month's first card.
+    /// Every span, including the newest month, gets its 「yyyy年M月」 label
+    /// immediately before that month's first card. The top bar shows today's date,
+    /// so the newest month is not already named there.
     static func rows(spans: [RecordMonthSpan]) -> [Row] {
         var rows: [Row] = []
-        for (offset, span) in spans.enumerated() {
-            if offset > 0 {
-                rows.append(.monthHeader(span.title))
-            }
+        for span in spans {
+            rows.append(.monthHeader(span.title))
             for index in span.range {
                 rows.append(.card(index: index))
             }

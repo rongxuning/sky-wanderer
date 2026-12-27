@@ -30,8 +30,12 @@ struct RecordSummaryCard: View {
     private var mapWidth: CGFloat { CGFloat(RecordListCardLayout.mapWidth) }
     private var mapHeight: CGFloat { CGFloat(RecordListCardLayout.mapHeight) }
 
-    /// Full-width white bar. Today stays the same fill; the date is the only mark.
+    /// Full-width bar. Today uses the pale blue `recordCard` fill; other days stay white.
     private var isToday: Bool { RecordFeedDay.isToday(workout.start) }
+
+    private var cardFill: Color {
+        isToday ? SkyTheme.Color.recordCard : SkyTheme.Color.card
+    }
 
     var body: some View {
         HStack(alignment: .top, spacing: CGFloat(RecordListCardLayout.mapToContent)) {
@@ -55,7 +59,7 @@ struct RecordSummaryCard: View {
             alignment: .top
         )
         .clipped()
-        .background(SkyTheme.Color.card)
+        .background(cardFill)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilitySummary)
         .accessibilityAddTraits(.isButton)

@@ -152,18 +152,27 @@ let cardIndexes = rows.compactMap { row -> Int? in
     return nil
 }
 
-check(headers == ["2026年10月", "2025年12月"], "in-list headers start at the second month")
 check(
-    !rows.contains(.monthHeader("2026年11月")),
-    "the newest month has no in-list header"
+    headers == ["2026年11月", "2026年10月", "2025年12月"],
+    "every month, including the newest, has an in-list header"
+)
+check(
+    rows.contains(.monthHeader("2026年11月")),
+    "the newest month has an in-list header because the top bar shows today's date"
 )
 check(cardIndexes == [0, 1, 2, 3, 4], "every workout stays in newest-first order")
 check(
-    rows.first == .card(index: 0),
-    "the list opens on the newest card, not a repeated month label"
+    rows.first == .monthHeader("2026年11月"),
+    "the list opens on the newest month label"
 )
 
-// The October header sits immediately before October's first card, and nowhere else.
+// Each month header sits immediately before that month's first card, and nowhere else.
+let novemberHeader = rows.firstIndex(of: .monthHeader("2026年11月"))
+let novemberCard = rows.firstIndex(of: .card(index: 0))
+check(
+    novemberHeader != nil && novemberCard != nil && novemberHeader! + 1 == novemberCard!,
+    "the newest month label is directly above its first card"
+)
 let octoberHeader = rows.firstIndex(of: .monthHeader("2026年10月"))
 let octoberCard = rows.firstIndex(of: .card(index: 2))
 check(octoberHeader != nil && octoberCard != nil && octoberHeader! + 1 == octoberCard!, "the October label is directly above its first card")
@@ -185,8 +194,8 @@ check(
     RecordFeedList.rows(spans: oneMonth).compactMap { row -> String? in
         if case .monthHeader(let title) = row { return title }
         return nil
-    }.isEmpty,
-    "a single month has no in-list header"
+    } == ["2026年11月"],
+    "a single month still has its in-list header"
 )
 check(RecordFeedList.rows(spans: []).isEmpty, "no workouts produce no rows")
 
@@ -416,7 +425,10 @@ check(
 )
 check(RecordListCardLayout.headerGap == 8, "month header keeps an 8pt trailing gap")
 check(RecordListCardLayout.headerBarHeight == 48, "shared top bar is 48pt")
-check(RecordListCardLayout.analysisBannerHeight == 72, "analysis banner is tall enough for the date and lunar lines")
+check(
+    RecordListCardLayout.analysisBannerHeight == RecordListCardLayout.headerBarHeight,
+    "analysis top bar uses the same 48pt height as the other pages"
+)
 check(RecordListCardLayout.filterBarBottom == 10, "legacy chip-row bottom inset stays 10pt")
 check(RecordListCardLayout.analysisPeriodCell == 28, "analysis period cell is 28pt")
 check(RecordListCardLayout.analysisPeriodFont == 12, "analysis period label is 12pt")
@@ -458,13 +470,31 @@ check(
     RecordListCardLayout.analysisModuleCornerRadius == 0,
     "analysis modules use square corners, got \(RecordListCardLayout.analysisModuleCornerRadius)"
 )
+let analysisBoardSource = try String(
+    contentsOfFile: "codes/ios/sky-wanderer/AnalysisScoreCard.swift",
+    encoding: .utf8
+)
+guard
+    let mixStart = analysisBoardSource.range(of: "private var mixAndAbility"),
+    let mixEnd = analysisBoardSource.range(of: "private var sportMixCard")
+else {
+    check(false, "mixAndAbility stays on the analysis board")
+    print("records-list-check: \(failures.count) failed")
+    for failure in failures { print("FAIL \(failure)") }
+    exit(1)
+}
+let mixAndAbility = String(analysisBoardSource[mixStart.lowerBound..<mixEnd.lowerBound])
 check(
-    !RecordListCardLayout.analysisPairFitsSideBySide(boardWidth: 320),
-    "320pt boards stack 运动结构 and 能力表现"
+    mixAndAbility.contains("VStack"),
+    "运动结构 and 能力表现 stack in one column"
 )
 check(
-    RecordListCardLayout.analysisPairFitsSideBySide(boardWidth: 375),
-    "375pt boards keep 运动结构 and 能力表现 side by side"
+    !mixAndAbility.contains("HStack"),
+    "运动结构 and 能力表现 do not sit side by side"
+)
+check(
+    !analysisBoardSource.contains("analysisPairFitsSideBySide"),
+    "the analysis board does not switch the pair back to a side-by-side row"
 )
 check(
     !RecordListCardLayout.analysisMixLegendFitsBesideDonut(cardWidth: 182),
@@ -473,6 +503,10 @@ check(
 check(
     RecordListCardLayout.analysisMixLegendFitsBesideDonut(cardWidth: 320),
     "a full-width sport card keeps the legend beside the donut"
+)
+check(
+    RecordListCardLayout.analysisMixLegendFitsBesideDonut(cardWidth: 375),
+    "运动结构 on its own row keeps the legend beside the donut"
 )
 check(RecordListCardLayout.analysisOverviewValueFont == 15, "overview values start from the 15pt 平均心率 figure")
 check(RecordListCardLayout.analysisOverviewIconSize == 11, "overview icons stay the 11pt 平均心率 icon")
@@ -599,10 +633,6 @@ check(overviewCell.contains("valueSize"), "overview values share one computed si
 check(overviewCell.contains("samples:"), "overview value size follows the values and units on the board")
 check(!overviewCell.contains("minimumScaleFactor"), "overview values do not scale cell by cell")
 check(overviewCell.contains("Grid(") || overviewCell.contains("LazyVGrid("), "overview metrics stay in a grid")
-let analysisBoardSource = try String(
-    contentsOfFile: "codes/ios/sky-wanderer/AnalysisScoreCard.swift",
-    encoding: .utf8
-)
 check(
     analysisBoardSource.contains("@State private var expandedCalendar = true"),
     "training calendar starts expanded"
@@ -610,6 +640,85 @@ check(
 check(
     !analysisBoardSource.contains("@State private var expandedCalendar = false"),
     "training calendar does not start collapsed"
+)
+let analysisBannerSource = try String(
+    contentsOfFile: "codes/ios/sky-wanderer/AnalysisBannerBar.swift",
+    encoding: .utf8
+)
+check(analysisBoardSource.contains("SkyTopBar"), "analysis page uses the shared top bar")
+check(
+    analysisBoardSource.contains("AnalysisBannerBar"),
+    "analysis top bar still shows the date, lunar day, weather, and 今天"
+)
+check(
+    !analysisBannerSource.contains("analysisBannerHeight"),
+    "analysis banner content does not set a separate bar height"
+)
+check(
+    !analysisBannerSource.contains("SkyTopBarBackground"),
+    "analysis banner leaves the shared top bar background in place"
+)
+check(
+    !analysisBannerSource.contains(".frame(height:"),
+    "analysis banner content does not fix its own height"
+)
+check(
+    analysisBannerSource.contains(".foregroundStyle(Color.black)"),
+    "analysis banner date, weekday, lunar, and weather use black"
+)
+check(
+    !analysisBannerSource.contains("Color.white : SkyTheme.Color.ink"),
+    "analysis banner date text stays black on a pictured solar-term bar"
+)
+check(
+    !analysisBannerSource.contains(".opacity(0.86)"),
+    "analysis banner lunar line stays black"
+)
+check(
+    !analysisBannerSource.contains("symbolRenderingMode(.multicolor)"),
+    "analysis banner weather mark is black"
+)
+check(
+    analysisBannerSource.contains(".foregroundStyle(Color.white)"),
+    "今天 label is white"
+)
+check(
+    analysisBannerSource.contains("Color.black, in: Capsule()"),
+    "今天 button uses a black background"
+)
+let recordFeedSource = try String(
+    contentsOfFile: "codes/ios/sky-wanderer/RecordFeedView.swift",
+    encoding: .utf8
+)
+check(
+    recordFeedSource.contains("BannerDateCluster"),
+    "records list top bar uses the same date cluster as analysis"
+)
+check(
+    analysisBannerSource.contains("BannerDateText.solarLine")
+        && analysisBannerSource.contains("BannerDateText.lunarLine")
+        && analysisBannerSource.contains("BannerWeatherSymbol"),
+    "the shared date cluster shows the solar day, weekday, lunar day, and weather"
+)
+check(
+    analysisBannerSource.contains(".foregroundStyle(Color.black)"),
+    "the shared date cluster uses black"
+)
+check(
+    !recordFeedSource.contains("RecordMonthTitle(title:"),
+    "records list top bar no longer shows the scrolling month title"
+)
+check(
+    recordFeedSource.contains("已选"),
+    "merge selection still shows the selected count on the records top bar"
+)
+check(
+    analysisBannerSource.contains(".lineLimit(1)"),
+    "the shared date cluster keeps each date line on one line"
+)
+check(
+    analysisBannerSource.contains(".minimumScaleFactor"),
+    "the shared date cluster can shrink when the records merge bar is crowded"
 )
 check(RecordListCardLayout.analysisTrendTitleGap == 6, "对比 sits 6pt to the right of 训练趋势")
 check(
@@ -1057,6 +1166,18 @@ let filteredSpans = Format.recordMonthSpans(dates: runningOnly.map(\.start))
 check(
     filteredSpans.map(\.title) == ["2026年11月", "2026年10月"],
     "the sticky months follow the filtered rows"
+)
+let recordCardSource = try String(
+    contentsOfFile: "codes/ios/sky-wanderer/RecordSummaryCard.swift",
+    encoding: .utf8
+)
+check(
+    recordCardSource.contains("isToday ? SkyTheme.Color.recordCard : SkyTheme.Color.card"),
+    "today's record card uses the pale blue recordCard fill"
+)
+check(
+    recordCardSource.contains(".background(SkyTheme.Color.card)"),
+    "the metric help sheet stays on the white card fill"
 )
 
 if failures.isEmpty {

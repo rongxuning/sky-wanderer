@@ -34,7 +34,7 @@ private struct AnalysisPeriodSwitcher: View {
     }
 }
 
-/// Analysis tab. The solar-term banner carries the current date, lunar day,
+/// Analysis tab. The shared `SkyTopBar` carries the current date, lunar day,
 /// weather, and 今天. 周/月/年/总 and the date range sit on the row below it.
 /// Stats, charts, and records all recompute from `app.workouts` for that period.
 struct AnalysisBoard: View {
@@ -133,8 +133,10 @@ struct AnalysisBoard: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            AnalysisBannerBar {
-                periodAnchor = Date()
+            SkyTopBar {
+                AnalysisBannerBar {
+                    periodAnchor = Date()
+                }
             }
             periodHeader
             ScrollView {
@@ -325,20 +327,9 @@ struct AnalysisBoard: View {
     }
 
     private var mixAndAbility: some View {
-        let sideBySide = boardWidth == 0
-            || RecordListCardLayout.analysisPairFitsSideBySide(boardWidth: Double(boardWidth))
-        return Group {
-            if sideBySide {
-                HStack(alignment: .top, spacing: CGFloat(RecordListCardLayout.analysisPairGap)) {
-                    sportMixCard
-                    abilityCard
-                }
-            } else {
-                VStack(spacing: AnalysisBoardChrome.moduleGap) {
-                    sportMixCard
-                    abilityCard
-                }
-            }
+        VStack(spacing: AnalysisBoardChrome.moduleGap) {
+            sportMixCard
+            abilityCard
         }
     }
 
