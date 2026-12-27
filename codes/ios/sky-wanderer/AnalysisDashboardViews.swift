@@ -315,6 +315,7 @@ struct AnalysisLineChart: View {
     @Binding var selectedIndex: Int?
     var unit: String
     var integerAxis: Bool = false
+    var showsPointValues: Bool = false
 
     var body: some View {
         let values = (points + previous).filter { !$0.missing }.map(\.value)
@@ -336,11 +337,12 @@ struct AnalysisLineChart: View {
     private func chartBody(width: CGFloat, height: CGFloat, top: Double) -> some View {
         let leading = CGFloat(RecordListCardLayout.analysisTrendPlotLeading)
         let trailing = CGFloat(RecordListCardLayout.analysisTrendPlotTrailing)
+        let plotTop: CGFloat = showsPointValues ? 18 : 8
         let plot = CGRect(
             x: leading,
-            y: 8,
+            y: plotTop,
             width: max(width - leading - trailing, 1),
-            height: max(height - 36, 1)
+            height: max(height - plotTop - 28, 1)
         )
         return ZStack(alignment: .topLeading) {
             Canvas { context, _ in
@@ -360,6 +362,22 @@ struct AnalysisLineChart: View {
                         .frame(width: 8, height: 8)
                         .position(x: x, y: y)
                         .onTapGesture { selectedIndex = index }
+                    if showsPointValues {
+                        Text(pointValue(point))
+                            .font(.system(size: 8, weight: .semibold))
+                            .foregroundStyle(SkyTheme.Color.ink)
+                            .monospacedDigit()
+                            .position(
+                                x: CGFloat(
+                                    RecordListCardLayout.analysisTrendPointValueX(
+                                        nodeX: Double(x),
+                                        plotMinX: Double(plot.minX),
+                                        plotMaxX: Double(plot.maxX)
+                                    )
+                                ),
+                                y: max(y - 12, 8)
+                            )
+                    }
                     if selectedIndex == index {
                         Text(callout(point))
                             .font(.system(size: 11, weight: .semibold))
@@ -483,6 +501,14 @@ struct AnalysisLineChart: View {
         return String(format: "%.1f %@", point.value, unit)
     }
 
+    private func pointValue(_ point: AnalysisTrendPoint) -> String {
+        if unit == "小时" || unit == "ml/kg/min" {
+            return String(format: "%.1f", point.value)
+        }
+        if unit.isEmpty { return String(format: "%.1f", point.value) }
+        return "\(Int(point.value.rounded()))"
+    }
+
     private var axisFractions: [Double] {
         integerAxis ? [0, 1.0 / 3.0, 2.0 / 3.0, 1] : [0, 0.5, 1]
     }
@@ -527,10 +553,6 @@ struct AnalysisSportMixCard: View {
                             .foregroundStyle(SkyTheme.Color.secondary)
                             .lineLimit(1)
                             .minimumScaleFactor(0.75)
-                    } else {
-                        Text("\(slices.reduce(0) { $0 + $1.count }) 次训练")
-                            .font(SkyTheme.Font.caption)
-                            .foregroundStyle(SkyTheme.Color.secondary)
                     }
                 }
             }
@@ -912,11 +934,10 @@ struct AnalysisLoadCard: View {
                     )
                     .frame(height: 120)
                 }
-                healthRow
-                healthChart("HRV", points: health.series.hrv, unit: "ms")
-                healthChart("静息心率", points: health.series.restingHeartRate, unit: "bpm")
-                healthChart("睡眠", points: health.series.sleepHours, unit: "小时")
-                healthChart("最大摄氧量", points: health.series.vo2Max, unit: "ml/kg/min")
+                healthChart("HRV", points: health.series.hrv, unit: "ms", digits: 0)
+                healthChart("静息心率", points: health.series.restingHeartRate, unit: "bpm", digits: 0)
+                healthChart("睡眠", points: health.series.sleepHours, unit: "小时", digits: 1)
+                healthChart("最大摄氧量", points: health.series.vo2Max, unit: "ml/kg/min", digits: 1)
             }
         }
         .analysisDashboardCard()
@@ -973,33 +994,20 @@ struct AnalysisLoadCard: View {
         }
     }
 
-    private var healthRow: some View {
-        HStack(spacing: 8) {
-            healthCell("HRV", health.hrvMilliseconds.map { "\(Int($0.rounded())) ms" })
-            healthCell("静息心率", health.restingHeartRate.map { "\(Int($0.rounded())) bpm" })
-            healthCell("睡眠", health.sleepHours.map { String(format: "%.1f 小时", $0) })
-        }
-    }
-
-    private func healthCell(_ title: String, _ value: String?) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(value ?? AnalysisDashboard.missing)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(value == nil ? SkyTheme.Color.secondary : SkyTheme.Color.ink)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-            Text(title)
-                .font(.system(size: 11))
-                .foregroundStyle(SkyTheme.Color.secondary)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func healthChart(_ title: String, points: [AnalysisTrendPoint], unit: String) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title)
-                .font(.system(size: 11))
-                .foregroundStyle(SkyTheme.Color.secondary)
+    private func healthChart(_ title: String, points: [AnalysisTrendPoint], unit: String, digits: Int) -> some View {
+        let stats = AnalysisDashboard.healthPeriodStats(points)
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: CGFloat(RecordListCardLayout.analysisHealthTitleUnitGap)) {
+                Text(title)
+                    .font(.system(size: 11))
+                    .foregroundStyle(SkyTheme.Color.secondary)
+                if !unit.isEmpty {
+                    Text(unit)
+                        .font(.system(size: 10))
+                        .foregroundStyle(SkyTheme.Color.secondary)
+                }
+            }
+            healthStatsRow(stats, digits: digits)
             if points.isEmpty || points.allSatisfy(\.missing) {
                 Text(AnalysisDashboard.missing)
                     .font(SkyTheme.Font.subheadline)
@@ -1010,11 +1018,67 @@ struct AnalysisLoadCard: View {
                     points: points,
                     previous: [],
                     selectedIndex: .constant(nil),
-                    unit: unit
+                    unit: unit,
+                    showsPointValues: true
                 )
-                .frame(height: 120)
+                .frame(height: 136)
             }
         }
+    }
+
+    private func healthStatsRow(_ stats: AnalysisHealthPeriodStats, digits: Int) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            healthStat("平均", stats.average, digits: digits)
+            healthStat("最大", stats.maximum, digits: digits)
+            healthStat("最小", stats.minimum, digits: digits)
+            healthTrend(stats.trend)
+            Spacer(minLength: 0)
+        }
+    }
+
+    private func healthStat(_ title: String, _ value: Double?, digits: Int) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 3) {
+            Text(title)
+                .font(.system(size: 11))
+                .foregroundStyle(SkyTheme.Color.secondary)
+            Text(healthValue(value, digits: digits))
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(value == nil ? SkyTheme.Color.secondary : SkyTheme.Color.ink)
+                .monospacedDigit()
+        }
+    }
+
+    private func healthTrend(_ trend: AnalysisHealthTrend) -> some View {
+        Group {
+            switch trend {
+            case .up:
+                Image(systemName: "arrow.up")
+                    .foregroundStyle(SkyTheme.Color.ink)
+            case .down:
+                Image(systemName: "arrow.down")
+                    .foregroundStyle(SkyTheme.Color.ink)
+            case .flat, .unknown:
+                Text("—")
+                    .foregroundStyle(SkyTheme.Color.secondary)
+            }
+        }
+        .font(.system(size: 12, weight: .semibold))
+        .accessibilityLabel(trendLabel(trend))
+    }
+
+    private func trendLabel(_ trend: AnalysisHealthTrend) -> String {
+        switch trend {
+        case .up: return "上升"
+        case .down: return "下降"
+        case .flat: return "持平"
+        case .unknown: return "暂无趋势"
+        }
+    }
+
+    private func healthValue(_ value: Double?, digits: Int) -> String {
+        guard let value else { return AnalysisDashboard.missing }
+        if digits == 0 { return "\(Int(value.rounded()))" }
+        return String(format: "%.\(digits)f", value)
     }
 }
 

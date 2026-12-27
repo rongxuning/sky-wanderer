@@ -476,6 +476,38 @@ near(yearSeries.hrv.dropFirst(10).first?.value ?? -1, 50, 0.01, "November HRV av
 near(yearSeries.vo2Max.dropFirst(10).first?.value ?? -1, 48, 0.01, "November VO2 max keeps the latest sample in the month")
 check(yearSeries.vo2Max.last?.missing == true, "December VO2 max stays missing when that month has no sample")
 
+let rising = AnalysisDashboard.healthPeriodStats(weekSeries.hrv)
+near(rising.average ?? -1, 50, 0.01, "HRV period average uses the plotted days, got \(rising.average ?? -1)")
+near(rising.maximum ?? -1, 50, 0.01, "HRV period maximum is the highest plotted day")
+near(rising.minimum ?? -1, 50, 0.01, "HRV period minimum is the lowest plotted day")
+check(rising.trend == .flat, "two equal HRV days stay flat")
+
+let spread = AnalysisDashboard.healthPeriodStats([
+    AnalysisTrendPoint(date: shanghai(2026, 11, 9), value: 40, label: "11/9"),
+    AnalysisTrendPoint(date: shanghai(2026, 11, 10), value: 0, label: "11/10", missing: true),
+    AnalysisTrendPoint(date: shanghai(2026, 11, 11), value: 60, label: "11/11"),
+    AnalysisTrendPoint(date: shanghai(2026, 11, 12), value: 50, label: "11/12")
+])
+near(spread.average ?? -1, 50, 0.01, "period average ignores missing days, got \(spread.average ?? -1)")
+near(spread.maximum ?? -1, 60, 0.01, "period maximum ignores missing days")
+near(spread.minimum ?? -1, 40, 0.01, "period minimum ignores missing days")
+check(spread.trend == .up, "a later plotted value above the first day is an upward trend")
+
+let falling = AnalysisDashboard.healthPeriodStats([
+    AnalysisTrendPoint(date: shanghai(2026, 11, 9), value: 58, label: "11/9"),
+    AnalysisTrendPoint(date: shanghai(2026, 11, 11), value: 52, label: "11/11")
+])
+check(falling.trend == .down, "a later plotted value below the first day is a downward trend")
+
+let single = AnalysisDashboard.healthPeriodStats([
+    AnalysisTrendPoint(date: shanghai(2026, 11, 9), value: 47, label: "11/9")
+])
+near(single.average ?? -1, 47, 0.01, "one plotted day is its own average")
+check(single.trend == .unknown, "one plotted day has no trend arrow")
+
+let emptyStats = AnalysisDashboard.healthPeriodStats(emptySeries.hrv)
+check(emptyStats.average == nil && emptyStats.trend == .unknown, "an empty health series has no period stats")
+
 let title = AnalysisPeriodTitle.make(window: .week, anchor: anchor, earliestWorkout: nil, now: anchor, calendar: calendar)
 check(title == "2026年11月9日 – 15日", "week title keeps the year and the end day, got \(title)")
 

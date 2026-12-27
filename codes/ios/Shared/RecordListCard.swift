@@ -120,6 +120,17 @@ enum RecordListCardLayout {
     static let analysisTrendPlotTrailing = analysisTrendWeekLabelWidth / 2
     /// Selected-point capsule stays this far from either chart edge.
     static let analysisTrendCalloutInset = 36.0
+    /// Half-width of an 8pt node value such as `52.1`.
+    static let analysisTrendPointValueHalfWidth = 12.0
+    /// Health-chart stat title, such as 平均.
+    static let analysisHealthStatTitleFont = 11.0
+    static let analysisHealthStatValueFont = 13.0
+    static let analysisHealthStatInnerGap = 3.0
+    static let analysisHealthStatsGap = 10.0
+    static let analysisHealthTrendWidth = 14.0
+    static let analysisHealthTitleFont = 11.0
+    static let analysisHealthUnitFont = 10.0
+    static let analysisHealthTitleUnitGap = 6.0
     /// Month and year charts keep this slot so dense days stay readable.
     static let analysisTrendPointSlot = 36.0
     /// Week and shorter series stay inside the card. Longer series may scroll.
@@ -134,6 +145,33 @@ enum RecordListCardLayout {
     static func analysisTrendLastLabelTrailing(chartWidth: Double) -> Double {
         let plotMaxX = chartWidth - analysisTrendPlotTrailing
         return plotMaxX + analysisTrendWeekLabelWidth / 2
+    }
+
+    /// Keeps a node value inside the plot so the first label stays off the y-axis ticks.
+    static func analysisTrendPointValueX(nodeX: Double, plotMinX: Double, plotMaxX: Double) -> Double {
+        let half = analysisTrendPointValueHalfWidth
+        let minX = plotMinX + half
+        let maxX = plotMaxX - half
+        if minX > maxX { return (plotMinX + plotMaxX) / 2 }
+        return min(max(nodeX, minX), maxX)
+    }
+
+    /// Width of 平均, 最大, 最小, and the trend arrow. The unit sits on the title.
+    static func analysisHealthStatsRowWidth(sample: String) -> Double {
+        let titleWidth = analysisHealthStatTitleFont * 2
+        let valueWidth = analysisHealthStatValueFont * analysisOverviewDigitWidthFactor * Double(sample.count)
+        let stat = titleWidth + analysisHealthStatInnerGap + valueWidth
+        return stat * 3 + analysisHealthStatsGap * 3 + analysisHealthTrendWidth
+    }
+
+    static func analysisHealthStatsFit(cardWidth: Double, sample: String) -> Bool {
+        cardWidth - analysisModuleContentInset * 2 >= analysisHealthStatsRowWidth(sample: sample)
+    }
+
+    static func analysisHealthTitleWidth(title: String, unit: String) -> Double {
+        let titleWidth = analysisHealthTitleFont * Double(title.count)
+        guard !unit.isEmpty else { return titleWidth }
+        return titleWidth + analysisHealthTitleUnitGap + analysisHealthUnitFont * Double(unit.count)
     }
 
     static func analysisOverviewCellWidth(boardWidth: Double) -> Double {
