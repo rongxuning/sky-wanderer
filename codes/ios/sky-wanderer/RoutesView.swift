@@ -455,6 +455,7 @@ private struct RouteSwipeCard: View {
             NavigationLink(value: MapRoute.detail(route.id)) {
                 RouteSummaryCard(route: route, selected: selected)
                     .equatable()
+                    .shadow(color: Color.black.opacity(0.08), radius: 1.5, y: 1)
             }
             .buttonStyle(.plain)
             // Hit testing, not disabled: disabled would fade the card while the finger is down.
