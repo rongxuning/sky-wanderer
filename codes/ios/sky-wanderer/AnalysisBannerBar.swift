@@ -11,8 +11,6 @@ struct AnalysisBannerBar: View {
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 60)) { context in
-            let pictured = SkySkinCatalog.backgroundAssetName(for: .topBar, at: context.date) != nil
-            let ink = pictured ? Color.white : SkyTheme.Color.ink
             HStack(alignment: .center, spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 4) {
@@ -21,23 +19,21 @@ struct AnalysisBannerBar: View {
                         if let symbol = BannerWeatherSymbol.name(code: weatherCode) {
                             Image(systemName: symbol)
                                 .font(.system(size: 12, weight: .semibold))
-                                .symbolRenderingMode(.multicolor)
+                                .symbolRenderingMode(.monochrome)
                         }
                     }
                     Text(BannerDateText.lunarLine(context.date))
                         .font(.system(size: 11, weight: .medium))
-                        .opacity(0.86)
                 }
-                .foregroundStyle(ink)
-                .shadow(color: pictured ? Color.black.opacity(0.35) : .clear, radius: 1, y: 0.5)
+                .foregroundStyle(Color.black)
                 Spacer(minLength: 8)
                 Button(action: onToday) {
                     Text("今天")
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(SkyTheme.Color.ink)
+                        .foregroundStyle(Color.white)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5)
-                        .background(Color.white.opacity(0.92), in: Capsule())
+                        .background(Color.black, in: Capsule())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("回到今天所在的周期")

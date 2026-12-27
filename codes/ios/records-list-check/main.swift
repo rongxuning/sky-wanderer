@@ -627,6 +627,30 @@ check(
     !analysisBannerSource.contains(".frame(height:"),
     "analysis banner content does not fix its own height"
 )
+check(
+    analysisBannerSource.contains(".foregroundStyle(Color.black)"),
+    "analysis banner date, weekday, lunar, and weather use black"
+)
+check(
+    !analysisBannerSource.contains("Color.white : SkyTheme.Color.ink"),
+    "analysis banner date text stays black on a pictured solar-term bar"
+)
+check(
+    !analysisBannerSource.contains(".opacity(0.86)"),
+    "analysis banner lunar line stays black"
+)
+check(
+    !analysisBannerSource.contains("symbolRenderingMode(.multicolor)"),
+    "analysis banner weather mark is black"
+)
+check(
+    analysisBannerSource.contains(".foregroundStyle(Color.white)"),
+    "今天 label is white"
+)
+check(
+    analysisBannerSource.contains("Color.black, in: Capsule()"),
+    "今天 button uses a black background"
+)
 check(RecordListCardLayout.analysisTrendTitleGap == 6, "对比 sits 6pt to the right of 训练趋势")
 check(
     RecordListCardLayout.analysisTrendShowsSelectedBelowChart == false,
