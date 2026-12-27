@@ -1,10 +1,9 @@
 import SwiftUI
 import UIKit
 
-/// Records tab. The top bar shows the same date, weekday, lunar day, and weather
-/// as analysis. Sport filter is a left compass tool (same roulette as training),
-/// with 全部 prepended. Docked, the tool’s top edge sits on the shared 35% line
-/// (`StartMapChrome.toolColumnOriginY`).
+/// Records tab. Month title stays fixed at the top. Sport filter is a left
+/// compass tool (same roulette as training), with 全部 prepended. Docked, the
+/// tool’s top edge sits on the shared 35% line (`StartMapChrome.toolColumnOriginY`).
 struct RecordFeedView: View {
     var isActive: Bool = true
     @Binding var peripheralChromeVisible: Bool
@@ -12,6 +11,8 @@ struct RecordFeedView: View {
     @EnvironmentObject private var app: PhoneAppState
     @State private var revealedWorkoutID: UUID?
     @State private var pendingDeleteID: UUID?
+    /// Month of the card closest to the top of the list. Empty until the first layout sample.
+    @State private var monthTitle = ""
     /// Nil is 全部. Applied to the rows on screen; `app.workouts` is left as stored.
     @State private var sportFilter: SportKind?
     @State private var showsMetricHelp = false
@@ -286,30 +287,33 @@ struct RecordFeedView: View {
         Format.recordMonthSpans(dates: visibleWorkouts.map(\.start))
     }
 
+    /// The bar shows this month. Before the list reports a top card, it uses the newest month.
+    private var displayedMonthTitle: String {
+        if monthSpans.contains(where: { $0.title == monthTitle }) {
+            return monthTitle
+        }
+        return monthSpans.first?.title ?? ""
+    }
+
     @ViewBuilder
     private var feed: some View {
         if app.workouts.isEmpty {
-            VStack(spacing: 0) {
-                dateTitleBar
-                empty
-            }
+            empty
         } else {
-            // Date stays outside the scroll view: a rubber-band or a fast flick stays below the bar.
+            // Title outside the scroll view: a rubber-band or a fast flick stays below the date.
             VStack(spacing: 0) {
-                dateTitleBar
+                monthTitleBar
                 recordScroll
             }
         }
     }
 
-    /// Same date cluster as analysis. Sport filter lives on the left compass tool.
-    /// Merge selection puts the count after the date and 取消 on the trailing edge.
-    private var dateTitleBar: some View {
+    /// Sticky month title on the grouped light band. Sport filter lives on the left compass tool.
+    /// Merge selection puts the count after the month and 取消 on the trailing edge, above the tab bar.
+    private var monthTitleBar: some View {
         SkyTopBar {
             HStack(alignment: .center, spacing: CGFloat(RecordListCardLayout.headerGap)) {
-                BannerDateCluster()
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.6)
+                RecordMonthTitle(title: displayedMonthTitle, compresses: mergeSelecting)
                     .layoutPriority(mergeSelecting ? 0 : 1)
                 if mergeSelecting {
                     Text("已选 \(selectedWorkoutIDs.count) 条")
@@ -346,6 +350,15 @@ struct RecordFeedView: View {
     private var recordScroll: some View {
         let workouts = visibleWorkouts
         let spans = monthSpans
+        let monthByIndex: [String] = {
+            var titles = Array(repeating: "", count: workouts.count)
+            for span in spans {
+                for index in span.range where titles.indices.contains(index) {
+                    titles[index] = span.title
+                }
+            }
+            return titles
+        }()
         let entries = RecordFeedList.rows(spans: spans).map { row in
             RecordFeedEntry(id: feedEntryID(row, workouts: workouts), row: row)
         }
@@ -383,17 +396,21 @@ struct RecordFeedView: View {
                             onExplainMetrics: { showsMetricHelp = true }
                         )
                         .padding(.bottom, SkyTheme.Spacing.related)
+                        .background {
+                            RecordMonthProbe(title: monthByIndex[index])
+                        }
                     }
                 }
             }
             .padding(.top, CGFloat(RecordListCardLayout.firstCardGap))
             .padding(.bottom, SkyTheme.Spacing.related)
         }
-        // On the scroll view itself. The date bar is the sibling above it, and the
+        // On the scroll view itself. The month title is the sibling above it, and the
         // top edge effect is applied after this, so neither sits between the list and the refresh task.
         .refreshable {
             await app.importFromApple()
         }
+        .coordinateSpace(.named(RecordListSpace.viewport))
         .scrollEdgeEffectStyle(.hard, for: .top)
         // iOS 26 SDK: scrollEdgeEffectHidden(_:for:). Hides the top blur so a card cannot fade out above the list.
         .scrollEdgeEffectHidden(true, for: .top)
@@ -408,6 +425,12 @@ struct RecordFeedView: View {
         }
         .onChange(of: sportFilter) { _, _ in
             revealedWorkoutID = nil
+        }
+        .onPreferenceChange(RecordMonthAnchorKey.self) { anchors in
+            guard let title = RecordMonthTracking.topTitle(among: anchors) else { return }
+            if title != monthTitle {
+                monthTitle = title
+            }
         }
     }
 
@@ -448,6 +471,76 @@ struct AnalysisPage: View {
             .task {
                 await app.importFromApple()
             }
+    }
+}
+
+/// Fixed month label. The outgoing title fades out while the incoming title fades in, in the same place.
+/// Reduce Motion swaps the text with no animation. The opaque bar behind this view stays put.
+private struct RecordMonthTitle: View {
+    var title: String
+    /// Merge selection shares the 48pt bar with the count and two capsules.
+    var compresses = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ScaledMetric(relativeTo: .title3) private var monthSize: CGFloat = 20
+    @State private var front = ""
+    @State private var back = ""
+    /// Which copy is at full opacity. The other copy is the one fading away.
+    @State private var frontOnTop = true
+
+    private var frontText: String { front.isEmpty ? title : front }
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            line(back, opacity: frontOnTop ? 0 : 1)
+            line(frontText, opacity: frontOnTop ? 1 : 0)
+        }
+        .onAppear {
+            if front.isEmpty {
+                front = title
+            }
+        }
+        .onChange(of: title) { _, newTitle in
+            // The first sample matches the title already on screen. Seed it without a fade.
+            guard !front.isEmpty else {
+                front = newTitle
+                return
+            }
+            let shown = frontOnTop ? frontText : back
+            guard !newTitle.isEmpty, newTitle != shown else { return }
+            if reduceMotion || shown.isEmpty {
+                var transaction = Transaction()
+                transaction.disablesAnimations = true
+                withTransaction(transaction) {
+                    front = newTitle
+                    back = ""
+                    frontOnTop = true
+                }
+                return
+            }
+            // Park the new title on the hidden copy, then fade the two copies past each other.
+            if frontOnTop {
+                back = newTitle
+            } else {
+                front = newTitle
+            }
+            withAnimation(.easeInOut(duration: 0.2)) {
+                frontOnTop.toggle()
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(.isHeader)
+    }
+
+    private func line(_ text: String, opacity: Double) -> some View {
+        Text(text)
+            .font(.system(size: monthSize, weight: .bold))
+            .foregroundStyle(SkyTheme.Color.starryGray)
+            .lineLimit(1)
+            .minimumScaleFactor(compresses ? 0.6 : 1)
+            .fixedSize(horizontal: !compresses, vertical: false)
+            .opacity(text.isEmpty ? 0 : opacity)
+            .accessibilityHidden(true)
     }
 }
 
@@ -513,6 +606,10 @@ private struct RecordMergeBarButton: View {
     }
 }
 
+private enum RecordListSpace {
+    static let viewport = "recordListViewport"
+}
+
 private struct RecordFeedEntry: Identifiable {
     var id: String
     var row: RecordFeedList.Row
@@ -528,7 +625,8 @@ private func feedEntryID(_ row: RecordFeedList.Row, workouts: [WorkoutRecord]) -
 }
 
 /// In-list year-month. One point larger than headline and bold. Sits on the same
-/// grouped light band as the top date; leading edge matches the card map.
+/// grouped light band as the sticky top date; leading edge matches the card map.
+/// No month probe: the sticky title follows cards only.
 private struct RecordMonthSectionLabel: View {
     var title: String
     @ScaledMetric(relativeTo: .headline) private var monthSize: CGFloat = 18
@@ -544,6 +642,35 @@ private struct RecordMonthSectionLabel: View {
             .padding(.bottom, CGFloat(RecordListCardLayout.monthSectionBottom))
             .background(SkyTheme.Color.grouped)
             .accessibilityAddTraits(.isHeader)
+    }
+}
+
+private struct RecordMonthAnchorKey: PreferenceKey {
+    static var defaultValue: [RecordMonthAnchor] = []
+
+    static func reduce(value: inout [RecordMonthAnchor], nextValue: () -> [RecordMonthAnchor]) {
+        value.append(contentsOf: nextValue())
+    }
+}
+
+/// Reports one card's frame in the list viewport. The scroll view names that space.
+private struct RecordMonthProbe: View {
+    var title: String
+
+    var body: some View {
+        GeometryReader { proxy in
+            let frame = proxy.frame(in: .named(RecordListSpace.viewport))
+            Color.clear
+                .preference(
+                    key: RecordMonthAnchorKey.self,
+                    value: [RecordMonthAnchor(
+                        title: title,
+                        minY: Double(frame.minY),
+                        maxY: Double(frame.maxY)
+                    )]
+                )
+        }
+        .allowsHitTesting(false)
     }
 }
 

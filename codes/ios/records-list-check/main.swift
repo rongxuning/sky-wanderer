@@ -152,27 +152,18 @@ let cardIndexes = rows.compactMap { row -> Int? in
     return nil
 }
 
+check(headers == ["2026年10月", "2025年12月"], "in-list headers start at the second month")
 check(
-    headers == ["2026年11月", "2026年10月", "2025年12月"],
-    "every month, including the newest, has an in-list header"
-)
-check(
-    rows.contains(.monthHeader("2026年11月")),
-    "the newest month has an in-list header because the top bar shows today's date"
+    !rows.contains(.monthHeader("2026年11月")),
+    "the newest month has no in-list header"
 )
 check(cardIndexes == [0, 1, 2, 3, 4], "every workout stays in newest-first order")
 check(
-    rows.first == .monthHeader("2026年11月"),
-    "the list opens on the newest month label"
+    rows.first == .card(index: 0),
+    "the list opens on the newest card, not a repeated month label"
 )
 
-// Each month header sits immediately before that month's first card, and nowhere else.
-let novemberHeader = rows.firstIndex(of: .monthHeader("2026年11月"))
-let novemberCard = rows.firstIndex(of: .card(index: 0))
-check(
-    novemberHeader != nil && novemberCard != nil && novemberHeader! + 1 == novemberCard!,
-    "the newest month label is directly above its first card"
-)
+// The October header sits immediately before October's first card, and nowhere else.
 let octoberHeader = rows.firstIndex(of: .monthHeader("2026年10月"))
 let octoberCard = rows.firstIndex(of: .card(index: 2))
 check(octoberHeader != nil && octoberCard != nil && octoberHeader! + 1 == octoberCard!, "the October label is directly above its first card")
@@ -194,8 +185,8 @@ check(
     RecordFeedList.rows(spans: oneMonth).compactMap { row -> String? in
         if case .monthHeader(let title) = row { return title }
         return nil
-    } == ["2026年11月"],
-    "a single month still has its in-list header"
+    }.isEmpty,
+    "a single month has no in-list header"
 )
 check(RecordFeedList.rows(spans: []).isEmpty, "no workouts produce no rows")
 
@@ -691,8 +682,16 @@ let recordFeedSource = try String(
     encoding: .utf8
 )
 check(
-    recordFeedSource.contains("BannerDateCluster"),
-    "records list top bar uses the same date cluster as analysis"
+    recordFeedSource.contains("RecordMonthTitle(title: displayedMonthTitle"),
+    "records list top bar shows the scrolling year-month"
+)
+check(
+    !recordFeedSource.contains("BannerDateCluster"),
+    "records list top bar does not show today's date, lunar day, or weather"
+)
+check(
+    recordFeedSource.contains("RecordMonthProbe"),
+    "records list still tracks the month of the card at the top while scrolling"
 )
 check(
     analysisBannerSource.contains("BannerDateText.solarLine")
@@ -703,10 +702,6 @@ check(
 check(
     analysisBannerSource.contains(".foregroundStyle(Color.black)"),
     "the shared date cluster uses black"
-)
-check(
-    !recordFeedSource.contains("RecordMonthTitle(title:"),
-    "records list top bar no longer shows the scrolling month title"
 )
 check(
     recordFeedSource.contains("已选"),
