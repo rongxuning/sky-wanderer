@@ -338,19 +338,26 @@ enum DetailShareImage {
     }
 
     /// Bare track on a transparent plate, using the share ink color.
+    /// `canvasWidth` scales padding and stroke with the export plate.
     @MainActor
-    static func customTrackImage(route: [GeoPoint], side: CGFloat, color: UIColor) -> UIImage? {
+    static func customTrackImage(
+        route: [GeoPoint],
+        side: CGFloat,
+        canvasWidth: CGFloat,
+        color: UIColor
+    ) -> UIImage? {
         guard route.count >= 2, side > 1 else { return nil }
         let format = UIGraphicsImageRendererFormat()
         format.scale = currentScale
         format.opaque = false
         let size = CGSize(width: side, height: side)
+        let inset = DetailCustomShareSticker.scaledTrackInset(canvasWidth: canvasWidth)
         let spots = DetailCustomShareTrackPath.projected(
             latitudes: route.map(\.latitude),
             longitudes: route.map(\.longitude),
             width: side,
             height: side,
-            inset: 8
+            inset: inset
         )
         guard spots.count >= 2 else { return nil }
         return UIGraphicsImageRenderer(size: size, format: format).image { _ in
@@ -361,7 +368,7 @@ enum DetailShareImage {
             }
             path.lineCapStyle = .round
             path.lineJoinStyle = .round
-            path.lineWidth = 4
+            path.lineWidth = DetailCustomShareSticker.scaledTrackLineWidth(canvasWidth: canvasWidth)
             color.setStroke()
             path.stroke()
         }
@@ -1185,7 +1192,8 @@ struct DetailCustomShareEditor: View {
                         DetailCustomShareTrackMark(
                             route: route,
                             color: color.swatch,
-                            side: trackSide(canvas)
+                            side: trackSide(canvas),
+                            canvasWidth: canvas.width
                         ),
                         size: CGSize(width: trackSide(canvas), height: trackSide(canvas)),
                         center: trackCenter,
@@ -1236,13 +1244,19 @@ struct DetailCustomShareEditor: View {
         ).width
     }
 
+    private func mapRenderSide(_ canvas: CGSize) -> CGFloat {
+        DetailCustomShareSticker.mapRenderSide(
+            canvas: DetailCustomShareSize(width: canvas.width, height: canvas.height)
+        )
+    }
+
     @MainActor
     private func loadMapIfNeeded(canvas: CGSize) async {
         guard showMap, hasTrack else {
             mapImage = nil
             return
         }
-        let side = mapSide(canvas)
+        let side = mapRenderSide(canvas)
         let image = await DetailShareImage.customMapImage(route: route, side: side)
         guard !Task.isCancelled, showMap else { return }
         mapImage = image
@@ -1614,7 +1628,8 @@ struct DetailCustomShareEditor: View {
         var stickers: [DetailShareImage.CustomStickerStamp] = []
         if saveShowMap, hasTrack {
             let side = DetailCustomShareSticker.mapSize(canvas: exportCanvas).width
-            guard let image = await DetailShareImage.customMapImage(route: route, side: side) else {
+            let renderSide = DetailCustomShareSticker.mapRenderSide(canvas: exportCanvas)
+            guard let image = await DetailShareImage.customMapImage(route: route, side: renderSide) else {
                 saving = false
                 errorMessage = "图片没有生成"
                 return
@@ -1632,6 +1647,7 @@ struct DetailCustomShareEditor: View {
             guard let image = DetailShareImage.customTrackImage(
                 route: route,
                 side: side,
+                canvasWidth: exportCanvas.width,
                 color: UIColor(saveColor.swatch)
             ) else {
                 saving = false
@@ -1689,14 +1705,16 @@ struct DetailCustomShareTrackMark: View {
     var route: [GeoPoint]
     var color: Color
     var side: CGFloat
+    var canvasWidth: CGFloat
 
     var body: some View {
+        let inset = DetailCustomShareSticker.scaledTrackInset(canvasWidth: canvasWidth)
         let spots = DetailCustomShareTrackPath.projected(
             latitudes: route.map(\.latitude),
             longitudes: route.map(\.longitude),
             width: side,
             height: side,
-            inset: 8
+            inset: inset
         )
         Canvas { context, _ in
             guard spots.count >= 2 else { return }
@@ -1708,7 +1726,11 @@ struct DetailCustomShareTrackMark: View {
             context.stroke(
                 path,
                 with: .color(color),
-                style: StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round)
+                style: StrokeStyle(
+                    lineWidth: DetailCustomShareSticker.scaledTrackLineWidth(canvasWidth: canvasWidth),
+                    lineCap: .round,
+                    lineJoin: .round
+                )
             )
         }
         .frame(width: side, height: side)

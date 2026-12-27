@@ -337,6 +337,36 @@ near(
     0.42,
     "a capped long screenshot keeps the map sticker’s share of the canvas"
 )
+let referenceTall = DetailCustomShareSize(
+    width: 390,
+    height: 390 / (1000 / 20_000)
+)
+near(
+    DetailCustomShareSticker.mapRenderSide(canvas: cappedTall),
+    DetailCustomShareSticker.mapSize(canvas: referenceTall).width,
+    "a capped export still paints the map at the 390pt reference side"
+)
+near(
+    DetailCustomShareSticker.scaledTrackLineWidth(canvasWidth: cappedTall.width)
+        / DetailCustomShareSticker.trackSize(canvas: cappedTall).width,
+    DetailCustomShareSticker.trackLineWidth
+        / DetailCustomShareSticker.trackSize(canvas: referenceTall).width,
+    "a capped export keeps the track stroke’s share of the sticker"
+)
+near(
+    DetailCustomShareSticker.scaledTrackInset(canvasWidth: cappedTall.width)
+        / DetailCustomShareSticker.trackSize(canvas: cappedTall).width,
+    DetailCustomShareSticker.trackInset
+        / DetailCustomShareSticker.trackSize(canvas: referenceTall).width,
+    "a capped export keeps the track inset’s share of the sticker"
+)
+near(
+    DetailCustomShareSticker.mapRenderSide(
+        canvas: DetailCustomShareSize(width: 350, height: 350 / (1000 / 20_000))
+    ),
+    DetailCustomShareSticker.mapRenderSide(canvas: cappedTall),
+    "preview and capped export paint the map at the same reference side"
+)
 check(
     DetailCustomShareTrackPath.projected(
         latitudes: [31.2],

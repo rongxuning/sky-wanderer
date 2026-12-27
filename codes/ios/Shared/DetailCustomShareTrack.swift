@@ -64,14 +64,22 @@ enum DetailCustomShareSticker {
     static let mapSideFraction: DetailShareLength = 0.42
     static let trackSideFraction: DetailShareLength = 0.36
     static let minSide: DetailShareLength = 88
+    /// Track padding and stroke on the 390pt reference canvas.
+    static let trackInset: DetailShareLength = 8
+    static let trackLineWidth: DetailShareLength = 4
     static let defaultMapCenter = DetailCustomSharePoint(x: 0.28, y: 0.24)
     static let defaultTrackCenter = DetailCustomSharePoint(x: 0.72, y: 0.24)
+
+    /// Same plate scale as metric chips: a capped long screenshot shrinks internals too.
+    static func contentScale(canvasWidth: DetailShareLength) -> DetailShareLength {
+        DetailCustomShareCanvas.overlayScale(canvasWidth: canvasWidth)
+    }
 
     static func side(
         canvas: DetailCustomShareSize,
         fraction: DetailShareLength
     ) -> DetailShareLength {
-        let scale = canvas.width / max(DetailCustomShareCanvas.exportWidth, 1)
+        let scale = contentScale(canvasWidth: canvas.width)
         let proposed = max(minSide * scale, canvas.width * fraction)
         let limit = max(min(canvas.width, canvas.height), 1)
         return min(proposed, limit)
@@ -85,5 +93,22 @@ enum DetailCustomShareSticker {
     static func trackSize(canvas: DetailCustomShareSize) -> DetailCustomShareSize {
         let side = side(canvas: canvas, fraction: trackSideFraction)
         return DetailCustomShareSize(width: side, height: side)
+    }
+
+    /// MapKit paints stroke, pins, and kilometer discs in view points.
+    /// Render at the 390pt reference side, then draw into the on-canvas sticker.
+    static func mapRenderSide(canvas: DetailCustomShareSize) -> DetailShareLength {
+        let side = mapSize(canvas: canvas).width
+        let scale = contentScale(canvasWidth: canvas.width)
+        guard scale > 0.001 else { return side }
+        return side / scale
+    }
+
+    static func scaledTrackInset(canvasWidth: DetailShareLength) -> DetailShareLength {
+        trackInset * contentScale(canvasWidth: canvasWidth)
+    }
+
+    static func scaledTrackLineWidth(canvasWidth: DetailShareLength) -> DetailShareLength {
+        trackLineWidth * contentScale(canvasWidth: canvasWidth)
     }
 }
