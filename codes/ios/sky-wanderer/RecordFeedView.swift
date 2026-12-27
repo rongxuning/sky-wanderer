@@ -402,7 +402,6 @@ struct RecordFeedView: View {
                     }
                 }
             }
-            .padding(.top, CGFloat(RecordListCardLayout.firstCardGap))
             .padding(.bottom, SkyTheme.Spacing.related)
         }
         // On the scroll view itself. The month title is the sibling above it, and the
