@@ -633,9 +633,13 @@ check(overviewCell.contains("valueSize"), "overview values share one computed si
 check(overviewCell.contains("samples:"), "overview value size follows the values and units on the board")
 check(!overviewCell.contains("minimumScaleFactor"), "overview values do not scale cell by cell")
 check(overviewCell.contains("Grid(") || overviewCell.contains("LazyVGrid("), "overview metrics stay in a grid")
-let analysisBoardSource = try String(
-    contentsOfFile: "codes/ios/sky-wanderer/AnalysisScoreCard.swift",
-    encoding: .utf8
+check(
+    analysisBoardSource.contains("@State private var expandedCalendar = true"),
+    "training calendar starts expanded"
+)
+check(
+    !analysisBoardSource.contains("@State private var expandedCalendar = false"),
+    "training calendar does not start collapsed"
 )
 let analysisBannerSource = try String(
     contentsOfFile: "codes/ios/sky-wanderer/AnalysisBannerBar.swift",
