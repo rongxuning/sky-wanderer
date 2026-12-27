@@ -632,6 +632,38 @@ check(
     !analysisBoardSource.contains("@State private var expandedCalendar = false"),
     "training calendar does not start collapsed"
 )
+guard
+    let periodHeaderStart = analysisBoardSource.range(of: "private var periodHeader"),
+    let periodHeaderEnd = analysisBoardSource.range(of: "private var periodPicker")
+else {
+    check(false, "periodHeader stays on the analysis board")
+    print("records-list-check: \(failures.count) failed")
+    for failure in failures { print("FAIL \(failure)") }
+    exit(1)
+}
+let periodHeader = String(analysisBoardSource[periodHeaderStart.lowerBound..<periodHeaderEnd.lowerBound])
+check(
+    periodHeader.contains(".background(SkyTheme.Color.card)"),
+    "analysis mode and date range sit on a white band"
+)
+check(
+    !periodHeader.contains(".background(SkyTheme.Color.grouped)"),
+    "analysis mode and date range do not sit on the grouped gray"
+)
+guard
+    let switcherStart = analysisBoardSource.range(of: "private struct AnalysisPeriodSwitcher"),
+    let switcherEnd = analysisBoardSource.range(of: "struct AnalysisBoard")
+else {
+    check(false, "AnalysisPeriodSwitcher stays above the analysis board")
+    print("records-list-check: \(failures.count) failed")
+    for failure in failures { print("FAIL \(failure)") }
+    exit(1)
+}
+let periodSwitcher = String(analysisBoardSource[switcherStart.lowerBound..<switcherEnd.lowerBound])
+check(
+    periodSwitcher.contains(".background(SkyTheme.Color.grouped, in: Capsule())"),
+    "the period switcher track stays visible on the white band"
+)
 let analysisBannerSource = try String(
     contentsOfFile: "codes/ios/sky-wanderer/AnalysisBannerBar.swift",
     encoding: .utf8
