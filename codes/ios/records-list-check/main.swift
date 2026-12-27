@@ -651,6 +651,32 @@ check(
     analysisBannerSource.contains("Color.black, in: Capsule()"),
     "今天 button uses a black background"
 )
+let recordFeedSource = try String(
+    contentsOfFile: "codes/ios/sky-wanderer/RecordFeedView.swift",
+    encoding: .utf8
+)
+check(
+    recordFeedSource.contains("BannerDateCluster"),
+    "records list top bar uses the same date cluster as analysis"
+)
+check(
+    analysisBannerSource.contains("BannerDateText.solarLine")
+        && analysisBannerSource.contains("BannerDateText.lunarLine")
+        && analysisBannerSource.contains("BannerWeatherSymbol"),
+    "the shared date cluster shows the solar day, weekday, lunar day, and weather"
+)
+check(
+    analysisBannerSource.contains(".foregroundStyle(Color.black)"),
+    "the shared date cluster uses black"
+)
+check(
+    !recordFeedSource.contains("RecordMonthTitle(title:"),
+    "records list top bar no longer shows the scrolling month title"
+)
+check(
+    recordFeedSource.contains("已选"),
+    "merge selection still shows the selected count on the records top bar"
+)
 check(RecordListCardLayout.analysisTrendTitleGap == 6, "对比 sits 6pt to the right of 训练趋势")
 check(
     RecordListCardLayout.analysisTrendShowsSelectedBelowChart == false,

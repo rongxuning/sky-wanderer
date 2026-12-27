@@ -1,45 +1,30 @@
 import SwiftUI
 
-/// Analysis top-bar content. Date, weekday, and lunar day come from the current
-/// Shanghai clock. The weather mark comes from the current Open-Meteo code.
-/// Height and background come from `SkyTopBar`.
-struct AnalysisBannerBar: View {
-    var onToday: () -> Void
-
+/// Date, weekday, lunar day, and weather. Shared by the analysis and records top bars.
+struct BannerDateCluster: View {
     @StateObject private var location = SolarLocation()
     @State private var weatherCode: Int?
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 60)) { context in
-            HStack(alignment: .center, spacing: 8) {
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 4) {
-                        Text(BannerDateText.solarLine(context.date))
-                            .font(.system(size: 15, weight: .semibold))
-                        if let symbol = BannerWeatherSymbol.name(code: weatherCode) {
-                            Image(systemName: symbol)
-                                .font(.system(size: 12, weight: .semibold))
-                                .symbolRenderingMode(.monochrome)
-                        }
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 4) {
+                    Text(BannerDateText.solarLine(context.date))
+                        .font(.system(size: 15, weight: .semibold))
+                    if let symbol = BannerWeatherSymbol.name(code: weatherCode) {
+                        Image(systemName: symbol)
+                            .font(.system(size: 12, weight: .semibold))
+                            .symbolRenderingMode(.monochrome)
                     }
-                    Text(BannerDateText.lunarLine(context.date))
-                        .font(.system(size: 11, weight: .medium))
                 }
-                .foregroundStyle(Color.black)
-                Spacer(minLength: 8)
-                Button(action: onToday) {
-                    Text("今天")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(Color.white)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(Color.black, in: Capsule())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("回到今天所在的周期")
+                Text(BannerDateText.lunarLine(context.date))
+                    .font(.system(size: 11, weight: .medium))
             }
-            .padding(.horizontal, SkyTheme.Spacing.screenInset)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+            .foregroundStyle(Color.black)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(
+                "\(BannerDateText.solarLine(context.date)) \(BannerDateText.lunarLine(context.date))"
+            )
         }
         .onAppear { location.start() }
         .task(id: locationKey) {
@@ -54,11 +39,35 @@ struct AnalysisBannerBar: View {
                 cancelled: false
             )
         }
-        .accessibilityElement(children: .contain)
     }
 
     private var locationKey: String {
         String(format: "%.3f,%.3f", location.coordinate.latitude, location.coordinate.longitude)
+    }
+}
+
+/// Analysis top-bar content. Height and background come from `SkyTopBar`.
+struct AnalysisBannerBar: View {
+    var onToday: () -> Void
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 8) {
+            BannerDateCluster()
+            Spacer(minLength: 8)
+            Button(action: onToday) {
+                Text("今天")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Color.white)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Color.black, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("回到今天所在的周期")
+        }
+        .padding(.horizontal, SkyTheme.Spacing.screenInset)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+        .accessibilityElement(children: .contain)
     }
 }
 
