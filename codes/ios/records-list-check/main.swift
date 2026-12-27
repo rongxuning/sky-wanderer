@@ -440,7 +440,7 @@ check(
 check(RecordListCardLayout.filterChipGap == 8, "legacy chip gap stays 8pt for routes math")
 check(RecordListCardLayout.filterChipPaddingH == 12, "legacy chip horizontal padding is 12pt")
 check(RecordListCardLayout.filterChipPaddingV == 7, "legacy chip vertical padding is 7pt")
-check(RecordListCardLayout.firstCardGap == 4, "first card sits 4pt below the header")
+check(RecordListCardLayout.firstCardGap == 4, "shared first-card gap token stays 4pt")
 check(
     RecordListCardLayout.analysisModuleHorizontalInset == 0,
     "analysis modules share the record-list card edge, got \(RecordListCardLayout.analysisModuleHorizontalInset)"
@@ -862,6 +862,14 @@ check(
 check(
     recordFeedSource.contains("RecordMonthProbe"),
     "records list still tracks the month of the card at the top while scrolling"
+)
+check(
+    !recordFeedSource.contains("firstCardGap"),
+    "records list first card meets the month bar with no gap"
+)
+check(
+    recordFeedSource.contains(".contentMargins(.top, 0, for: .scrollContent)"),
+    "records scroll content starts at the top of the list"
 )
 check(
     analysisBannerSource.contains("BannerDateText.solarLine")
