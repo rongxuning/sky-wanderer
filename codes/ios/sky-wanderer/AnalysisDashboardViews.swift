@@ -359,7 +359,10 @@ struct AnalysisLineChart: View {
                         .padding(.vertical, 3)
                         .background(SkyTheme.Color.primary, in: Capsule())
                         .position(
-                            x: min(max(x, leading + 8), width - trailing - 8),
+                            x: min(
+                                max(x, CGFloat(RecordListCardLayout.analysisTrendCalloutInset)),
+                                width - CGFloat(RecordListCardLayout.analysisTrendCalloutInset)
+                            ),
                             y: max(y - 16, 12)
                         )
                 }
@@ -554,13 +557,21 @@ struct AnalysisSportMixCard: View {
                             .minimumScaleFactor(0.75)
                         Spacer(minLength: 4)
                         Text("\(slice.count)")
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.6)
                             .frame(width: 22, alignment: .trailing)
                         Text("\(Int(slice.energyKilocalories.rounded()))")
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.6)
                             .frame(width: 36, alignment: .trailing)
                         Text(Format.clock(slice.durationSeconds))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.6)
                             .frame(width: 52, alignment: .trailing)
                         Text("\(Int((slice.share * 100).rounded()))%")
                             .fontWeight(.semibold)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.6)
                             .frame(width: 32, alignment: .trailing)
                     }
                     .font(.system(size: 11))

@@ -118,6 +118,8 @@ enum RecordListCardLayout {
     static let analysisTrendWeekLabelWidth = 28.0
     /// Half of the last week label, so `12/27` and `周日` stay inside the chart.
     static let analysisTrendPlotTrailing = analysisTrendWeekLabelWidth / 2
+    /// Selected-point capsule stays this far from either chart edge.
+    static let analysisTrendCalloutInset = 36.0
     /// Month and year charts keep this slot so dense days stay readable.
     static let analysisTrendPointSlot = 36.0
     /// Week and shorter series stay inside the card. Longer series may scroll.

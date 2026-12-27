@@ -523,6 +523,10 @@ check(
         >= RecordListCardLayout.analysisTrendWeekLabelWidth / 2,
     "the plot leaves room for half of the last week label"
 )
+check(
+    RecordListCardLayout.analysisTrendCalloutInset >= 36,
+    "the selected-point callout keeps at least 36pt from the chart edge"
+)
 check(RecordListCardLayout.analysisOverviewValueFont == 15, "overview values start from the 15pt 平均心率 figure")
 check(RecordListCardLayout.analysisOverviewIconSize == 11, "overview icons stay the 11pt 平均心率 icon")
 check(
@@ -678,6 +682,10 @@ check(
         && mixLegend.range(of: "energyKilocalories")!.lowerBound < mixLegend.range(of: "durationSeconds")!.lowerBound,
     "运动结构 columns run 次数, 消耗, then 时长"
 )
+check(
+    mixLegend.contains("lineLimit(1)") && mixLegend.contains("minimumScaleFactor"),
+    "运动结构 次数, 消耗, and 时长 stay on one line when totals grow"
+)
 guard
     let trendChartStart = overviewViews.range(of: "struct AnalysisLineChart"),
     let trendChartEnd = overviewViews.range(of: "struct AnalysisSportMixCard")
@@ -693,8 +701,12 @@ check(
     "the trend plot uses the trailing inset that keeps the last date visible"
 )
 check(
-    !trendChart.contains("width - 36"),
+    !trendChart.contains("width: max(width - 36"),
     "the trend plot does not keep the old 8pt right edge that clips the last date"
+)
+check(
+    trendChart.contains("analysisTrendCalloutInset"),
+    "the selected-point callout uses the wider edge inset"
 )
 check(
     analysisBoardSource.contains("@State private var expandedCalendar = true"),
