@@ -76,21 +76,10 @@ enum RecordListCardLayout {
     static let analysisModuleContentInsetVertical = 16.0
     /// Analysis modules meet the screen with square corners.
     static let analysisModuleCornerRadius = 0.0
-    /// Gap between 运动结构 and 能力表现 when they sit side by side.
-    static let analysisPairGap = 10.0
-    /// Narrowest card that can keep the pair title, score, and collapse control.
-    static let analysisPairMinimumCardWidth = 168.0
-    static var analysisPairMinimumBoardWidth: Double {
-        analysisPairMinimumCardWidth * 2 + analysisPairGap
-    }
     static let analysisDonutSide = 108.0
     static let analysisMixSideGap = 10.0
     /// Four-character sport title, swatch, and a percent, at the legend size.
     static let analysisMixLegendMinimumWidth = 96.0
-
-    static func analysisPairFitsSideBySide(boardWidth: Double) -> Bool {
-        boardWidth >= analysisPairMinimumBoardWidth
-    }
 
     static func analysisMixLegendFitsBesideDonut(cardWidth: Double) -> Bool {
         let inner = cardWidth - analysisModuleContentInset * 2

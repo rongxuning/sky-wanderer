@@ -325,20 +325,9 @@ struct AnalysisBoard: View {
     }
 
     private var mixAndAbility: some View {
-        let sideBySide = boardWidth == 0
-            || RecordListCardLayout.analysisPairFitsSideBySide(boardWidth: Double(boardWidth))
-        return Group {
-            if sideBySide {
-                HStack(alignment: .top, spacing: CGFloat(RecordListCardLayout.analysisPairGap)) {
-                    sportMixCard
-                    abilityCard
-                }
-            } else {
-                VStack(spacing: AnalysisBoardChrome.moduleGap) {
-                    sportMixCard
-                    abilityCard
-                }
-            }
+        VStack(spacing: AnalysisBoardChrome.moduleGap) {
+            sportMixCard
+            abilityCard
         }
     }
 

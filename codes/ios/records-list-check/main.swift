@@ -458,13 +458,31 @@ check(
     RecordListCardLayout.analysisModuleCornerRadius == 0,
     "analysis modules use square corners, got \(RecordListCardLayout.analysisModuleCornerRadius)"
 )
+let analysisBoardSource = try String(
+    contentsOfFile: "codes/ios/sky-wanderer/AnalysisScoreCard.swift",
+    encoding: .utf8
+)
+guard
+    let mixStart = analysisBoardSource.range(of: "private var mixAndAbility"),
+    let mixEnd = analysisBoardSource.range(of: "private var sportMixCard")
+else {
+    check(false, "mixAndAbility stays on the analysis board")
+    print("records-list-check: \(failures.count) failed")
+    for failure in failures { print("FAIL \(failure)") }
+    exit(1)
+}
+let mixAndAbility = String(analysisBoardSource[mixStart.lowerBound..<mixEnd.lowerBound])
 check(
-    !RecordListCardLayout.analysisPairFitsSideBySide(boardWidth: 320),
-    "320pt boards stack 运动结构 and 能力表现"
+    mixAndAbility.contains("VStack"),
+    "运动结构 and 能力表现 stack in one column"
 )
 check(
-    RecordListCardLayout.analysisPairFitsSideBySide(boardWidth: 375),
-    "375pt boards keep 运动结构 and 能力表现 side by side"
+    !mixAndAbility.contains("HStack"),
+    "运动结构 and 能力表现 do not sit side by side"
+)
+check(
+    !analysisBoardSource.contains("analysisPairFitsSideBySide"),
+    "the analysis board does not switch the pair back to a side-by-side row"
 )
 check(
     !RecordListCardLayout.analysisMixLegendFitsBesideDonut(cardWidth: 182),
@@ -473,6 +491,10 @@ check(
 check(
     RecordListCardLayout.analysisMixLegendFitsBesideDonut(cardWidth: 320),
     "a full-width sport card keeps the legend beside the donut"
+)
+check(
+    RecordListCardLayout.analysisMixLegendFitsBesideDonut(cardWidth: 375),
+    "运动结构 on its own row keeps the legend beside the donut"
 )
 check(RecordListCardLayout.analysisOverviewValueFont == 15, "overview values start from the 15pt 平均心率 figure")
 check(RecordListCardLayout.analysisOverviewIconSize == 11, "overview icons stay the 11pt 平均心率 icon")
