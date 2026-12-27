@@ -798,6 +798,10 @@ struct AnalysisLoadCard: View {
                     .frame(height: 120)
                 }
                 healthRow
+                healthChart("HRV", points: health.series.hrv, unit: "ms")
+                healthChart("静息心率", points: health.series.restingHeartRate, unit: "bpm")
+                healthChart("睡眠", points: health.series.sleepHours, unit: "小时")
+                healthChart("最大摄氧量", points: health.series.vo2Max, unit: "ml/kg/min")
             }
         }
         .analysisDashboardCard()
@@ -855,6 +859,28 @@ struct AnalysisLoadCard: View {
                 .foregroundStyle(SkyTheme.Color.secondary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func healthChart(_ title: String, points: [AnalysisTrendPoint], unit: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.system(size: 11))
+                .foregroundStyle(SkyTheme.Color.secondary)
+            if points.isEmpty {
+                Text(AnalysisDashboard.missing)
+                    .font(SkyTheme.Font.subheadline)
+                    .foregroundStyle(SkyTheme.Color.secondary)
+                    .frame(maxWidth: .infinity, minHeight: 72)
+            } else {
+                AnalysisLineChart(
+                    points: points,
+                    previous: [],
+                    selectedIndex: .constant(nil),
+                    unit: unit
+                )
+                .frame(height: 120)
+            }
+        }
     }
 }
 

@@ -942,6 +942,29 @@ check(!RecordMetricHelp.loadBody.contains("190"), "load help does not freeze 190
 check(RecordMetricHelp.scoreBody.contains("不展示"), "score help says a zero composite is omitted")
 check(RecordMetricHelp.scoreBody.contains("这一次"), "score help describes this workout, not a period")
 check(RecordMetricHelp.missing.contains("不是 0"), "missing values are not zero")
+let loadCardViews = try String(
+    contentsOfFile: "codes/ios/sky-wanderer/AnalysisDashboardViews.swift",
+    encoding: .utf8
+)
+guard
+    let loadCardStart = loadCardViews.range(of: "struct AnalysisLoadCard"),
+    let loadCardEnd = loadCardViews.range(of: "struct AnalysisRecordsCard")
+else {
+    check(false, "训练负荷与恢复 stays in AnalysisDashboardViews")
+    print("records-list-check: \(failures.count) failed")
+    for failure in failures { print("FAIL \(failure)") }
+    exit(1)
+}
+let loadCard = String(loadCardViews[loadCardStart.lowerBound..<loadCardEnd.lowerBound])
+check(loadCard.contains("healthChart(\"HRV\""), "训练负荷与恢复 draws an HRV line chart")
+check(loadCard.contains("healthChart(\"静息心率\""), "训练负荷与恢复 draws a resting heart-rate line chart")
+check(loadCard.contains("healthChart(\"睡眠\""), "训练负荷与恢复 draws a sleep line chart")
+check(loadCard.contains("healthChart(\"最大摄氧量\""), "训练负荷与恢复 draws a VO2 max line chart")
+check(loadCard.contains("health.series.hrv"), "the HRV chart reads the period series")
+check(loadCard.contains("health.series.restingHeartRate"), "the resting heart-rate chart reads the period series")
+check(loadCard.contains("health.series.sleepHours"), "the sleep chart reads the period series")
+check(loadCard.contains("health.series.vo2Max"), "the VO2 max chart reads the period series")
+check(loadCard.contains("AnalysisLineChart"), "health charts reuse the analysis line chart")
 
 check(
     SportKind.allCases.map(\.title) == [

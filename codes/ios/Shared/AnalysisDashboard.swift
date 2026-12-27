@@ -1003,6 +1003,51 @@ enum AnalysisDashboard {
         return (total / Double(byDay.count)) / 3600
     }
 
+    /// Daily or bucketed HRV, resting heart rate, sleep, and VO2 max for the
+    /// selected analysis period. Days and buckets with no sample are omitted.
+    /// HRV and resting heart rate average the samples in the bucket. Sleep is
+    /// the night that ends on that day, then the average night in a longer bucket.
+    /// VO2 max keeps the latest sample in the bucket. Zero and non-finite values
+    /// are ignored. Workout count is never used as a stand-in.
+    static func recoverySeries(
+        hrv: [(Date, Double)],
+        restingHeartRate: [(Date, Double)],
+        sleepSamples: [(start: Date, end: Date)],
+        vo2Max: [(Date, Double)],
+        window: StatsWindow,
+        anchor: Date,
+        earliestWorkout: Date?,
+        now: Date = Date(),
+        calendar: Calendar = AnalysisPeriodCalendar.shanghai
+    ) -> AnalysisRecoverySeries {
+        let range = bounds(
+            window: window,
+            anchor: anchor,
+            earliestWorkout: earliestWorkout,
+            now: now,
+            calendar: calendar
+        )
+        let buckets = healthBuckets(
+            window: window,
+            anchor: anchor,
+            earliestWorkout: earliestWorkout,
+            now: now,
+            calendar: calendar
+        )
+        let nights = nightlySleepHours(
+            samples: sleepSamples,
+            start: range.start,
+            end: range.end,
+            calendar: calendar
+        )
+        return AnalysisRecoverySeries(
+            hrv: quantityPoints(hrv, buckets: buckets, calendar: calendar, combine: average),
+            restingHeartRate: quantityPoints(restingHeartRate, buckets: buckets, calendar: calendar, combine: average),
+            sleepHours: sleepPoints(nights, buckets: buckets, calendar: calendar),
+            vo2Max: quantityPoints(vo2Max, buckets: buckets, calendar: calendar, combine: latest)
+        )
+    }
+
     /// Union of asleep intervals. Overlapping stages are not counted twice.
     private static func asleepSeconds(_ samples: [(start: Date, end: Date)]) -> TimeInterval {
         let ordered = samples.sorted { $0.start < $1.start }
@@ -1015,6 +1060,119 @@ enum AnalysisDashboard {
             }
         }
         return merged.reduce(0) { $0 + $1.end.timeIntervalSince($1.start) }
+    }
+
+    private static func healthBuckets(
+        window: StatsWindow,
+        anchor: Date,
+        earliestWorkout: Date?,
+        now: Date,
+        calendar: Calendar
+    ) -> [TrendBucket] {
+        switch window {
+        case .week, .month, .year:
+            return trendBuckets(window: window, anchor: anchor, matched: [], calendar: calendar)
+        case .all:
+            let start = earliestWorkout ?? anchor
+            let low = calendar.component(.year, from: start)
+            let high = calendar.component(.year, from: now)
+            if low == high {
+                guard let yearStart = calendar.date(from: DateComponents(year: low, month: 1, day: 1)) else { return [] }
+                return (0..<12).compactMap { offset in
+                    guard let month = calendar.date(byAdding: .month, value: offset, to: yearStart),
+                          let end = calendar.date(byAdding: .month, value: 1, to: month)
+                    else { return nil }
+                    return TrendBucket(
+                        start: month,
+                        end: end,
+                        label: "\(calendar.component(.month, from: month))月"
+                    )
+                }
+            }
+            return (low...high).compactMap { year in
+                guard let start = calendar.date(from: DateComponents(year: year, month: 1, day: 1)),
+                      let end = calendar.date(byAdding: .year, value: 1, to: start)
+                else { return nil }
+                return TrendBucket(start: start, end: end, label: "\(year)")
+            }
+        }
+    }
+
+    private static func nightlySleepHours(
+        samples: [(start: Date, end: Date)],
+        start: Date,
+        end: Date,
+        calendar: Calendar
+    ) -> [(day: Date, hours: Double)] {
+        guard end > start else { return [] }
+        var clipped: [(start: Date, end: Date)] = []
+        for sample in samples {
+            let overlapStart = max(sample.start, start)
+            let overlapEnd = min(sample.end, end)
+            guard overlapEnd > overlapStart else { continue }
+            clipped.append((overlapStart, overlapEnd))
+        }
+        guard !clipped.isEmpty else { return [] }
+        clipped.sort { $0.start < $1.start }
+        let mergeGap: TimeInterval = 3 * 60 * 60
+        var nights: [[(start: Date, end: Date)]] = []
+        for sample in clipped {
+            if let lastNight = nights.last, let nightEnd = lastNight.map(\.end).max(),
+               sample.start.timeIntervalSince(nightEnd) <= mergeGap {
+                nights[nights.count - 1].append(sample)
+            } else {
+                nights.append([sample])
+            }
+        }
+        var byDay: [Date: TimeInterval] = [:]
+        for night in nights {
+            let seconds = asleepSeconds(night)
+            guard seconds > 0, let wake = night.map(\.end).max() else { continue }
+            let wakeDay = calendar.startOfDay(for: wake.addingTimeInterval(-1))
+            byDay[wakeDay, default: 0] += seconds
+        }
+        return byDay.keys.sorted().map { day in
+            (day, (byDay[day] ?? 0) / 3600)
+        }
+    }
+
+    private static func quantityPoints(
+        _ samples: [(Date, Double)],
+        buckets: [TrendBucket],
+        calendar: Calendar,
+        combine: ([(Date, Double)]) -> Double?
+    ) -> [AnalysisTrendPoint] {
+        buckets.compactMap { bucket in
+            let matched = samples.filter { sample in
+                sample.0 >= bucket.start && sample.0 < bucket.end && sample.1.isFinite && sample.1 > 0
+            }
+            guard let value = combine(matched) else { return nil }
+            return AnalysisTrendPoint(date: bucket.start, value: value, label: bucket.label)
+        }
+    }
+
+    private static func sleepPoints(
+        _ nights: [(day: Date, hours: Double)],
+        buckets: [TrendBucket],
+        calendar: Calendar
+    ) -> [AnalysisTrendPoint] {
+        buckets.compactMap { bucket in
+            let matched = nights.filter { night in
+                night.day >= bucket.start && night.day < bucket.end && night.hours > 0
+            }
+            guard !matched.isEmpty else { return nil }
+            let value = matched.map(\.hours).reduce(0, +) / Double(matched.count)
+            return AnalysisTrendPoint(date: bucket.start, value: value, label: bucket.label)
+        }
+    }
+
+    private static func average(_ samples: [(Date, Double)]) -> Double? {
+        guard !samples.isEmpty else { return nil }
+        return samples.map(\.1).reduce(0, +) / Double(samples.count)
+    }
+
+    private static func latest(_ samples: [(Date, Double)]) -> Double? {
+        samples.max { $0.0 < $1.0 }?.1
     }
 }
 
@@ -1170,6 +1328,17 @@ struct AnalysisPersonalRecord: Equatable, Identifiable {
     var id: String { title }
 }
 
+/// Chart points for HRV, resting heart rate, sleep, and VO2 max.
+/// Empty arrays mean HealthKit had no sample in that period.
+struct AnalysisRecoverySeries: Equatable {
+    var hrv: [AnalysisTrendPoint]
+    var restingHeartRate: [AnalysisTrendPoint]
+    var sleepHours: [AnalysisTrendPoint]
+    var vo2Max: [AnalysisTrendPoint]
+
+    static let empty = AnalysisRecoverySeries(hrv: [], restingHeartRate: [], sleepHours: [], vo2Max: [])
+}
+
 /// HealthKit recovery readings for the analysis period. Nil means HealthKit
 /// had no sample. These fields are never filled from workout count or calories.
 /// `sleepHours` is the average night, not the period sum.
@@ -1177,6 +1346,7 @@ struct AnalysisRecoveryHealth: Equatable {
     var hrvMilliseconds: Double?
     var restingHeartRate: Double?
     var sleepHours: Double?
+    var series: AnalysisRecoverySeries = .empty
 
     static let empty = AnalysisRecoveryHealth(hrvMilliseconds: nil, restingHeartRate: nil, sleepHours: nil)
 
