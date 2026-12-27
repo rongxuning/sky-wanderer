@@ -1046,6 +1046,18 @@ check(
     filteredSpans.map(\.title) == ["2026年11月", "2026年10月"],
     "the sticky months follow the filtered rows"
 )
+let recordCardSource = try String(
+    contentsOfFile: "codes/ios/sky-wanderer/RecordSummaryCard.swift",
+    encoding: .utf8
+)
+check(
+    recordCardSource.contains("isToday ? SkyTheme.Color.recordCard : SkyTheme.Color.card"),
+    "today's record card uses the pale blue recordCard fill"
+)
+check(
+    recordCardSource.contains(".background(SkyTheme.Color.card)"),
+    "the metric help sheet stays on the white card fill"
+)
 
 if failures.isEmpty {
     print("records-list-check ok")
