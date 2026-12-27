@@ -416,7 +416,10 @@ check(
 )
 check(RecordListCardLayout.headerGap == 8, "month header keeps an 8pt trailing gap")
 check(RecordListCardLayout.headerBarHeight == 48, "shared top bar is 48pt")
-check(RecordListCardLayout.analysisBannerHeight == 72, "analysis banner is tall enough for the date and lunar lines")
+check(
+    RecordListCardLayout.analysisBannerHeight == RecordListCardLayout.headerBarHeight,
+    "analysis top bar uses the same 48pt height as the other pages"
+)
 check(RecordListCardLayout.filterBarBottom == 10, "legacy chip-row bottom inset stays 10pt")
 check(RecordListCardLayout.analysisPeriodCell == 28, "analysis period cell is 28pt")
 check(RecordListCardLayout.analysisPeriodFont == 12, "analysis period label is 12pt")
@@ -599,6 +602,31 @@ check(overviewCell.contains("valueSize"), "overview values share one computed si
 check(overviewCell.contains("samples:"), "overview value size follows the values and units on the board")
 check(!overviewCell.contains("minimumScaleFactor"), "overview values do not scale cell by cell")
 check(overviewCell.contains("Grid(") || overviewCell.contains("LazyVGrid("), "overview metrics stay in a grid")
+let analysisBoardSource = try String(
+    contentsOfFile: "codes/ios/sky-wanderer/AnalysisScoreCard.swift",
+    encoding: .utf8
+)
+let analysisBannerSource = try String(
+    contentsOfFile: "codes/ios/sky-wanderer/AnalysisBannerBar.swift",
+    encoding: .utf8
+)
+check(analysisBoardSource.contains("SkyTopBar"), "analysis page uses the shared top bar")
+check(
+    analysisBoardSource.contains("AnalysisBannerBar"),
+    "analysis top bar still shows the date, lunar day, weather, and 今天"
+)
+check(
+    !analysisBannerSource.contains("analysisBannerHeight"),
+    "analysis banner content does not set a separate bar height"
+)
+check(
+    !analysisBannerSource.contains("SkyTopBarBackground"),
+    "analysis banner leaves the shared top bar background in place"
+)
+check(
+    !analysisBannerSource.contains(".frame(height:"),
+    "analysis banner content does not fix its own height"
+)
 check(RecordListCardLayout.analysisTrendTitleGap == 6, "对比 sits 6pt to the right of 训练趋势")
 check(
     RecordListCardLayout.analysisTrendShowsSelectedBelowChart == false,

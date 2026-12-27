@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// Analysis top banner. Date, weekday, and lunar day come from the current
+/// Analysis top-bar content. Date, weekday, and lunar day come from the current
 /// Shanghai clock. The weather mark comes from the current Open-Meteo code.
+/// Height and background come from `SkyTopBar`.
 struct AnalysisBannerBar: View {
     var onToday: () -> Void
 
@@ -43,11 +44,6 @@ struct AnalysisBannerBar: View {
             }
             .padding(.horizontal, SkyTheme.Spacing.screenInset)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-        }
-        .frame(height: CGFloat(RecordListCardLayout.analysisBannerHeight))
-        .background {
-            SkyTopBarBackground(fallback: SkyTheme.Color.grouped)
-                .ignoresSafeArea(edges: .top)
         }
         .onAppear { location.start() }
         .task(id: locationKey) {
