@@ -36,6 +36,11 @@ near(portrait.height, 520, "a 3:4 photo exports at 390×520, not a cropped 4:5 p
 let landscape = DetailCustomShareCanvas.size(photoWidth: 4000, photoHeight: 3000, width: 390)
 near(landscape.height, 292.5, "a 4:3 photo exports shorter than it is wide")
 
+let tall = DetailCustomShareCanvas.size(photoWidth: 1000, photoHeight: 20_000, width: 390)
+near(tall.height, DetailCustomShareCanvas.maxCanvasEdge, "a long screenshot caps the export long edge")
+check(tall.width < 390, "capping a long screenshot shrinks width with height so the photo still fits")
+near(tall.width / tall.height, 1000 / 20_000, "a capped canvas keeps the photo aspect")
+
 let matched = DetailCustomShareCanvas.fitRect(
     imageWidth: 3000,
     imageHeight: 4000,
@@ -70,18 +75,92 @@ let origin = DetailCustomShareCanvas.overlayOrigin(
 near(origin.x, 0, "a chip near the corner stays inside the canvas")
 near(origin.y, 0, "a chip near the corner stays inside the canvas")
 
-let horizontal = DetailCustomSharePlacement.defaultNormalizedCenters(count: 3, layout: .horizontal)
-check(horizontal.count == 3, "horizontal placement returns one center per metric")
-near(horizontal[0].y, 0.82, "horizontal chips sit on the same row")
-near(horizontal[1].y, 0.82, "horizontal chips sit on the same row")
-near(horizontal[2].y, 0.82, "horizontal chips sit on the same row")
-check(horizontal[0].x < horizontal[1].x && horizontal[1].x < horizontal[2].x, "horizontal chips run left to right")
+let packCanvas = DetailCustomShareSize(width: 390, height: 520)
+let chipSize = DetailCustomShareSize(width: 76, height: 52)
+let sixSizes = Array(repeating: chipSize, count: 6)
 
-let vertical = DetailCustomSharePlacement.defaultNormalizedCenters(count: 3, layout: .vertical)
+func chipRect(_ center: DetailCustomSharePoint, size: DetailCustomShareSize, canvas: DetailCustomShareSize) -> DetailCustomShareRect {
+    DetailCustomShareRect(
+        x: center.x * canvas.width - size.width / 2,
+        y: center.y * canvas.height - size.height / 2,
+        width: size.width,
+        height: size.height
+    )
+}
+
+func overlaps(_ a: DetailCustomShareRect, _ b: DetailCustomShareRect) -> Bool {
+    a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y
+}
+
+func assertNoOverlap(_ centers: [DetailCustomSharePoint], _ message: String) {
+    let rects = centers.map { chipRect($0, size: chipSize, canvas: packCanvas) }
+    for i in rects.indices {
+        for j in rects.indices where j > i {
+            check(!overlaps(rects[i], rects[j]), message)
+        }
+        check(rects[i].x >= -0.001 && rects[i].y >= -0.001, "\(message): chip stays on canvas")
+        check(
+            rects[i].x + rects[i].width <= packCanvas.width + 0.001
+                && rects[i].y + rects[i].height <= packCanvas.height + 0.001,
+            "\(message): chip stays on canvas"
+        )
+    }
+}
+
+let horizontal = DetailCustomSharePlacement.defaultNormalizedCenters(
+    count: 3,
+    layout: .horizontal,
+    canvas: packCanvas,
+    sizes: Array(repeating: chipSize, count: 3)
+)
+check(horizontal.count == 3, "horizontal placement returns one center per metric")
+near(horizontal[0].y, horizontal[1].y, "three horizontal chips sit on the same row")
+near(horizontal[1].y, horizontal[2].y, "three horizontal chips sit on the same row")
+check(horizontal[0].x < horizontal[1].x && horizontal[1].x < horizontal[2].x, "horizontal chips run left to right")
+assertNoOverlap(horizontal, "three horizontal chips do not overlap")
+
+let sixHorizontal = DetailCustomSharePlacement.defaultNormalizedCenters(
+    count: 6,
+    layout: .horizontal,
+    canvas: packCanvas,
+    sizes: sixSizes
+)
+check(sixHorizontal.count == 6, "six horizontal chips still get a center each")
+assertNoOverlap(sixHorizontal, "six horizontal chips wrap instead of overlapping")
+
+let vertical = DetailCustomSharePlacement.defaultNormalizedCenters(
+    count: 3,
+    layout: .vertical,
+    canvas: packCanvas,
+    sizes: Array(repeating: chipSize, count: 3)
+)
 check(vertical.count == 3, "vertical placement returns one center per metric")
-near(vertical[0].x, 0.82, "vertical chips share one column")
-near(vertical[2].x, 0.82, "vertical chips share one column")
+near(vertical[0].x, vertical[1].x, "three vertical chips share one column")
+near(vertical[1].x, vertical[2].x, "three vertical chips share one column")
 check(vertical[0].y < vertical[1].y && vertical[1].y < vertical[2].y, "vertical chips run top to bottom")
+assertNoOverlap(vertical, "three vertical chips do not overlap")
+
+let sixVertical = DetailCustomSharePlacement.defaultNormalizedCenters(
+    count: 6,
+    layout: .vertical,
+    canvas: packCanvas,
+    sizes: sixSizes
+)
+assertNoOverlap(sixVertical, "six vertical chips stay readable on a portrait canvas")
+
+let shortCanvas = DetailCustomShareSize(width: 390, height: 220)
+let sixOnShort = DetailCustomSharePlacement.defaultNormalizedCenters(
+    count: 6,
+    layout: .vertical,
+    canvas: shortCanvas,
+    sizes: sixSizes
+)
+let shortRects = sixOnShort.map { chipRect($0, size: chipSize, canvas: shortCanvas) }
+for i in shortRects.indices {
+    for j in shortRects.indices where j > i {
+        check(!overlaps(shortRects[i], shortRects[j]), "six vertical chips wrap on a short landscape canvas")
+    }
+}
 
 let canvas = DetailCustomShareSize(width: 200, height: 300)
 let chip = DetailCustomShareSize(width: 40, height: 30)
@@ -121,6 +200,22 @@ let free = DetailCustomShareSnap.snap(
 near(free.center.x, 40, "a drag outside the threshold stays where the finger left it")
 near(free.center.y, 50, "a drag outside the threshold stays where the finger left it")
 check(free.verticalGuide == nil && free.horizontalGuide == nil, "no guide appears without a snap")
+
+let wideChip = DetailCustomShareSize(width: 80, height: 30)
+let edgePeer = DetailCustomShareSnap.Item(
+    center: DetailCustomSharePoint(x: 28, y: 90),
+    size: DetailCustomShareSize(width: 40, height: 30)
+)
+let edgeSnap = DetailCustomShareSnap.snap(
+    proposedCenter: DetailCustomSharePoint(x: 30, y: 90),
+    movingSize: wideChip,
+    others: [edgePeer],
+    canvas: canvas
+)
+near(edgeSnap.center.x, 40, "a wide chip near the edge is clamped fully onto the canvas")
+check(edgeSnap.verticalGuide == nil, "a clamp that breaks the snap drops the vertical guide")
+near(edgeSnap.center.y, 90, "the unclamped axis still snaps to the peer row")
+near(edgeSnap.horizontalGuide ?? -1, 90, "the row guide stays when the chip still shares that row")
 
 let offered = DetailCustomShareMetricKind.available(
     distanceMeters: 16_690,

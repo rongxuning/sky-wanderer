@@ -40,6 +40,8 @@ enum DetailCustomShareCanvas {
     /// Fallback width : height when the photo has no usable size.
     static let fallbackAspect: DetailShareLength = 0.8
     static let exportWidth: DetailShareLength = 390
+    /// Longest export edge in points. Keeps a tall screenshot inside the share bitmap budget.
+    static let maxCanvasEdge: DetailShareLength = 4096
 
     /// Width divided by height. Invalid sizes fall back to `fallbackAspect`.
     static func aspect(photoWidth: DetailShareLength, photoHeight: DetailShareLength) -> DetailShareLength {
@@ -48,6 +50,8 @@ enum DetailCustomShareCanvas {
     }
 
     /// Export plate: `width` wide, height from the photo aspect.
+    /// A very tall or wide photo shrinks as a whole so the long edge stays inside `maxCanvasEdge`.
+    /// The full photo still fits; nothing is cropped.
     static func size(
         photoWidth: DetailShareLength,
         photoHeight: DetailShareLength,
@@ -55,7 +59,15 @@ enum DetailCustomShareCanvas {
     ) -> DetailCustomShareSize {
         let canvasWidth = max(width, 1)
         let ratio = aspect(photoWidth: photoWidth, photoHeight: photoHeight)
-        return DetailCustomShareSize(width: canvasWidth, height: canvasWidth / ratio)
+        var canvasHeight = canvasWidth / ratio
+        var fittedWidth = canvasWidth
+        let longEdge = max(fittedWidth, canvasHeight)
+        if longEdge > maxCanvasEdge {
+            let scale = maxCanvasEdge / longEdge
+            fittedWidth *= scale
+            canvasHeight *= scale
+        }
+        return DetailCustomShareSize(width: fittedWidth, height: canvasHeight)
     }
 
     /// Largest rect that keeps the whole image inside `canvas`, centered.
@@ -98,30 +110,121 @@ enum DetailCustomShareCanvas {
 
 /// Default chip centers as fractions of the canvas (0…1).
 enum DetailCustomSharePlacement {
+    static let gap: DetailShareLength = 8
+    static let margin: DetailShareLength = 16
+    /// Used before the editor has measured each chip.
+    static let estimatedChip = DetailCustomShareSize(width: 76, height: 52)
+
     static func defaultNormalizedCenters(
         count: Int,
-        layout: DetailCustomShareLayout
+        layout: DetailCustomShareLayout,
+        canvas: DetailCustomShareSize = DetailCustomShareSize(width: 390, height: 520),
+        sizes: [DetailCustomShareSize] = []
     ) -> [DetailCustomSharePoint] {
         guard count > 0 else { return [] }
+        let chipSizes = (0..<count).map { index in
+            index < sizes.count && sizes[index].width > 1 && sizes[index].height > 1
+                ? sizes[index]
+                : estimatedChip
+        }
         switch layout {
         case .horizontal:
-            let y: DetailShareLength = 0.82
-            if count == 1 { return [DetailCustomSharePoint(x: 0.5, y: y)] }
-            let inset: DetailShareLength = 0.16
-            return (0..<count).map { index in
-                let t = DetailShareLength(index) / DetailShareLength(count - 1)
-                return DetailCustomSharePoint(x: inset + t * (1 - 2 * inset), y: y)
-            }
+            return packHorizontal(sizes: chipSizes, canvas: canvas)
         case .vertical:
-            let x: DetailShareLength = 0.82
-            if count == 1 { return [DetailCustomSharePoint(x: x, y: 0.62)] }
-            let top: DetailShareLength = 0.36
-            let bottom: DetailShareLength = 0.78
-            return (0..<count).map { index in
-                let t = DetailShareLength(index) / DetailShareLength(count - 1)
-                return DetailCustomSharePoint(x: x, y: top + t * (bottom - top))
+            return packVertical(sizes: chipSizes, canvas: canvas)
+        }
+    }
+
+    private static func packHorizontal(
+        sizes: [DetailCustomShareSize],
+        canvas: DetailCustomShareSize
+    ) -> [DetailCustomSharePoint] {
+        let limit = max(canvas.width - margin * 2, 1)
+        var rows: [[Int]] = []
+        var current: [Int] = []
+        var rowWidth: DetailShareLength = 0
+        for index in sizes.indices {
+            let next = current.isEmpty ? sizes[index].width : rowWidth + gap + sizes[index].width
+            if !current.isEmpty, next > limit {
+                rows.append(current)
+                current = [index]
+                rowWidth = sizes[index].width
+            } else {
+                current.append(index)
+                rowWidth = next
             }
         }
+        if !current.isEmpty { rows.append(current) }
+
+        var centers = Array(repeating: DetailCustomSharePoint(x: 0.5, y: 0.82), count: sizes.count)
+        var rowBottom = canvas.height - margin
+        for row in rows.reversed() {
+            let rowHeight = row.map { sizes[$0].height }.max() ?? estimatedChip.height
+            let totalWidth = row.reduce(DetailShareLength(0)) { $0 + sizes[$1].width }
+                + gap * DetailShareLength(max(row.count - 1, 0))
+            var x = max(margin, (canvas.width - totalWidth) / 2)
+            let centerY = rowBottom - rowHeight / 2
+            for index in row {
+                centers[index] = normalized(
+                    DetailCustomSharePoint(x: x + sizes[index].width / 2, y: centerY),
+                    canvas: canvas
+                )
+                x += sizes[index].width + gap
+            }
+            rowBottom -= rowHeight + gap
+        }
+        return centers
+    }
+
+    private static func packVertical(
+        sizes: [DetailCustomShareSize],
+        canvas: DetailCustomShareSize
+    ) -> [DetailCustomSharePoint] {
+        let limit = max(canvas.height - margin * 2, 1)
+        var columns: [[Int]] = []
+        var current: [Int] = []
+        var columnHeight: DetailShareLength = 0
+        for index in sizes.indices {
+            let next = current.isEmpty ? sizes[index].height : columnHeight + gap + sizes[index].height
+            if !current.isEmpty, next > limit {
+                columns.append(current)
+                current = [index]
+                columnHeight = sizes[index].height
+            } else {
+                current.append(index)
+                columnHeight = next
+            }
+        }
+        if !current.isEmpty { columns.append(current) }
+
+        var centers = Array(repeating: DetailCustomSharePoint(x: 0.82, y: 0.62), count: sizes.count)
+        var columnRight = canvas.width - margin
+        for column in columns {
+            let columnWidth = column.map { sizes[$0].width }.max() ?? estimatedChip.width
+            let totalHeight = column.reduce(DetailShareLength(0)) { $0 + sizes[$1].height }
+                + gap * DetailShareLength(max(column.count - 1, 0))
+            var y = max(margin, (canvas.height - totalHeight) / 2)
+            let centerX = columnRight - columnWidth / 2
+            for index in column {
+                centers[index] = normalized(
+                    DetailCustomSharePoint(x: centerX, y: y + sizes[index].height / 2),
+                    canvas: canvas
+                )
+                y += sizes[index].height + gap
+            }
+            columnRight -= columnWidth + gap
+        }
+        return centers
+    }
+
+    private static func normalized(
+        _ point: DetailCustomSharePoint,
+        canvas: DetailCustomShareSize
+    ) -> DetailCustomSharePoint {
+        DetailCustomSharePoint(
+            x: point.x / max(canvas.width, 1),
+            y: point.y / max(canvas.height, 1)
+        )
     }
 }
 
@@ -165,10 +268,12 @@ enum DetailCustomShareSnap {
             x: origin.x + movingSize.width / 2,
             y: origin.y + movingSize.height / 2
         )
+        let heldX = snappedX.guide.map { abs(center.x - $0) < 0.5 } ?? false
+        let heldY = snappedY.guide.map { abs(center.y - $0) < 0.5 } ?? false
         return Result(
             center: center,
-            verticalGuide: snappedX.guide,
-            horizontalGuide: snappedY.guide
+            verticalGuide: heldX ? snappedX.guide : nil,
+            horizontalGuide: heldY ? snappedY.guide : nil
         )
     }
 

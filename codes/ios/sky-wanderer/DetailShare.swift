@@ -266,7 +266,10 @@ enum DetailShareImage {
             width: customCanvasWidth
         )
         let size = CGSize(width: canvas.width, height: canvas.height)
-        let scale = currentScale
+        let scale = DetailShareBitmap.renderScale(
+            pointSize: max(size.width, size.height),
+            screenScale: currentScale
+        )
         var overlays: [(image: UIImage, center: CGPoint)] = []
         for metric in metrics {
             let overlayRenderer = ImageRenderer(
@@ -967,6 +970,8 @@ struct DetailCustomShareEditor: View {
     @State private var dragStartCenter = CGPoint(x: 0.5, y: 0.82)
     @State private var chipSizes: [String: CGSize] = [:]
     @State private var dragging: DetailCustomShareMetricKind?
+    @State private var hasDragged = false
+    @State private var previewCanvas = CGSize.zero
     @State private var verticalGuide: CGFloat?
     @State private var horizontalGuide: CGFloat?
     @State private var saving = false
@@ -986,7 +991,17 @@ struct DetailCustomShareEditor: View {
         upright = DetailShareImage.uprightPhoto(photo)
         let kinds = metrics.map(\.kind)
         _selected = State(initialValue: Set(kinds))
-        _normalizedCenters = State(initialValue: Self.centers(for: kinds, layout: .horizontal))
+        _normalizedCenters = State(
+            initialValue: Self.centers(
+                for: kinds,
+                layout: .horizontal,
+                canvas: DetailCustomShareCanvas.size(
+                    photoWidth: upright.size.width,
+                    photoHeight: upright.size.height
+                ),
+                sizes: [:]
+            )
+        )
     }
 
     var body: some View {
@@ -1071,7 +1086,25 @@ struct DetailCustomShareEditor: View {
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: SkyTheme.Radius.card, style: .continuous))
-            .onPreferenceChange(CustomChipSizeKey.self) { chipSizes = $0 }
+            .onAppear {
+                previewCanvas = canvas
+                if !hasDragged {
+                    applyLayout(layout)
+                }
+            }
+            .onChange(of: canvas) { _, newCanvas in
+                previewCanvas = newCanvas
+                if !hasDragged {
+                    applyLayout(layout)
+                }
+            }
+            .onPreferenceChange(CustomChipSizeKey.self) { sizes in
+                guard sizes != chipSizes else { return }
+                chipSizes = sizes
+                if !hasDragged {
+                    applyLayout(layout)
+                }
+            }
         }
         .accessibilityLabel("预览图，拖动数据可调整位置")
     }
@@ -1103,6 +1136,7 @@ struct DetailCustomShareEditor: View {
                 .onChanged { value in
                     if dragging != metric.kind {
                         dragging = metric.kind
+                        hasDragged = true
                         dragStartCenter = center
                     }
                     let proposed = CGPoint(
@@ -1175,15 +1209,32 @@ struct DetailCustomShareEditor: View {
                     .font(SkyTheme.Font.subheadline)
                     .fontWeight(.semibold)
                     .foregroundStyle(SkyTheme.Color.ink)
-                Picker("排列", selection: $layout) {
+                HStack(spacing: 0) {
                     ForEach(DetailCustomShareLayout.allCases) { option in
-                        Text(option.title).tag(option)
+                        Button {
+                            layout = option
+                            hasDragged = false
+                            applyLayout(option)
+                        } label: {
+                            Text(option.title)
+                                .font(SkyTheme.Font.subheadline)
+                                .fontWeight(.semibold)
+                                .foregroundStyle(layout == option ? SkyTheme.Color.ink : SkyTheme.Color.secondary)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 8)
+                                .background(
+                                    layout == option ? SkyTheme.Color.card : Color.clear,
+                                    in: Capsule()
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(option.title)
+                        .accessibilityAddTraits(layout == option ? .isSelected : [])
                     }
                 }
-                .pickerStyle(.segmented)
-                .onChange(of: layout) { _, newLayout in
-                    applyLayout(newLayout)
-                }
+                .padding(2)
+                .background(SkyTheme.Color.card.opacity(0.7), in: Capsule())
+                .background(SkyTheme.Color.grouped, in: Capsule())
             }
             if !metrics.isEmpty {
                 VStack(alignment: .leading, spacing: SkyTheme.Spacing.related) {
@@ -1245,14 +1296,36 @@ struct DetailCustomShareEditor: View {
 
     private func applyLayout(_ layout: DetailCustomShareLayout) {
         let kinds = metrics.map(\.kind).filter { selected.contains($0) }
-        normalizedCenters.merge(Self.centers(for: kinds, layout: layout)) { _, new in new }
+        let canvas: DetailCustomShareSize
+        if previewCanvas.width > 1, previewCanvas.height > 1 {
+            canvas = DetailCustomShareSize(width: previewCanvas.width, height: previewCanvas.height)
+        } else {
+            canvas = DetailCustomShareCanvas.size(
+                photoWidth: upright.size.width,
+                photoHeight: upright.size.height
+            )
+        }
+        normalizedCenters.merge(
+            Self.centers(for: kinds, layout: layout, canvas: canvas, sizes: chipSizes)
+        ) { _, new in new }
     }
 
     private static func centers(
         for kinds: [DetailCustomShareMetricKind],
-        layout: DetailCustomShareLayout
+        layout: DetailCustomShareLayout,
+        canvas: DetailCustomShareSize,
+        sizes: [String: CGSize]
     ) -> [DetailCustomShareMetricKind: CGPoint] {
-        let points = DetailCustomSharePlacement.defaultNormalizedCenters(count: kinds.count, layout: layout)
+        let chipSizes = kinds.map { kind -> DetailCustomShareSize in
+            let size = sizes[kind.rawValue] ?? .zero
+            return DetailCustomShareSize(width: size.width, height: size.height)
+        }
+        let points = DetailCustomSharePlacement.defaultNormalizedCenters(
+            count: kinds.count,
+            layout: layout,
+            canvas: canvas,
+            sizes: chipSizes
+        )
         var result: [DetailCustomShareMetricKind: CGPoint] = [:]
         for (kind, point) in zip(kinds, points) {
             result[kind] = CGPoint(x: point.x, y: point.y)
