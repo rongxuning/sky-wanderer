@@ -60,6 +60,7 @@ struct RecordSummaryCard: View {
         )
         .clipped()
         .background(cardFill)
+        .shadow(color: Color.black.opacity(0.08), radius: 1.5, y: 1)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilitySummary)
         .accessibilityAddTraits(.isButton)
