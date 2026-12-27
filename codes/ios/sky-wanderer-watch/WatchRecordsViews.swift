@@ -40,6 +40,7 @@ enum WatchRecordChrome {
 struct WatchListView: View {
     @EnvironmentObject private var app: WatchAppState
     @State private var window: StatsWindow = .week
+    @State private var pickingWindow = false
 
     private var stats: TrainingStats {
         app.stats(for: window)
@@ -98,10 +99,8 @@ struct WatchListView: View {
                     .background(WatchRecordChrome.solar, in: Capsule())
                 Spacer(minLength: 0)
             }
-            Menu {
-                ForEach(StatsWindow.allCases) { item in
-                    Button(windowTitle(item)) { window = item }
-                }
+            Button {
+                pickingWindow = true
             } label: {
                 Text("\(windowTitle(window)) (\(stats.count)次)")
                     .font(.system(size: 12, weight: .bold, design: .rounded))
@@ -109,6 +108,12 @@ struct WatchListView: View {
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
                     .background(WatchRecordChrome.pill, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .confirmationDialog("时间范围", isPresented: $pickingWindow, titleVisibility: .visible) {
+                ForEach(StatsWindow.allCases) { item in
+                    Button(windowTitle(item)) { window = item }
+                }
             }
         }
     }
