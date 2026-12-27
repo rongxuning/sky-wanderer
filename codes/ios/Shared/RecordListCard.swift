@@ -77,8 +77,8 @@ enum RecordListCardLayout {
     static let analysisModuleCornerRadius = 0.0
     static let analysisDonutSide = 108.0
     static let analysisMixSideGap = 10.0
-    /// Four-character sport title, swatch, and a percent, at the legend size.
-    static let analysisMixLegendMinimumWidth = 96.0
+    /// Sport title, swatch, 次数, 消耗, 时长, and a percent, at the legend size.
+    static let analysisMixLegendMinimumWidth = 220.0
 
     static func analysisMixLegendFitsBesideDonut(cardWidth: Double) -> Bool {
         let inner = cardWidth - analysisModuleContentInset * 2
@@ -112,6 +112,29 @@ enum RecordListCardLayout {
     static let analysisTrendTitleGap = 6.0
     /// The selected point is drawn on the chart. The footer keeps 平均 and 峰值 only.
     static let analysisTrendShowsSelectedBelowChart = false
+    /// Room for the y-axis labels on the left of the trend plot.
+    static let analysisTrendPlotLeading = 28.0
+    /// Two-line week label such as `12/27` at the 9pt axis size.
+    static let analysisTrendWeekLabelWidth = 28.0
+    /// Half of the last week label, so `12/27` and `周日` stay inside the chart.
+    static let analysisTrendPlotTrailing = analysisTrendWeekLabelWidth / 2
+    /// Selected-point capsule stays this far from either chart edge.
+    static let analysisTrendCalloutInset = 36.0
+    /// Month and year charts keep this slot so dense days stay readable.
+    static let analysisTrendPointSlot = 36.0
+    /// Week and shorter series stay inside the card. Longer series may scroll.
+    static let analysisTrendScrollAfterPoints = 8.0
+
+    static func analysisTrendChartWidth(boardWidth: Double, pointCount: Int) -> Double {
+        guard Double(pointCount) > analysisTrendScrollAfterPoints else { return boardWidth }
+        return max(boardWidth, Double(pointCount) * analysisTrendPointSlot)
+    }
+
+    /// Right edge of the last x-axis label, centered on the last plot point.
+    static func analysisTrendLastLabelTrailing(chartWidth: Double) -> Double {
+        let plotMaxX = chartWidth - analysisTrendPlotTrailing
+        return plotMaxX + analysisTrendWeekLabelWidth / 2
+    }
 
     static func analysisOverviewCellWidth(boardWidth: Double) -> Double {
         let inner = boardWidth - analysisModuleContentInset * 2
