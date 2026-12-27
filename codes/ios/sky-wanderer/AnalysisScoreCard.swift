@@ -55,7 +55,7 @@ struct AnalysisBoard: View {
     @State private var expandedPerformance = true
     @State private var expandedLoad = true
     @State private var expandedRecords = true
-    @State private var expandedCalendar = false
+    @State private var expandedCalendar = true
     @State private var boardWidth: CGFloat = 0
 
     private var earliestWorkout: Date? {

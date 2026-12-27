@@ -599,6 +599,18 @@ check(overviewCell.contains("valueSize"), "overview values share one computed si
 check(overviewCell.contains("samples:"), "overview value size follows the values and units on the board")
 check(!overviewCell.contains("minimumScaleFactor"), "overview values do not scale cell by cell")
 check(overviewCell.contains("Grid(") || overviewCell.contains("LazyVGrid("), "overview metrics stay in a grid")
+let analysisBoardSource = try String(
+    contentsOfFile: "codes/ios/sky-wanderer/AnalysisScoreCard.swift",
+    encoding: .utf8
+)
+check(
+    analysisBoardSource.contains("@State private var expandedCalendar = true"),
+    "training calendar starts expanded"
+)
+check(
+    !analysisBoardSource.contains("@State private var expandedCalendar = false"),
+    "training calendar does not start collapsed"
+)
 check(RecordListCardLayout.analysisTrendTitleGap == 6, "对比 sits 6pt to the right of 训练趋势")
 check(
     RecordListCardLayout.analysisTrendShowsSelectedBelowChart == false,
