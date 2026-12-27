@@ -171,7 +171,6 @@ struct RoutesLibraryView: View {
         .frame(height: 40)
         .background(SkyTheme.Color.card)
         .padding(.horizontal, 0)
-        .padding(.bottom, SkyTheme.Spacing.related)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("搜索路线名称")
         .zIndex(1)
@@ -236,7 +235,6 @@ struct RoutesLibraryView: View {
                 }
             }
             .padding(.horizontal, RouteCardLayout.listHorizontalInset)
-            .padding(.top, CGFloat(RecordListCardLayout.firstCardGap))
             .padding(.bottom, SkyTheme.Spacing.screenInset)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
