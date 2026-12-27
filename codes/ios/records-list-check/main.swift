@@ -682,6 +682,17 @@ check(
     "运动结构 次数, 消耗, and 时长 stay on one line when totals grow"
 )
 guard
+    let mixCardStart = overviewViews.range(of: "struct AnalysisSportMixCard"),
+    let mixCardEnd = overviewViews.range(of: "struct AnalysisDonutChart")
+else {
+    check(false, "运动结构 card stays in AnalysisDashboardViews")
+    print("records-list-check: \(failures.count) failed")
+    for failure in failures { print("FAIL \(failure)") }
+    exit(1)
+}
+let mixCard = String(overviewViews[mixCardStart.lowerBound..<mixCardEnd.lowerBound])
+check(!mixCard.contains("次训练"), "运动结构 does not repeat the session count under the ring")
+guard
     let trendChartStart = overviewViews.range(of: "struct AnalysisLineChart"),
     let trendChartEnd = overviewViews.range(of: "struct AnalysisSportMixCard")
 else {
@@ -1153,6 +1164,14 @@ check(loadCard.contains("health.series.sleepHours"), "the sleep chart reads the 
 check(loadCard.contains("health.series.vo2Max"), "the VO2 max chart reads the period series")
 check(loadCard.contains("AnalysisLineChart"), "health charts reuse the analysis line chart")
 check(loadCardViews.contains("point.missing") || loadCardViews.contains("sample.missing"), "health charts leave a gap on a day with no sample")
+check(!loadCard.contains("healthRow"), "HRV, resting heart rate, and sleep no longer share one summary row")
+check(loadCard.contains("healthPeriodStats"), "each health chart reads that period's stats")
+check(loadCard.contains("healthStat(\"平均\""), "each health chart shows the period average")
+check(loadCard.contains("healthStat(\"最大\""), "each health chart shows the period maximum")
+check(loadCard.contains("healthStat(\"最小\""), "each health chart shows the period minimum")
+check(loadCard.contains("arrow.up") && loadCard.contains("arrow.down"), "each health chart marks an upward or downward trend")
+check(loadCard.contains("showsPointValues: true"), "each health chart labels every plotted node")
+check(loadCardViews.contains("showsPointValues"), "the shared line chart can label plotted nodes")
 
 check(
     SportKind.allCases.map(\.title) == [

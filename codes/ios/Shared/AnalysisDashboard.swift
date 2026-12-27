@@ -1049,6 +1049,31 @@ enum AnalysisDashboard {
         )
     }
 
+    /// Average, high, low, and first-to-last trend of the plotted buckets.
+    /// Missing buckets stay off the stats. One plotted bucket has no trend.
+    static func healthPeriodStats(_ points: [AnalysisTrendPoint]) -> AnalysisHealthPeriodStats {
+        let values = points.filter { !$0.missing && $0.value.isFinite }.map(\.value)
+        guard let first = values.first, let last = values.last else {
+            return AnalysisHealthPeriodStats(average: nil, maximum: nil, minimum: nil, trend: .unknown)
+        }
+        let trend: AnalysisHealthTrend
+        if values.count < 2 {
+            trend = .unknown
+        } else if last > first {
+            trend = .up
+        } else if last < first {
+            trend = .down
+        } else {
+            trend = .flat
+        }
+        return AnalysisHealthPeriodStats(
+            average: values.reduce(0, +) / Double(values.count),
+            maximum: values.max(),
+            minimum: values.min(),
+            trend: trend
+        )
+    }
+
     /// Union of asleep intervals. Overlapping stages are not counted twice.
     private static func asleepSeconds(_ samples: [(start: Date, end: Date)]) -> TimeInterval {
         let ordered = samples.sorted { $0.start < $1.start }
@@ -1337,6 +1362,21 @@ struct AnalysisPersonalRecord: Equatable, Identifiable {
     var value: String
     var workoutID: UUID?
     var id: String { title }
+}
+
+enum AnalysisHealthTrend: Equatable {
+    case up
+    case down
+    case flat
+    case unknown
+}
+
+/// Period stats for one health chart. Nil numbers mean the period has no sample.
+struct AnalysisHealthPeriodStats: Equatable {
+    var average: Double?
+    var maximum: Double?
+    var minimum: Double?
+    var trend: AnalysisHealthTrend
 }
 
 /// Chart points for HRV, resting heart rate, sleep, and VO2 max.
