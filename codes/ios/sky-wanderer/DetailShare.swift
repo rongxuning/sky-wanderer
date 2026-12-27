@@ -306,19 +306,15 @@ enum DetailShareImage {
             let fitted = aspectFitRect(for: upright.size, in: bounds.size)
             upright.draw(in: fitted)
             for sticker in stickers {
-                let drawn = CGSize(
-                    width: sticker.pointSize.width * overlayScale,
-                    height: sticker.pointSize.height * overlayScale
-                )
                 let origin = customOverlayOrigin(
                     center: CGPoint(
                         x: sticker.normalizedCenter.x * size.width,
                         y: sticker.normalizedCenter.y * size.height
                     ),
-                    overlaySize: drawn,
+                    overlaySize: sticker.pointSize,
                     canvas: size
                 )
-                sticker.image.draw(in: CGRect(origin: origin, size: drawn))
+                sticker.image.draw(in: CGRect(origin: origin, size: sticker.pointSize))
             }
             for item in overlays {
                 let drawn = CGSize(
@@ -1099,9 +1095,11 @@ struct DetailCustomShareEditor: View {
                         preview
                             .frame(width: previewWidth, height: previewHeight)
                             .padding(.top, SkyTheme.Spacing.related)
+                            .allowsHitTesting(!saving)
                         controls
                             .padding(.horizontal, SkyTheme.Spacing.screenInset)
                             .padding(.vertical, SkyTheme.Spacing.section)
+                            .disabled(saving)
                     }
                     .frame(maxWidth: .infinity)
                 }
@@ -1227,11 +1225,15 @@ struct DetailCustomShareEditor: View {
     }
 
     private func mapSide(_ canvas: CGSize) -> CGFloat {
-        DetailCustomShareSticker.mapSize(canvasWidth: canvas.width).width
+        DetailCustomShareSticker.mapSize(
+            canvas: DetailCustomShareSize(width: canvas.width, height: canvas.height)
+        ).width
     }
 
     private func trackSide(_ canvas: CGSize) -> CGFloat {
-        DetailCustomShareSticker.trackSize(canvasWidth: canvas.width).width
+        DetailCustomShareSticker.trackSize(
+            canvas: DetailCustomShareSize(width: canvas.width, height: canvas.height)
+        ).width
     }
 
     @MainActor
@@ -1240,8 +1242,10 @@ struct DetailCustomShareEditor: View {
             mapImage = nil
             return
         }
-        let side = max(mapSide(canvas), DetailCustomShareSticker.minSide)
-        mapImage = await DetailShareImage.customMapImage(route: route, side: side)
+        let side = mapSide(canvas)
+        let image = await DetailShareImage.customMapImage(route: route, side: side)
+        guard !Task.isCancelled, showMap else { return }
+        mapImage = image
     }
 
     private func chip(_ metric: DetailCustomShareMetric, canvas: CGSize) -> some View {
@@ -1598,11 +1602,18 @@ struct DetailCustomShareEditor: View {
                 normalizedCenter: normalizedCenters[metric.kind] ?? CGPoint(x: 0.5, y: 0.82)
             )
         }
+        let saveColor = color
+        let saveShowMap = showMap
+        let saveShowTrack = showTrack
+        let saveMapCenter = mapCenter
+        let saveTrackCenter = trackCenter
+        let exportCanvas = DetailCustomShareCanvas.size(
+            photoWidth: upright.size.width,
+            photoHeight: upright.size.height
+        )
         var stickers: [DetailShareImage.CustomStickerStamp] = []
-        if showMap, hasTrack {
-            let side = DetailCustomShareSticker.mapSize(
-                canvasWidth: DetailCustomShareCanvas.exportWidth
-            ).width
+        if saveShowMap, hasTrack {
+            let side = DetailCustomShareSticker.mapSize(canvas: exportCanvas).width
             guard let image = await DetailShareImage.customMapImage(route: route, side: side) else {
                 saving = false
                 errorMessage = "图片没有生成"
@@ -1611,19 +1622,17 @@ struct DetailCustomShareEditor: View {
             stickers.append(
                 DetailShareImage.CustomStickerStamp(
                     image: image,
-                    normalizedCenter: mapCenter,
+                    normalizedCenter: saveMapCenter,
                     pointSize: CGSize(width: side, height: side)
                 )
             )
         }
-        if showTrack, hasTrack {
-            let side = DetailCustomShareSticker.trackSize(
-                canvasWidth: DetailCustomShareCanvas.exportWidth
-            ).width
+        if saveShowTrack, hasTrack {
+            let side = DetailCustomShareSticker.trackSize(canvas: exportCanvas).width
             guard let image = DetailShareImage.customTrackImage(
                 route: route,
                 side: side,
-                color: UIColor(color.swatch)
+                color: UIColor(saveColor.swatch)
             ) else {
                 saving = false
                 errorMessage = "图片没有生成"
@@ -1632,7 +1641,7 @@ struct DetailCustomShareEditor: View {
             stickers.append(
                 DetailShareImage.CustomStickerStamp(
                     image: image,
-                    normalizedCenter: trackCenter,
+                    normalizedCenter: saveTrackCenter,
                     pointSize: CGSize(width: side, height: side)
                 )
             )
@@ -1640,7 +1649,7 @@ struct DetailCustomShareEditor: View {
         guard let image = DetailShareImage.assembleCustom(
             photo: upright,
             metrics: stamps,
-            color: color,
+            color: saveColor,
             stickers: stickers
         ) else {
             saving = false

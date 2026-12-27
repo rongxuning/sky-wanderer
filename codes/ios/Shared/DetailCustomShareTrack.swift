@@ -67,17 +67,22 @@ enum DetailCustomShareSticker {
     static let defaultMapCenter = DetailCustomSharePoint(x: 0.28, y: 0.24)
     static let defaultTrackCenter = DetailCustomSharePoint(x: 0.72, y: 0.24)
 
-    static func side(canvasWidth: DetailShareLength, fraction: DetailShareLength) -> DetailShareLength {
-        max(minSide, canvasWidth * fraction)
+    static func side(
+        canvas: DetailCustomShareSize,
+        fraction: DetailShareLength
+    ) -> DetailShareLength {
+        let proposed = max(minSide, canvas.width * fraction)
+        let limit = max(min(canvas.width, canvas.height), 1)
+        return min(proposed, limit)
     }
 
-    static func mapSize(canvasWidth: DetailShareLength) -> DetailCustomShareSize {
-        let side = side(canvasWidth: canvasWidth, fraction: mapSideFraction)
+    static func mapSize(canvas: DetailCustomShareSize) -> DetailCustomShareSize {
+        let side = side(canvas: canvas, fraction: mapSideFraction)
         return DetailCustomShareSize(width: side, height: side)
     }
 
-    static func trackSize(canvasWidth: DetailShareLength) -> DetailCustomShareSize {
-        let side = side(canvasWidth: canvasWidth, fraction: trackSideFraction)
+    static func trackSize(canvas: DetailCustomShareSize) -> DetailCustomShareSize {
+        let side = side(canvas: canvas, fraction: trackSideFraction)
         return DetailCustomShareSize(width: side, height: side)
     }
 }

@@ -228,6 +228,52 @@ check(edgeSnap.verticalGuide == nil, "a clamp that breaks the snap drops the ver
 near(edgeSnap.center.y, 90, "the unclamped axis still snaps to the peer row")
 near(edgeSnap.horizontalGuide ?? -1, 90, "the row guide stays when the chip still shares that row")
 
+let leftEdge = DetailCustomShareSnap.snap(
+    proposedCenter: DetailCustomSharePoint(x: 24, y: 150),
+    movingSize: chip,
+    others: [],
+    canvas: canvas
+)
+near(leftEdge.center.x, 20, "dragging near the left canvas edge snaps the chip to that edge")
+near(leftEdge.verticalGuide ?? -1, 0, "the left-edge guide sits on the canvas edge")
+
+let rightEdge = DetailCustomShareSnap.snap(
+    proposedCenter: DetailCustomSharePoint(x: 176, y: 150),
+    movingSize: chip,
+    others: [],
+    canvas: canvas
+)
+near(rightEdge.center.x, 180, "dragging near the right canvas edge snaps the chip to that edge")
+near(rightEdge.verticalGuide ?? -1, 200, "the right-edge guide sits on the canvas edge")
+
+let topEdge = DetailCustomShareSnap.snap(
+    proposedCenter: DetailCustomSharePoint(x: 40, y: 18),
+    movingSize: chip,
+    others: [],
+    canvas: canvas
+)
+near(topEdge.center.y, 15, "dragging near the top canvas edge snaps the chip to that edge")
+near(topEdge.horizontalGuide ?? -1, 0, "the top-edge guide sits on the canvas edge")
+
+let bottomEdge = DetailCustomShareSnap.snap(
+    proposedCenter: DetailCustomSharePoint(x: 40, y: 282),
+    movingSize: chip,
+    others: [],
+    canvas: canvas
+)
+near(bottomEdge.center.y, 285, "dragging near the bottom canvas edge snaps the chip to that edge")
+near(bottomEdge.horizontalGuide ?? -1, 300, "the bottom-edge guide sits on the canvas edge")
+
+let wideMover = DetailCustomShareSize(width: 60, height: 30)
+let leftPeer = DetailCustomShareSnap.snap(
+    proposedCenter: DetailCustomSharePoint(x: 88, y: 160),
+    movingSize: wideMover,
+    others: [other],
+    canvas: canvas
+)
+near(leftPeer.center.x, 90, "dragging near another chip snaps the left edges together")
+near(leftPeer.verticalGuide ?? -1, 60, "the left-edge guide sits on the other chip’s left edge")
+
 let offered = DetailCustomShareMetricKind.available(
     distanceMeters: 16_690,
     paceSecPerKm: 733,
@@ -272,9 +318,18 @@ check(
     "projected track stays inside the sticker inset"
 )
 near(
-    DetailCustomShareSticker.mapSize(canvasWidth: 390).width,
+    DetailCustomShareSticker.mapSize(
+        canvas: DetailCustomShareSize(width: 390, height: 520)
+    ).width,
     390 * 0.42,
     "the map sticker is 42% of the canvas width"
+)
+near(
+    DetailCustomShareSticker.mapSize(
+        canvas: DetailCustomShareSize(width: 390, height: 120)
+    ).width,
+    120,
+    "a wide short canvas shrinks the map sticker to the canvas height"
 )
 check(
     DetailCustomShareTrackPath.projected(
