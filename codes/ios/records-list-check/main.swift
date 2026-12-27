@@ -501,12 +501,27 @@ check(
     "a half-width sport card stacks the legend under the donut"
 )
 check(
-    RecordListCardLayout.analysisMixLegendFitsBesideDonut(cardWidth: 320),
-    "a full-width sport card keeps the legend beside the donut"
+    !RecordListCardLayout.analysisMixLegendFitsBesideDonut(cardWidth: 320),
+    "a 320pt sport card stacks the legend under the donut so 次数, 消耗, and 时长 fit"
 )
 check(
     RecordListCardLayout.analysisMixLegendFitsBesideDonut(cardWidth: 375),
     "运动结构 on its own row keeps the legend beside the donut"
+)
+let trendChartWidth = 375 - RecordListCardLayout.analysisModuleContentInset * 2
+check(
+    RecordListCardLayout.analysisTrendChartWidth(boardWidth: trendChartWidth, pointCount: 7) == trendChartWidth,
+    "a week trend stays as wide as the card, so the last day does not need a swipe"
+)
+check(
+    RecordListCardLayout.analysisTrendLastLabelTrailing(chartWidth: trendChartWidth)
+        <= trendChartWidth + 0.01,
+    "the last week label stays inside the chart, got \(RecordListCardLayout.analysisTrendLastLabelTrailing(chartWidth: trendChartWidth)) > \(trendChartWidth)"
+)
+check(
+    RecordListCardLayout.analysisTrendPlotTrailing
+        >= RecordListCardLayout.analysisTrendWeekLabelWidth / 2,
+    "the plot leaves room for half of the last week label"
 )
 check(RecordListCardLayout.analysisOverviewValueFont == 15, "overview values start from the 15pt 平均心率 figure")
 check(RecordListCardLayout.analysisOverviewIconSize == 11, "overview icons stay the 11pt 平均心率 icon")
@@ -633,6 +648,54 @@ check(overviewCell.contains("valueSize"), "overview values share one computed si
 check(overviewCell.contains("samples:"), "overview value size follows the values and units on the board")
 check(!overviewCell.contains("minimumScaleFactor"), "overview values do not scale cell by cell")
 check(overviewCell.contains("Grid(") || overviewCell.contains("LazyVGrid("), "overview metrics stay in a grid")
+guard
+    let mixLegendStart = overviewViews.range(of: "private var legend"),
+    let mixLegendEnd = overviewViews.range(of: "struct AnalysisDonutChart")
+else {
+    check(false, "运动结构 legend stays in AnalysisDashboardViews")
+    print("records-list-check: \(failures.count) failed")
+    for failure in failures { print("FAIL \(failure)") }
+    exit(1)
+}
+let mixLegend = String(overviewViews[mixLegendStart.lowerBound..<mixLegendEnd.lowerBound])
+check(mixLegend.contains("slice.count"), "运动结构 legend shows each type's session count")
+check(mixLegend.contains("energyKilocalories"), "运动结构 legend shows each type's calories")
+check(mixLegend.contains("durationSeconds"), "运动结构 legend shows each type's duration")
+check(
+    mixLegend.range(of: "slice.count")!.lowerBound < mixLegend.range(of: "slice.share")!.lowerBound,
+    "session count sits before the share"
+)
+check(
+    mixLegend.range(of: "energyKilocalories")!.lowerBound < mixLegend.range(of: "slice.share")!.lowerBound,
+    "calories sit before the share"
+)
+check(
+    mixLegend.range(of: "durationSeconds")!.lowerBound < mixLegend.range(of: "slice.share")!.lowerBound,
+    "duration sits before the share"
+)
+check(
+    mixLegend.range(of: "slice.count")!.lowerBound < mixLegend.range(of: "energyKilocalories")!.lowerBound
+        && mixLegend.range(of: "energyKilocalories")!.lowerBound < mixLegend.range(of: "durationSeconds")!.lowerBound,
+    "运动结构 columns run 次数, 消耗, then 时长"
+)
+guard
+    let trendChartStart = overviewViews.range(of: "struct AnalysisLineChart"),
+    let trendChartEnd = overviewViews.range(of: "struct AnalysisSportMixCard")
+else {
+    check(false, "AnalysisLineChart stays in AnalysisDashboardViews")
+    print("records-list-check: \(failures.count) failed")
+    for failure in failures { print("FAIL \(failure)") }
+    exit(1)
+}
+let trendChart = String(overviewViews[trendChartStart.lowerBound..<trendChartEnd.lowerBound])
+check(
+    trendChart.contains("analysisTrendPlotTrailing"),
+    "the trend plot uses the trailing inset that keeps the last date visible"
+)
+check(
+    !trendChart.contains("width - 36"),
+    "the trend plot does not keep the old 8pt right edge that clips the last date"
+)
 check(
     analysisBoardSource.contains("@State private var expandedCalendar = true"),
     "training calendar starts expanded"
