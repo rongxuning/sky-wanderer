@@ -367,7 +367,16 @@ struct AnalysisLineChart: View {
                             .font(.system(size: 8, weight: .semibold))
                             .foregroundStyle(SkyTheme.Color.ink)
                             .monospacedDigit()
-                            .position(x: x, y: max(y - 12, 8))
+                            .position(
+                                x: CGFloat(
+                                    RecordListCardLayout.analysisTrendPointValueX(
+                                        nodeX: Double(x),
+                                        plotMinX: Double(plot.minX),
+                                        plotMaxX: Double(plot.maxX)
+                                    )
+                                ),
+                                y: max(y - 12, 8)
+                            )
                     }
                     if selectedIndex == index {
                         Text(callout(point))
@@ -988,10 +997,17 @@ struct AnalysisLoadCard: View {
     private func healthChart(_ title: String, points: [AnalysisTrendPoint], unit: String, digits: Int) -> some View {
         let stats = AnalysisDashboard.healthPeriodStats(points)
         return VStack(alignment: .leading, spacing: 6) {
-            Text(title)
-                .font(.system(size: 11))
-                .foregroundStyle(SkyTheme.Color.secondary)
-            healthStatsRow(stats, unit: unit, digits: digits)
+            HStack(alignment: .firstTextBaseline, spacing: CGFloat(RecordListCardLayout.analysisHealthTitleUnitGap)) {
+                Text(title)
+                    .font(.system(size: 11))
+                    .foregroundStyle(SkyTheme.Color.secondary)
+                if !unit.isEmpty {
+                    Text(unit)
+                        .font(.system(size: 10))
+                        .foregroundStyle(SkyTheme.Color.secondary)
+                }
+            }
+            healthStatsRow(stats, digits: digits)
             if points.isEmpty || points.allSatisfy(\.missing) {
                 Text(AnalysisDashboard.missing)
                     .font(SkyTheme.Font.subheadline)
@@ -1010,17 +1026,17 @@ struct AnalysisLoadCard: View {
         }
     }
 
-    private func healthStatsRow(_ stats: AnalysisHealthPeriodStats, unit: String, digits: Int) -> some View {
+    private func healthStatsRow(_ stats: AnalysisHealthPeriodStats, digits: Int) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
-            healthStat("平均", stats.average, unit: unit, digits: digits)
-            healthStat("最大", stats.maximum, unit: unit, digits: digits)
-            healthStat("最小", stats.minimum, unit: unit, digits: digits)
+            healthStat("平均", stats.average, digits: digits)
+            healthStat("最大", stats.maximum, digits: digits)
+            healthStat("最小", stats.minimum, digits: digits)
             healthTrend(stats.trend)
             Spacer(minLength: 0)
         }
     }
 
-    private func healthStat(_ title: String, _ value: Double?, unit: String, digits: Int) -> some View {
+    private func healthStat(_ title: String, _ value: Double?, digits: Int) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 3) {
             Text(title)
                 .font(.system(size: 11))
@@ -1029,11 +1045,6 @@ struct AnalysisLoadCard: View {
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(value == nil ? SkyTheme.Color.secondary : SkyTheme.Color.ink)
                 .monospacedDigit()
-            if value != nil, !unit.isEmpty {
-                Text(unit)
-                    .font(.system(size: 10))
-                    .foregroundStyle(SkyTheme.Color.secondary)
-            }
         }
     }
 
