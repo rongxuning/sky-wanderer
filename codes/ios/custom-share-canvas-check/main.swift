@@ -331,6 +331,12 @@ near(
     120,
     "a wide short canvas shrinks the map sticker to the canvas height"
 )
+let cappedTall = DetailCustomShareCanvas.size(photoWidth: 1000, photoHeight: 20_000, width: 390)
+near(
+    DetailCustomShareSticker.mapSize(canvas: cappedTall).width / cappedTall.width,
+    0.42,
+    "a capped long screenshot keeps the map sticker’s share of the canvas"
+)
 check(
     DetailCustomShareTrackPath.projected(
         latitudes: [31.2],

@@ -71,7 +71,8 @@ enum DetailCustomShareSticker {
         canvas: DetailCustomShareSize,
         fraction: DetailShareLength
     ) -> DetailShareLength {
-        let proposed = max(minSide, canvas.width * fraction)
+        let scale = canvas.width / max(DetailCustomShareCanvas.exportWidth, 1)
+        let proposed = max(minSide * scale, canvas.width * fraction)
         let limit = max(min(canvas.width, canvas.height), 1)
         return min(proposed, limit)
     }
