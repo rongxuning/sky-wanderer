@@ -58,6 +58,8 @@ struct AnalysisModuleHeader: View {
 
 struct AnalysisDeltaLabel: View {
     var delta: AnalysisDelta?
+    /// 关键指标对比 colors the direction itself: a drop is green, a rise is red.
+    var colorsByDirection = false
 
     var body: some View {
         if let delta {
@@ -68,7 +70,7 @@ struct AnalysisDeltaLabel: View {
                     .font(.system(size: 11, weight: .semibold))
                     .monospacedDigit()
             }
-            .foregroundStyle(color(delta.tone))
+            .foregroundStyle(color(delta))
         } else {
             Text("—")
                 .font(.system(size: 11, weight: .medium))
@@ -76,8 +78,14 @@ struct AnalysisDeltaLabel: View {
         }
     }
 
-    private func color(_ tone: AnalysisDeltaTone) -> Color {
-        switch tone {
+    private func color(_ delta: AnalysisDelta) -> Color {
+        if colorsByDirection {
+            if delta.tone == .flat { return SkyTheme.Color.secondary }
+            if delta.percent < 0 { return SkyTheme.Color.success }
+            if delta.percent > 0 { return SkyTheme.Color.danger }
+            return SkyTheme.Color.secondary
+        }
+        switch delta.tone {
         case .positive: return SkyTheme.Color.success
         case .negative: return SkyTheme.Color.danger
         case .flat, .neutral: return SkyTheme.Color.secondary
@@ -741,7 +749,7 @@ struct AnalysisPerformanceCard: View {
                                 .monospacedDigit()
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.7)
-                            AnalysisDeltaLabel(delta: metric.delta)
+                            AnalysisDeltaLabel(delta: metric.delta, colorsByDirection: true)
                             Text(metric.title)
                                 .font(SkyTheme.Font.caption)
                                 .foregroundStyle(SkyTheme.Color.secondary)

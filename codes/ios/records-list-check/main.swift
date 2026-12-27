@@ -703,6 +703,38 @@ check(
     trendChart.contains("analysisTrendCalloutInset"),
     "the selected-point callout uses the wider edge inset"
 )
+guard
+    let compareCardStart = overviewViews.range(of: "struct AnalysisPerformanceCard"),
+    let compareCardEnd = overviewViews.range(of: "struct AnalysisLoadCard")
+else {
+    check(false, "关键指标对比 stays in AnalysisDashboardViews")
+    print("records-list-check: \(failures.count) failed")
+    for failure in failures { print("FAIL \(failure)") }
+    exit(1)
+}
+let compareCard = String(overviewViews[compareCardStart.lowerBound..<compareCardEnd.lowerBound])
+check(
+    compareCard.contains("colorsByDirection: true"),
+    "关键指标对比 colors a drop green and a rise red"
+)
+guard
+    let deltaLabelStart = overviewViews.range(of: "struct AnalysisDeltaLabel"),
+    let deltaLabelEnd = overviewViews.range(of: "struct AnalysisOverviewRow")
+else {
+    check(false, "AnalysisDeltaLabel stays in AnalysisDashboardViews")
+    print("records-list-check: \(failures.count) failed")
+    for failure in failures { print("FAIL \(failure)") }
+    exit(1)
+}
+let deltaLabel = String(overviewViews[deltaLabelStart.lowerBound..<deltaLabelEnd.lowerBound])
+check(
+    deltaLabel.contains("percent < 0") && deltaLabel.contains("SkyTheme.Color.success"),
+    "a falling compare value uses green"
+)
+check(
+    deltaLabel.contains("percent > 0") && deltaLabel.contains("SkyTheme.Color.danger"),
+    "a rising compare value uses red"
+)
 check(
     analysisBoardSource.contains("@State private var expandedCalendar = true"),
     "training calendar starts expanded"
