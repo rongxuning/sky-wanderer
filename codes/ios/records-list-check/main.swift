@@ -1135,6 +1135,16 @@ check(loadCard.contains("questionmark.circle"), "急性负荷 and 慢性负荷 s
 check(loadCard.contains("AnalysisLoadHelp.acuteTitle"), "the acute question mark opens the acute explanation")
 check(loadCard.contains("AnalysisLoadHelp.chronicTitle"), "the chronic question mark opens the chronic explanation")
 check(loadCard.contains("AnalysisLoadHelpSheet"), "the load card presents the explanation sheet")
+check(loadCard.contains("healthChart(\"HRV\""), "训练负荷与恢复 draws an HRV line chart")
+check(loadCard.contains("healthChart(\"静息心率\""), "训练负荷与恢复 draws a resting heart-rate line chart")
+check(loadCard.contains("healthChart(\"睡眠\""), "训练负荷与恢复 draws a sleep line chart")
+check(loadCard.contains("healthChart(\"最大摄氧量\""), "训练负荷与恢复 draws a VO2 max line chart")
+check(loadCard.contains("health.series.hrv"), "the HRV chart reads the period series")
+check(loadCard.contains("health.series.restingHeartRate"), "the resting heart-rate chart reads the period series")
+check(loadCard.contains("health.series.sleepHours"), "the sleep chart reads the period series")
+check(loadCard.contains("health.series.vo2Max"), "the VO2 max chart reads the period series")
+check(loadCard.contains("AnalysisLineChart"), "health charts reuse the analysis line chart")
+check(loadCardViews.contains("point.missing") || loadCardViews.contains("sample.missing"), "health charts leave a gap on a day with no sample")
 
 check(
     SportKind.allCases.map(\.title) == [

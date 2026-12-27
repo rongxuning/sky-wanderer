@@ -1538,10 +1538,28 @@ final class PhoneAppState: ObservableObject {
         return merged.id
     }
 
-    func refreshAnalysisRecovery(start: Date, end: Date) async {
+    func refreshAnalysisRecovery(
+        window: StatsWindow,
+        anchor: Date,
+        earliestWorkout: Date?,
+        now: Date = Date()
+    ) async {
         analysisRecoveryGeneration += 1
         let generation = analysisRecoveryGeneration
-        let snapshot = await AppleHealth.recoverySnapshot(start: start, end: end)
+        let range = AnalysisDashboard.bounds(
+            window: window,
+            anchor: anchor,
+            earliestWorkout: earliestWorkout,
+            now: now
+        )
+        let snapshot = await AppleHealth.recoverySnapshot(
+            start: range.start,
+            end: range.end,
+            window: window,
+            anchor: anchor,
+            earliestWorkout: earliestWorkout,
+            now: now
+        )
         guard generation == analysisRecoveryGeneration else { return }
         analysisRecovery = snapshot
     }

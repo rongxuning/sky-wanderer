@@ -191,12 +191,11 @@ struct AnalysisBoard: View {
             periodPicker
         }
         .task(id: recoveryTaskID) {
-            let range = AnalysisDashboard.bounds(
+            await app.refreshAnalysisRecovery(
                 window: window,
                 anchor: periodAnchor,
                 earliestWorkout: earliestWorkout
             )
-            await app.refreshAnalysisRecovery(start: range.start, end: range.end)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .animation(.easeInOut(duration: 0.18), value: window)

@@ -54,6 +54,7 @@ enum AppleHealth {
     static let store = HKHealthStore()
     static var available: Bool { HKHealthStore.isHealthDataAvailable() }
     private static let beatsPerMinute = HKUnit.count().unitDivided(by: .minute())
+    private static let vo2Unit = HKUnit.literUnit(with: .milli).unitDivided(by: .gramUnit(with: .kilo).unitMultiplied(by: .minute()))
 
     static func authorize() async throws {
         guard available else { throw RecorderError.unavailable }
@@ -502,15 +503,45 @@ enum AppleHealth {
 
     /// HRV, resting heart rate, and average nightly sleep inside `[start, end)`.
     /// Missing types stay nil. Workout count and calories are never used as stand-ins.
-    static func recoverySnapshot(start: Date, end: Date) async -> AnalysisRecoveryHealth {
+    /// The series uses the same HealthKit samples, bucketed for the analysis period.
+    static func recoverySnapshot(
+        start: Date,
+        end: Date,
+        window: StatsWindow,
+        anchor: Date,
+        earliestWorkout: Date?,
+        now: Date = Date(),
+        calendar: Calendar = AnalysisPeriodCalendar.shanghai
+    ) async -> AnalysisRecoveryHealth {
         guard available, end > start else { return .empty }
         async let hrv = averageQuantity(.heartRateVariabilitySDNN, unit: HKUnit.secondUnit(with: .milli), start: start, end: end)
         async let resting = averageQuantity(.restingHeartRate, unit: beatsPerMinute, start: start, end: end)
         async let sleep = averageNightlySleepHours(start: start, end: end)
+        async let hrvSamples = quantitySamples(
+            .heartRateVariabilitySDNN,
+            unit: HKUnit.secondUnit(with: .milli),
+            start: start,
+            end: end
+        )
+        async let restingSamples = quantitySamples(.restingHeartRate, unit: beatsPerMinute, start: start, end: end)
+        async let sleepSamples = asleepIntervals(start: start, end: end, overlapping: true)
+        async let vo2Samples = quantitySamples(.vo2Max, unit: vo2Unit, start: start, end: end)
+        let series = AnalysisDashboard.recoverySeries(
+            hrv: await hrvSamples.map { ($0.start, $0.value) },
+            restingHeartRate: await restingSamples.map { ($0.start, $0.value) },
+            sleepSamples: await sleepSamples,
+            vo2Max: await vo2Samples.map { ($0.start, $0.value) },
+            window: window,
+            anchor: anchor,
+            earliestWorkout: earliestWorkout,
+            now: now,
+            calendar: calendar
+        )
         return await AnalysisRecoveryHealth(
             hrvMilliseconds: hrv,
             restingHeartRate: resting,
-            sleepHours: sleep
+            sleepHours: sleep,
+            series: series
         )
     }
 
@@ -712,7 +743,7 @@ enum AppleHealth {
     /// Newest VO2 Max sample at or before the workout ended.
     private static func vo2Max(atOrBefore end: Date) async -> Double {
         guard let type = HKQuantityType.quantityType(forIdentifier: .vo2Max) else { return 0 }
-        let unit = HKUnit.literUnit(with: .milli).unitDivided(by: .gramUnit(with: .kilo).unitMultiplied(by: .minute()))
+        let unit = vo2Unit
         let predicate = HKQuery.predicateForSamples(
             withStart: nil,
             end: end.addingTimeInterval(1),
