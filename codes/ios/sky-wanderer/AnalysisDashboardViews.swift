@@ -756,11 +756,33 @@ struct AnalysisPerformanceCard: View {
     }
 }
 
+private enum AnalysisLoadHelpTopic: String, Identifiable {
+    case acute
+    case chronic
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .acute: AnalysisLoadHelp.acuteTitle
+        case .chronic: AnalysisLoadHelp.chronicTitle
+        }
+    }
+
+    var body: String {
+        switch self {
+        case .acute: AnalysisLoadHelp.acuteBody
+        case .chronic: AnalysisLoadHelp.chronicBody
+        }
+    }
+}
+
 struct AnalysisLoadCard: View {
     var load: AnalysisLoadReport
     var health: AnalysisRecoveryHealth
     var expanded: Bool
     var onToggle: () -> Void
+    @State private var helpTopic: AnalysisLoadHelpTopic?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -770,8 +792,16 @@ struct AnalysisLoadCard: View {
                     loadRing
                     VStack(alignment: .leading, spacing: 8) {
                         metric("周负荷", load.weeklyLoad > 0 ? "\(Int(load.weeklyLoad.rounded()))" : AnalysisDashboard.missing)
-                        metric("急性负荷", load.acute.map { String(Int($0.rounded())) } ?? AnalysisDashboard.missing)
-                        metric("慢性负荷", load.chronic.map { String(Int($0.rounded())) } ?? AnalysisDashboard.missing)
+                        metric(
+                            AnalysisLoadHelp.acuteTitle,
+                            load.acute.map { String(Int($0.rounded())) } ?? AnalysisDashboard.missing,
+                            help: .acute
+                        )
+                        metric(
+                            AnalysisLoadHelp.chronicTitle,
+                            load.chronic.map { String(Int($0.rounded())) } ?? AnalysisDashboard.missing,
+                            help: .chronic
+                        )
                     }
                     Spacer(minLength: 0)
                     VStack(alignment: .leading, spacing: 6) {
@@ -801,6 +831,10 @@ struct AnalysisLoadCard: View {
             }
         }
         .analysisDashboardCard()
+        .sheet(item: $helpTopic) { topic in
+            AnalysisLoadHelpSheet(title: topic.title, message: topic.body)
+                .preferredColorScheme(.light)
+        }
     }
 
     private var loadRing: some View {
@@ -823,15 +857,30 @@ struct AnalysisLoadCard: View {
         .frame(width: 84, height: 84)
     }
 
-    private func metric(_ title: String, _ value: String) -> some View {
+    private func metric(_ title: String, _ value: String, help: AnalysisLoadHelpTopic? = nil) -> some View {
         VStack(alignment: .leading, spacing: 1) {
             Text(value)
                 .font(.system(size: 14, weight: .bold))
                 .foregroundStyle(value == AnalysisDashboard.missing ? SkyTheme.Color.secondary : SkyTheme.Color.ink)
                 .monospacedDigit()
-            Text(title)
-                .font(.system(size: 11))
-                .foregroundStyle(SkyTheme.Color.secondary)
+            HStack(spacing: 2) {
+                Text(title)
+                    .font(.system(size: 11))
+                    .foregroundStyle(SkyTheme.Color.secondary)
+                if let help {
+                    Button {
+                        helpTopic = help
+                    } label: {
+                        Image(systemName: "questionmark.circle")
+                            .font(.system(size: 11))
+                            .foregroundStyle(SkyTheme.Color.secondary)
+                            .frame(width: 16, height: 16)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(title)说明")
+                }
+            }
         }
     }
 
@@ -855,6 +904,50 @@ struct AnalysisLoadCard: View {
                 .foregroundStyle(SkyTheme.Color.secondary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct AnalysisLoadHelpSheet: View {
+    var title: String
+    var message: String
+    @Environment(\.dismiss) private var dismiss
+    @ScaledMetric(relativeTo: .subheadline) private var bodySize: CGFloat = 14
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .center, spacing: SkyTheme.Spacing.related) {
+                Text(title)
+                    .font(SkyTheme.Font.headline)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(SkyTheme.Color.ink)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: SkyTheme.Spacing.related)
+                Button {
+                    dismiss()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(SkyTheme.Color.nickname)
+                        .frame(width: SkyTheme.Spacing.touchMin, height: SkyTheme.Spacing.touchMin)
+                        .background(SkyTheme.Color.grouped, in: Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("关闭")
+            }
+            Text(message)
+                .font(.system(size: bodySize, weight: .regular))
+                .foregroundStyle(SkyTheme.Color.nickname)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 18)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 20)
+        .padding(.bottom, 28)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(SkyTheme.Color.card)
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
     }
 }
 

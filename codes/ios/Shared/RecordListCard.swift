@@ -524,3 +524,15 @@ enum RecordMetricHelp {
     static let scoreBody = "单次评分是这一次八维的加权综合分，0 到 100。体力、力量、爆发、多样、技术、经验、意志、恢复只看这一次的心率区间、爬升、时长和跑姿，不读其他日子。权重与分析页八维相同。分析页另有一项训练评分：有心率的记录按平均心率除以 180、上限 100，再按经过时间加权，和这一格不是同一个数。综合分为 0 时列表不展示评分。"
     static let missing = "没有数值的指标不出现在列表卡片上，不是 0。"
 }
+
+/// Copy for the analysis load card's acute and chronic explanations.
+///
+/// Both values are the existing EWMA of daily Edwards TRIMP in
+/// `AnalysisDashboard.load`: 7 days for acute, 42 days for chronic.
+/// Session load is `TrainingEstimate.sessionLoad`.
+enum AnalysisLoadHelp {
+    static let acuteTitle = "急性负荷"
+    static let acuteBody = "急性负荷表示最近的训练负荷。它是每日训练负荷的指数加权平均，时间常数 7 日。每天的负荷是当天各次训练负荷之和，休息日记为 0。单次负荷是 Edwards TRIMP 的整数：各心率区间的训练分钟分别乘 1、2、3、4、5，相加后四舍五入。乳酸阈七区的后三档仍乘 5。区间来自『我的 → 心率区间』。从有记录的第一天起算到当前统计截止日，每天用当天负荷把当前值往当天负荷拉近 1/7。页面显示四舍五入后的整数。没有负荷记录时显示暂无数据。"
+    static let chronicTitle = "慢性负荷"
+    static let chronicBody = "慢性负荷表示更长时间的训练基数。它是每日训练负荷的指数加权平均，时间常数 42 日。每天的负荷是当天各次训练负荷之和，休息日记为 0。单次负荷是 Edwards TRIMP 的整数：各心率区间的训练分钟分别乘 1、2、3、4、5，相加后四舍五入。乳酸阈七区的后三档仍乘 5。区间来自『我的 → 心率区间』。从有记录的第一天起算到当前统计截止日，每天用当天负荷把当前值往当天负荷拉近 1/42。页面显示四舍五入后的整数。没有负荷记录时显示暂无数据。"
+}
