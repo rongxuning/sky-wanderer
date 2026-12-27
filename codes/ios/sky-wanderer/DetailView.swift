@@ -279,9 +279,7 @@ struct WorkoutDetailView: View {
         if let photo = customEditorPhoto, let workout {
             DetailCustomShareEditor(
                 photo: photo,
-                distance: Format.kilometers(workout.distanceMeters),
-                pace: Format.pace(workout.averagePaceSecPerKm),
-                time: Format.clock(workout.trainingDuration),
+                metrics: customShareMetrics(workout),
                 onSave: { image in
                     showCustomEditor = false
                     customEditorPhoto = nil
@@ -1279,6 +1277,41 @@ struct WorkoutDetailView: View {
             overlap: mapOverlap
         )
         await finishShareSave(image)
+    }
+
+    /// Metrics this record can stamp on a custom share photo. Missing readings stay off.
+    private func customShareMetrics(_ workout: WorkoutRecord) -> [DetailCustomShareMetric] {
+        let climbMeters = displayedClimbMeters(workout)
+        let paceText = Format.pace(workout.averagePaceSecPerKm)
+        let heartText = Format.integer(workout.resolvedAverageHeartRate)
+        let kinds = DetailCustomShareMetricKind.available(
+            distanceMeters: workout.distanceMeters,
+            paceSecPerKm: workout.averagePaceSecPerKm,
+            trainingDuration: workout.trainingDuration,
+            energyKilocalories: workout.energyKilocalories,
+            climbMeters: climbMeters,
+            heartRate: workout.resolvedAverageHeartRate,
+            paceText: paceText,
+            heartRateText: heartText
+        )
+        return kinds.map { kind in
+            let value: String
+            switch kind {
+            case .distance:
+                value = Format.kilometers(workout.distanceMeters)
+            case .pace:
+                value = paceText
+            case .time:
+                value = Format.clock(workout.trainingDuration)
+            case .energy:
+                value = String(Int(workout.energyKilocalories.rounded()))
+            case .climb:
+                value = String(Int(climbMeters.rounded()))
+            case .heartRate:
+                value = heartText
+            }
+            return DetailCustomShareMetric(kind: kind, value: value, unit: kind.overlayUnit)
+        }
     }
 
     @MainActor
