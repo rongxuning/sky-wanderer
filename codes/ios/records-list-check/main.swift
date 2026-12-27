@@ -704,6 +704,38 @@ check(
     "the selected-point callout uses the wider edge inset"
 )
 guard
+    let compareCardStart = overviewViews.range(of: "struct AnalysisPerformanceCard"),
+    let compareCardEnd = overviewViews.range(of: "struct AnalysisLoadCard")
+else {
+    check(false, "关键指标对比 stays in AnalysisDashboardViews")
+    print("records-list-check: \(failures.count) failed")
+    for failure in failures { print("FAIL \(failure)") }
+    exit(1)
+}
+let compareCard = String(overviewViews[compareCardStart.lowerBound..<compareCardEnd.lowerBound])
+check(
+    compareCard.contains("colorsByDirection: true"),
+    "关键指标对比 colors a drop green and a rise red"
+)
+guard
+    let deltaLabelStart = overviewViews.range(of: "struct AnalysisDeltaLabel"),
+    let deltaLabelEnd = overviewViews.range(of: "struct AnalysisOverviewRow")
+else {
+    check(false, "AnalysisDeltaLabel stays in AnalysisDashboardViews")
+    print("records-list-check: \(failures.count) failed")
+    for failure in failures { print("FAIL \(failure)") }
+    exit(1)
+}
+let deltaLabel = String(overviewViews[deltaLabelStart.lowerBound..<deltaLabelEnd.lowerBound])
+check(
+    deltaLabel.contains("percent < 0") && deltaLabel.contains("SkyTheme.Color.success"),
+    "a falling compare value uses green"
+)
+check(
+    deltaLabel.contains("percent > 0") && deltaLabel.contains("SkyTheme.Color.danger"),
+    "a rising compare value uses red"
+)
+guard
     let zoneBarsStart = overviewViews.range(of: "private var zoneBars"),
     let zoneBarsEnd = overviewViews.range(of: "struct AnalysisLoadCard")
 else {
@@ -1075,6 +1107,34 @@ check(!RecordMetricHelp.loadBody.contains("190"), "load help does not freeze 190
 check(RecordMetricHelp.scoreBody.contains("不展示"), "score help says a zero composite is omitted")
 check(RecordMetricHelp.scoreBody.contains("这一次"), "score help describes this workout, not a period")
 check(RecordMetricHelp.missing.contains("不是 0"), "missing values are not zero")
+check(AnalysisLoadHelp.acuteTitle == "急性负荷", "acute help keeps the card label")
+check(AnalysisLoadHelp.chronicTitle == "慢性负荷", "chronic help keeps the card label")
+check(AnalysisLoadHelp.acuteBody.contains("7"), "acute help names the 7-day window")
+check(AnalysisLoadHelp.chronicBody.contains("42"), "chronic help names the 42-day window")
+check(AnalysisLoadHelp.acuteBody.contains("指数加权"), "acute help names the existing average")
+check(AnalysisLoadHelp.chronicBody.contains("指数加权"), "chronic help names the existing average")
+check(AnalysisLoadHelp.acuteBody.contains("Edwards TRIMP"), "acute help names the session load")
+check(AnalysisLoadHelp.chronicBody.contains("Edwards TRIMP"), "chronic help names the session load")
+check(!AnalysisLoadHelp.acuteBody.contains("AU"), "acute help does not call the load AU")
+check(!AnalysisLoadHelp.chronicBody.contains("AU"), "chronic help does not call the load AU")
+let loadCardViews = try String(
+    contentsOfFile: "codes/ios/sky-wanderer/AnalysisDashboardViews.swift",
+    encoding: .utf8
+)
+guard
+    let loadCardStart = loadCardViews.range(of: "struct AnalysisLoadCard"),
+    let loadCardEnd = loadCardViews.range(of: "struct AnalysisRecordsCard")
+else {
+    check(false, "训练负荷与恢复 stays in AnalysisDashboardViews")
+    print("records-list-check: \(failures.count) failed")
+    for failure in failures { print("FAIL \(failure)") }
+    exit(1)
+}
+let loadCard = String(loadCardViews[loadCardStart.lowerBound..<loadCardEnd.lowerBound])
+check(loadCard.contains("questionmark.circle"), "急性负荷 and 慢性负荷 show a question mark")
+check(loadCard.contains("AnalysisLoadHelp.acuteTitle"), "the acute question mark opens the acute explanation")
+check(loadCard.contains("AnalysisLoadHelp.chronicTitle"), "the chronic question mark opens the chronic explanation")
+check(loadCard.contains("AnalysisLoadHelpSheet"), "the load card presents the explanation sheet")
 
 check(
     SportKind.allCases.map(\.title) == [
