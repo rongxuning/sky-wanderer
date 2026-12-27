@@ -91,7 +91,7 @@ enum RecordListCardLayout {
     static let analysisOverviewIconSize = 11.0
     /// Laid-out icon box. One point wider than the symbol so every glyph shares one slot.
     static let analysisOverviewIconFrame = analysisOverviewIconSize + 1
-    static let analysisOverviewIconGap = 3.0
+    static let analysisOverviewIconGap = 2.0
     /// Value text starts after the shared icon slot and the shared icon gap.
     static let analysisOverviewValueLeading = analysisOverviewIconFrame + analysisOverviewIconGap
     /// Caption sits on the cell’s left edge, under the icon row.
