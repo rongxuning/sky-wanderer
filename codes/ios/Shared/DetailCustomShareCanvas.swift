@@ -70,6 +70,16 @@ enum DetailCustomShareCanvas {
         return DetailCustomShareSize(width: fittedWidth, height: canvasHeight)
     }
 
+    /// Overlay size on the export plate relative to the 390pt reference canvas.
+    /// A capped long screenshot shrinks the plate, so chips and stickers shrink with it.
+    static func overlayScale(
+        canvasWidth: DetailShareLength,
+        referenceWidth: DetailShareLength = exportWidth
+    ) -> DetailShareLength {
+        guard canvasWidth > 1, referenceWidth > 1 else { return 1 }
+        return canvasWidth / referenceWidth
+    }
+
     /// Largest rect that keeps the whole image inside `canvas`, centered.
     /// Matching aspects fill the canvas. A mismatch letterboxes; nothing is cropped.
     static func fitRect(

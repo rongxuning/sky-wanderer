@@ -252,12 +252,20 @@ enum DetailShareImage {
         var normalizedCenter: CGPoint
     }
 
-    /// Full photo with each selected metric at its own normalized center.
+    /// Map or bare track pasted onto the custom photo.
+    struct CustomStickerStamp {
+        var image: UIImage
+        var normalizedCenter: CGPoint
+        var pointSize: CGSize
+    }
+
+    /// Full photo with each selected metric, and optional map / track, at its own center.
     @MainActor
     static func assembleCustom(
         photo: UIImage,
         metrics: [CustomMetricStamp],
-        color: DetailCustomShareColor
+        color: DetailCustomShareColor,
+        stickers: [CustomStickerStamp] = []
     ) -> UIImage? {
         let upright = uprightPhoto(photo)
         let canvas = DetailCustomShareCanvas.size(
@@ -290,20 +298,76 @@ enum DetailShareImage {
         format.scale = scale
         format.opaque = true
         let renderer = UIGraphicsImageRenderer(size: size, format: format)
+        let overlayScale = DetailCustomShareCanvas.overlayScale(canvasWidth: size.width)
         return renderer.image { _ in
             let bounds = CGRect(origin: .zero, size: size)
             UIColor.black.setFill()
             UIBezierPath(rect: bounds).fill()
             let fitted = aspectFitRect(for: upright.size, in: bounds.size)
             upright.draw(in: fitted)
-            for item in overlays {
+            for sticker in stickers {
+                let drawn = CGSize(
+                    width: sticker.pointSize.width * overlayScale,
+                    height: sticker.pointSize.height * overlayScale
+                )
                 let origin = customOverlayOrigin(
-                    center: CGPoint(x: item.center.x * size.width, y: item.center.y * size.height),
-                    overlaySize: item.image.size,
+                    center: CGPoint(
+                        x: sticker.normalizedCenter.x * size.width,
+                        y: sticker.normalizedCenter.y * size.height
+                    ),
+                    overlaySize: drawn,
                     canvas: size
                 )
-                item.image.draw(in: CGRect(origin: origin, size: item.image.size))
+                sticker.image.draw(in: CGRect(origin: origin, size: drawn))
             }
+            for item in overlays {
+                let drawn = CGSize(
+                    width: item.image.size.width * overlayScale,
+                    height: item.image.size.height * overlayScale
+                )
+                let origin = customOverlayOrigin(
+                    center: CGPoint(x: item.center.x * size.width, y: item.center.y * size.height),
+                    overlaySize: drawn,
+                    canvas: size
+                )
+                item.image.draw(in: CGRect(origin: origin, size: drawn))
+            }
+        }
+    }
+
+    /// Map plate for the custom photo. Same basemap and track as the detail share.
+    @MainActor
+    static func customMapImage(route: [GeoPoint], side: CGFloat) async -> UIImage? {
+        await mapImage(route: route, size: CGSize(width: side, height: side), overlap: 0)
+    }
+
+    /// Bare track on a transparent plate, using the share ink color.
+    @MainActor
+    static func customTrackImage(route: [GeoPoint], side: CGFloat, color: UIColor) -> UIImage? {
+        guard route.count >= 2, side > 1 else { return nil }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = currentScale
+        format.opaque = false
+        let size = CGSize(width: side, height: side)
+        let spots = DetailCustomShareTrackPath.projected(
+            latitudes: route.map(\.latitude),
+            longitudes: route.map(\.longitude),
+            width: side,
+            height: side,
+            inset: 8
+        )
+        guard spots.count >= 2 else { return nil }
+        return UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            let path = UIBezierPath()
+            path.move(to: CGPoint(x: spots[0].x, y: spots[0].y))
+            for spot in spots.dropFirst() {
+                path.addLine(to: CGPoint(x: spot.x, y: spot.y))
+            }
+            path.lineCapStyle = .round
+            path.lineJoinStyle = .round
+            path.lineWidth = 4
+            color.setStroke()
+            path.stroke()
         }
     }
 
@@ -935,7 +999,6 @@ struct DetailShareKindDiagram: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 4)
-        .background(Color.black.opacity(0.28), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
     }
 }
 
@@ -959,6 +1022,7 @@ private struct CustomChipSizeKey: PreferenceKey {
 /// Preview / edit custom share: toggle metrics, drag each one, pick color.
 struct DetailCustomShareEditor: View {
     var metrics: [DetailCustomShareMetric]
+    var route: [GeoPoint]
     var onSave: (UIImage) -> Void
     var onCancel: () -> Void
 
@@ -970,22 +1034,36 @@ struct DetailCustomShareEditor: View {
     @State private var dragStartCenter = CGPoint(x: 0.5, y: 0.82)
     @State private var chipSizes: [String: CGSize] = [:]
     @State private var dragging: DetailCustomShareMetricKind?
+    @State private var draggingSticker: CustomShareSticker?
     @State private var hasDragged = false
     @State private var previewCanvas = CGSize.zero
     @State private var verticalGuide: CGFloat?
     @State private var horizontalGuide: CGFloat?
     @State private var saving = false
     @State private var errorMessage: String?
+    @State private var showMap = false
+    @State private var showTrack = false
+    @State private var mapCenter = CGPoint(
+        x: DetailCustomShareSticker.defaultMapCenter.x,
+        y: DetailCustomShareSticker.defaultMapCenter.y
+    )
+    @State private var trackCenter = CGPoint(
+        x: DetailCustomShareSticker.defaultTrackCenter.x,
+        y: DetailCustomShareSticker.defaultTrackCenter.y
+    )
+    @State private var mapImage: UIImage?
 
     private let upright: UIImage
 
     init(
         photo: UIImage,
         metrics: [DetailCustomShareMetric],
+        route: [GeoPoint] = [],
         onSave: @escaping (UIImage) -> Void,
         onCancel: @escaping () -> Void
     ) {
         self.metrics = metrics
+        self.route = route
         self.onSave = onSave
         self.onCancel = onCancel
         upright = DetailShareImage.uprightPhoto(photo)
@@ -1002,6 +1080,13 @@ struct DetailCustomShareEditor: View {
                 sizes: [:]
             )
         )
+    }
+
+    private var hasTrack: Bool { route.count >= 2 }
+
+    private enum CustomShareSticker: Equatable {
+        case map
+        case track
     }
 
     var body: some View {
@@ -1081,6 +1166,35 @@ struct DetailCustomShareEditor: View {
                         .frame(width: canvas.width, height: 1)
                         .position(x: canvas.width / 2, y: horizontalGuide)
                 }
+                if showMap, let mapImage {
+                    sticker(
+                        Image(uiImage: mapImage)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(
+                                width: mapSide(canvas),
+                                height: mapSide(canvas)
+                            )
+                            .clipped(),
+                        size: CGSize(width: mapSide(canvas), height: mapSide(canvas)),
+                        center: mapCenter,
+                        canvas: canvas,
+                        sticker: .map
+                    )
+                }
+                if showTrack {
+                    sticker(
+                        DetailCustomShareTrackMark(
+                            route: route,
+                            color: color.swatch,
+                            side: trackSide(canvas)
+                        ),
+                        size: CGSize(width: trackSide(canvas), height: trackSide(canvas)),
+                        center: trackCenter,
+                        canvas: canvas,
+                        sticker: .track
+                    )
+                }
                 ForEach(selectedMetrics) { metric in
                     chip(metric, canvas: canvas)
                 }
@@ -1105,8 +1219,29 @@ struct DetailCustomShareEditor: View {
                     applyLayout(layout)
                 }
             }
+            .task(id: showMap) {
+                await loadMapIfNeeded(canvas: canvas)
+            }
         }
-        .accessibilityLabel("预览图，拖动数据可调整位置")
+        .accessibilityLabel("预览图，拖动数据和贴图可调整位置")
+    }
+
+    private func mapSide(_ canvas: CGSize) -> CGFloat {
+        DetailCustomShareSticker.mapSize(canvasWidth: canvas.width).width
+    }
+
+    private func trackSide(_ canvas: CGSize) -> CGFloat {
+        DetailCustomShareSticker.trackSize(canvasWidth: canvas.width).width
+    }
+
+    @MainActor
+    private func loadMapIfNeeded(canvas: CGSize) async {
+        guard showMap, hasTrack else {
+            mapImage = nil
+            return
+        }
+        let side = max(mapSide(canvas), DetailCustomShareSticker.minSide)
+        mapImage = await DetailShareImage.customMapImage(route: route, side: side)
     }
 
     private func chip(_ metric: DetailCustomShareMetric, canvas: CGSize) -> some View {
@@ -1136,6 +1271,7 @@ struct DetailCustomShareEditor: View {
                 .onChanged { value in
                     if dragging != metric.kind {
                         dragging = metric.kind
+                        draggingSticker = nil
                         hasDragged = true
                         dragStartCenter = center
                     }
@@ -1143,18 +1279,7 @@ struct DetailCustomShareEditor: View {
                         x: dragStartCenter.x * canvas.width + value.translation.width,
                         y: dragStartCenter.y * canvas.height + value.translation.height
                     )
-                    let others = selectedMetrics.compactMap { other -> DetailCustomShareSnap.Item? in
-                        guard other.kind != metric.kind else { return nil }
-                        let otherCenter = normalizedCenters[other.kind] ?? CGPoint(x: 0.5, y: 0.82)
-                        let otherSize = chipSizes[other.id] ?? .zero
-                        return DetailCustomShareSnap.Item(
-                            center: DetailCustomSharePoint(
-                                x: otherCenter.x * canvas.width,
-                                y: otherCenter.y * canvas.height
-                            ),
-                            size: DetailCustomShareSize(width: otherSize.width, height: otherSize.height)
-                        )
-                    }
+                    let others = snapItems(canvas: canvas, excludingMetric: metric.kind, excludingSticker: nil)
                     let snapped = DetailCustomShareSnap.snap(
                         proposedCenter: DetailCustomSharePoint(x: proposed.x, y: proposed.y),
                         movingSize: DetailCustomShareSize(width: size.width, height: size.height),
@@ -1204,9 +1329,9 @@ struct DetailCustomShareEditor: View {
                     }
                 }
             }
-            VStack(alignment: .leading, spacing: SkyTheme.Spacing.related) {
+            HStack(alignment: .center, spacing: SkyTheme.Spacing.related) {
                 Text("排列")
-                    .font(SkyTheme.Font.subheadline)
+                    .font(SkyTheme.Font.caption)
                     .fontWeight(.semibold)
                     .foregroundStyle(SkyTheme.Color.ink)
                 HStack(spacing: 0) {
@@ -1217,11 +1342,11 @@ struct DetailCustomShareEditor: View {
                             applyLayout(option)
                         } label: {
                             Text(option.title)
-                                .font(SkyTheme.Font.subheadline)
+                                .font(SkyTheme.Font.caption)
                                 .fontWeight(.semibold)
                                 .foregroundStyle(layout == option ? SkyTheme.Color.ink : SkyTheme.Color.secondary)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 8)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 4)
                                 .background(
                                     layout == option ? SkyTheme.Color.card : Color.clear,
                                     in: Capsule()
@@ -1235,6 +1360,15 @@ struct DetailCustomShareEditor: View {
                 .padding(2)
                 .background(SkyTheme.Color.card.opacity(0.7), in: Capsule())
                 .background(SkyTheme.Color.grouped, in: Capsule())
+                Spacer(minLength: 8)
+                if hasTrack {
+                    compactToggle("地图", on: showMap) {
+                        showMap.toggle()
+                    }
+                    compactToggle("轨迹", on: showTrack) {
+                        showTrack.toggle()
+                    }
+                }
             }
             if !metrics.isEmpty {
                 VStack(alignment: .leading, spacing: SkyTheme.Spacing.related) {
@@ -1333,9 +1467,130 @@ struct DetailCustomShareEditor: View {
         return result
     }
 
+    private func compactToggle(_ title: String, on: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(SkyTheme.Font.caption)
+                .fontWeight(.semibold)
+                .foregroundStyle(on ? SkyTheme.Color.onPrimary : SkyTheme.Color.ink)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(on ? SkyTheme.Color.ink : SkyTheme.Color.card, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    private func sticker<Content: View>(
+        _ content: Content,
+        size: CGSize,
+        center: CGPoint,
+        canvas: CGSize,
+        sticker: CustomShareSticker
+    ) -> some View {
+        let origin = DetailShareImage.customOverlayOrigin(
+            center: CGPoint(x: center.x * canvas.width, y: center.y * canvas.height),
+            overlaySize: size,
+            canvas: canvas
+        )
+        return content
+            .frame(width: size.width, height: size.height)
+            .position(
+                x: origin.x + size.width / 2,
+                y: origin.y + size.height / 2
+            )
+            .highPriorityGesture(
+                DragGesture()
+                    .onChanged { value in
+                        if draggingSticker != sticker {
+                            draggingSticker = sticker
+                            dragging = nil
+                            hasDragged = true
+                            dragStartCenter = center
+                        }
+                        let proposed = CGPoint(
+                            x: dragStartCenter.x * canvas.width + value.translation.width,
+                            y: dragStartCenter.y * canvas.height + value.translation.height
+                        )
+                        let snapped = DetailCustomShareSnap.snap(
+                            proposedCenter: DetailCustomSharePoint(x: proposed.x, y: proposed.y),
+                            movingSize: DetailCustomShareSize(width: size.width, height: size.height),
+                            others: snapItems(canvas: canvas, excludingMetric: nil, excludingSticker: sticker),
+                            canvas: DetailCustomShareSize(width: canvas.width, height: canvas.height)
+                        )
+                        verticalGuide = snapped.verticalGuide
+                        horizontalGuide = snapped.horizontalGuide
+                        let next = CGPoint(
+                            x: snapped.center.x / max(canvas.width, 1),
+                            y: snapped.center.y / max(canvas.height, 1)
+                        )
+                        switch sticker {
+                        case .map: mapCenter = next
+                        case .track: trackCenter = next
+                        }
+                    }
+                    .onEnded { _ in
+                        draggingSticker = nil
+                        verticalGuide = nil
+                        horizontalGuide = nil
+                    }
+            )
+            .accessibilityLabel(sticker == .map ? "地图" : "轨迹")
+    }
+
+    private func snapItems(
+        canvas: CGSize,
+        excludingMetric: DetailCustomShareMetricKind?,
+        excludingSticker: CustomShareSticker?
+    ) -> [DetailCustomShareSnap.Item] {
+        var items = selectedMetrics.compactMap { other -> DetailCustomShareSnap.Item? in
+            guard other.kind != excludingMetric else { return nil }
+            let otherCenter = normalizedCenters[other.kind] ?? CGPoint(x: 0.5, y: 0.82)
+            let otherSize = chipSizes[other.id] ?? .zero
+            return DetailCustomShareSnap.Item(
+                center: DetailCustomSharePoint(
+                    x: otherCenter.x * canvas.width,
+                    y: otherCenter.y * canvas.height
+                ),
+                size: DetailCustomShareSize(width: otherSize.width, height: otherSize.height)
+            )
+        }
+        if showMap, excludingSticker != .map {
+            let side = mapSide(canvas)
+            items.append(
+                DetailCustomShareSnap.Item(
+                    center: DetailCustomSharePoint(
+                        x: mapCenter.x * canvas.width,
+                        y: mapCenter.y * canvas.height
+                    ),
+                    size: DetailCustomShareSize(width: side, height: side)
+                )
+            )
+        }
+        if showTrack, excludingSticker != .track {
+            let side = trackSide(canvas)
+            items.append(
+                DetailCustomShareSnap.Item(
+                    center: DetailCustomSharePoint(
+                        x: trackCenter.x * canvas.width,
+                        y: trackCenter.y * canvas.height
+                    ),
+                    size: DetailCustomShareSize(width: side, height: side)
+                )
+            )
+        }
+        return items
+    }
+
     private func save() {
         guard !saving else { return }
         saving = true
+        Task { await finishSave() }
+    }
+
+    @MainActor
+    private func finishSave() async {
         let stamps = selectedMetrics.map { metric in
             DetailShareImage.CustomMetricStamp(
                 value: metric.value,
@@ -1343,10 +1598,50 @@ struct DetailCustomShareEditor: View {
                 normalizedCenter: normalizedCenters[metric.kind] ?? CGPoint(x: 0.5, y: 0.82)
             )
         }
+        var stickers: [DetailShareImage.CustomStickerStamp] = []
+        if showMap, hasTrack {
+            let side = DetailCustomShareSticker.mapSize(
+                canvasWidth: DetailCustomShareCanvas.exportWidth
+            ).width
+            guard let image = await DetailShareImage.customMapImage(route: route, side: side) else {
+                saving = false
+                errorMessage = "图片没有生成"
+                return
+            }
+            stickers.append(
+                DetailShareImage.CustomStickerStamp(
+                    image: image,
+                    normalizedCenter: mapCenter,
+                    pointSize: CGSize(width: side, height: side)
+                )
+            )
+        }
+        if showTrack, hasTrack {
+            let side = DetailCustomShareSticker.trackSize(
+                canvasWidth: DetailCustomShareCanvas.exportWidth
+            ).width
+            guard let image = DetailShareImage.customTrackImage(
+                route: route,
+                side: side,
+                color: UIColor(color.swatch)
+            ) else {
+                saving = false
+                errorMessage = "图片没有生成"
+                return
+            }
+            stickers.append(
+                DetailShareImage.CustomStickerStamp(
+                    image: image,
+                    normalizedCenter: trackCenter,
+                    pointSize: CGSize(width: side, height: side)
+                )
+            )
+        }
         guard let image = DetailShareImage.assembleCustom(
             photo: upright,
             metrics: stamps,
-            color: color
+            color: color,
+            stickers: stickers
         ) else {
             saving = false
             errorMessage = "图片没有生成"
@@ -1375,8 +1670,38 @@ struct DetailCustomShareMetricChip: View {
                 .font(SkyTheme.Font.caption)
                 .foregroundStyle(color.opacity(0.82))
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(Color.black.opacity(0.28), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .padding(.horizontal, 4)
+        .padding(.vertical, 2)
+    }
+}
+
+/// Bare workout track for the custom photo. No plate behind the line.
+struct DetailCustomShareTrackMark: View {
+    var route: [GeoPoint]
+    var color: Color
+    var side: CGFloat
+
+    var body: some View {
+        let spots = DetailCustomShareTrackPath.projected(
+            latitudes: route.map(\.latitude),
+            longitudes: route.map(\.longitude),
+            width: side,
+            height: side,
+            inset: 8
+        )
+        Canvas { context, _ in
+            guard spots.count >= 2 else { return }
+            var path = Path()
+            path.move(to: CGPoint(x: spots[0].x, y: spots[0].y))
+            for spot in spots.dropFirst() {
+                path.addLine(to: CGPoint(x: spot.x, y: spot.y))
+            }
+            context.stroke(
+                path,
+                with: .color(color),
+                style: StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round)
+            )
+        }
+        .frame(width: side, height: side)
     }
 }

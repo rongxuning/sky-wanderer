@@ -2,6 +2,7 @@ import Foundation
 
 // swiftc -swift-version 5 codes/ios/Shared/DetailShareLayout.swift \
 //   codes/ios/Shared/DetailCustomShareCanvas.swift \
+//   codes/ios/Shared/DetailCustomShareTrack.swift \
 //   codes/ios/custom-share-canvas-check/main.swift \
 //   -o /tmp/custom-share-canvas-check && /tmp/custom-share-canvas-check
 
@@ -40,6 +41,16 @@ let tall = DetailCustomShareCanvas.size(photoWidth: 1000, photoHeight: 20_000, w
 near(tall.height, DetailCustomShareCanvas.maxCanvasEdge, "a long screenshot caps the export long edge")
 check(tall.width < 390, "capping a long screenshot shrinks width with height so the photo still fits")
 near(tall.width / tall.height, 1000 / 20_000, "a capped canvas keeps the photo aspect")
+near(
+    DetailCustomShareCanvas.overlayScale(canvasWidth: 390),
+    1,
+    "a normal export keeps overlay size"
+)
+near(
+    DetailCustomShareCanvas.overlayScale(canvasWidth: tall.width),
+    tall.width / 390,
+    "a capped export shrinks overlays with the plate"
+)
 
 let matched = DetailCustomShareCanvas.fitRect(
     imageWidth: 3000,
@@ -246,6 +257,34 @@ check(sparse == [.time], "missing readings are not offered")
 check(
     DetailCustomShareMetricKind.energy.chipTitle == "消耗",
     "the energy chip uses 消耗"
+)
+
+let projected = DetailCustomShareTrackPath.projected(
+    latitudes: [31.2, 31.21, 31.205],
+    longitudes: [121.5, 121.5, 121.51],
+    width: 120,
+    height: 120,
+    inset: 8
+)
+check(projected.count == 3, "a three-point track projects one spot per fix")
+check(
+    projected.allSatisfy { $0.x >= 8 - 0.001 && $0.x <= 112 + 0.001 && $0.y >= 8 - 0.001 && $0.y <= 112 + 0.001 },
+    "projected track stays inside the sticker inset"
+)
+near(
+    DetailCustomShareSticker.mapSize(canvasWidth: 390).width,
+    390 * 0.42,
+    "the map sticker is 42% of the canvas width"
+)
+check(
+    DetailCustomShareTrackPath.projected(
+        latitudes: [31.2],
+        longitudes: [121.5],
+        width: 120,
+        height: 120,
+        inset: 8
+    ).isEmpty,
+    "a single fix does not draw a track"
 )
 
 if failures.isEmpty {

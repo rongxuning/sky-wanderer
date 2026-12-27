@@ -280,6 +280,7 @@ struct WorkoutDetailView: View {
             DetailCustomShareEditor(
                 photo: photo,
                 metrics: customShareMetrics(workout),
+                route: app.routePoints(for: workout),
                 onSave: { image in
                     showCustomEditor = false
                     customEditorPhoto = nil
