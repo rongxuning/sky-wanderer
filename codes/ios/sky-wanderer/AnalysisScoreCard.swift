@@ -28,7 +28,7 @@ private struct AnalysisPeriodSwitcher: View {
             }
         }
         .padding(2)
-        .background(SkyTheme.Color.card, in: Capsule())
+        .background(SkyTheme.Color.grouped, in: Capsule())
         .accessibilityElement(children: .contain)
         .accessibilityLabel("时间范围")
     }
@@ -269,7 +269,7 @@ struct AnalysisBoard: View {
         }
         .padding(.horizontal, SkyTheme.Spacing.screenInset)
         .padding(.vertical, 8)
-        .background(SkyTheme.Color.grouped)
+        .background(SkyTheme.Color.card)
         .zIndex(1)
     }
 
