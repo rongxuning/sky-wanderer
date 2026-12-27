@@ -505,6 +505,10 @@ check(
     RecordListCardLayout.analysisOverviewIconFrame == RecordListCardLayout.analysisOverviewIconSize + 1,
     "overview icon frame is the laid-out width reserved beside the value"
 )
+check(
+    RecordListCardLayout.analysisOverviewIconGap == 2,
+    "overview icons sit 2pt from the value"
+)
 check(RecordListCardLayout.analysisOverviewUnitFont == 9, "overview units stay the 9pt 平均心率 unit")
 check(RecordListCardLayout.analysisOverviewTitleFont == 10, "overview captions stay the 10pt 平均心率 caption")
 check(
