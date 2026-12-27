@@ -730,29 +730,33 @@ struct AnalysisPerformanceCard: View {
     }
 
     private var zoneBars: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: SkyTheme.Spacing.related) {
             Text("心率区间")
                 .font(SkyTheme.Font.caption)
                 .foregroundStyle(SkyTheme.Color.secondary)
             ForEach(Array(report.zoneShares.enumerated()), id: \.offset) { index, share in
-                HStack(spacing: 8) {
-                    Text(share.name)
-                        .font(.system(size: 11))
-                        .foregroundStyle(SkyTheme.Color.secondary)
-                        .frame(width: 64, alignment: .leading)
-                    GeometryReader { geo in
-                        Capsule()
-                            .fill(SkyTheme.Color.Zone.marks(forZoneCount: report.zoneShares.count)[min(index, 6)])
-                            .frame(width: max(4, geo.size.width * share.fraction))
-                    }
-                    .frame(height: 6)
-                    Text("\(Int((share.fraction * 100).rounded()))%")
-                        .font(.system(size: 11, weight: .semibold))
-                        .monospacedDigit()
-                        .frame(width: 36, alignment: .trailing)
-                }
+                ZoneShareRow(
+                    name: share.name,
+                    range: share.range,
+                    seconds: share.seconds,
+                    fraction: share.fraction,
+                    mark: zoneMark(index),
+                    label: zoneLabel(index)
+                )
             }
         }
+    }
+
+    private func zoneMark(_ index: Int) -> Color {
+        let colors = SkyTheme.Color.Zone.marks(forZoneCount: report.zoneShares.count)
+        guard colors.indices.contains(index) else { return SkyTheme.Color.Zone.base }
+        return colors[index]
+    }
+
+    private func zoneLabel(_ index: Int) -> Color {
+        let colors = SkyTheme.Color.Zone.Label.marks(forZoneCount: report.zoneShares.count)
+        guard colors.indices.contains(index) else { return SkyTheme.Color.Zone.Label.base }
+        return colors[index]
     }
 }
 
