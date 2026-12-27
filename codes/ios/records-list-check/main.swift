@@ -152,27 +152,18 @@ let cardIndexes = rows.compactMap { row -> Int? in
     return nil
 }
 
+check(headers == ["2026年10月", "2025年12月"], "in-list headers start at the second month")
 check(
-    headers == ["2026年11月", "2026年10月", "2025年12月"],
-    "every month, including the newest, has an in-list header"
-)
-check(
-    rows.contains(.monthHeader("2026年11月")),
-    "the newest month has an in-list header because the top bar shows today's date"
+    !rows.contains(.monthHeader("2026年11月")),
+    "the newest month has no in-list header"
 )
 check(cardIndexes == [0, 1, 2, 3, 4], "every workout stays in newest-first order")
 check(
-    rows.first == .monthHeader("2026年11月"),
-    "the list opens on the newest month label"
+    rows.first == .card(index: 0),
+    "the list opens on the newest card, not a repeated month label"
 )
 
-// Each month header sits immediately before that month's first card, and nowhere else.
-let novemberHeader = rows.firstIndex(of: .monthHeader("2026年11月"))
-let novemberCard = rows.firstIndex(of: .card(index: 0))
-check(
-    novemberHeader != nil && novemberCard != nil && novemberHeader! + 1 == novemberCard!,
-    "the newest month label is directly above its first card"
-)
+// The October header sits immediately before October's first card, and nowhere else.
 let octoberHeader = rows.firstIndex(of: .monthHeader("2026年10月"))
 let octoberCard = rows.firstIndex(of: .card(index: 2))
 check(octoberHeader != nil && octoberCard != nil && octoberHeader! + 1 == octoberCard!, "the October label is directly above its first card")
@@ -194,8 +185,8 @@ check(
     RecordFeedList.rows(spans: oneMonth).compactMap { row -> String? in
         if case .monthHeader(let title) = row { return title }
         return nil
-    } == ["2026年11月"],
-    "a single month still has its in-list header"
+    }.isEmpty,
+    "a single month has no in-list header"
 )
 check(RecordFeedList.rows(spans: []).isEmpty, "no workouts produce no rows")
 
@@ -501,18 +492,41 @@ check(
     "a half-width sport card stacks the legend under the donut"
 )
 check(
-    RecordListCardLayout.analysisMixLegendFitsBesideDonut(cardWidth: 320),
-    "a full-width sport card keeps the legend beside the donut"
+    !RecordListCardLayout.analysisMixLegendFitsBesideDonut(cardWidth: 320),
+    "a 320pt sport card stacks the legend under the donut so 次数, 消耗, and 时长 fit"
 )
 check(
     RecordListCardLayout.analysisMixLegendFitsBesideDonut(cardWidth: 375),
     "运动结构 on its own row keeps the legend beside the donut"
+)
+let trendChartWidth = 375 - RecordListCardLayout.analysisModuleContentInset * 2
+check(
+    RecordListCardLayout.analysisTrendChartWidth(boardWidth: trendChartWidth, pointCount: 7) == trendChartWidth,
+    "a week trend stays as wide as the card, so the last day does not need a swipe"
+)
+check(
+    RecordListCardLayout.analysisTrendLastLabelTrailing(chartWidth: trendChartWidth)
+        <= trendChartWidth + 0.01,
+    "the last week label stays inside the chart, got \(RecordListCardLayout.analysisTrendLastLabelTrailing(chartWidth: trendChartWidth)) > \(trendChartWidth)"
+)
+check(
+    RecordListCardLayout.analysisTrendPlotTrailing
+        >= RecordListCardLayout.analysisTrendWeekLabelWidth / 2,
+    "the plot leaves room for half of the last week label"
+)
+check(
+    RecordListCardLayout.analysisTrendCalloutInset >= 36,
+    "the selected-point callout keeps at least 36pt from the chart edge"
 )
 check(RecordListCardLayout.analysisOverviewValueFont == 15, "overview values start from the 15pt 平均心率 figure")
 check(RecordListCardLayout.analysisOverviewIconSize == 11, "overview icons stay the 11pt 平均心率 icon")
 check(
     RecordListCardLayout.analysisOverviewIconFrame == RecordListCardLayout.analysisOverviewIconSize + 1,
     "overview icon frame is the laid-out width reserved beside the value"
+)
+check(
+    RecordListCardLayout.analysisOverviewIconGap == 2,
+    "overview icons sit 2pt from the value"
 )
 check(RecordListCardLayout.analysisOverviewUnitFont == 9, "overview units stay the 9pt 平均心率 unit")
 check(RecordListCardLayout.analysisOverviewTitleFont == 10, "overview captions stay the 10pt 平均心率 caption")
@@ -634,6 +648,62 @@ check(overviewCell.contains("samples:"), "overview value size follows the values
 check(!overviewCell.contains("minimumScaleFactor"), "overview values do not scale cell by cell")
 check(overviewCell.contains("Grid(") || overviewCell.contains("LazyVGrid("), "overview metrics stay in a grid")
 guard
+    let mixLegendStart = overviewViews.range(of: "private var legend"),
+    let mixLegendEnd = overviewViews.range(of: "struct AnalysisDonutChart")
+else {
+    check(false, "运动结构 legend stays in AnalysisDashboardViews")
+    print("records-list-check: \(failures.count) failed")
+    for failure in failures { print("FAIL \(failure)") }
+    exit(1)
+}
+let mixLegend = String(overviewViews[mixLegendStart.lowerBound..<mixLegendEnd.lowerBound])
+check(mixLegend.contains("slice.count"), "运动结构 legend shows each type's session count")
+check(mixLegend.contains("energyKilocalories"), "运动结构 legend shows each type's calories")
+check(mixLegend.contains("durationSeconds"), "运动结构 legend shows each type's duration")
+check(
+    mixLegend.range(of: "slice.count")!.lowerBound < mixLegend.range(of: "slice.share")!.lowerBound,
+    "session count sits before the share"
+)
+check(
+    mixLegend.range(of: "energyKilocalories")!.lowerBound < mixLegend.range(of: "slice.share")!.lowerBound,
+    "calories sit before the share"
+)
+check(
+    mixLegend.range(of: "durationSeconds")!.lowerBound < mixLegend.range(of: "slice.share")!.lowerBound,
+    "duration sits before the share"
+)
+check(
+    mixLegend.range(of: "slice.count")!.lowerBound < mixLegend.range(of: "energyKilocalories")!.lowerBound
+        && mixLegend.range(of: "energyKilocalories")!.lowerBound < mixLegend.range(of: "durationSeconds")!.lowerBound,
+    "运动结构 columns run 次数, 消耗, then 时长"
+)
+check(
+    mixLegend.contains("lineLimit(1)") && mixLegend.contains("minimumScaleFactor"),
+    "运动结构 次数, 消耗, and 时长 stay on one line when totals grow"
+)
+guard
+    let trendChartStart = overviewViews.range(of: "struct AnalysisLineChart"),
+    let trendChartEnd = overviewViews.range(of: "struct AnalysisSportMixCard")
+else {
+    check(false, "AnalysisLineChart stays in AnalysisDashboardViews")
+    print("records-list-check: \(failures.count) failed")
+    for failure in failures { print("FAIL \(failure)") }
+    exit(1)
+}
+let trendChart = String(overviewViews[trendChartStart.lowerBound..<trendChartEnd.lowerBound])
+check(
+    trendChart.contains("analysisTrendPlotTrailing"),
+    "the trend plot uses the trailing inset that keeps the last date visible"
+)
+check(
+    !trendChart.contains("width: max(width - 36"),
+    "the trend plot does not keep the old 8pt right edge that clips the last date"
+)
+check(
+    trendChart.contains("analysisTrendCalloutInset"),
+    "the selected-point callout uses the wider edge inset"
+)
+guard
     let zoneBarsStart = overviewViews.range(of: "private var zoneBars"),
     let zoneBarsEnd = overviewViews.range(of: "struct AnalysisLoadCard")
 else {
@@ -667,6 +737,38 @@ check(
 check(
     !analysisBoardSource.contains("@State private var expandedCalendar = false"),
     "training calendar does not start collapsed"
+)
+guard
+    let periodHeaderStart = analysisBoardSource.range(of: "private var periodHeader"),
+    let periodHeaderEnd = analysisBoardSource.range(of: "private var periodPicker")
+else {
+    check(false, "periodHeader stays on the analysis board")
+    print("records-list-check: \(failures.count) failed")
+    for failure in failures { print("FAIL \(failure)") }
+    exit(1)
+}
+let periodHeader = String(analysisBoardSource[periodHeaderStart.lowerBound..<periodHeaderEnd.lowerBound])
+check(
+    periodHeader.contains(".background(SkyTheme.Color.card)"),
+    "analysis mode and date range sit on a white band"
+)
+check(
+    !periodHeader.contains(".background(SkyTheme.Color.grouped)"),
+    "analysis mode and date range do not sit on the grouped gray"
+)
+guard
+    let switcherStart = analysisBoardSource.range(of: "private struct AnalysisPeriodSwitcher"),
+    let switcherEnd = analysisBoardSource.range(of: "struct AnalysisBoard")
+else {
+    check(false, "AnalysisPeriodSwitcher stays above the analysis board")
+    print("records-list-check: \(failures.count) failed")
+    for failure in failures { print("FAIL \(failure)") }
+    exit(1)
+}
+let periodSwitcher = String(analysisBoardSource[switcherStart.lowerBound..<switcherEnd.lowerBound])
+check(
+    periodSwitcher.contains(".background(SkyTheme.Color.grouped, in: Capsule())"),
+    "the period switcher track stays visible on the white band"
 )
 let analysisBannerSource = try String(
     contentsOfFile: "codes/ios/sky-wanderer/AnalysisBannerBar.swift",
@@ -718,8 +820,16 @@ let recordFeedSource = try String(
     encoding: .utf8
 )
 check(
-    recordFeedSource.contains("BannerDateCluster"),
-    "records list top bar uses the same date cluster as analysis"
+    recordFeedSource.contains("RecordMonthTitle(title: displayedMonthTitle"),
+    "records list top bar shows the scrolling year-month"
+)
+check(
+    !recordFeedSource.contains("BannerDateCluster"),
+    "records list top bar does not show today's date, lunar day, or weather"
+)
+check(
+    recordFeedSource.contains("RecordMonthProbe"),
+    "records list still tracks the month of the card at the top while scrolling"
 )
 check(
     analysisBannerSource.contains("BannerDateText.solarLine")
@@ -730,10 +840,6 @@ check(
 check(
     analysisBannerSource.contains(".foregroundStyle(Color.black)"),
     "the shared date cluster uses black"
-)
-check(
-    !recordFeedSource.contains("RecordMonthTitle(title:"),
-    "records list top bar no longer shows the scrolling month title"
 )
 check(
     recordFeedSource.contains("已选"),

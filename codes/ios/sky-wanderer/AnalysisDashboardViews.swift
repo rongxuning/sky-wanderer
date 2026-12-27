@@ -311,9 +311,13 @@ struct AnalysisLineChart: View {
     var body: some View {
         let values = points.map(\.value) + previous.map(\.value)
         let top = integerAxis ? Self.integerAxisTop(values) : AnalysisDashboard.axisMaximum(values)
-        let slot: CGFloat = points.count > 8 ? 36 : 0
         return GeometryReader { geo in
-            let width = slot > 0 ? max(geo.size.width, CGFloat(points.count) * slot) : geo.size.width
+            let width = CGFloat(
+                RecordListCardLayout.analysisTrendChartWidth(
+                    boardWidth: Double(geo.size.width),
+                    pointCount: points.count
+                )
+            )
             ScrollView(.horizontal, showsIndicators: false) {
                 chartBody(width: width, height: geo.size.height, top: top)
                     .frame(width: width, height: geo.size.height)
@@ -322,7 +326,14 @@ struct AnalysisLineChart: View {
     }
 
     private func chartBody(width: CGFloat, height: CGFloat, top: Double) -> some View {
-        let plot = CGRect(x: 28, y: 8, width: max(width - 36, 1), height: max(height - 36, 1))
+        let leading = CGFloat(RecordListCardLayout.analysisTrendPlotLeading)
+        let trailing = CGFloat(RecordListCardLayout.analysisTrendPlotTrailing)
+        let plot = CGRect(
+            x: leading,
+            y: 8,
+            width: max(width - leading - trailing, 1),
+            height: max(height - 36, 1)
+        )
         return ZStack(alignment: .topLeading) {
             Canvas { context, _ in
                 drawGrid(context: context, plot: plot, top: top)
@@ -347,7 +358,13 @@ struct AnalysisLineChart: View {
                         .padding(.horizontal, 6)
                         .padding(.vertical, 3)
                         .background(SkyTheme.Color.primary, in: Capsule())
-                        .position(x: min(max(x, 36), width - 36), y: max(y - 16, 12))
+                        .position(
+                            x: min(
+                                max(x, CGFloat(RecordListCardLayout.analysisTrendCalloutInset)),
+                                width - CGFloat(RecordListCardLayout.analysisTrendCalloutInset)
+                            ),
+                            y: max(y - 16, 12)
+                        )
                 }
                 Text(point.label)
                     .font(.system(size: 9))
@@ -524,6 +541,7 @@ struct AnalysisSportMixCard: View {
 
     private var legend: some View {
         VStack(alignment: .leading, spacing: 6) {
+            mixLegendHeader
             ForEach(slices) { slice in
                 Button {
                     onSelect(selected == slice.sport ? nil : slice.sport)
@@ -538,15 +556,47 @@ struct AnalysisSportMixCard: View {
                             .lineLimit(1)
                             .minimumScaleFactor(0.75)
                         Spacer(minLength: 4)
+                        Text("\(slice.count)")
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.6)
+                            .frame(width: 22, alignment: .trailing)
+                        Text("\(Int(slice.energyKilocalories.rounded()))")
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.6)
+                            .frame(width: 36, alignment: .trailing)
+                        Text(Format.clock(slice.durationSeconds))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.6)
+                            .frame(width: 52, alignment: .trailing)
                         Text("\(Int((slice.share * 100).rounded()))%")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(SkyTheme.Color.secondary)
-                            .monospacedDigit()
+                            .fontWeight(.semibold)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.6)
+                            .frame(width: 32, alignment: .trailing)
                     }
+                    .font(.system(size: 11))
+                    .foregroundStyle(SkyTheme.Color.secondary)
+                    .monospacedDigit()
                 }
                 .buttonStyle(.plain)
             }
         }
+    }
+
+    private var mixLegendHeader: some View {
+        HStack(spacing: 6) {
+            Color.clear.frame(width: 7, height: 1)
+            Spacer(minLength: 4)
+            Text("次数")
+                .frame(width: 22, alignment: .trailing)
+            Text("消耗")
+                .frame(width: 36, alignment: .trailing)
+            Text("时长")
+                .frame(width: 52, alignment: .trailing)
+            Color.clear.frame(width: 32, height: 1)
+        }
+        .font(.system(size: 10))
+        .foregroundStyle(SkyTheme.Color.secondary)
     }
 }
 
