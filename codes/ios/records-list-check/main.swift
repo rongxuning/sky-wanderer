@@ -735,6 +735,33 @@ check(
     deltaLabel.contains("percent > 0") && deltaLabel.contains("SkyTheme.Color.danger"),
     "a rising compare value uses red"
 )
+guard
+    let zoneBarsStart = overviewViews.range(of: "private var zoneBars"),
+    let zoneBarsEnd = overviewViews.range(of: "struct AnalysisLoadCard")
+else {
+    check(false, "analysis heart-rate zones stay in AnalysisDashboardViews")
+    print("records-list-check: \(failures.count) failed")
+    for failure in failures { print("FAIL \(failure)") }
+    exit(1)
+}
+let zoneBars = String(overviewViews[zoneBarsStart.lowerBound..<zoneBarsEnd.lowerBound])
+check(zoneBars.contains("ZoneShareRow("), "analysis heart-rate zones use the detail-page share row")
+check(zoneBars.contains("share.range"), "analysis heart-rate zones show the detail-page range")
+check(zoneBars.contains("share.seconds"), "analysis heart-rate zones show the detail-page duration")
+check(!zoneBars.contains("Capsule()"), "analysis heart-rate zones do not keep the thin capsule bars")
+let zoneShareRow = try String(
+    contentsOfFile: "codes/ios/sky-wanderer/ZoneShareRow.swift",
+    encoding: .utf8
+)
+check(zoneShareRow.contains("Format.hms(seconds)"), "the shared zone row shows absolute time")
+check(zoneShareRow.contains("frame(height: 32)"), "the shared zone row keeps the 32pt detail-page bar")
+check(zoneShareRow.contains("mark.opacity(0.35)"), "the shared zone row keeps the detail-page fill")
+let detailSource = try String(
+    contentsOfFile: "codes/ios/sky-wanderer/DetailView.swift",
+    encoding: .utf8
+)
+check(detailSource.contains("ZoneShareRow("), "the record detail page still uses the shared zone row")
+check(!detailSource.contains("private struct ZoneShareRow"), "the detail page does not keep a private copy of the zone row")
 check(
     analysisBoardSource.contains("@State private var expandedCalendar = true"),
     "training calendar starts expanded"
