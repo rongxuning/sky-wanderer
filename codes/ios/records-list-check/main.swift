@@ -965,6 +965,7 @@ check(loadCard.contains("health.series.restingHeartRate"), "the resting heart-ra
 check(loadCard.contains("health.series.sleepHours"), "the sleep chart reads the period series")
 check(loadCard.contains("health.series.vo2Max"), "the VO2 max chart reads the period series")
 check(loadCard.contains("AnalysisLineChart"), "health charts reuse the analysis line chart")
+check(loadCardViews.contains("point.missing") || loadCardViews.contains("sample.missing"), "health charts leave a gap on a day with no sample")
 
 check(
     SportKind.allCases.map(\.title) == [

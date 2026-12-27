@@ -309,7 +309,7 @@ struct AnalysisLineChart: View {
     var integerAxis: Bool = false
 
     var body: some View {
-        let values = points.map(\.value) + previous.map(\.value)
+        let values = (points + previous).filter { !$0.missing }.map(\.value)
         let top = integerAxis ? Self.integerAxisTop(values) : AnalysisDashboard.axisMaximum(values)
         let slot: CGFloat = points.count > 8 ? 36 : 0
         return GeometryReader { geo in
@@ -327,27 +327,29 @@ struct AnalysisLineChart: View {
             Canvas { context, _ in
                 drawGrid(context: context, plot: plot, top: top)
                 if !previous.isEmpty {
-                    drawSeries(context: context, plot: plot, values: previous.map(\.value), top: top, color: SkyTheme.Color.tertiary, fill: false)
+                    drawSeries(context: context, plot: plot, points: previous, top: top, color: SkyTheme.Color.tertiary, fill: false)
                 }
-                drawSeries(context: context, plot: plot, values: points.map(\.value), top: top, color: SkyTheme.Color.primary, fill: true)
+                drawSeries(context: context, plot: plot, points: points, top: top, color: SkyTheme.Color.primary, fill: true)
             }
             ForEach(Array(points.enumerated()), id: \.offset) { index, point in
                 let x = xPosition(index: index, count: points.count, plot: plot)
-                let y = yPosition(point.value, top: top, plot: plot)
-                Circle()
-                    .fill(SkyTheme.Color.card)
-                    .overlay(Circle().stroke(SkyTheme.Color.primary, lineWidth: 2))
-                    .frame(width: 8, height: 8)
-                    .position(x: x, y: y)
-                    .onTapGesture { selectedIndex = index }
-                if selectedIndex == index {
-                    Text(callout(point))
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(SkyTheme.Color.onPrimary)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 3)
-                        .background(SkyTheme.Color.primary, in: Capsule())
-                        .position(x: min(max(x, 36), width - 36), y: max(y - 16, 12))
+                if !point.missing {
+                    let y = yPosition(point.value, top: top, plot: plot)
+                    Circle()
+                        .fill(SkyTheme.Color.card)
+                        .overlay(Circle().stroke(SkyTheme.Color.primary, lineWidth: 2))
+                        .frame(width: 8, height: 8)
+                        .position(x: x, y: y)
+                        .onTapGesture { selectedIndex = index }
+                    if selectedIndex == index {
+                        Text(callout(point))
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(SkyTheme.Color.onPrimary)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 3)
+                            .background(SkyTheme.Color.primary, in: Capsule())
+                            .position(x: min(max(x, 36), width - 36), y: max(y - 16, 12))
+                    }
                 }
                 Text(point.label)
                     .font(.system(size: 9))
@@ -382,32 +384,52 @@ struct AnalysisLineChart: View {
     private func drawSeries(
         context: GraphicsContext,
         plot: CGRect,
-        values: [Double],
+        points: [AnalysisTrendPoint],
         top: Double,
         color: Color,
         fill: Bool
     ) {
-        guard values.count >= 1 else { return }
+        guard points.count >= 1 else { return }
         var line = Path()
         var area = Path()
-        for (index, value) in values.enumerated() {
+        var segmentStart: Int?
+        var segmentEnd: Int?
+        func closeSegment() {
+            guard fill, let start = segmentStart, let end = segmentEnd else {
+                segmentStart = nil
+                segmentEnd = nil
+                return
+            }
+            let endX = xPosition(index: end, count: points.count, plot: plot)
+            let startX = xPosition(index: start, count: points.count, plot: plot)
+            area.addLine(to: CGPoint(x: endX, y: plot.maxY))
+            area.addLine(to: CGPoint(x: startX, y: plot.maxY))
+            area.closeSubpath()
+            segmentStart = nil
+            segmentEnd = nil
+        }
+        for (index, sample) in points.enumerated() {
+            guard !sample.missing else {
+                closeSegment()
+                continue
+            }
             let point = CGPoint(
-                x: xPosition(index: index, count: values.count, plot: plot),
-                y: yPosition(value, top: top, plot: plot)
+                x: xPosition(index: index, count: points.count, plot: plot),
+                y: yPosition(sample.value, top: top, plot: plot)
             )
-            if index == 0 {
+            if segmentStart == nil {
                 line.move(to: point)
                 area.move(to: CGPoint(x: point.x, y: plot.maxY))
                 area.addLine(to: point)
+                segmentStart = index
             } else {
                 line.addLine(to: point)
                 area.addLine(to: point)
             }
+            segmentEnd = index
         }
-        if fill, let last = values.indices.last {
-            let lastX = xPosition(index: last, count: values.count, plot: plot)
-            area.addLine(to: CGPoint(x: lastX, y: plot.maxY))
-            area.closeSubpath()
+        closeSegment()
+        if fill {
             context.fill(area, with: .color(color.opacity(0.16)))
         }
         context.stroke(line, with: .color(color), style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
@@ -425,9 +447,10 @@ struct AnalysisLineChart: View {
 
     private func nearestIndex(x: CGFloat, plot: CGRect, count: Int) -> Int? {
         guard count > 0 else { return nil }
-        if count == 1 { return 0 }
+        if count == 1 { return points[0].missing ? nil : 0 }
         let fraction = min(1, max(0, (x - plot.minX) / plot.width))
-        return Int((fraction * CGFloat(count - 1)).rounded())
+        let index = Int((fraction * CGFloat(count - 1)).rounded())
+        return points.indices.contains(index) && !points[index].missing ? index : nil
     }
 
     private func callout(_ point: AnalysisTrendPoint) -> String {
@@ -866,7 +889,7 @@ struct AnalysisLoadCard: View {
             Text(title)
                 .font(.system(size: 11))
                 .foregroundStyle(SkyTheme.Color.secondary)
-            if points.isEmpty {
+            if points.isEmpty || points.allSatisfy(\.missing) {
                 Text(AnalysisDashboard.missing)
                     .font(SkyTheme.Font.subheadline)
                     .foregroundStyle(SkyTheme.Color.secondary)

@@ -436,17 +436,21 @@ let weekSeries = AnalysisDashboard.recoverySeries(
     now: healthAnchor,
     calendar: calendar
 )
-check(weekSeries.hrv.count == 2, "HRV keeps one point per day that has a sample, got \(weekSeries.hrv.count)")
+check(weekSeries.hrv.count == 7, "week HRV keeps every day on the axis, got \(weekSeries.hrv.count)")
 near(weekSeries.hrv.first?.value ?? -1, 50, 0.01, "same-day HRV samples average")
 check(weekSeries.hrv.first?.label.contains("11/9") == true, "week HRV labels keep the month and day")
-check(!weekSeries.hrv.contains { $0.value == 0 }, "a zero HRV sample is not plotted")
+check(weekSeries.hrv.dropFirst().first?.missing == true, "a day with no HRV sample stays on the axis as missing")
+check(!weekSeries.hrv.contains { !$0.missing && $0.value == 0 }, "a zero HRV sample is not plotted")
 check(!weekSeries.hrv.contains { calendar.isDate($0.date, inSameDayAs: shanghai(2026, 11, 8)) }, "HRV outside the week stays off the chart")
 near(weekSeries.restingHeartRate.first?.value ?? -1, 54, 0.01, "same-day resting heart rates average")
-check(weekSeries.sleepHours.count == 2, "sleep keeps one point per night, got \(weekSeries.sleepHours.count)")
+check(weekSeries.restingHeartRate.count == 7, "week resting heart rate keeps every day on the axis")
+check(weekSeries.sleepHours.count == 7, "week sleep keeps every day on the axis, got \(weekSeries.sleepHours.count)")
 near(weekSeries.sleepHours.first?.value ?? -1, 7, 0.05, "a night that started before the week still counts on the wake day, clipped to the week")
-near(weekSeries.sleepHours.last?.value ?? -1, 7, 0.05, "the second night is 7 hours")
-check(weekSeries.vo2Max.count == 2, "VO2 max keeps one point per day that has a sample, got \(weekSeries.vo2Max.count)")
+check(weekSeries.sleepHours.dropFirst().first?.missing == true, "a night with no sleep stays on the axis as missing")
+near(weekSeries.sleepHours.dropFirst(2).first?.value ?? -1, 7, 0.05, "the second night is 7 hours")
+check(weekSeries.vo2Max.count == 7, "week VO2 max keeps every day on the axis, got \(weekSeries.vo2Max.count)")
 near(weekSeries.vo2Max.first?.value ?? -1, 46, 0.01, "VO2 max keeps the latest sample of the day")
+check(weekSeries.vo2Max.dropFirst().first?.missing == true, "a day with no VO2 sample stays on the axis as missing")
 
 let yearSeries = AnalysisDashboard.recoverySeries(
     hrv: [
@@ -466,9 +470,11 @@ let yearSeries = AnalysisDashboard.recoverySeries(
     now: shanghai(2026, 12, 20),
     calendar: calendar
 )
-check(yearSeries.hrv.map(\.label) == ["11月", "12月"], "year HRV uses month buckets, got \(yearSeries.hrv.map(\.label))")
-near(yearSeries.hrv.first?.value ?? -1, 50, 0.01, "November HRV averages the days that have samples")
-near(yearSeries.vo2Max.first?.value ?? -1, 48, 0.01, "November VO2 max keeps the latest sample in the month")
+check(yearSeries.hrv.map(\.label) == (1...12).map { "\($0)月" }, "year HRV keeps every month on the axis, got \(yearSeries.hrv.map(\.label))")
+check(yearSeries.hrv.prefix(10).allSatisfy(\.missing), "months before November stay on the year axis as missing")
+near(yearSeries.hrv.dropFirst(10).first?.value ?? -1, 50, 0.01, "November HRV averages the days that have samples")
+near(yearSeries.vo2Max.dropFirst(10).first?.value ?? -1, 48, 0.01, "November VO2 max keeps the latest sample in the month")
+check(yearSeries.vo2Max.last?.missing == true, "December VO2 max stays missing when that month has no sample")
 
 let title = AnalysisPeriodTitle.make(window: .week, anchor: anchor, earliestWorkout: nil, now: anchor, calendar: calendar)
 check(title == "2026年11月9日 – 15日", "week title keeps the year and the end day, got \(title)")

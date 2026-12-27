@@ -1004,7 +1004,8 @@ enum AnalysisDashboard {
     }
 
     /// Daily or bucketed HRV, resting heart rate, sleep, and VO2 max for the
-    /// selected analysis period. Days and buckets with no sample are omitted.
+    /// selected analysis period. A bucket with no sample stays on the axis and
+    /// is marked missing, so later samples keep their place in the period.
     /// HRV and resting heart rate average the samples in the bucket. Sleep is
     /// the night that ends on that day, then the average night in a longer bucket.
     /// VO2 max keeps the latest sample in the bucket. Zero and non-finite values
@@ -1041,10 +1042,10 @@ enum AnalysisDashboard {
             calendar: calendar
         )
         return AnalysisRecoverySeries(
-            hrv: quantityPoints(hrv, buckets: buckets, calendar: calendar, combine: average),
-            restingHeartRate: quantityPoints(restingHeartRate, buckets: buckets, calendar: calendar, combine: average),
-            sleepHours: sleepPoints(nights, buckets: buckets, calendar: calendar),
-            vo2Max: quantityPoints(vo2Max, buckets: buckets, calendar: calendar, combine: latest)
+            hrv: plottedOrEmpty(quantityPoints(hrv, buckets: buckets, calendar: calendar, combine: average)),
+            restingHeartRate: plottedOrEmpty(quantityPoints(restingHeartRate, buckets: buckets, calendar: calendar, combine: average)),
+            sleepHours: plottedOrEmpty(sleepPoints(nights, buckets: buckets, calendar: calendar)),
+            vo2Max: plottedOrEmpty(quantityPoints(vo2Max, buckets: buckets, calendar: calendar, combine: latest))
         )
     }
 
@@ -1142,12 +1143,14 @@ enum AnalysisDashboard {
         calendar: Calendar,
         combine: ([(Date, Double)]) -> Double?
     ) -> [AnalysisTrendPoint] {
-        buckets.compactMap { bucket in
+        buckets.map { bucket in
             let matched = samples.filter { sample in
                 sample.0 >= bucket.start && sample.0 < bucket.end && sample.1.isFinite && sample.1 > 0
             }
-            guard let value = combine(matched) else { return nil }
-            return AnalysisTrendPoint(date: bucket.start, value: value, label: bucket.label)
+            if let value = combine(matched) {
+                return AnalysisTrendPoint(date: bucket.start, value: value, label: bucket.label)
+            }
+            return AnalysisTrendPoint(date: bucket.start, value: 0, label: bucket.label, missing: true)
         }
     }
 
@@ -1156,14 +1159,20 @@ enum AnalysisDashboard {
         buckets: [TrendBucket],
         calendar: Calendar
     ) -> [AnalysisTrendPoint] {
-        buckets.compactMap { bucket in
+        buckets.map { bucket in
             let matched = nights.filter { night in
                 night.day >= bucket.start && night.day < bucket.end && night.hours > 0
             }
-            guard !matched.isEmpty else { return nil }
+            guard !matched.isEmpty else {
+                return AnalysisTrendPoint(date: bucket.start, value: 0, label: bucket.label, missing: true)
+            }
             let value = matched.map(\.hours).reduce(0, +) / Double(matched.count)
             return AnalysisTrendPoint(date: bucket.start, value: value, label: bucket.label)
         }
+    }
+
+    private static func plottedOrEmpty(_ points: [AnalysisTrendPoint]) -> [AnalysisTrendPoint] {
+        points.contains { !$0.missing } ? points : []
     }
 
     private static func average(_ samples: [(Date, Double)]) -> Double? {
@@ -1252,6 +1261,8 @@ struct AnalysisTrendPoint: Equatable, Identifiable {
     var date: Date
     var value: Double
     var label: String
+    /// True when this bucket stays on the axis but has no sample to plot.
+    var missing: Bool = false
     var id: TimeInterval { date.timeIntervalSince1970 }
 }
 
