@@ -308,6 +308,8 @@ struct RecordFeedView: View {
         SkyTopBar {
             HStack(alignment: .center, spacing: CGFloat(RecordListCardLayout.headerGap)) {
                 BannerDateCluster()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
                     .layoutPriority(mergeSelecting ? 0 : 1)
                 if mergeSelecting {
                     Text("已选 \(selectedWorkoutIDs.count) 条")

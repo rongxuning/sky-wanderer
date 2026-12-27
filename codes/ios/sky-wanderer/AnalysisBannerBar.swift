@@ -11,6 +11,8 @@ struct BannerDateCluster: View {
                 HStack(spacing: 4) {
                     Text(BannerDateText.solarLine(context.date))
                         .font(.system(size: 15, weight: .semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
                     if let symbol = BannerWeatherSymbol.name(code: weatherCode) {
                         Image(systemName: symbol)
                             .font(.system(size: 12, weight: .semibold))
@@ -19,6 +21,8 @@ struct BannerDateCluster: View {
                 }
                 Text(BannerDateText.lunarLine(context.date))
                     .font(.system(size: 11, weight: .medium))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
             }
             .foregroundStyle(Color.black)
             .accessibilityElement(children: .combine)

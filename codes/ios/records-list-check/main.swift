@@ -152,18 +152,27 @@ let cardIndexes = rows.compactMap { row -> Int? in
     return nil
 }
 
-check(headers == ["2026年10月", "2025年12月"], "in-list headers start at the second month")
 check(
-    !rows.contains(.monthHeader("2026年11月")),
-    "the newest month has no in-list header"
+    headers == ["2026年11月", "2026年10月", "2025年12月"],
+    "every month, including the newest, has an in-list header"
+)
+check(
+    rows.contains(.monthHeader("2026年11月")),
+    "the newest month has an in-list header because the top bar shows today's date"
 )
 check(cardIndexes == [0, 1, 2, 3, 4], "every workout stays in newest-first order")
 check(
-    rows.first == .card(index: 0),
-    "the list opens on the newest card, not a repeated month label"
+    rows.first == .monthHeader("2026年11月"),
+    "the list opens on the newest month label"
 )
 
-// The October header sits immediately before October's first card, and nowhere else.
+// Each month header sits immediately before that month's first card, and nowhere else.
+let novemberHeader = rows.firstIndex(of: .monthHeader("2026年11月"))
+let novemberCard = rows.firstIndex(of: .card(index: 0))
+check(
+    novemberHeader != nil && novemberCard != nil && novemberHeader! + 1 == novemberCard!,
+    "the newest month label is directly above its first card"
+)
 let octoberHeader = rows.firstIndex(of: .monthHeader("2026年10月"))
 let octoberCard = rows.firstIndex(of: .card(index: 2))
 check(octoberHeader != nil && octoberCard != nil && octoberHeader! + 1 == octoberCard!, "the October label is directly above its first card")
@@ -185,8 +194,8 @@ check(
     RecordFeedList.rows(spans: oneMonth).compactMap { row -> String? in
         if case .monthHeader(let title) = row { return title }
         return nil
-    }.isEmpty,
-    "a single month has no in-list header"
+    } == ["2026年11月"],
+    "a single month still has its in-list header"
 )
 check(RecordFeedList.rows(spans: []).isEmpty, "no workouts produce no rows")
 
@@ -676,6 +685,14 @@ check(
 check(
     recordFeedSource.contains("已选"),
     "merge selection still shows the selected count on the records top bar"
+)
+check(
+    analysisBannerSource.contains(".lineLimit(1)"),
+    "the shared date cluster keeps each date line on one line"
+)
+check(
+    analysisBannerSource.contains(".minimumScaleFactor"),
+    "the shared date cluster can shrink when the records merge bar is crowded"
 )
 check(RecordListCardLayout.analysisTrendTitleGap == 6, "对比 sits 6pt to the right of 训练趋势")
 check(
