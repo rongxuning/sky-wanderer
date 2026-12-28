@@ -70,6 +70,16 @@ enum DetailCustomShareCanvas {
         return DetailCustomShareSize(width: fittedWidth, height: canvasHeight)
     }
 
+    /// Overlay size on the export plate relative to the 390pt reference canvas.
+    /// A capped long screenshot shrinks the plate, so chips and stickers shrink with it.
+    static func overlayScale(
+        canvasWidth: DetailShareLength,
+        referenceWidth: DetailShareLength = exportWidth
+    ) -> DetailShareLength {
+        guard canvasWidth > 1, referenceWidth > 1 else { return 1 }
+        return canvasWidth / referenceWidth
+    }
+
     /// Largest rect that keeps the whole image inside `canvas`, centered.
     /// Matching aspects fill the canvas. A mismatch letterboxes; nothing is cropped.
     static func fitRect(
@@ -228,7 +238,8 @@ enum DetailCustomSharePlacement {
     }
 }
 
-/// Snap a dragged chip to photo midlines and to other chips’ centers.
+/// Snap a dragged chip to photo midlines, canvas edges, and other chips’
+/// centers and edges.
 enum DetailCustomShareSnap {
     static let threshold: DetailShareLength = 10
 
@@ -245,6 +256,18 @@ enum DetailCustomShareSnap {
         var horizontalGuide: DetailShareLength?
     }
 
+    private enum AxisHold: Equatable {
+        case center
+        case minEdge
+        case maxEdge
+    }
+
+    private struct AxisTarget {
+        var center: DetailShareLength
+        var guide: DetailShareLength
+        var hold: AxisHold
+    }
+
     static func snap(
         proposedCenter: DetailCustomSharePoint,
         movingSize: DetailCustomShareSize,
@@ -252,10 +275,16 @@ enum DetailCustomShareSnap {
         canvas: DetailCustomShareSize,
         threshold: DetailShareLength = threshold
     ) -> Result {
-        let verticalTargets = [canvas.width / 2] + others.map(\.center.x)
-        let horizontalTargets = [canvas.height / 2] + others.map(\.center.y)
-        let snappedX = nearest(proposedCenter.x, targets: verticalTargets, threshold: threshold)
-        let snappedY = nearest(proposedCenter.y, targets: horizontalTargets, threshold: threshold)
+        let snappedX = nearest(
+            proposedCenter.x,
+            targets: verticalTargets(movingSize: movingSize, others: others, canvas: canvas),
+            threshold: threshold
+        )
+        let snappedY = nearest(
+            proposedCenter.y,
+            targets: horizontalTargets(movingSize: movingSize, others: others, canvas: canvas),
+            threshold: threshold
+        )
         let origin = DetailCustomShareCanvas.overlayOrigin(
             center: DetailCustomSharePoint(
                 x: snappedX.value,
@@ -268,8 +297,18 @@ enum DetailCustomShareSnap {
             x: origin.x + movingSize.width / 2,
             y: origin.y + movingSize.height / 2
         )
-        let heldX = snappedX.guide.map { abs(center.x - $0) < 0.5 } ?? false
-        let heldY = snappedY.guide.map { abs(center.y - $0) < 0.5 } ?? false
+        let heldX = holds(
+            center: center.x,
+            size: movingSize.width,
+            guide: snappedX.guide,
+            hold: snappedX.hold
+        )
+        let heldY = holds(
+            center: center.y,
+            size: movingSize.height,
+            guide: snappedY.guide,
+            hold: snappedY.hold
+        )
         return Result(
             center: center,
             verticalGuide: heldX ? snappedX.guide : nil,
@@ -277,24 +316,81 @@ enum DetailCustomShareSnap {
         )
     }
 
+    private static func verticalTargets(
+        movingSize: DetailCustomShareSize,
+        others: [Item],
+        canvas: DetailCustomShareSize
+    ) -> [AxisTarget] {
+        var targets = [
+            AxisTarget(center: canvas.width / 2, guide: canvas.width / 2, hold: .center),
+            AxisTarget(center: movingSize.width / 2, guide: 0, hold: .minEdge),
+            AxisTarget(center: canvas.width - movingSize.width / 2, guide: canvas.width, hold: .maxEdge),
+        ]
+        for other in others {
+            targets.append(AxisTarget(center: other.center.x, guide: other.center.x, hold: .center))
+            let left = other.center.x - other.size.width / 2
+            let right = other.center.x + other.size.width / 2
+            targets.append(AxisTarget(center: left + movingSize.width / 2, guide: left, hold: .minEdge))
+            targets.append(AxisTarget(center: right - movingSize.width / 2, guide: right, hold: .maxEdge))
+        }
+        return targets
+    }
+
+    private static func horizontalTargets(
+        movingSize: DetailCustomShareSize,
+        others: [Item],
+        canvas: DetailCustomShareSize
+    ) -> [AxisTarget] {
+        var targets = [
+            AxisTarget(center: canvas.height / 2, guide: canvas.height / 2, hold: .center),
+            AxisTarget(center: movingSize.height / 2, guide: 0, hold: .minEdge),
+            AxisTarget(center: canvas.height - movingSize.height / 2, guide: canvas.height, hold: .maxEdge),
+        ]
+        for other in others {
+            targets.append(AxisTarget(center: other.center.y, guide: other.center.y, hold: .center))
+            let top = other.center.y - other.size.height / 2
+            let bottom = other.center.y + other.size.height / 2
+            targets.append(AxisTarget(center: top + movingSize.height / 2, guide: top, hold: .minEdge))
+            targets.append(AxisTarget(center: bottom - movingSize.height / 2, guide: bottom, hold: .maxEdge))
+        }
+        return targets
+    }
+
     private static func nearest(
         _ value: DetailShareLength,
-        targets: [DetailShareLength],
+        targets: [AxisTarget],
         threshold: DetailShareLength
-    ) -> (value: DetailShareLength, guide: DetailShareLength?) {
-        var best: DetailShareLength?
+    ) -> (value: DetailShareLength, guide: DetailShareLength?, hold: AxisHold?) {
+        var best: AxisTarget?
         var bestDelta = threshold
         for target in targets {
-            let delta = abs(value - target)
-            if delta <= bestDelta {
+            let delta = abs(value - target.center)
+            if delta < bestDelta || (best == nil && delta <= bestDelta) {
                 bestDelta = delta
                 best = target
             }
         }
         if let best {
-            return (best, best)
+            return (best.center, best.guide, best.hold)
         }
-        return (value, nil)
+        return (value, nil, nil)
+    }
+
+    private static func holds(
+        center: DetailShareLength,
+        size: DetailShareLength,
+        guide: DetailShareLength?,
+        hold: AxisHold?
+    ) -> Bool {
+        guard let guide, let hold else { return false }
+        switch hold {
+        case .center:
+            return abs(center - guide) < 0.5
+        case .minEdge:
+            return abs((center - size / 2) - guide) < 0.5
+        case .maxEdge:
+            return abs((center + size / 2) - guide) < 0.5
+        }
     }
 }
 

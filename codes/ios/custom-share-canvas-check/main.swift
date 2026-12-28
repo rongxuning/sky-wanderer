@@ -2,6 +2,7 @@ import Foundation
 
 // swiftc -swift-version 5 codes/ios/Shared/DetailShareLayout.swift \
 //   codes/ios/Shared/DetailCustomShareCanvas.swift \
+//   codes/ios/Shared/DetailCustomShareTrack.swift \
 //   codes/ios/custom-share-canvas-check/main.swift \
 //   -o /tmp/custom-share-canvas-check && /tmp/custom-share-canvas-check
 
@@ -40,6 +41,16 @@ let tall = DetailCustomShareCanvas.size(photoWidth: 1000, photoHeight: 20_000, w
 near(tall.height, DetailCustomShareCanvas.maxCanvasEdge, "a long screenshot caps the export long edge")
 check(tall.width < 390, "capping a long screenshot shrinks width with height so the photo still fits")
 near(tall.width / tall.height, 1000 / 20_000, "a capped canvas keeps the photo aspect")
+near(
+    DetailCustomShareCanvas.overlayScale(canvasWidth: 390),
+    1,
+    "a normal export keeps overlay size"
+)
+near(
+    DetailCustomShareCanvas.overlayScale(canvasWidth: tall.width),
+    tall.width / 390,
+    "a capped export shrinks overlays with the plate"
+)
 
 let matched = DetailCustomShareCanvas.fitRect(
     imageWidth: 3000,
@@ -217,6 +228,52 @@ check(edgeSnap.verticalGuide == nil, "a clamp that breaks the snap drops the ver
 near(edgeSnap.center.y, 90, "the unclamped axis still snaps to the peer row")
 near(edgeSnap.horizontalGuide ?? -1, 90, "the row guide stays when the chip still shares that row")
 
+let leftEdge = DetailCustomShareSnap.snap(
+    proposedCenter: DetailCustomSharePoint(x: 24, y: 150),
+    movingSize: chip,
+    others: [],
+    canvas: canvas
+)
+near(leftEdge.center.x, 20, "dragging near the left canvas edge snaps the chip to that edge")
+near(leftEdge.verticalGuide ?? -1, 0, "the left-edge guide sits on the canvas edge")
+
+let rightEdge = DetailCustomShareSnap.snap(
+    proposedCenter: DetailCustomSharePoint(x: 176, y: 150),
+    movingSize: chip,
+    others: [],
+    canvas: canvas
+)
+near(rightEdge.center.x, 180, "dragging near the right canvas edge snaps the chip to that edge")
+near(rightEdge.verticalGuide ?? -1, 200, "the right-edge guide sits on the canvas edge")
+
+let topEdge = DetailCustomShareSnap.snap(
+    proposedCenter: DetailCustomSharePoint(x: 40, y: 18),
+    movingSize: chip,
+    others: [],
+    canvas: canvas
+)
+near(topEdge.center.y, 15, "dragging near the top canvas edge snaps the chip to that edge")
+near(topEdge.horizontalGuide ?? -1, 0, "the top-edge guide sits on the canvas edge")
+
+let bottomEdge = DetailCustomShareSnap.snap(
+    proposedCenter: DetailCustomSharePoint(x: 40, y: 282),
+    movingSize: chip,
+    others: [],
+    canvas: canvas
+)
+near(bottomEdge.center.y, 285, "dragging near the bottom canvas edge snaps the chip to that edge")
+near(bottomEdge.horizontalGuide ?? -1, 300, "the bottom-edge guide sits on the canvas edge")
+
+let wideMover = DetailCustomShareSize(width: 60, height: 30)
+let leftPeer = DetailCustomShareSnap.snap(
+    proposedCenter: DetailCustomSharePoint(x: 88, y: 160),
+    movingSize: wideMover,
+    others: [other],
+    canvas: canvas
+)
+near(leftPeer.center.x, 90, "dragging near another chip snaps the left edges together")
+near(leftPeer.verticalGuide ?? -1, 60, "the left-edge guide sits on the other chip’s left edge")
+
 let offered = DetailCustomShareMetricKind.available(
     distanceMeters: 16_690,
     paceSecPerKm: 733,
@@ -246,6 +303,79 @@ check(sparse == [.time], "missing readings are not offered")
 check(
     DetailCustomShareMetricKind.energy.chipTitle == "消耗",
     "the energy chip uses 消耗"
+)
+
+let projected = DetailCustomShareTrackPath.projected(
+    latitudes: [31.2, 31.21, 31.205],
+    longitudes: [121.5, 121.5, 121.51],
+    width: 120,
+    height: 120,
+    inset: 8
+)
+check(projected.count == 3, "a three-point track projects one spot per fix")
+check(
+    projected.allSatisfy { $0.x >= 8 - 0.001 && $0.x <= 112 + 0.001 && $0.y >= 8 - 0.001 && $0.y <= 112 + 0.001 },
+    "projected track stays inside the sticker inset"
+)
+near(
+    DetailCustomShareSticker.mapSize(
+        canvas: DetailCustomShareSize(width: 390, height: 520)
+    ).width,
+    390 * 0.42,
+    "the map sticker is 42% of the canvas width"
+)
+near(
+    DetailCustomShareSticker.mapSize(
+        canvas: DetailCustomShareSize(width: 390, height: 120)
+    ).width,
+    120,
+    "a wide short canvas shrinks the map sticker to the canvas height"
+)
+let cappedTall = DetailCustomShareCanvas.size(photoWidth: 1000, photoHeight: 20_000, width: 390)
+near(
+    DetailCustomShareSticker.mapSize(canvas: cappedTall).width / cappedTall.width,
+    0.42,
+    "a capped long screenshot keeps the map sticker’s share of the canvas"
+)
+let referenceTall = DetailCustomShareSize(
+    width: 390,
+    height: 390 / (1000 / 20_000)
+)
+near(
+    DetailCustomShareSticker.mapRenderSide(canvas: cappedTall),
+    DetailCustomShareSticker.mapSize(canvas: referenceTall).width,
+    "a capped export still paints the map at the 390pt reference side"
+)
+near(
+    DetailCustomShareSticker.scaledTrackLineWidth(canvasWidth: cappedTall.width)
+        / DetailCustomShareSticker.trackSize(canvas: cappedTall).width,
+    DetailCustomShareSticker.trackLineWidth
+        / DetailCustomShareSticker.trackSize(canvas: referenceTall).width,
+    "a capped export keeps the track stroke’s share of the sticker"
+)
+near(
+    DetailCustomShareSticker.scaledTrackInset(canvasWidth: cappedTall.width)
+        / DetailCustomShareSticker.trackSize(canvas: cappedTall).width,
+    DetailCustomShareSticker.trackInset
+        / DetailCustomShareSticker.trackSize(canvas: referenceTall).width,
+    "a capped export keeps the track inset’s share of the sticker"
+)
+near(
+    DetailCustomShareSticker.mapRenderSide(
+        canvas: DetailCustomShareSize(width: 350, height: 350 / (1000 / 20_000))
+    ),
+    DetailCustomShareSticker.mapRenderSide(canvas: cappedTall),
+    "preview and capped export paint the map at the same reference side"
+)
+check(
+    DetailCustomShareTrackPath.projected(
+        latitudes: [31.2],
+        longitudes: [121.5],
+        width: 120,
+        height: 120,
+        inset: 8
+    ).isEmpty,
+    "a single fix does not draw a track"
 )
 
 if failures.isEmpty {
