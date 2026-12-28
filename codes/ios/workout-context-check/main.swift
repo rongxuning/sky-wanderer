@@ -6,12 +6,20 @@ import Foundation
 //   codes/ios/Shared/HeartRateZoneMath.swift \
 //   codes/ios/Shared/HeartRateZoneStore.swift \
 //   codes/ios/Shared/SampleLibrary.swift codes/ios/Shared/Formatting.swift \
-//   codes/ios/Shared/WorkoutContext.swift codes/ios/workout-context-check/main.swift \
+//   codes/ios/Shared/WorkoutContext.swift codes/ios/Shared/Database.swift \
+//   codes/ios/Shared/AccountIdentity.swift codes/ios/Shared/WorkoutTrackStore.swift \
+//   codes/ios/workout-context-check/main.swift \
 //   -o /tmp/workout-context-check && /tmp/workout-context-check
 
 /// SampleLibrary's preset route names this. The check does not compile LiveSession.
 enum MapOrigin {
     static let fallback = GeoPoint(latitude: 31.24, longitude: 121.49, altitude: 12, timestamp: nil)
+}
+
+/// `SavedRoute.climbMethod` lives in `RouteStats.swift`. This check does not compile that file.
+enum RouteClimbMethod: String, Codable, Hashable {
+    case step
+    case smoothed
 }
 
 var failures: [String] = []
@@ -48,6 +56,12 @@ check(Format.celsius(0) == "0.0°C", "zero celsius is real")
 check(Format.celsius(-2.26) == "-2.3°C", "temperature rounds to one decimal")
 check(Format.humidity(nil) == "—", "missing humidity")
 check(Format.humidity(0) == "0%", "zero humidity is real")
+check(Format.weatherLabel(0) == "晴", "clear sky is 晴")
+check(Format.weatherLabel(2) == "多云", "partly cloudy is 多云")
+check(Format.weatherLabel(nil) == nil, "missing weather code has no label")
+check(Format.beaufortLevel(0) == 0, "calm wind is force 0")
+check(Format.beaufortLevel(14) == 3, "14 km/h is force 3")
+check(Format.beaufortLevel(nil) == nil, "missing wind has no force")
 check(Format.humidity(71) == "71%", "humidity percent")
 check(Format.humidity(101) == "—", "humidity above 100 is missing")
 check(Format.airQuality(index: nil, grade: nil) == "—", "missing air")
@@ -128,7 +142,7 @@ check(
 )
 
 let weather = """
-{"hourly":{"time":["2026-11-05T14:00","2026-11-05T15:00"],"temperature_2m":[18.2,null],"relative_humidity_2m":[60,71]}}
+{"hourly":{"time":["2026-11-05T14:00","2026-11-05T15:00"],"temperature_2m":[18.2,null],"relative_humidity_2m":[60,71],"weather_code":[1,2],"wind_speed_10m":[8,14.2]}}
 """.data(using: .utf8)!
 let air = """
 {"hourly":{"time":["2026-11-05T15:00"],"us_aqi":[84.2]}}
@@ -137,6 +151,9 @@ let read = WorkoutContext.interpret(weatherJSON: weather, airJSON: air, start: s
 check(read.weatherReady, "null temperature still marks the hour fetched")
 check(read.temperatureCelsius == nil, "null temperature is not invented")
 check(read.relativeHumidityPercent == 71, "humidity is the start hour")
+check(read.weatherCode == 2, "weather code is the start hour")
+check(read.windSpeedKmh == 14.2, "wind speed is the start hour")
+check(read.weatherExtrasReady, "a fetched hour marks weather extras ready")
 check(read.airReady, "air hour is fetched")
 check(read.airQualityIndex == 84, "aqi rounds to an integer")
 check(read.airQualityGrade == "良", "aqi grade is stored")
@@ -152,14 +169,23 @@ let bad = #"{"error":true,"reason":"out of range"}"#.data(using: .utf8)!
 let missed = WorkoutContext.interpret(weatherJSON: bad, airJSON: nil, start: start)
 check(missed.weatherReady == false, "an error payload is not cached as weather")
 
-let weatherOnly = WorkoutConditions(temperatureCelsius: 18.7, relativeHumidityPercent: 71, weatherReady: true)
+let weatherOnly = WorkoutConditions(
+    temperatureCelsius: 18.7,
+    relativeHumidityPercent: 71,
+    weatherCode: 2,
+    windSpeedKmh: 14.2,
+    weatherReady: true,
+    weatherExtrasReady: true
+)
 let airOnly = WorkoutConditions(airQualityIndex: 84, airQualityGrade: "良", airReady: true)
 let merged = WorkoutConditions.merging(weatherOnly, with: airOnly)
 check(merged.temperatureCelsius == 18.7 && merged.relativeHumidityPercent == 71, "air fill keeps weather")
+check(merged.weatherCode == 2 && merged.windSpeedKmh == 14.2, "air fill keeps weather extras")
 check(merged.airQualityIndex == 84 && merged.airQualityGrade == "良", "air fill writes aqi")
 check(merged.weatherReady && merged.airReady, "both sources are ready")
-let cleared = WorkoutConditions.merging(weatherOnly, with: WorkoutConditions(weatherReady: true))
+let cleared = WorkoutConditions.merging(weatherOnly, with: WorkoutConditions(weatherReady: true, weatherExtrasReady: true))
 check(cleared.temperatureCelsius == nil && cleared.weatherReady, "a fetched null replaces a stale temperature")
+check(cleared.weatherCode == nil && cleared.windSpeedKmh == nil, "a fetched null replaces stale weather extras")
 check(cleared.airReady == false, "a weather fill does not mark air ready")
 
 let now = Date(timeIntervalSince1970: 1_800_000_000)

@@ -282,10 +282,13 @@ let offered = DetailCustomShareMetricKind.available(
     climbMeters: 120,
     heartRate: 148,
     paceText: "12'13\"",
-    heartRateText: "148"
+    heartRateText: "148",
+    weatherCode: 2,
+    temperatureCelsius: 18.7,
+    windSpeedKmh: 14
 )
 check(
-    offered == [.distance, .pace, .time, .energy, .climb, .heartRate],
+    offered == [.distance, .pace, .time, .energy, .climb, .heartRate, .weather, .temperature, .wind],
     "a full record offers every named metric"
 )
 
@@ -300,6 +303,22 @@ let sparse = DetailCustomShareMetricKind.available(
     heartRateText: "—"
 )
 check(sparse == [.time], "missing readings are not offered")
+check(
+    DetailCustomShareMetricKind.available(
+        distanceMeters: 0,
+        paceSecPerKm: 0,
+        trainingDuration: 0,
+        energyKilocalories: 0,
+        climbMeters: 0,
+        heartRate: 0,
+        paceText: "—",
+        heartRateText: "—",
+        weatherCode: 0,
+        temperatureCelsius: 0,
+        windSpeedKmh: 0
+    ) == [.weather, .temperature, .wind],
+    "clear sky, zero celsius, and calm wind are real readings"
+)
 check(
     DetailCustomShareMetricKind.energy.chipTitle == "消耗",
     "the energy chip uses 消耗"

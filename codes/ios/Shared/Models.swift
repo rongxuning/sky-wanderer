@@ -415,39 +415,56 @@ struct KilometerSplit: Codable, Hashable, Identifiable {
 struct WorkoutConditions: Codable, Hashable {
     var temperatureCelsius: Double?
     var relativeHumidityPercent: Double?
+    /// WMO weather code for the start hour.
+    var weatherCode: Int?
+    /// Wind speed at 10 m, kilometers per hour.
+    var windSpeedKmh: Double?
     var airQualityIndex: Int?
     var airQualityGrade: String?
     var weatherReady: Bool
+    /// True after weather code and wind have been requested for this record.
+    /// Older records that only stored temperature and humidity stay false so they refetch.
+    var weatherExtrasReady: Bool
     var airReady: Bool
 
     init(
         temperatureCelsius: Double? = nil,
         relativeHumidityPercent: Double? = nil,
+        weatherCode: Int? = nil,
+        windSpeedKmh: Double? = nil,
         airQualityIndex: Int? = nil,
         airQualityGrade: String? = nil,
         weatherReady: Bool = false,
+        weatherExtrasReady: Bool = false,
         airReady: Bool = false
     ) {
         self.temperatureCelsius = temperatureCelsius
         self.relativeHumidityPercent = relativeHumidityPercent
+        self.weatherCode = weatherCode
+        self.windSpeedKmh = windSpeedKmh
         self.airQualityIndex = airQualityIndex
         self.airQualityGrade = airQualityGrade
         self.weatherReady = weatherReady
+        self.weatherExtrasReady = weatherExtrasReady
         self.airReady = airReady
     }
 
     private enum CodingKeys: String, CodingKey {
-        case temperatureCelsius, relativeHumidityPercent, airQualityIndex, airQualityGrade
-        case weatherReady, airReady
+        case temperatureCelsius, relativeHumidityPercent, weatherCode, windSpeedKmh
+        case airQualityIndex, airQualityGrade
+        case weatherReady, weatherExtrasReady, airReady
     }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         temperatureCelsius = try container.decodeIfPresent(Double.self, forKey: .temperatureCelsius)
         relativeHumidityPercent = try container.decodeIfPresent(Double.self, forKey: .relativeHumidityPercent)
+        weatherCode = try container.decodeIfPresent(Int.self, forKey: .weatherCode)
+        windSpeedKmh = try container.decodeIfPresent(Double.self, forKey: .windSpeedKmh)
         airQualityIndex = try container.decodeIfPresent(Int.self, forKey: .airQualityIndex)
         airQualityGrade = try container.decodeIfPresent(String.self, forKey: .airQualityGrade)
         weatherReady = try container.decodeIfPresent(Bool.self, forKey: .weatherReady) ?? false
+        weatherExtrasReady = try container.decodeIfPresent(Bool.self, forKey: .weatherExtrasReady) ?? false
         airReady = try container.decodeIfPresent(Bool.self, forKey: .airReady) ?? false
     }
 
@@ -455,9 +472,12 @@ struct WorkoutConditions: Codable, Hashable {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encodeIfPresent(temperatureCelsius, forKey: .temperatureCelsius)
         try container.encodeIfPresent(relativeHumidityPercent, forKey: .relativeHumidityPercent)
+        try container.encodeIfPresent(weatherCode, forKey: .weatherCode)
+        try container.encodeIfPresent(windSpeedKmh, forKey: .windSpeedKmh)
         try container.encodeIfPresent(airQualityIndex, forKey: .airQualityIndex)
         try container.encodeIfPresent(airQualityGrade, forKey: .airQualityGrade)
         try container.encode(weatherReady, forKey: .weatherReady)
+        try container.encode(weatherExtrasReady, forKey: .weatherExtrasReady)
         try container.encode(airReady, forKey: .airReady)
     }
 
@@ -467,7 +487,10 @@ struct WorkoutConditions: Codable, Hashable {
         if update.weatherReady {
             result.temperatureCelsius = update.temperatureCelsius
             result.relativeHumidityPercent = update.relativeHumidityPercent
+            result.weatherCode = update.weatherCode
+            result.windSpeedKmh = update.windSpeedKmh
             result.weatherReady = true
+            result.weatherExtrasReady = update.weatherExtrasReady
         }
         if update.airReady {
             result.airQualityIndex = update.airQualityIndex

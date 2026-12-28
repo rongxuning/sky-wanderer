@@ -264,7 +264,7 @@ enum DetailShareImage {
     static func assembleCustom(
         photo: UIImage,
         metrics: [CustomMetricStamp],
-        color: DetailCustomShareColor,
+        color: Color,
         stickers: [CustomStickerStamp] = []
     ) -> UIImage? {
         let upright = uprightPhoto(photo)
@@ -284,7 +284,7 @@ enum DetailShareImage {
                 content: DetailCustomShareMetricChip(
                     value: metric.value,
                     unit: metric.unit,
-                    color: color.swatch
+                    color: color
                 )
                 .fixedSize()
                 .environment(\.colorScheme, .light)
@@ -1030,7 +1030,8 @@ struct DetailCustomShareEditor: View {
     var onCancel: () -> Void
 
     @State private var layout: DetailCustomShareLayout = .horizontal
-    @State private var color: DetailCustomShareColor = .white
+    @State private var presetColor: DetailCustomShareColor? = .white
+    @State private var pickedColor: Color = .white
     @State private var selected: Set<DetailCustomShareMetricKind>
     /// Chip centers as fractions of the preview canvas.
     @State private var normalizedCenters: [DetailCustomShareMetricKind: CGPoint]
@@ -1086,6 +1087,23 @@ struct DetailCustomShareEditor: View {
     }
 
     private var hasTrack: Bool { route.count >= 2 }
+
+    private var ink: Color {
+        presetColor?.swatch ?? pickedColor
+    }
+
+    private var customColorBinding: Binding<Color> {
+        Binding(
+            get: { ink },
+            set: { next in
+                let previous = ink
+                pickedColor = next
+                if UIColor(previous) != UIColor(next) {
+                    presetColor = nil
+                }
+            }
+        )
+    }
 
     private enum CustomShareSticker: Equatable {
         case map
@@ -1191,7 +1209,7 @@ struct DetailCustomShareEditor: View {
                     sticker(
                         DetailCustomShareTrackMark(
                             route: route,
-                            color: color.swatch,
+                            color: ink,
                             side: trackSide(canvas),
                             canvasWidth: canvas.width
                         ),
@@ -1273,7 +1291,7 @@ struct DetailCustomShareEditor: View {
         return DetailCustomShareMetricChip(
             value: metric.value,
             unit: metric.unit,
-            color: color.swatch
+            color: ink
         )
         .background {
             GeometryReader { proxy in
@@ -1330,21 +1348,37 @@ struct DetailCustomShareEditor: View {
                 HStack(spacing: SkyTheme.Spacing.related) {
                     ForEach(DetailCustomShareColor.allCases) { option in
                         Button {
-                            color = option
+                            presetColor = option
+                            pickedColor = option.swatch
                         } label: {
                             Circle()
                                 .fill(option.swatch)
                                 .frame(width: 32, height: 32)
                                 .overlay {
                                     Circle()
-                                        .stroke(SkyTheme.Color.ink.opacity(color == option ? 0.9 : 0.15), lineWidth: color == option ? 2.5 : 1)
+                                        .stroke(
+                                            SkyTheme.Color.ink.opacity(presetColor == option ? 0.9 : 0.15),
+                                            lineWidth: presetColor == option ? 2.5 : 1
+                                        )
                                 }
                                 .shadow(color: Color.black.opacity(0.12), radius: 2, y: 1)
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(option.title)
-                        .accessibilityAddTraits(color == option ? .isSelected : [])
+                        .accessibilityAddTraits(presetColor == option ? .isSelected : [])
                     }
+                    ColorPicker("自定义颜色", selection: customColorBinding, supportsOpacity: false)
+                        .labelsHidden()
+                        .frame(width: 32, height: 32)
+                        .overlay {
+                            Circle()
+                                .stroke(
+                                    SkyTheme.Color.ink.opacity(presetColor == nil ? 0.9 : 0.15),
+                                    lineWidth: presetColor == nil ? 2.5 : 1
+                                )
+                        }
+                        .accessibilityLabel("自定义颜色")
+                        .accessibilityAddTraits(presetColor == nil ? .isSelected : [])
                 }
             }
             HStack(alignment: .center, spacing: SkyTheme.Spacing.related) {
@@ -1616,7 +1650,7 @@ struct DetailCustomShareEditor: View {
                 normalizedCenter: normalizedCenters[metric.kind] ?? CGPoint(x: 0.5, y: 0.82)
             )
         }
-        let saveColor = color
+        let saveColor = ink
         let saveShowMap = showMap
         let saveShowTrack = showTrack
         let saveMapCenter = mapCenter
@@ -1648,7 +1682,7 @@ struct DetailCustomShareEditor: View {
                 route: route,
                 side: side,
                 canvasWidth: exportCanvas.width,
-                color: UIColor(saveColor.swatch)
+                color: UIColor(saveColor)
             ) else {
                 saving = false
                 errorMessage = "图片没有生成"

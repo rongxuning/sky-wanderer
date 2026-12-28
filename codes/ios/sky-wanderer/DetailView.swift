@@ -1293,7 +1293,10 @@ struct WorkoutDetailView: View {
             climbMeters: climbMeters,
             heartRate: workout.resolvedAverageHeartRate,
             paceText: paceText,
-            heartRateText: heartText
+            heartRateText: heartText,
+            weatherCode: workout.conditions?.weatherCode,
+            temperatureCelsius: workout.conditions?.temperatureCelsius,
+            windSpeedKmh: workout.conditions?.windSpeedKmh
         )
         return kinds.map { kind in
             let value: String
@@ -1310,6 +1313,13 @@ struct WorkoutDetailView: View {
                 value = String(Int(climbMeters.rounded()))
             case .heartRate:
                 value = heartText
+            case .weather:
+                value = Format.weatherLabel(workout.conditions?.weatherCode) ?? "—"
+            case .temperature:
+                let celsius = workout.conditions?.temperatureCelsius ?? 0
+                value = String(format: "%.1f", locale: Locale(identifier: "en_US_POSIX"), celsius)
+            case .wind:
+                value = String(Format.beaufortLevel(workout.conditions?.windSpeedKmh) ?? 0)
             }
             return DetailCustomShareMetric(kind: kind, value: value, unit: kind.overlayUnit)
         }

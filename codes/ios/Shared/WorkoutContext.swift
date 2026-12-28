@@ -17,6 +17,7 @@ enum WorkoutContext {
     static func load(_ workout: WorkoutRecord, now: Date = Date()) async -> Patch {
         guard let point = workout.startCoordinate else { return Patch() }
         let needsWeather = workout.conditions?.weatherReady != true
+            || workout.conditions?.weatherExtrasReady != true
         let needsAir = workout.conditions?.airReady != true
         let needsPlace = workout.startPlace == nil
         guard needsWeather || needsAir || needsPlace else { return Patch() }
@@ -85,7 +86,15 @@ enum WorkoutContext {
             if case .value(let temperatureValue) = temperature, case .value(let humidityValue) = humidity {
                 conditions.temperatureCelsius = finite(temperatureValue)
                 conditions.relativeHumidityPercent = finite(humidityValue)
+                if case .value(let codeValue) = hit(hour, table, "weather_code"),
+                   let codeValue, codeValue.isFinite {
+                    conditions.weatherCode = Int(codeValue.rounded())
+                }
+                if case .value(let windValue) = hit(hour, table, "wind_speed_10m") {
+                    conditions.windSpeedKmh = finite(windValue)
+                }
                 conditions.weatherReady = true
+                conditions.weatherExtrasReady = true
             }
         }
         if let airJSON, let table = hourlyTable(airJSON),
@@ -150,8 +159,11 @@ enum WorkoutContext {
                 latitude: latitude,
                 longitude: longitude,
                 day: day,
-                hourly: "temperature_2m,relative_humidity_2m",
-                extra: [URLQueryItem(name: "temperature_unit", value: "celsius")]
+                hourly: "temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m",
+                extra: [
+                    URLQueryItem(name: "temperature_unit", value: "celsius"),
+                    URLQueryItem(name: "wind_speed_unit", value: "kmh"),
+                ]
             ) else { continue }
             guard let data = await fetchData(url) else { continue }
             if interpret(weatherJSON: data, airJSON: nil, start: start).weatherReady {

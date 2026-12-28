@@ -402,6 +402,9 @@ enum DetailCustomShareMetricKind: String, CaseIterable, Identifiable {
     case energy
     case climb
     case heartRate
+    case weather
+    case temperature
+    case wind
 
     var id: String { rawValue }
 
@@ -414,6 +417,9 @@ enum DetailCustomShareMetricKind: String, CaseIterable, Identifiable {
         case .energy: return "消耗"
         case .climb: return "爬升"
         case .heartRate: return "心率"
+        case .weather: return "天气"
+        case .temperature: return "气温"
+        case .wind: return "风力"
         }
     }
 
@@ -426,6 +432,9 @@ enum DetailCustomShareMetricKind: String, CaseIterable, Identifiable {
         case .energy: return "千卡"
         case .climb: return "米"
         case .heartRate: return "次/分"
+        case .weather: return "天气"
+        case .temperature: return "°C"
+        case .wind: return "级"
         }
     }
 
@@ -438,7 +447,10 @@ enum DetailCustomShareMetricKind: String, CaseIterable, Identifiable {
         climbMeters: Double,
         heartRate: Double,
         paceText: String,
-        heartRateText: String
+        heartRateText: String,
+        weatherCode: Int? = nil,
+        temperatureCelsius: Double? = nil,
+        windSpeedKmh: Double? = nil
     ) -> [DetailCustomShareMetricKind] {
         allCases.filter { kind in
             switch kind {
@@ -454,6 +466,13 @@ enum DetailCustomShareMetricKind: String, CaseIterable, Identifiable {
                 return climbMeters > 0
             case .heartRate:
                 return heartRate > 0 && heartRateText != "—"
+            case .weather:
+                return weatherCode != nil
+            case .temperature:
+                return temperatureCelsius?.isFinite == true
+            case .wind:
+                guard let windSpeedKmh else { return false }
+                return windSpeedKmh.isFinite && windSpeedKmh >= 0
             }
         }
     }
