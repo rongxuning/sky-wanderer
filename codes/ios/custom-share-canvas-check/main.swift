@@ -397,6 +397,30 @@ check(
     "a single fix does not draw a track"
 )
 
+let occupiedDefault = chipRect(horizontal[1], size: chipSize, canvas: packCanvas)
+let vacant = DetailCustomSharePlacement.vacantNormalizedCenter(
+    chipSize: chipSize,
+    occupied: [occupiedDefault],
+    canvas: packCanvas,
+    preferred: horizontal[1]
+)
+let vacantRect = chipRect(vacant, size: chipSize, canvas: packCanvas)
+check(!overlaps(vacantRect, occupiedDefault), "a late chip does not cover an occupied default slot")
+check(
+    vacantRect.x >= -0.001 && vacantRect.y >= -0.001
+        && vacantRect.x + vacantRect.width <= packCanvas.width + 0.001
+        && vacantRect.y + vacantRect.height <= packCanvas.height + 0.001,
+    "a late chip stays on canvas"
+)
+let freePreferred = DetailCustomSharePlacement.vacantNormalizedCenter(
+    chipSize: chipSize,
+    occupied: [occupiedDefault],
+    canvas: packCanvas,
+    preferred: horizontal[0]
+)
+near(freePreferred.x, horizontal[0].x, "a free preferred slot stays put")
+near(freePreferred.y, horizontal[0].y, "a free preferred slot stays put")
+
 if failures.isEmpty {
     print("custom-share-canvas-check: ok")
 } else {

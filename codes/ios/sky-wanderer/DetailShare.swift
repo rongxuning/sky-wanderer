@@ -1503,8 +1503,25 @@ struct DetailCustomShareEditor: View {
             }
             let placed = metrics.map(\.kind).filter { selected.contains($0) }
             let defaults = Self.centers(for: placed, layout: layout, canvas: canvas, sizes: chipSizes)
+            var occupied = occupiedRects(canvas: canvas, excluding: Set(kinds))
             for kind in kinds where normalizedCenters[kind] == nil {
-                normalizedCenters[kind] = defaults[kind]
+                let measured = chipSizes[kind.rawValue] ?? .zero
+                let chipSize = DetailCustomShareSize(width: measured.width, height: measured.height)
+                let preferred = defaults[kind] ?? CGPoint(x: 0.5, y: 0.82)
+                let center = DetailCustomSharePlacement.vacantNormalizedCenter(
+                    chipSize: chipSize,
+                    occupied: occupied,
+                    canvas: canvas,
+                    preferred: DetailCustomSharePoint(x: preferred.x, y: preferred.y)
+                )
+                normalizedCenters[kind] = CGPoint(x: center.x, y: center.y)
+                occupied.append(
+                    chipRect(
+                        center: CGPoint(x: center.x, y: center.y),
+                        size: chipSize,
+                        canvas: canvas
+                    )
+                )
             }
         } else {
             applyLayout(layout)
@@ -1620,6 +1637,66 @@ struct DetailCustomShareEditor: View {
                     }
             )
             .accessibilityLabel(sticker == .map ? "地图" : "轨迹")
+    }
+
+    private func occupiedRects(
+        canvas: DetailCustomShareSize,
+        excluding: Set<DetailCustomShareMetricKind>
+    ) -> [DetailCustomShareRect] {
+        var rects = selectedMetrics.compactMap { metric -> DetailCustomShareRect? in
+            guard !excluding.contains(metric.kind) else { return nil }
+            let center = normalizedCenters[metric.kind] ?? CGPoint(x: 0.5, y: 0.82)
+            let measured = chipSizes[metric.id] ?? .zero
+            return chipRect(
+                center: center,
+                size: DetailCustomShareSize(width: measured.width, height: measured.height),
+                canvas: canvas
+            )
+        }
+        let preview = CGSize(width: canvas.width, height: canvas.height)
+        if showMap {
+            let side = mapSide(preview)
+            rects.append(
+                chipRect(
+                    center: mapCenter,
+                    size: DetailCustomShareSize(width: side, height: side),
+                    canvas: canvas
+                )
+            )
+        }
+        if showTrack {
+            let side = trackSide(preview)
+            rects.append(
+                chipRect(
+                    center: trackCenter,
+                    size: DetailCustomShareSize(width: side, height: side),
+                    canvas: canvas
+                )
+            )
+        }
+        return rects
+    }
+
+    private func chipRect(
+        center: CGPoint,
+        size: DetailCustomShareSize,
+        canvas: DetailCustomShareSize
+    ) -> DetailCustomShareRect {
+        let chip = size.width > 1 && size.height > 1 ? size : DetailCustomSharePlacement.estimatedChip
+        let origin = DetailCustomShareCanvas.overlayOrigin(
+            center: DetailCustomSharePoint(
+                x: center.x * canvas.width,
+                y: center.y * canvas.height
+            ),
+            overlay: chip,
+            canvas: canvas
+        )
+        return DetailCustomShareRect(
+            x: origin.x,
+            y: origin.y,
+            width: chip.width,
+            height: chip.height
+        )
     }
 
     private func snapItems(

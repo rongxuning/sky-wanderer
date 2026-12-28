@@ -227,6 +227,83 @@ enum DetailCustomSharePlacement {
         return centers
     }
 
+    /// Place a chip near `preferred` without covering occupied rects.
+    static func vacantNormalizedCenter(
+        chipSize: DetailCustomShareSize,
+        occupied: [DetailCustomShareRect],
+        canvas: DetailCustomShareSize,
+        preferred: DetailCustomSharePoint
+    ) -> DetailCustomSharePoint {
+        let size = chipSize.width > 1 && chipSize.height > 1 ? chipSize : estimatedChip
+        let start = DetailCustomSharePoint(
+            x: preferred.x * canvas.width,
+            y: preferred.y * canvas.height
+        )
+        if let free = firstFreeCenter(from: start, size: size, occupied: occupied, canvas: canvas) {
+            return normalized(free, canvas: canvas)
+        }
+        return preferred
+    }
+
+    private static func firstFreeCenter(
+        from preferred: DetailCustomSharePoint,
+        size: DetailCustomShareSize,
+        occupied: [DetailCustomShareRect],
+        canvas: DetailCustomShareSize
+    ) -> DetailCustomSharePoint? {
+        let stepX = size.width + gap
+        let stepY = size.height + gap
+        var candidates = [preferred]
+        for step in 1...16 {
+            let deltaX = stepX * DetailShareLength(step)
+            let deltaY = stepY * DetailShareLength(step)
+            candidates.append(DetailCustomSharePoint(x: preferred.x, y: preferred.y - deltaY))
+            candidates.append(DetailCustomSharePoint(x: preferred.x, y: preferred.y + deltaY))
+            candidates.append(DetailCustomSharePoint(x: preferred.x - deltaX, y: preferred.y))
+            candidates.append(DetailCustomSharePoint(x: preferred.x + deltaX, y: preferred.y))
+        }
+        var y = margin + size.height / 2
+        while y <= canvas.height - margin - size.height / 2 + 0.001 {
+            var x = margin + size.width / 2
+            while x <= canvas.width - margin - size.width / 2 + 0.001 {
+                candidates.append(DetailCustomSharePoint(x: x, y: y))
+                x += stepX
+            }
+            y += stepY
+        }
+        for candidate in candidates {
+            let origin = DetailCustomShareCanvas.overlayOrigin(
+                center: candidate,
+                overlay: size,
+                canvas: canvas
+            )
+            let rect = DetailCustomShareRect(
+                x: origin.x,
+                y: origin.y,
+                width: size.width,
+                height: size.height
+            )
+            if occupied.allSatisfy({ !rectsOverlap(rect, $0, gap: gap) }) {
+                return DetailCustomSharePoint(
+                    x: origin.x + size.width / 2,
+                    y: origin.y + size.height / 2
+                )
+            }
+        }
+        return nil
+    }
+
+    private static func rectsOverlap(
+        _ a: DetailCustomShareRect,
+        _ b: DetailCustomShareRect,
+        gap: DetailShareLength
+    ) -> Bool {
+        a.x < b.x + b.width + gap
+            && a.x + a.width + gap > b.x
+            && a.y < b.y + b.height + gap
+            && a.y + a.height + gap > b.y
+    }
+
     private static func normalized(
         _ point: DetailCustomSharePoint,
         canvas: DetailCustomShareSize
