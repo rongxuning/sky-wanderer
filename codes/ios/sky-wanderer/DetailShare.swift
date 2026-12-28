@@ -1130,6 +1130,9 @@ struct DetailCustomShareEditor: View {
                 }
             }
             .background(SkyTheme.Color.grouped.ignoresSafeArea())
+            .onChange(of: metrics.map(\.id)) { previous, current in
+                adoptArrivedMetrics(previous: previous, current: current)
+            }
             .navigationTitle("自定义分享")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -1477,6 +1480,34 @@ struct DetailCustomShareEditor: View {
             if normalizedCenters[kind] == nil {
                 applyLayout(layout)
             }
+        }
+    }
+
+    /// Weather can arrive after the editor opens. Newly offered metrics start selected.
+    private func adoptArrivedMetrics(previous: [String], current: [String]) {
+        let arrived = Set(current).subtracting(previous)
+        guard !arrived.isEmpty else { return }
+        let kinds = metrics.map(\.kind).filter { arrived.contains($0.rawValue) }
+        for kind in kinds {
+            selected.insert(kind)
+        }
+        if hasDragged {
+            let canvas: DetailCustomShareSize
+            if previewCanvas.width > 1, previewCanvas.height > 1 {
+                canvas = DetailCustomShareSize(width: previewCanvas.width, height: previewCanvas.height)
+            } else {
+                canvas = DetailCustomShareCanvas.size(
+                    photoWidth: upright.size.width,
+                    photoHeight: upright.size.height
+                )
+            }
+            let placed = metrics.map(\.kind).filter { selected.contains($0) }
+            let defaults = Self.centers(for: placed, layout: layout, canvas: canvas, sizes: chipSizes)
+            for kind in kinds where normalizedCenters[kind] == nil {
+                normalizedCenters[kind] = defaults[kind]
+            }
+        } else {
+            applyLayout(layout)
         }
     }
 

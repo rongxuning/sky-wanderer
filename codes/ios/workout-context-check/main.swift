@@ -188,6 +188,25 @@ check(cleared.temperatureCelsius == nil && cleared.weatherReady, "a fetched null
 check(cleared.weatherCode == nil && cleared.windSpeedKmh == nil, "a fetched null replaces stale weather extras")
 check(cleared.airReady == false, "a weather fill does not mark air ready")
 
+let cachedWeather = WorkoutConditions(
+    temperatureCelsius: 18.7,
+    relativeHumidityPercent: 71,
+    weatherReady: true
+)
+let emptyBackfill = WorkoutConditions.merging(
+    cachedWeather,
+    with: WorkoutConditions(weatherCode: 2, windSpeedKmh: 14.2, weatherReady: true, weatherExtrasReady: true)
+)
+check(emptyBackfill.temperatureCelsius == 18.7, "a weather backfill keeps a cached temperature")
+check(emptyBackfill.relativeHumidityPercent == 71, "a weather backfill keeps a cached humidity")
+check(emptyBackfill.weatherCode == 2 && emptyBackfill.windSpeedKmh == 14.2, "a weather backfill writes code and wind")
+check(emptyBackfill.weatherExtrasReady, "a weather backfill marks extras ready")
+let nullBackfill = WorkoutConditions.merging(
+    cachedWeather,
+    with: WorkoutConditions(weatherReady: true, weatherExtrasReady: true)
+)
+check(nullBackfill.temperatureCelsius == 18.7 && nullBackfill.relativeHumidityPercent == 71, "a null backfill does not erase cached weather")
+
 let now = Date(timeIntervalSince1970: 1_800_000_000)
 let recent = now.addingTimeInterval(-10 * 86_400)
 let old = now.addingTimeInterval(-200 * 86_400)

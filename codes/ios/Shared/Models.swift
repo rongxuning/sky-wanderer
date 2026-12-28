@@ -485,10 +485,26 @@ struct WorkoutConditions: Codable, Hashable {
     static func merging(_ base: WorkoutConditions?, with update: WorkoutConditions) -> WorkoutConditions {
         var result = base ?? WorkoutConditions()
         if update.weatherReady {
-            result.temperatureCelsius = update.temperatureCelsius
-            result.relativeHumidityPercent = update.relativeHumidityPercent
-            result.weatherCode = update.weatherCode
-            result.windSpeedKmh = update.windSpeedKmh
+            let backfill = result.weatherReady && !result.weatherExtrasReady
+            if backfill {
+                if result.temperatureCelsius == nil {
+                    result.temperatureCelsius = update.temperatureCelsius
+                }
+                if result.relativeHumidityPercent == nil {
+                    result.relativeHumidityPercent = update.relativeHumidityPercent
+                }
+                if result.weatherCode == nil {
+                    result.weatherCode = update.weatherCode
+                }
+                if result.windSpeedKmh == nil {
+                    result.windSpeedKmh = update.windSpeedKmh
+                }
+            } else {
+                result.temperatureCelsius = update.temperatureCelsius
+                result.relativeHumidityPercent = update.relativeHumidityPercent
+                result.weatherCode = update.weatherCode
+                result.windSpeedKmh = update.windSpeedKmh
+            }
             result.weatherReady = true
             result.weatherExtrasReady = update.weatherExtrasReady
         }
