@@ -282,10 +282,13 @@ let offered = DetailCustomShareMetricKind.available(
     climbMeters: 120,
     heartRate: 148,
     paceText: "12'13\"",
-    heartRateText: "148"
+    heartRateText: "148",
+    weatherCode: 2,
+    temperatureCelsius: 18.7,
+    windSpeedKmh: 14
 )
 check(
-    offered == [.distance, .pace, .time, .energy, .climb, .heartRate],
+    offered == [.distance, .pace, .time, .energy, .climb, .heartRate, .weather, .temperature, .wind],
     "a full record offers every named metric"
 )
 
@@ -300,6 +303,22 @@ let sparse = DetailCustomShareMetricKind.available(
     heartRateText: "—"
 )
 check(sparse == [.time], "missing readings are not offered")
+check(
+    DetailCustomShareMetricKind.available(
+        distanceMeters: 0,
+        paceSecPerKm: 0,
+        trainingDuration: 0,
+        energyKilocalories: 0,
+        climbMeters: 0,
+        heartRate: 0,
+        paceText: "—",
+        heartRateText: "—",
+        weatherCode: 0,
+        temperatureCelsius: 0,
+        windSpeedKmh: 0
+    ) == [.weather, .temperature, .wind],
+    "clear sky, zero celsius, and calm wind are real readings"
+)
 check(
     DetailCustomShareMetricKind.energy.chipTitle == "消耗",
     "the energy chip uses 消耗"
@@ -377,6 +396,55 @@ check(
     ).isEmpty,
     "a single fix does not draw a track"
 )
+
+let occupiedDefault = chipRect(horizontal[1], size: chipSize, canvas: packCanvas)
+let vacant = DetailCustomSharePlacement.vacantNormalizedCenter(
+    chipSize: chipSize,
+    occupied: [occupiedDefault],
+    canvas: packCanvas,
+    preferred: horizontal[1]
+)
+let vacantRect = chipRect(vacant, size: chipSize, canvas: packCanvas)
+check(!overlaps(vacantRect, occupiedDefault), "a late chip does not cover an occupied default slot")
+check(
+    vacantRect.x >= -0.001 && vacantRect.y >= -0.001
+        && vacantRect.x + vacantRect.width <= packCanvas.width + 0.001
+        && vacantRect.y + vacantRect.height <= packCanvas.height + 0.001,
+    "a late chip stays on canvas"
+)
+let freePreferred = DetailCustomSharePlacement.vacantNormalizedCenter(
+    chipSize: chipSize,
+    occupied: [occupiedDefault],
+    canvas: packCanvas,
+    preferred: horizontal[0]
+)
+near(freePreferred.x, horizontal[0].x, "a free preferred slot stays put")
+near(freePreferred.y, horizontal[0].y, "a free preferred slot stays put")
+
+let tightCanvas = DetailCustomShareSize(width: 240, height: 240)
+let tightChip = DetailCustomShareSize(width: 40, height: 30)
+let hole = DetailCustomShareRect(x: 84, y: 93, width: 72, height: 54)
+let blocked = [
+    DetailCustomShareRect(x: 0, y: 0, width: 240, height: 93),
+    DetailCustomShareRect(x: 0, y: 147, width: 240, height: 93),
+    DetailCustomShareRect(x: 0, y: 93, width: 84, height: 54),
+    DetailCustomShareRect(x: 156, y: 93, width: 84, height: 54),
+]
+let foundHole = DetailCustomSharePlacement.vacantNormalizedCenter(
+    chipSize: tightChip,
+    occupied: blocked,
+    canvas: tightCanvas,
+    preferred: DetailCustomSharePoint(x: 0.2, y: 0.2)
+)
+let foundRect = chipRect(foundHole, size: tightChip, canvas: tightCanvas)
+check(
+    foundRect.x >= hole.x - 0.001
+        && foundRect.y >= hole.y - 0.001
+        && foundRect.x + foundRect.width <= hole.x + hole.width + 0.001
+        && foundRect.y + foundRect.height <= hole.y + hole.height + 0.001,
+    "vacant search finds a free slot between coarse samples, got \(foundRect.x),\(foundRect.y)"
+)
+check(blocked.allSatisfy { !overlaps(foundRect, $0) }, "the found slot does not cover occupied space")
 
 if failures.isEmpty {
     print("custom-share-canvas-check: ok")

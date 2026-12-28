@@ -199,12 +199,9 @@ enum WorkoutMerge {
         let last = survivors.last
         let lastSource = last.flatMap { byID[$0.sourceID] }
         let endKept = lastSource.map { last?.end == $0.end && mergedEnd == $0.end } ?? false
-        var conditions: WorkoutConditions?
-        for survivor in survivors {
-            if let next = byID[survivor.sourceID]?.conditions {
-                conditions = WorkoutConditions.merging(conditions, with: next)
-            }
-        }
+        // Weather is for the merged start hour. A later segment must not fill
+        // extras or mark them ready, or the start hour would never be refetched.
+        let conditions = survivors.first.flatMap { byID[$0.sourceID]?.conditions }
         let routeIDs = survivors.map { byID[$0.sourceID]?.plannedRouteID }
         let planned = routeIDs.allSatisfy { $0 != nil && $0 == routeIDs.first } ? routeIDs.first ?? nil : nil
         let motivation = survivors.compactMap { byID[$0.sourceID]?.motivationLine }.first { !$0.isEmpty }

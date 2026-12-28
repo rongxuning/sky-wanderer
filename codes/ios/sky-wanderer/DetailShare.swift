@@ -264,7 +264,7 @@ enum DetailShareImage {
     static func assembleCustom(
         photo: UIImage,
         metrics: [CustomMetricStamp],
-        color: DetailCustomShareColor,
+        color: Color,
         stickers: [CustomStickerStamp] = []
     ) -> UIImage? {
         let upright = uprightPhoto(photo)
@@ -284,7 +284,7 @@ enum DetailShareImage {
                 content: DetailCustomShareMetricChip(
                     value: metric.value,
                     unit: metric.unit,
-                    color: color.swatch
+                    color: color
                 )
                 .fixedSize()
                 .environment(\.colorScheme, .light)
@@ -1030,7 +1030,8 @@ struct DetailCustomShareEditor: View {
     var onCancel: () -> Void
 
     @State private var layout: DetailCustomShareLayout = .horizontal
-    @State private var color: DetailCustomShareColor = .white
+    @State private var presetColor: DetailCustomShareColor? = .white
+    @State private var pickedColor: Color = .white
     @State private var selected: Set<DetailCustomShareMetricKind>
     /// Chip centers as fractions of the preview canvas.
     @State private var normalizedCenters: [DetailCustomShareMetricKind: CGPoint]
@@ -1039,6 +1040,8 @@ struct DetailCustomShareEditor: View {
     @State private var dragging: DetailCustomShareMetricKind?
     @State private var draggingSticker: CustomShareSticker?
     @State private var hasDragged = false
+    /// Late chips placed before they were measured. Replaced once the real size arrives.
+    @State private var pendingMeasuredPlacement: Set<DetailCustomShareMetricKind> = []
     @State private var previewCanvas = CGSize.zero
     @State private var verticalGuide: CGFloat?
     @State private var horizontalGuide: CGFloat?
@@ -1087,6 +1090,23 @@ struct DetailCustomShareEditor: View {
 
     private var hasTrack: Bool { route.count >= 2 }
 
+    private var ink: Color {
+        presetColor?.swatch ?? pickedColor
+    }
+
+    private var customColorBinding: Binding<Color> {
+        Binding(
+            get: { ink },
+            set: { next in
+                let previous = ink
+                pickedColor = next
+                if UIColor(previous) != UIColor(next) {
+                    presetColor = nil
+                }
+            }
+        )
+    }
+
     private enum CustomShareSticker: Equatable {
         case map
         case track
@@ -1112,6 +1132,9 @@ struct DetailCustomShareEditor: View {
                 }
             }
             .background(SkyTheme.Color.grouped.ignoresSafeArea())
+            .onChange(of: metrics.map(\.id)) { previous, current in
+                adoptArrivedMetrics(previous: previous, current: current)
+            }
             .navigationTitle("自定义分享")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -1191,7 +1214,7 @@ struct DetailCustomShareEditor: View {
                     sticker(
                         DetailCustomShareTrackMark(
                             route: route,
-                            color: color.swatch,
+                            color: ink,
                             side: trackSide(canvas),
                             canvasWidth: canvas.width
                         ),
@@ -1223,6 +1246,8 @@ struct DetailCustomShareEditor: View {
                 chipSizes = sizes
                 if !hasDragged {
                     applyLayout(layout)
+                } else {
+                    replaceMeasuredLateChips()
                 }
             }
             .task(id: showMap) {
@@ -1273,7 +1298,7 @@ struct DetailCustomShareEditor: View {
         return DetailCustomShareMetricChip(
             value: metric.value,
             unit: metric.unit,
-            color: color.swatch
+            color: ink
         )
         .background {
             GeometryReader { proxy in
@@ -1291,6 +1316,7 @@ struct DetailCustomShareEditor: View {
                         dragging = metric.kind
                         draggingSticker = nil
                         hasDragged = true
+                        pendingMeasuredPlacement.remove(metric.kind)
                         dragStartCenter = center
                     }
                     let proposed = CGPoint(
@@ -1330,21 +1356,37 @@ struct DetailCustomShareEditor: View {
                 HStack(spacing: SkyTheme.Spacing.related) {
                     ForEach(DetailCustomShareColor.allCases) { option in
                         Button {
-                            color = option
+                            presetColor = option
+                            pickedColor = option.swatch
                         } label: {
                             Circle()
                                 .fill(option.swatch)
                                 .frame(width: 32, height: 32)
                                 .overlay {
                                     Circle()
-                                        .stroke(SkyTheme.Color.ink.opacity(color == option ? 0.9 : 0.15), lineWidth: color == option ? 2.5 : 1)
+                                        .stroke(
+                                            SkyTheme.Color.ink.opacity(presetColor == option ? 0.9 : 0.15),
+                                            lineWidth: presetColor == option ? 2.5 : 1
+                                        )
                                 }
                                 .shadow(color: Color.black.opacity(0.12), radius: 2, y: 1)
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(option.title)
-                        .accessibilityAddTraits(color == option ? .isSelected : [])
+                        .accessibilityAddTraits(presetColor == option ? .isSelected : [])
                     }
+                    ColorPicker("自定义颜色", selection: customColorBinding, supportsOpacity: false)
+                        .labelsHidden()
+                        .frame(width: 32, height: 32)
+                        .overlay {
+                            Circle()
+                                .stroke(
+                                    SkyTheme.Color.ink.opacity(presetColor == nil ? 0.9 : 0.15),
+                                    lineWidth: presetColor == nil ? 2.5 : 1
+                                )
+                        }
+                        .accessibilityLabel("自定义颜色")
+                        .accessibilityAddTraits(presetColor == nil ? .isSelected : [])
                 }
             }
             HStack(alignment: .center, spacing: SkyTheme.Spacing.related) {
@@ -1443,6 +1485,94 @@ struct DetailCustomShareEditor: View {
             if normalizedCenters[kind] == nil {
                 applyLayout(layout)
             }
+        }
+    }
+
+    /// Weather can arrive after the editor opens. Newly offered metrics start selected.
+    private func adoptArrivedMetrics(previous: [String], current: [String]) {
+        let arrived = Set(current).subtracting(previous)
+        guard !arrived.isEmpty else { return }
+        let kinds = metrics.map(\.kind).filter { arrived.contains($0.rawValue) }
+        for kind in kinds {
+            selected.insert(kind)
+        }
+        if hasDragged {
+            let canvas: DetailCustomShareSize
+            if previewCanvas.width > 1, previewCanvas.height > 1 {
+                canvas = DetailCustomShareSize(width: previewCanvas.width, height: previewCanvas.height)
+            } else {
+                canvas = DetailCustomShareCanvas.size(
+                    photoWidth: upright.size.width,
+                    photoHeight: upright.size.height
+                )
+            }
+            let placed = metrics.map(\.kind).filter { selected.contains($0) }
+            let defaults = Self.centers(for: placed, layout: layout, canvas: canvas, sizes: chipSizes)
+            var occupied = occupiedRects(canvas: canvas, excluding: Set(kinds))
+            for kind in kinds where normalizedCenters[kind] == nil {
+                let measured = chipSizes[kind.rawValue] ?? .zero
+                let chipSize = DetailCustomShareSize(width: measured.width, height: measured.height)
+                let preferred = defaults[kind] ?? CGPoint(x: 0.5, y: 0.82)
+                let center = DetailCustomSharePlacement.vacantNormalizedCenter(
+                    chipSize: chipSize,
+                    occupied: occupied,
+                    canvas: canvas,
+                    preferred: DetailCustomSharePoint(x: preferred.x, y: preferred.y)
+                )
+                normalizedCenters[kind] = CGPoint(x: center.x, y: center.y)
+                occupied.append(
+                    chipRect(
+                        center: CGPoint(x: center.x, y: center.y),
+                        size: chipSize,
+                        canvas: canvas
+                    )
+                )
+                if chipSizes[kind.rawValue] == nil {
+                    pendingMeasuredPlacement.insert(kind)
+                }
+            }
+        } else {
+            applyLayout(layout)
+        }
+    }
+
+    /// After a drag, late chips were placed with an estimated size. Move only those
+    /// chips once their real size is known, and leave chips the user already dragged.
+    private func replaceMeasuredLateChips() {
+        let ready = pendingMeasuredPlacement.filter { kind in
+            let size = chipSizes[kind.rawValue] ?? .zero
+            return size.width > 1 && size.height > 1
+        }
+        guard !ready.isEmpty else { return }
+        let canvas: DetailCustomShareSize
+        if previewCanvas.width > 1, previewCanvas.height > 1 {
+            canvas = DetailCustomShareSize(width: previewCanvas.width, height: previewCanvas.height)
+        } else {
+            canvas = DetailCustomShareCanvas.size(
+                photoWidth: upright.size.width,
+                photoHeight: upright.size.height
+            )
+        }
+        var occupied = occupiedRects(canvas: canvas, excluding: ready)
+        for kind in metrics.map(\.kind) where ready.contains(kind) {
+            let measured = chipSizes[kind.rawValue] ?? .zero
+            let chipSize = DetailCustomShareSize(width: measured.width, height: measured.height)
+            let preferred = normalizedCenters[kind] ?? CGPoint(x: 0.5, y: 0.82)
+            let center = DetailCustomSharePlacement.vacantNormalizedCenter(
+                chipSize: chipSize,
+                occupied: occupied,
+                canvas: canvas,
+                preferred: DetailCustomSharePoint(x: preferred.x, y: preferred.y)
+            )
+            normalizedCenters[kind] = CGPoint(x: center.x, y: center.y)
+            occupied.append(
+                chipRect(
+                    center: CGPoint(x: center.x, y: center.y),
+                    size: chipSize,
+                    canvas: canvas
+                )
+            )
+            pendingMeasuredPlacement.remove(kind)
         }
     }
 
@@ -1557,6 +1687,66 @@ struct DetailCustomShareEditor: View {
             .accessibilityLabel(sticker == .map ? "地图" : "轨迹")
     }
 
+    private func occupiedRects(
+        canvas: DetailCustomShareSize,
+        excluding: Set<DetailCustomShareMetricKind>
+    ) -> [DetailCustomShareRect] {
+        var rects = selectedMetrics.compactMap { metric -> DetailCustomShareRect? in
+            guard !excluding.contains(metric.kind) else { return nil }
+            let center = normalizedCenters[metric.kind] ?? CGPoint(x: 0.5, y: 0.82)
+            let measured = chipSizes[metric.id] ?? .zero
+            return chipRect(
+                center: center,
+                size: DetailCustomShareSize(width: measured.width, height: measured.height),
+                canvas: canvas
+            )
+        }
+        let preview = CGSize(width: canvas.width, height: canvas.height)
+        if showMap {
+            let side = mapSide(preview)
+            rects.append(
+                chipRect(
+                    center: mapCenter,
+                    size: DetailCustomShareSize(width: side, height: side),
+                    canvas: canvas
+                )
+            )
+        }
+        if showTrack {
+            let side = trackSide(preview)
+            rects.append(
+                chipRect(
+                    center: trackCenter,
+                    size: DetailCustomShareSize(width: side, height: side),
+                    canvas: canvas
+                )
+            )
+        }
+        return rects
+    }
+
+    private func chipRect(
+        center: CGPoint,
+        size: DetailCustomShareSize,
+        canvas: DetailCustomShareSize
+    ) -> DetailCustomShareRect {
+        let chip = size.width > 1 && size.height > 1 ? size : DetailCustomSharePlacement.estimatedChip
+        let origin = DetailCustomShareCanvas.overlayOrigin(
+            center: DetailCustomSharePoint(
+                x: center.x * canvas.width,
+                y: center.y * canvas.height
+            ),
+            overlay: chip,
+            canvas: canvas
+        )
+        return DetailCustomShareRect(
+            x: origin.x,
+            y: origin.y,
+            width: chip.width,
+            height: chip.height
+        )
+    }
+
     private func snapItems(
         canvas: CGSize,
         excludingMetric: DetailCustomShareMetricKind?,
@@ -1616,7 +1806,7 @@ struct DetailCustomShareEditor: View {
                 normalizedCenter: normalizedCenters[metric.kind] ?? CGPoint(x: 0.5, y: 0.82)
             )
         }
-        let saveColor = color
+        let saveColor = ink
         let saveShowMap = showMap
         let saveShowTrack = showTrack
         let saveMapCenter = mapCenter
@@ -1648,7 +1838,7 @@ struct DetailCustomShareEditor: View {
                 route: route,
                 side: side,
                 canvasWidth: exportCanvas.width,
-                color: UIColor(saveColor.swatch)
+                color: UIColor(saveColor)
             ) else {
                 saving = false
                 errorMessage = "图片没有生成"

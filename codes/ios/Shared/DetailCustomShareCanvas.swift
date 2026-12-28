@@ -227,6 +227,117 @@ enum DetailCustomSharePlacement {
         return centers
     }
 
+    /// Place a chip near `preferred` without covering occupied rects.
+    static func vacantNormalizedCenter(
+        chipSize: DetailCustomShareSize,
+        occupied: [DetailCustomShareRect],
+        canvas: DetailCustomShareSize,
+        preferred: DetailCustomSharePoint
+    ) -> DetailCustomSharePoint {
+        let size = chipSize.width > 1 && chipSize.height > 1 ? chipSize : estimatedChip
+        let start = DetailCustomSharePoint(
+            x: preferred.x * canvas.width,
+            y: preferred.y * canvas.height
+        )
+        return normalized(
+            firstFreeCenter(from: start, size: size, occupied: occupied, canvas: canvas),
+            canvas: canvas
+        )
+    }
+
+    private static func firstFreeCenter(
+        from preferred: DetailCustomSharePoint,
+        size: DetailCustomShareSize,
+        occupied: [DetailCustomShareRect],
+        canvas: DetailCustomShareSize
+    ) -> DetailCustomSharePoint {
+        var candidates = [preferred]
+        let minX = size.width / 2
+        let maxX = max(minX, canvas.width - size.width / 2)
+        let minY = size.height / 2
+        let maxY = max(minY, canvas.height - size.height / 2)
+        candidates.append(DetailCustomSharePoint(x: minX, y: minY))
+        candidates.append(DetailCustomSharePoint(x: maxX, y: minY))
+        candidates.append(DetailCustomSharePoint(x: minX, y: maxY))
+        candidates.append(DetailCustomSharePoint(x: maxX, y: maxY))
+        for rect in occupied {
+            candidates.append(DetailCustomSharePoint(x: rect.x - gap - size.width / 2, y: rect.y + rect.height / 2))
+            candidates.append(DetailCustomSharePoint(x: rect.x + rect.width + gap + size.width / 2, y: rect.y + rect.height / 2))
+            candidates.append(DetailCustomSharePoint(x: rect.x + rect.width / 2, y: rect.y - gap - size.height / 2))
+            candidates.append(DetailCustomSharePoint(x: rect.x + rect.width / 2, y: rect.y + rect.height + gap + size.height / 2))
+        }
+        let step = max(gap, 8)
+        var y = minY
+        while y <= maxY + 0.001 {
+            var x = minX
+            while x <= maxX + 0.001 {
+                candidates.append(DetailCustomSharePoint(x: x, y: y))
+                x += step
+            }
+            y += step
+        }
+        var best = clampedCenter(preferred, size: size, canvas: canvas)
+        var bestOverlap = overlapArea(chipRect(center: best, size: size), occupied: occupied)
+        for candidate in candidates {
+            let center = clampedCenter(candidate, size: size, canvas: canvas)
+            let area = overlapArea(chipRect(center: center, size: size), occupied: occupied)
+            if area <= 0.001 {
+                return center
+            }
+            if area < bestOverlap {
+                best = center
+                bestOverlap = area
+            }
+        }
+        return best
+    }
+
+    private static func clampedCenter(
+        _ center: DetailCustomSharePoint,
+        size: DetailCustomShareSize,
+        canvas: DetailCustomShareSize
+    ) -> DetailCustomSharePoint {
+        let origin = DetailCustomShareCanvas.overlayOrigin(
+            center: center,
+            overlay: size,
+            canvas: canvas
+        )
+        return DetailCustomSharePoint(
+            x: origin.x + size.width / 2,
+            y: origin.y + size.height / 2
+        )
+    }
+
+    private static func chipRect(
+        center: DetailCustomSharePoint,
+        size: DetailCustomShareSize
+    ) -> DetailCustomShareRect {
+        DetailCustomShareRect(
+            x: center.x - size.width / 2,
+            y: center.y - size.height / 2,
+            width: size.width,
+            height: size.height
+        )
+    }
+
+    private static func overlapArea(
+        _ chip: DetailCustomShareRect,
+        occupied: [DetailCustomShareRect]
+    ) -> DetailShareLength {
+        occupied.reduce(0) { total, other in
+            let padded = DetailCustomShareRect(
+                x: other.x - gap,
+                y: other.y - gap,
+                width: other.width + gap * 2,
+                height: other.height + gap * 2
+            )
+            let width = min(chip.x + chip.width, padded.x + padded.width) - max(chip.x, padded.x)
+            let height = min(chip.y + chip.height, padded.y + padded.height) - max(chip.y, padded.y)
+            guard width > 0, height > 0 else { return total }
+            return total + width * height
+        }
+    }
+
     private static func normalized(
         _ point: DetailCustomSharePoint,
         canvas: DetailCustomShareSize
@@ -402,6 +513,9 @@ enum DetailCustomShareMetricKind: String, CaseIterable, Identifiable {
     case energy
     case climb
     case heartRate
+    case weather
+    case temperature
+    case wind
 
     var id: String { rawValue }
 
@@ -414,6 +528,9 @@ enum DetailCustomShareMetricKind: String, CaseIterable, Identifiable {
         case .energy: return "消耗"
         case .climb: return "爬升"
         case .heartRate: return "心率"
+        case .weather: return "天气"
+        case .temperature: return "气温"
+        case .wind: return "风力"
         }
     }
 
@@ -426,6 +543,9 @@ enum DetailCustomShareMetricKind: String, CaseIterable, Identifiable {
         case .energy: return "千卡"
         case .climb: return "米"
         case .heartRate: return "次/分"
+        case .weather: return "天气"
+        case .temperature: return "°C"
+        case .wind: return "级"
         }
     }
 
@@ -438,7 +558,10 @@ enum DetailCustomShareMetricKind: String, CaseIterable, Identifiable {
         climbMeters: Double,
         heartRate: Double,
         paceText: String,
-        heartRateText: String
+        heartRateText: String,
+        weatherCode: Int? = nil,
+        temperatureCelsius: Double? = nil,
+        windSpeedKmh: Double? = nil
     ) -> [DetailCustomShareMetricKind] {
         allCases.filter { kind in
             switch kind {
@@ -454,6 +577,13 @@ enum DetailCustomShareMetricKind: String, CaseIterable, Identifiable {
                 return climbMeters > 0
             case .heartRate:
                 return heartRate > 0 && heartRateText != "—"
+            case .weather:
+                return weatherCode != nil
+            case .temperature:
+                return temperatureCelsius?.isFinite == true
+            case .wind:
+                guard let windSpeedKmh else { return false }
+                return windSpeedKmh.isFinite && windSpeedKmh >= 0
             }
         }
     }

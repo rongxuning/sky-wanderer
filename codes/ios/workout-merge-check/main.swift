@@ -638,6 +638,35 @@ if let mergedPauses = WorkoutMerge.build(
     check(false, "a record with two pauses can merge")
 }
 
+var weatherStart = gapFirst
+weatherStart.conditions = WorkoutConditions(
+    temperatureCelsius: 18.7,
+    relativeHumidityPercent: 71,
+    weatherReady: true
+)
+var weatherLater = gapSecond
+weatherLater.conditions = WorkoutConditions(
+    temperatureCelsius: 21.4,
+    relativeHumidityPercent: 55,
+    weatherCode: 2,
+    windSpeedKmh: 14.2,
+    weatherReady: true,
+    weatherExtrasReady: true
+)
+let weatherBuild = WorkoutMerge.build(
+    records: [weatherStart, weatherLater],
+    sport: .outdoorRunning,
+    forceLongGap: false
+)
+check(weatherBuild.record?.conditions?.temperatureCelsius == 18.7, "merge keeps the start hour temperature")
+check(weatherBuild.record?.conditions?.relativeHumidityPercent == 71, "merge keeps the start hour humidity")
+check(weatherBuild.record?.conditions?.weatherCode == nil, "merge does not take weather code from a later segment")
+check(weatherBuild.record?.conditions?.windSpeedKmh == nil, "merge does not take wind from a later segment")
+check(
+    weatherBuild.record?.conditions?.weatherExtrasReady == false,
+    "merge leaves extras unready so the start hour can be refetched"
+)
+
 if failures.isEmpty {
     print("workout-merge-check: ok")
 } else {
