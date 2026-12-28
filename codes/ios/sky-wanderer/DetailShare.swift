@@ -1040,6 +1040,8 @@ struct DetailCustomShareEditor: View {
     @State private var dragging: DetailCustomShareMetricKind?
     @State private var draggingSticker: CustomShareSticker?
     @State private var hasDragged = false
+    /// Late chips placed before they were measured. Replaced once the real size arrives.
+    @State private var pendingMeasuredPlacement: Set<DetailCustomShareMetricKind> = []
     @State private var previewCanvas = CGSize.zero
     @State private var verticalGuide: CGFloat?
     @State private var horizontalGuide: CGFloat?
@@ -1244,6 +1246,8 @@ struct DetailCustomShareEditor: View {
                 chipSizes = sizes
                 if !hasDragged {
                     applyLayout(layout)
+                } else {
+                    replaceMeasuredLateChips()
                 }
             }
             .task(id: showMap) {
@@ -1312,6 +1316,7 @@ struct DetailCustomShareEditor: View {
                         dragging = metric.kind
                         draggingSticker = nil
                         hasDragged = true
+                        pendingMeasuredPlacement.remove(metric.kind)
                         dragStartCenter = center
                     }
                     let proposed = CGPoint(
@@ -1522,9 +1527,52 @@ struct DetailCustomShareEditor: View {
                         canvas: canvas
                     )
                 )
+                if chipSizes[kind.rawValue] == nil {
+                    pendingMeasuredPlacement.insert(kind)
+                }
             }
         } else {
             applyLayout(layout)
+        }
+    }
+
+    /// After a drag, late chips were placed with an estimated size. Move only those
+    /// chips once their real size is known, and leave chips the user already dragged.
+    private func replaceMeasuredLateChips() {
+        let ready = pendingMeasuredPlacement.filter { kind in
+            let size = chipSizes[kind.rawValue] ?? .zero
+            return size.width > 1 && size.height > 1
+        }
+        guard !ready.isEmpty else { return }
+        let canvas: DetailCustomShareSize
+        if previewCanvas.width > 1, previewCanvas.height > 1 {
+            canvas = DetailCustomShareSize(width: previewCanvas.width, height: previewCanvas.height)
+        } else {
+            canvas = DetailCustomShareCanvas.size(
+                photoWidth: upright.size.width,
+                photoHeight: upright.size.height
+            )
+        }
+        var occupied = occupiedRects(canvas: canvas, excluding: ready)
+        for kind in metrics.map(\.kind) where ready.contains(kind) {
+            let measured = chipSizes[kind.rawValue] ?? .zero
+            let chipSize = DetailCustomShareSize(width: measured.width, height: measured.height)
+            let preferred = normalizedCenters[kind] ?? CGPoint(x: 0.5, y: 0.82)
+            let center = DetailCustomSharePlacement.vacantNormalizedCenter(
+                chipSize: chipSize,
+                occupied: occupied,
+                canvas: canvas,
+                preferred: DetailCustomSharePoint(x: preferred.x, y: preferred.y)
+            )
+            normalizedCenters[kind] = CGPoint(x: center.x, y: center.y)
+            occupied.append(
+                chipRect(
+                    center: CGPoint(x: center.x, y: center.y),
+                    size: chipSize,
+                    canvas: canvas
+                )
+            )
+            pendingMeasuredPlacement.remove(kind)
         }
     }
 

@@ -421,6 +421,31 @@ let freePreferred = DetailCustomSharePlacement.vacantNormalizedCenter(
 near(freePreferred.x, horizontal[0].x, "a free preferred slot stays put")
 near(freePreferred.y, horizontal[0].y, "a free preferred slot stays put")
 
+let tightCanvas = DetailCustomShareSize(width: 240, height: 240)
+let tightChip = DetailCustomShareSize(width: 40, height: 30)
+let hole = DetailCustomShareRect(x: 84, y: 93, width: 72, height: 54)
+let blocked = [
+    DetailCustomShareRect(x: 0, y: 0, width: 240, height: 93),
+    DetailCustomShareRect(x: 0, y: 147, width: 240, height: 93),
+    DetailCustomShareRect(x: 0, y: 93, width: 84, height: 54),
+    DetailCustomShareRect(x: 156, y: 93, width: 84, height: 54),
+]
+let foundHole = DetailCustomSharePlacement.vacantNormalizedCenter(
+    chipSize: tightChip,
+    occupied: blocked,
+    canvas: tightCanvas,
+    preferred: DetailCustomSharePoint(x: 0.2, y: 0.2)
+)
+let foundRect = chipRect(foundHole, size: tightChip, canvas: tightCanvas)
+check(
+    foundRect.x >= hole.x - 0.001
+        && foundRect.y >= hole.y - 0.001
+        && foundRect.x + foundRect.width <= hole.x + hole.width + 0.001
+        && foundRect.y + foundRect.height <= hole.y + hole.height + 0.001,
+    "vacant search finds a free slot between coarse samples, got \(foundRect.x),\(foundRect.y)"
+)
+check(blocked.allSatisfy { !overlaps(foundRect, $0) }, "the found slot does not cover occupied space")
+
 if failures.isEmpty {
     print("custom-share-canvas-check: ok")
 } else {

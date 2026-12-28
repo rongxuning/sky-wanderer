@@ -239,10 +239,10 @@ enum DetailCustomSharePlacement {
             x: preferred.x * canvas.width,
             y: preferred.y * canvas.height
         )
-        if let free = firstFreeCenter(from: start, size: size, occupied: occupied, canvas: canvas) {
-            return normalized(free, canvas: canvas)
-        }
-        return preferred
+        return normalized(
+            firstFreeCenter(from: start, size: size, occupied: occupied, canvas: canvas),
+            canvas: canvas
+        )
     }
 
     private static func firstFreeCenter(
@@ -250,58 +250,92 @@ enum DetailCustomSharePlacement {
         size: DetailCustomShareSize,
         occupied: [DetailCustomShareRect],
         canvas: DetailCustomShareSize
-    ) -> DetailCustomSharePoint? {
-        let stepX = size.width + gap
-        let stepY = size.height + gap
+    ) -> DetailCustomSharePoint {
         var candidates = [preferred]
-        for step in 1...16 {
-            let deltaX = stepX * DetailShareLength(step)
-            let deltaY = stepY * DetailShareLength(step)
-            candidates.append(DetailCustomSharePoint(x: preferred.x, y: preferred.y - deltaY))
-            candidates.append(DetailCustomSharePoint(x: preferred.x, y: preferred.y + deltaY))
-            candidates.append(DetailCustomSharePoint(x: preferred.x - deltaX, y: preferred.y))
-            candidates.append(DetailCustomSharePoint(x: preferred.x + deltaX, y: preferred.y))
+        let minX = size.width / 2
+        let maxX = max(minX, canvas.width - size.width / 2)
+        let minY = size.height / 2
+        let maxY = max(minY, canvas.height - size.height / 2)
+        candidates.append(DetailCustomSharePoint(x: minX, y: minY))
+        candidates.append(DetailCustomSharePoint(x: maxX, y: minY))
+        candidates.append(DetailCustomSharePoint(x: minX, y: maxY))
+        candidates.append(DetailCustomSharePoint(x: maxX, y: maxY))
+        for rect in occupied {
+            candidates.append(DetailCustomSharePoint(x: rect.x - gap - size.width / 2, y: rect.y + rect.height / 2))
+            candidates.append(DetailCustomSharePoint(x: rect.x + rect.width + gap + size.width / 2, y: rect.y + rect.height / 2))
+            candidates.append(DetailCustomSharePoint(x: rect.x + rect.width / 2, y: rect.y - gap - size.height / 2))
+            candidates.append(DetailCustomSharePoint(x: rect.x + rect.width / 2, y: rect.y + rect.height + gap + size.height / 2))
         }
-        var y = margin + size.height / 2
-        while y <= canvas.height - margin - size.height / 2 + 0.001 {
-            var x = margin + size.width / 2
-            while x <= canvas.width - margin - size.width / 2 + 0.001 {
+        let step = max(gap, 8)
+        var y = minY
+        while y <= maxY + 0.001 {
+            var x = minX
+            while x <= maxX + 0.001 {
                 candidates.append(DetailCustomSharePoint(x: x, y: y))
-                x += stepX
+                x += step
             }
-            y += stepY
+            y += step
         }
+        var best = clampedCenter(preferred, size: size, canvas: canvas)
+        var bestOverlap = overlapArea(chipRect(center: best, size: size), occupied: occupied)
         for candidate in candidates {
-            let origin = DetailCustomShareCanvas.overlayOrigin(
-                center: candidate,
-                overlay: size,
-                canvas: canvas
-            )
-            let rect = DetailCustomShareRect(
-                x: origin.x,
-                y: origin.y,
-                width: size.width,
-                height: size.height
-            )
-            if occupied.allSatisfy({ !rectsOverlap(rect, $0, gap: gap) }) {
-                return DetailCustomSharePoint(
-                    x: origin.x + size.width / 2,
-                    y: origin.y + size.height / 2
-                )
+            let center = clampedCenter(candidate, size: size, canvas: canvas)
+            let area = overlapArea(chipRect(center: center, size: size), occupied: occupied)
+            if area <= 0.001 {
+                return center
+            }
+            if area < bestOverlap {
+                best = center
+                bestOverlap = area
             }
         }
-        return nil
+        return best
     }
 
-    private static func rectsOverlap(
-        _ a: DetailCustomShareRect,
-        _ b: DetailCustomShareRect,
-        gap: DetailShareLength
-    ) -> Bool {
-        a.x < b.x + b.width + gap
-            && a.x + a.width + gap > b.x
-            && a.y < b.y + b.height + gap
-            && a.y + a.height + gap > b.y
+    private static func clampedCenter(
+        _ center: DetailCustomSharePoint,
+        size: DetailCustomShareSize,
+        canvas: DetailCustomShareSize
+    ) -> DetailCustomSharePoint {
+        let origin = DetailCustomShareCanvas.overlayOrigin(
+            center: center,
+            overlay: size,
+            canvas: canvas
+        )
+        return DetailCustomSharePoint(
+            x: origin.x + size.width / 2,
+            y: origin.y + size.height / 2
+        )
+    }
+
+    private static func chipRect(
+        center: DetailCustomSharePoint,
+        size: DetailCustomShareSize
+    ) -> DetailCustomShareRect {
+        DetailCustomShareRect(
+            x: center.x - size.width / 2,
+            y: center.y - size.height / 2,
+            width: size.width,
+            height: size.height
+        )
+    }
+
+    private static func overlapArea(
+        _ chip: DetailCustomShareRect,
+        occupied: [DetailCustomShareRect]
+    ) -> DetailShareLength {
+        occupied.reduce(0) { total, other in
+            let padded = DetailCustomShareRect(
+                x: other.x - gap,
+                y: other.y - gap,
+                width: other.width + gap * 2,
+                height: other.height + gap * 2
+            )
+            let width = min(chip.x + chip.width, padded.x + padded.width) - max(chip.x, padded.x)
+            let height = min(chip.y + chip.height, padded.y + padded.height) - max(chip.y, padded.y)
+            guard width > 0, height > 0 else { return total }
+            return total + width * height
+        }
     }
 
     private static func normalized(
