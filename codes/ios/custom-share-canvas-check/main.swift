@@ -412,6 +412,19 @@ check(
         && vacantRect.y + vacantRect.height <= packCanvas.height + 0.001,
     "a late chip stays on canvas"
 )
+let preferredCenter = DetailCustomSharePoint(
+    x: horizontal[1].x * packCanvas.width,
+    y: horizontal[1].y * packCanvas.height
+)
+let vacantCenter = DetailCustomSharePoint(
+    x: vacant.x * packCanvas.width,
+    y: vacant.y * packCanvas.height
+)
+let nearbyLimit = chipSize.width + chipSize.height
+check(
+    hypot(vacantCenter.x - preferredCenter.x, vacantCenter.y - preferredCenter.y) <= nearbyLimit,
+    "a late chip stays near its preferred slot instead of jumping to a free corner"
+)
 let freePreferred = DetailCustomSharePlacement.vacantNormalizedCenter(
     chipSize: chipSize,
     occupied: [occupiedDefault],

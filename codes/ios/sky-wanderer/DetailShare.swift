@@ -1577,6 +1577,7 @@ struct DetailCustomShareEditor: View {
     }
 
     private func applyLayout(_ layout: DetailCustomShareLayout) {
+        pendingMeasuredPlacement.removeAll()
         let kinds = metrics.map(\.kind).filter { selected.contains($0) }
         let canvas: DetailCustomShareSize
         if previewCanvas.width > 1, previewCanvas.height > 1 {
