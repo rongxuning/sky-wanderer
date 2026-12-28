@@ -276,20 +276,32 @@ enum DetailCustomSharePlacement {
             }
             y += step
         }
-        var best = clampedCenter(preferred, size: size, canvas: canvas)
-        var bestOverlap = overlapArea(chipRect(center: best, size: size), occupied: occupied)
+        let start = clampedCenter(preferred, size: size, canvas: canvas)
+        var nearestFree: DetailCustomSharePoint?
+        var nearestFreeDistance = DetailShareLength.greatestFiniteMagnitude
+        var best = start
+        var bestOverlap = overlapArea(chipRect(center: start, size: size), occupied: occupied)
+        var bestDistance: DetailShareLength = 0
         for candidate in candidates {
             let center = clampedCenter(candidate, size: size, canvas: canvas)
             let area = overlapArea(chipRect(center: center, size: size), occupied: occupied)
+            let dx = center.x - start.x
+            let dy = center.y - start.y
+            let distance = (dx * dx + dy * dy).squareRoot()
             if area <= 0.001 {
-                return center
+                if distance < nearestFreeDistance {
+                    nearestFree = center
+                    nearestFreeDistance = distance
+                }
+                continue
             }
-            if area < bestOverlap {
+            if area < bestOverlap || (abs(area - bestOverlap) <= 0.001 && distance < bestDistance) {
                 best = center
                 bestOverlap = area
+                bestDistance = distance
             }
         }
-        return best
+        return nearestFree ?? best
     }
 
     private static func clampedCenter(
