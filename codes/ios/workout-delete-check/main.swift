@@ -1,6 +1,6 @@
 import Foundation
 
-// swiftc codes/ios/Shared/Models.swift codes/ios/Shared/TrainingEstimate.swift \
+// swiftc -swift-version 5 codes/ios/Shared/Models.swift codes/ios/Shared/TrainingEstimate.swift \
 //   codes/ios/Shared/ZoneDwell.swift \
 //   codes/ios/Shared/HeartRateZoneProfile.swift \
 //   codes/ios/Shared/HeartRateZoneMath.swift \
@@ -14,6 +14,12 @@ import Foundation
 /// SampleLibrary's preset route names this. The check does not compile LiveSession.
 enum MapOrigin {
     static let fallback = GeoPoint(latitude: 31.24, longitude: 121.49, altitude: 12, timestamp: nil)
+}
+
+/// `SavedRoute.climbMethod` lives in `RouteStats.swift`. This check does not compile that file.
+enum RouteClimbMethod: String, Codable, Hashable {
+    case step
+    case smoothed
 }
 
 var failures: [String] = []
@@ -347,7 +353,54 @@ check(
 )
 check(
     RecordCardSwipe.shouldBeginDeletePan(translationX: -12, translationY: 1, velocityX: -220, velocityY: 30),
-    "a fast sideways flick still begins once travel clears 8pt"
+    "a fast sideways flick still begins once travel clears tap slop"
+)
+check(
+    RecordCardSwipe.intent(translationX: 2, translationY: 1, ended: false) == .undecided,
+    "travel inside tap slop stays undecided while the finger is down"
+)
+check(
+    RecordCardSwipe.intent(translationX: 2, translationY: 1, ended: true) == .tap,
+    "lifting inside tap slop is a tap"
+)
+check(
+    RecordCardSwipe.intent(translationX: -4, translationY: 18, ended: false) == .verticalScroll,
+    "vertical travel past tap slop belongs to the list"
+)
+check(
+    RecordCardSwipe.intent(translationX: -18, translationY: 4, ended: false) == .horizontalSwipe,
+    "sideways travel past tap slop belongs to the card"
+)
+check(
+    RecordCardSwipe.intent(translationX: -12, translationY: -12, ended: true) == .verticalScroll,
+    "a diagonal tie past tap slop stays with the list and is not a tap"
+)
+check(
+    RecordCardSwipe.shouldOpenDetail(translationX: 2, translationY: 1, selecting: false, offset: 0),
+    "a finished tap on a closed card opens detail"
+)
+check(
+    !RecordCardSwipe.shouldOpenDetail(translationX: -4, translationY: 18, selecting: false, offset: 0),
+    "a vertical scroll does not open detail"
+)
+check(
+    !RecordCardSwipe.shouldOpenDetail(translationX: -18, translationY: 4, selecting: false, offset: 0),
+    "a sideways swipe does not open detail"
+)
+check(
+    !RecordCardSwipe.shouldOpenDetail(translationX: 2, translationY: 1, selecting: true, offset: 0),
+    "merge selection does not open detail"
+)
+check(
+    !RecordCardSwipe.shouldOpenDetail(translationX: 2, translationY: 1, selecting: false, offset: -80),
+    "an open card does not open detail"
+)
+check(
+    RecordCardSwipe.shouldSuppressNavigation(for: .verticalScroll)
+        && RecordCardSwipe.shouldSuppressNavigation(for: .horizontalSwipe)
+        && !RecordCardSwipe.shouldSuppressNavigation(for: .tap)
+        && !RecordCardSwipe.shouldSuppressNavigation(for: .undecided),
+    "only scroll and swipe suppress the detail link"
 )
 let flicked = RecordCardSwipe.predictedTranslation(translation: -30, velocity: -200)
 check(
