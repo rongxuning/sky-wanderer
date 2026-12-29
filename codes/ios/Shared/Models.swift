@@ -1533,9 +1533,24 @@ struct WorkoutDenylist: Codable, Hashable {
 /// Resting card offset after a horizontal drag. `0` is closed.
 /// A negative value only means the delete button is visible. Callers must not delete from it.
 enum RecordCardSwipe {
+    /// What a record-list touch is allowed to do. The three outcomes stay exclusive:
+    /// a tap opens detail, a vertical move belongs to the list, a sideways move belongs to the card.
+    enum Intent: Equatable {
+        /// Still inside tap slop. Neither scroll, swipe, nor detail has won.
+        case undecided
+        /// Finger lifted inside tap slop, with no axis claimed.
+        case tap
+        /// Vertical travel won, or the two axes tied. The list scroll keeps the touch.
+        case verticalScroll
+        /// Sideways travel strictly beat vertical travel. The card swipe keeps the touch.
+        case horizontalSwipe
+    }
+
     /// Travel, in points, before a drag may choose an axis.
     /// Below this, and whenever vertical travel wins, the list scroll keeps the touch.
     static let axisThreshold: Double = 18
+    /// Movement at or above this distance is no longer a tap. Detail stays closed after that.
+    static let tapSlop: Double = 10
     /// After a claimed pan snaps closed, keep NavigationLink hit-testing off this long so the
     /// finger-up that ended the swipe cannot open the detail page.
     static let navigationSuppressionMilliseconds: Int = 280
@@ -1563,6 +1578,70 @@ enum RecordCardSwipe {
         return vertical >= threshold && vertical >= abs(dx)
     }
 
+    /// Classify one record-list touch from its translation.
+    /// Below `tapSlop` the touch is still a tap candidate. Past that, a tap is gone:
+    /// sideways travel that strictly beats vertical travel is a card swipe, and every
+    /// other direction — including a tie — belongs to the list scroll.
+    static func intent(
+        translationX: Double,
+        translationY: Double,
+        ended: Bool,
+        tapSlop: Double = tapSlop
+    ) -> Intent {
+        let travel = (translationX * translationX + translationY * translationY).squareRoot()
+        if travel < tapSlop {
+            return ended ? .tap : .undecided
+        }
+        if abs(translationX) > abs(translationY) {
+            return .horizontalSwipe
+        }
+        return .verticalScroll
+    }
+
+    /// Once a touch has chosen scroll or swipe, later movement keeps that choice.
+    /// A finger that returns near its start also stays off the tap path.
+    static func lockedIntent(
+        current: Intent,
+        translationX: Double,
+        translationY: Double,
+        ended: Bool,
+        tapSlop: Double = tapSlop
+    ) -> Intent {
+        switch current {
+        case .verticalScroll, .horizontalSwipe:
+            return current
+        case .undecided, .tap:
+            return intent(
+                translationX: translationX,
+                translationY: translationY,
+                ended: ended,
+                tapSlop: tapSlop
+            )
+        }
+    }
+
+    /// Detail opens only for a finished tap on a closed card that is not in merge selection.
+    static func shouldOpenDetail(
+        translationX: Double,
+        translationY: Double,
+        selecting: Bool,
+        offset: Double
+    ) -> Bool {
+        !selecting
+            && offset == 0
+            && intent(translationX: translationX, translationY: translationY, ended: true) == .tap
+    }
+
+    /// Scroll and swipe both cancel a pending detail open. Undecided travel and a finished tap do not.
+    static func shouldSuppressNavigation(for intent: Intent) -> Bool {
+        switch intent {
+        case .verticalScroll, .horizontalSwipe:
+            return true
+        case .undecided, .tap:
+            return false
+        }
+    }
+
     /// Whether the delete pan may leave `.possible`. Vertical and diagonal pans return false
     /// and never claim the touch, so the list scroll keeps it.
     /// Requires real travel before claiming. A velocity-only path used to fire on quick button
@@ -1573,11 +1652,13 @@ enum RecordCardSwipe {
         velocityX: Double,
         velocityY: Double
     ) -> Bool {
-        let travel = (translationX * translationX + translationY * translationY).squareRoot()
-        guard travel >= 8 else { return false }
         // Velocity is unused for begin; callers still pass it for API stability.
         _ = (velocityX, velocityY)
-        return claimsHorizontal(dx: translationX, dy: translationY, threshold: 8)
+        return intent(
+            translationX: translationX,
+            translationY: translationY,
+            ended: false
+        ) == .horizontalSwipe
     }
 
     /// Where the finger would be after a short deceleration. Fed to `restingOffset`.

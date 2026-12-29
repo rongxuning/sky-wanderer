@@ -690,8 +690,8 @@ private enum RecordSwipeMetrics {
 }
 
 /// Slides the record card left to reveal 删除. Releasing the swipe only opens or closes that
-/// button. Tapping it asks first; the card's link does not open while the finger is dragging.
-/// The pan does not begin for a vertical or diagonal move, so that touch stays with the list.
+/// button. Tapping it asks first. Vertical movement stays with the list, sideways movement
+/// stays with the card, and only a still tap opens detail.
 private struct RecordSwipeCard: View {
     var workout: WorkoutRecord
     @Binding var revealedID: UUID?
@@ -721,6 +721,11 @@ private struct RecordSwipeCard: View {
         rowHeight > 0 ? rowHeight : CGFloat(RecordListCardLayout.standardHeight)
     }
 
+    /// Detail, metric help, and merge selection stay live only while this touch is still a tap.
+    private var opensDetail: Bool {
+        !suppressNavigation && offset == 0
+    }
+
     var body: some View {
         HStack(spacing: SkyTheme.Spacing.related) {
             if selecting {
@@ -738,10 +743,12 @@ private struct RecordSwipeCard: View {
             }
             .buttonStyle(.plain)
             .disabled(selecting)
+            // Hit testing, not disabled: disabled would fade the card while the finger is down.
+            .allowsHitTesting(opensDetail)
         }
         .contentShape(Rectangle())
         .onTapGesture {
-            if selecting { onToggleSelect() }
+            if selecting, opensDetail { onToggleSelect() }
         }
         .overlay {
             // Above the link, only over load and score, so those taps do not open the record.
@@ -753,6 +760,7 @@ private struct RecordSwipeCard: View {
                         .contentShape(Rectangle())
                         .position(x: rect.midX, y: rect.midY)
                         .onTapGesture {
+                            guard opensDetail else { return }
                             if selecting {
                                 onToggleSelect()
                             } else {
@@ -769,8 +777,6 @@ private struct RecordSwipeCard: View {
                 explainFrames = frames
             }
         }
-        // Hit testing, not disabled: disabled would fade the card while the finger is down.
-        .allowsHitTesting(!suppressNavigation && offset == 0)
         .background {
             GeometryReader { geo in
                 Color.clear.preference(key: RecordSwipeHeightKey.self, value: geo.size.height)
@@ -805,9 +811,8 @@ private struct RecordSwipeCard: View {
             }
         }
         .contentShape(Rectangle())
-        // Representable pans attach with gesture(_:). The including mask requires a SwiftUI Gesture.
-        // The delegate still shares the touch with list scroll; shouldBegin stays fail-closed.
-        .gesture(deletePan)
+        // One recognizer classifies the touch. Scroll, swipe, and tap never share an outcome.
+        .gesture(listGesture)
         .accessibilityAction(named: Text("删除")) {
             onRequestDelete()
         }
@@ -840,24 +845,27 @@ private struct RecordSwipeCard: View {
             .accessibilityHidden(true)
     }
 
-    private var deletePan: RecordDeletePan {
-        RecordDeletePan(
-            // Keep 删除 taps out of the pan so cancelsTouchesInView cannot eat them.
-            isEnabled: !selecting,
+    private var listGesture: RecordListCardGesture {
+        RecordListCardGesture(
+            swipeEnabled: !selecting,
             excludedTrailingWidth: deleteArmed ? RecordSwipeMetrics.buttonWidth : 0,
-            onBegan: {
+            onIntent: { intent in
+                guard RecordCardSwipe.shouldSuppressNavigation(for: intent) else { return }
+                gestureToken += 1
+                suppressNavigation = true
+            },
+            onSwipeBegan: {
                 dragBase = offset
                 gestureToken += 1
                 deleteArmed = false
-                // Only a horizontal pan reaches here. A vertical scroll never sets this.
                 suppressNavigation = true
                 revealedID = workout.id
             },
-            onChanged: { translation in
+            onSwipeChanged: { translation in
                 let next = dragBase + translation
                 offset = min(0, max(-RecordSwipeMetrics.revealed, next))
             },
-            onEnded: { translation, velocity in
+            onSwipeEnded: { translation, velocity in
                 let predicted = RecordCardSwipe.predictedTranslation(
                     translation: Double(translation),
                     velocity: Double(velocity)
@@ -884,18 +892,28 @@ private struct RecordSwipeCard: View {
                     suppressNavigation = true
                     return
                 }
-                let token = gestureToken
-                Task { @MainActor in
-                    try? await Task.sleep(
-                        for: .milliseconds(RecordCardSwipe.navigationSuppressionMilliseconds)
-                    )
-                    guard token == gestureToken else { return }
-                    if offset == 0 {
-                        suppressNavigation = false
-                    }
-                }
+                restoreDetailAfterTouch()
+            },
+            onTouchFinished: { _ in
+                // A drift can suppress detail and still finish near the start.
+                // Restore after lift whenever this closed card already turned the link off.
+                guard suppressNavigation, offset == 0 else { return }
+                restoreDetailAfterTouch()
             }
         )
+    }
+
+    private func restoreDetailAfterTouch() {
+        let token = gestureToken
+        Task { @MainActor in
+            try? await Task.sleep(
+                for: .milliseconds(RecordCardSwipe.navigationSuppressionMilliseconds)
+            )
+            guard token == gestureToken else { return }
+            if offset == 0 {
+                suppressNavigation = false
+            }
+        }
     }
 
     private func close() {
@@ -907,16 +925,7 @@ private struct RecordSwipeCard: View {
         if revealedID == workout.id {
             revealedID = nil
         }
-        let token = gestureToken
-        Task { @MainActor in
-            try? await Task.sleep(
-                for: .milliseconds(RecordCardSwipe.navigationSuppressionMilliseconds)
-            )
-            guard token == gestureToken else { return }
-            if offset == 0 {
-                suppressNavigation = false
-            }
-        }
+        restoreDetailAfterTouch()
     }
 }
 
@@ -1031,5 +1040,226 @@ struct RecordDeletePan: UIGestureRecognizerRepresentable {
             // Returning true here lets that scroll proceed while this pan is still undecided.
             true
         }
+    }
+}
+
+/// Record-list touch gate. It classifies tap, vertical scroll, and sideways swipe
+/// before any of those actions run, so one touch cannot open detail and also scroll or swipe.
+struct RecordListCardGesture: UIGestureRecognizerRepresentable {
+    var swipeEnabled = true
+    var excludedTrailingWidth: CGFloat = 0
+    var onIntent: (RecordCardSwipe.Intent) -> Void
+    var onSwipeBegan: () -> Void
+    var onSwipeChanged: (CGFloat) -> Void
+    var onSwipeEnded: (_ translation: CGFloat, _ velocity: CGFloat) -> Void
+    var onTouchFinished: (RecordCardSwipe.Intent) -> Void
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator {
+        Coordinator()
+    }
+
+    func makeUIGestureRecognizer(context: Context) -> RecordListCardGestureRecognizer {
+        let gesture = RecordListCardGestureRecognizer()
+        gesture.delegate = context.coordinator
+        gesture.cancelsTouchesInView = false
+        gesture.delaysTouchesBegan = false
+        gesture.delaysTouchesEnded = false
+        apply(gesture, coordinator: context.coordinator)
+        return gesture
+    }
+
+    func updateUIGestureRecognizer(_ recognizer: RecordListCardGestureRecognizer, context: Context) {
+        apply(recognizer, coordinator: context.coordinator)
+    }
+
+    func handleUIGestureRecognizerAction(
+        _ recognizer: RecordListCardGestureRecognizer,
+        context: Context
+    ) {
+        switch recognizer.state {
+        case .began:
+            context.coordinator.claimedSwipe = true
+            onSwipeBegan()
+            onSwipeChanged(recognizer.translation.x)
+        case .changed:
+            guard context.coordinator.claimedSwipe else { return }
+            onSwipeChanged(recognizer.translation.x)
+        case .ended:
+            guard context.coordinator.claimedSwipe else { return }
+            context.coordinator.claimedSwipe = false
+            onSwipeEnded(recognizer.translation.x, recognizer.velocity.x)
+            onTouchFinished(recognizer.intent)
+        case .cancelled:
+            guard context.coordinator.claimedSwipe else { return }
+            context.coordinator.claimedSwipe = false
+            onSwipeEnded(recognizer.translation.x, 0)
+            onTouchFinished(recognizer.intent)
+        default:
+            break
+        }
+    }
+
+    private func apply(_ recognizer: RecordListCardGestureRecognizer, coordinator: Coordinator) {
+        recognizer.swipeEnabled = swipeEnabled
+        recognizer.excludedTrailingWidth = excludedTrailingWidth
+        coordinator.excludedTrailingWidth = excludedTrailingWidth
+        recognizer.onIntent = onIntent
+        recognizer.onUnclaimedFinish = { intent in
+            onTouchFinished(intent)
+        }
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var claimedSwipe = false
+        var excludedTrailingWidth: CGFloat = 0
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldReceive touch: UITouch
+        ) -> Bool {
+            guard excludedTrailingWidth > 0, let view = gestureRecognizer.view else { return true }
+            let point = touch.location(in: view)
+            return point.x < view.bounds.maxX - excludedTrailingWidth
+        }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            guard let gesture = gestureRecognizer as? RecordListCardGestureRecognizer else {
+                return false
+            }
+            // A claimed swipe owns the touch. Until then, share only with the list pan
+            // so a vertical drag can still scroll, and never share with a tap.
+            if gesture.claimedSwipe || gesture.intent == .horizontalSwipe {
+                return false
+            }
+            return otherGestureRecognizer is UIPanGestureRecognizer
+        }
+    }
+}
+
+/// Tracks one finger on a record card. Sideways travel past tap slop begins a swipe.
+/// Vertical travel stays `.possible` until lift so the list can scroll, then fails
+/// without becoming a tap. A lift inside tap slop also fails, which leaves the tap free.
+final class RecordListCardGestureRecognizer: UIGestureRecognizer {
+    var swipeEnabled = true
+    var excludedTrailingWidth: CGFloat = 0
+    var onIntent: ((RecordCardSwipe.Intent) -> Void)?
+    var onUnclaimedFinish: ((RecordCardSwipe.Intent) -> Void)?
+
+    private(set) var translation = CGPoint.zero
+    private(set) var velocity = CGPoint.zero
+    private(set) var intent: RecordCardSwipe.Intent = .undecided
+    private(set) var claimedSwipe = false
+
+    private var startPoint: CGPoint?
+    private var lastPoint: CGPoint?
+    private var lastTimestamp: TimeInterval = 0
+    private var activeTouch: UITouch?
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesBegan(touches, with: event)
+        // A second finger must not fail an active swipe. Keep tracking the first touch.
+        guard activeTouch == nil else { return }
+        guard let touch = touches.first, let view else {
+            state = .failed
+            return
+        }
+        let point = touch.location(in: view)
+        activeTouch = touch
+        startPoint = point
+        lastPoint = point
+        lastTimestamp = touch.timestamp
+        translation = .zero
+        velocity = .zero
+        intent = .undecided
+        claimedSwipe = false
+        cancelsTouchesInView = false
+        state = .possible
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesMoved(touches, with: event)
+        guard let touch = trackedTouch(in: touches) else { return }
+        sample(touch)
+        publishIntent(ended: false)
+        guard intent == .horizontalSwipe, swipeEnabled else { return }
+        if state == .possible {
+            claimedSwipe = true
+            cancelsTouchesInView = true
+            state = .began
+        } else if state == .began || state == .changed {
+            state = .changed
+        }
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesEnded(touches, with: event)
+        guard let touch = trackedTouch(in: touches) else { return }
+        sample(touch)
+        publishIntent(ended: true)
+        if claimedSwipe, state == .began || state == .changed {
+            state = .ended
+            return
+        }
+        onUnclaimedFinish?(intent)
+        state = .failed
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesCancelled(touches, with: event)
+        guard trackedTouch(in: touches) != nil else { return }
+        if claimedSwipe, state == .began || state == .changed {
+            state = .cancelled
+            return
+        }
+        onUnclaimedFinish?(intent)
+        state = .failed
+    }
+
+    override func reset() {
+        super.reset()
+        startPoint = nil
+        lastPoint = nil
+        lastTimestamp = 0
+        activeTouch = nil
+        translation = .zero
+        velocity = .zero
+        intent = .undecided
+        claimedSwipe = false
+        cancelsTouchesInView = false
+    }
+
+    private func trackedTouch(in touches: Set<UITouch>) -> UITouch? {
+        guard let activeTouch else { return nil }
+        return touches.contains(activeTouch) ? activeTouch : nil
+    }
+
+    private func sample(_ touch: UITouch) {
+        guard let startPoint, let view else { return }
+        let point = touch.location(in: view)
+        translation = CGPoint(x: point.x - startPoint.x, y: point.y - startPoint.y)
+        let dt = touch.timestamp - lastTimestamp
+        if dt > 0, let lastPoint {
+            velocity = CGPoint(
+                x: (point.x - lastPoint.x) / CGFloat(dt),
+                y: (point.y - lastPoint.y) / CGFloat(dt)
+            )
+        }
+        lastPoint = point
+        lastTimestamp = touch.timestamp
+    }
+
+    private func publishIntent(ended: Bool) {
+        let next = RecordCardSwipe.lockedIntent(
+            current: intent,
+            translationX: Double(translation.x),
+            translationY: Double(translation.y),
+            ended: ended
+        )
+        guard next != intent else { return }
+        intent = next
+        onIntent?(next)
     }
 }
