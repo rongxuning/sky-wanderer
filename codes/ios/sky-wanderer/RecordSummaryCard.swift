@@ -9,14 +9,10 @@ import SwiftUI
 /// Missing values are omitted. One to three cells use equal columns. Four
 /// cells (心率、配速、负荷、评分) share the row with equal gaps. Overflowing
 /// copy truncates with an ellipsis.
-struct RecordSummaryCard: View, Equatable {
+struct RecordSummaryCard: View {
     var workout: WorkoutRecord
     var explainSpace: String
     var onExplainMetrics: () -> Void
-
-    static func == (lhs: RecordSummaryCard, rhs: RecordSummaryCard) -> Bool {
-        lhs.workout == rhs.workout && lhs.explainSpace == rhs.explainSpace
-    }
 
     @ScaledMetric(relativeTo: .callout) private var sportSize: CGFloat = 12
     @ScaledMetric(relativeTo: .footnote) private var dateSize: CGFloat = 13

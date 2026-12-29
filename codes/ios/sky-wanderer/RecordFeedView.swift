@@ -740,7 +740,6 @@ private struct RecordSwipeCard: View {
                     explainSpace: explainSpace,
                     onExplainMetrics: onExplainMetrics
                 )
-                .equatable()
             }
             .buttonStyle(.plain)
             .disabled(selecting)
@@ -895,10 +894,10 @@ private struct RecordSwipeCard: View {
                 }
                 restoreDetailAfterTouch()
             },
-            onTouchFinished: { intent in
-                // Finger-up after a scroll must not restore the link in the same event,
-                // or that lift can still open detail.
-                guard RecordCardSwipe.shouldSuppressNavigation(for: intent) else { return }
+            onTouchFinished: { _ in
+                // A drift can suppress detail and still finish near the start.
+                // Restore after lift whenever this closed card already turned the link off.
+                guard suppressNavigation, offset == 0 else { return }
                 restoreDetailAfterTouch()
             }
         )
@@ -1157,14 +1156,18 @@ final class RecordListCardGestureRecognizer: UIGestureRecognizer {
     private var startPoint: CGPoint?
     private var lastPoint: CGPoint?
     private var lastTimestamp: TimeInterval = 0
+    private var activeTouch: UITouch?
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         super.touchesBegan(touches, with: event)
-        guard startPoint == nil, let touch = trackedTouch(in: touches), let view else {
+        // A second finger must not fail an active swipe. Keep tracking the first touch.
+        guard activeTouch == nil else { return }
+        guard let touch = touches.first, let view else {
             state = .failed
             return
         }
         let point = touch.location(in: view)
+        activeTouch = touch
         startPoint = point
         lastPoint = point
         lastTimestamp = touch.timestamp
@@ -1193,9 +1196,8 @@ final class RecordListCardGestureRecognizer: UIGestureRecognizer {
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
         super.touchesEnded(touches, with: event)
-        if let touch = trackedTouch(in: touches) {
-            sample(touch)
-        }
+        guard let touch = trackedTouch(in: touches) else { return }
+        sample(touch)
         publishIntent(ended: true)
         if claimedSwipe, state == .began || state == .changed {
             state = .ended
@@ -1207,6 +1209,7 @@ final class RecordListCardGestureRecognizer: UIGestureRecognizer {
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
         super.touchesCancelled(touches, with: event)
+        guard trackedTouch(in: touches) != nil else { return }
         if claimedSwipe, state == .began || state == .changed {
             state = .cancelled
             return
@@ -1220,6 +1223,7 @@ final class RecordListCardGestureRecognizer: UIGestureRecognizer {
         startPoint = nil
         lastPoint = nil
         lastTimestamp = 0
+        activeTouch = nil
         translation = .zero
         velocity = .zero
         intent = .undecided
@@ -1228,7 +1232,8 @@ final class RecordListCardGestureRecognizer: UIGestureRecognizer {
     }
 
     private func trackedTouch(in touches: Set<UITouch>) -> UITouch? {
-        touches.first
+        guard let activeTouch else { return nil }
+        return touches.contains(activeTouch) ? activeTouch : nil
     }
 
     private func sample(_ touch: UITouch) {
@@ -1247,7 +1252,8 @@ final class RecordListCardGestureRecognizer: UIGestureRecognizer {
     }
 
     private func publishIntent(ended: Bool) {
-        let next = RecordCardSwipe.intent(
+        let next = RecordCardSwipe.lockedIntent(
+            current: intent,
             translationX: Double(translation.x),
             translationY: Double(translation.y),
             ended: ended

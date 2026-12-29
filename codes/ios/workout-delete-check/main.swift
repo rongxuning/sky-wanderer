@@ -376,6 +376,33 @@ check(
     "a diagonal tie past tap slop stays with the list and is not a tap"
 )
 check(
+    RecordCardSwipe.lockedIntent(
+        current: .verticalScroll,
+        translationX: -24,
+        translationY: 2,
+        ended: false
+    ) == .verticalScroll,
+    "a list scroll stays with the list even if later travel turns sideways"
+)
+check(
+    RecordCardSwipe.lockedIntent(
+        current: .horizontalSwipe,
+        translationX: -4,
+        translationY: 20,
+        ended: false
+    ) == .horizontalSwipe,
+    "a claimed card swipe stays with the card even if later travel turns vertical"
+)
+check(
+    RecordCardSwipe.lockedIntent(
+        current: .verticalScroll,
+        translationX: 1,
+        translationY: 1,
+        ended: true
+    ) == .verticalScroll,
+    "returning near the start after a scroll is still not a tap"
+)
+check(
     RecordCardSwipe.shouldOpenDetail(translationX: 2, translationY: 1, selecting: false, offset: 0),
     "a finished tap on a closed card opens detail"
 )

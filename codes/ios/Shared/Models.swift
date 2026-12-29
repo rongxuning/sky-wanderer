@@ -1598,6 +1598,28 @@ enum RecordCardSwipe {
         return .verticalScroll
     }
 
+    /// Once a touch has chosen scroll or swipe, later movement keeps that choice.
+    /// A finger that returns near its start also stays off the tap path.
+    static func lockedIntent(
+        current: Intent,
+        translationX: Double,
+        translationY: Double,
+        ended: Bool,
+        tapSlop: Double = tapSlop
+    ) -> Intent {
+        switch current {
+        case .verticalScroll, .horizontalSwipe:
+            return current
+        case .undecided, .tap:
+            return intent(
+                translationX: translationX,
+                translationY: translationY,
+                ended: ended,
+                tapSlop: tapSlop
+            )
+        }
+    }
+
     /// Detail opens only for a finished tap on a closed card that is not in merge selection.
     static func shouldOpenDetail(
         translationX: Double,
