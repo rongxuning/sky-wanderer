@@ -10,6 +10,9 @@ import Foundation
 //   codes/ios/Shared/Formatting.swift codes/ios/Shared/RouteStats.swift \
 //   codes/ios/Shared/RouteGPXStore.swift \
 //   codes/ios/Shared/WorkoutTrackStore.swift \
+//   codes/ios/Shared/RouteTrackStore.swift \
+//   codes/ios/Shared/HeartRateAnchorMath.swift \
+//   codes/ios/Shared/PaceZoneMath.swift codes/ios/Shared/PaceAnchorMath.swift \
 //   codes/ios/Shared/RouteListSearch.swift \
 //   codes/ios/sky-wanderer/PlannedRouteProgress.swift \
 //   codes/ios/training-route-check/main.swift \
@@ -263,6 +266,30 @@ check(RouteListSearch.apply("西岸", to: library).map(\.id) == ["west"], "subst
 check(RouteListSearch.matches("徐汇滨江", query: "徐滨"), "fuzzy keeps characters in order")
 check(!RouteListSearch.matches("徐汇滨江", query: "滨徐"), "fuzzy rejects out-of-order characters")
 check(RouteListSearch.apply("没有这条", to: library).isEmpty, "no match returns an empty list")
+
+// MARK: - Route search box and keyboard
+
+let routesSource = (try? String(contentsOfFile: "codes/ios/sky-wanderer/RoutesView.swift", encoding: .utf8)) ?? ""
+func routesSourceSlice(from start: String, to end: String) -> String {
+    guard let lower = routesSource.range(of: start),
+          let upper = routesSource.range(of: end, range: lower.upperBound..<routesSource.endIndex)
+    else { return "" }
+    return String(routesSource[lower.lowerBound..<upper.lowerBound])
+}
+let searchBarSource = routesSourceSlice(from: "private var topSearchBar", to: "private var emptyState")
+let searchFieldSource = routesSourceSlice(from: "private struct RouteListSearchField", to: "private struct RouteSwipeHeightKey")
+check(searchBarSource.contains(".strokeBorder("), "route search box draws a border")
+check(searchFieldSource.contains("field.returnKeyType = .search"), "route search keeps the 搜索 key")
+check(searchFieldSource.contains("field.inputAccessoryView = closeBar("), "route search keyboard carries a close bar")
+check(searchFieldSource.contains("title: \"关闭\""), "close bar shows 关闭")
+check(
+    searchFieldSource.contains("watchOutsideTouches(around: textField)"),
+    "editing starts watching for touches outside the search box"
+)
+check(
+    searchFieldSource.contains("observer.cancelsTouchesInView = false"),
+    "outside touches still reach cards and scrolling"
+)
 
 // MARK: - Favorite ordering
 

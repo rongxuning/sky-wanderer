@@ -154,23 +154,42 @@ struct RoutesLibraryView: View {
         }
     }
 
-    /// Flat search strip under the stats bar — same white card fill as the list, no shadow.
+    /// Bordered input box on a white strip. The strip keeps the first card flush below it.
     private var topSearchBar: some View {
-        HStack(spacing: 10) {
+        let shape = RoundedRectangle(cornerRadius: SkyTheme.Radius.chip, style: .continuous)
+        return HStack(spacing: RouteSearchBox.iconGap) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(SkyTheme.Color.secondary)
+                .frame(width: RouteSearchBox.iconWidth)
+                .allowsHitTesting(false)
                 .accessibilityHidden(true)
             RouteListSearchField(
                 text: $searchQuery,
                 isFocused: $searchFocused
             )
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, RouteSearchBox.inset)
         .frame(maxWidth: .infinity)
-        .frame(height: 40)
+        .frame(height: RouteSearchBox.height)
+        .background {
+            // Behind the field, so taps on the icon and padding focus it without touching its own gestures.
+            shape
+                .fill(SkyTheme.Color.card)
+                .onTapGesture { searchFocused = true }
+                .accessibilityHidden(true)
+        }
+        .overlay {
+            shape
+                .strokeBorder(
+                    searchFocused ? SkyTheme.Color.primary : SkyTheme.Color.secondary,
+                    lineWidth: searchFocused ? 1.5 : 1
+                )
+                .allowsHitTesting(false)
+        }
+        .padding(.horizontal, SkyTheme.Spacing.screenInset)
+        .padding(.vertical, SkyTheme.Spacing.related)
         .background(SkyTheme.Color.card)
-        .padding(.horizontal, 0)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("搜索路线名称")
         .zIndex(1)
@@ -308,6 +327,17 @@ struct RoutesLibraryView: View {
     }
 }
 
+private enum RouteSearchBox {
+    static let height: CGFloat = 40
+    static let inset: CGFloat = 12
+    static let iconWidth: CGFloat = 18
+    static let iconGap: CGFloat = 8
+    /// Distance from the box's leading edge to the text field.
+    static var fieldLeading: CGFloat { inset + iconWidth + iconGap }
+    /// Selection handles reach a little past the box.
+    static let touchSlop: CGFloat = 6
+}
+
 /// UIKit field so resign stays reliable. SwiftUI `TextField` often keeps the
 /// system keyboard after the chrome collapses to zero width.
 private struct RouteListSearchField: UIViewRepresentable {
@@ -329,14 +359,23 @@ private struct RouteListSearchField: UIViewRepresentable {
         field.autocapitalizationType = .none
         field.clearButtonMode = .whileEditing
         field.delegate = context.coordinator
+        field.inputAccessoryView = closeBar(context.coordinator)
+        context.coordinator.field = field
         field.addTarget(
             context.coordinator,
             action: #selector(Coordinator.editingChanged(_:)),
             for: .editingChanged
         )
+        field.setContentHuggingPriority(.defaultLow, for: .horizontal)
         field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         field.accessibilityLabel = "搜索路线名称"
         return field
+    }
+
+    /// Fills the rest of the box, so the box edges follow from the field's frame.
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextField, context: Context) -> CGSize? {
+        let width = proposal.width ?? uiView.intrinsicContentSize.width
+        return CGSize(width: width, height: RouteSearchBox.height)
     }
 
     func updateUIView(_ field: UITextField, context: Context) {
@@ -358,9 +397,33 @@ private struct RouteListSearchField: UIViewRepresentable {
         }
     }
 
+    static func dismantleUIView(_ field: UITextField, coordinator: Coordinator) {
+        coordinator.stopWatchingOutsideTouches()
+    }
+
+    /// Same 关闭 bar as the community search keyboard. The 搜索 key stays.
+    private func closeBar(_ coordinator: Coordinator) -> UIToolbar {
+        let bar = UIToolbar()
+        let close = UIBarButtonItem(
+            title: "关闭",
+            style: .done,
+            target: coordinator,
+            action: #selector(Coordinator.closeKeyboard)
+        )
+        close.accessibilityLabel = "关闭键盘"
+        bar.items = [
+            UIBarButtonItem(barButtonSystemItem: .flexibleSpace, target: nil, action: nil),
+            close
+        ]
+        bar.sizeToFit()
+        return bar
+    }
+
     final class Coordinator: NSObject, UITextFieldDelegate {
         var text: Binding<String>
         var isFocused: Binding<Bool>
+        weak var field: UITextField?
+        private var outsideTouches: RouteSearchOutsideTouchObserver?
 
         init(text: Binding<String>, isFocused: Binding<Bool>) {
             self.text = text
@@ -371,11 +434,22 @@ private struct RouteListSearchField: UIViewRepresentable {
             text.wrappedValue = field.text ?? ""
         }
 
+        @objc func closeKeyboard() {
+            if let field, field.isFirstResponder {
+                field.resignFirstResponder()
+            }
+            if isFocused.wrappedValue {
+                isFocused.wrappedValue = false
+            }
+        }
+
         func textFieldDidBeginEditing(_ textField: UITextField) {
             isFocused.wrappedValue = true
+            watchOutsideTouches(around: textField)
         }
 
         func textFieldDidEndEditing(_ textField: UITextField) {
+            stopWatchingOutsideTouches()
             isFocused.wrappedValue = false
         }
 
@@ -384,6 +458,128 @@ private struct RouteListSearchField: UIViewRepresentable {
             isFocused.wrappedValue = false
             return true
         }
+
+        private func watchOutsideTouches(around field: UITextField) {
+            stopWatchingOutsideTouches()
+            guard let host = Self.hostView(of: field) else { return }
+            let observer = RouteSearchOutsideTouchObserver()
+            observer.cancelsTouchesInView = false
+            observer.delaysTouchesBegan = false
+            observer.delaysTouchesEnded = false
+            observer.isOutside = { [weak field, weak host] touch in
+                guard let field, let host else { return false }
+                return Self.isOutside(touch, field: field, host: host)
+            }
+            observer.onOutsideTouch = { [weak self] in
+                // Let the tapped control finish with this touch first.
+                DispatchQueue.main.async {
+                    guard let self, self.field?.isFirstResponder == true else { return }
+                    self.closeKeyboard()
+                }
+            }
+            host.addGestureRecognizer(observer)
+            outsideTouches = observer
+        }
+
+        func stopWatchingOutsideTouches() {
+            guard let observer = outsideTouches else { return }
+            observer.view?.removeGestureRecognizer(observer)
+            outsideTouches = nil
+        }
+
+        /// The page that hosts the field. The keyboard and the system edit menu
+        /// live outside it, so their touches never reach the observer.
+        private static func hostView(of field: UITextField) -> UIView? {
+            var responder = field.next
+            while let current = responder {
+                if let controller = current as? UIViewController {
+                    return controller.view
+                }
+                responder = current.next
+            }
+            return field.window
+        }
+
+        private static func isOutside(_ touch: UITouch, field: UITextField, host: UIView) -> Bool {
+            let frame = field.convert(field.bounds, to: host)
+            let box = CGRect(
+                x: frame.minX - RouteSearchBox.fieldLeading,
+                y: frame.minY,
+                width: frame.width + RouteSearchBox.fieldLeading + RouteSearchBox.inset,
+                height: frame.height
+            ).insetBy(dx: -RouteSearchBox.touchSlop, dy: -RouteSearchBox.touchSlop)
+            if box.contains(touch.location(in: host)) { return false }
+
+            var view = touch.view
+            while let current = view, current !== host {
+                if current === field || current === field.inputAccessoryView { return false }
+                let name = String(describing: type(of: current))
+                if name.contains("EditMenu") || name.contains("ContextMenu") || name.contains("TextSelection") {
+                    return false
+                }
+                view = current.superview
+            }
+            return true
+        }
+    }
+}
+
+/// Reports a touch outside the search box when the finger lifts or starts to drag.
+/// It never recognizes, so card taps, swipes, and list scrolling keep that touch.
+private final class RouteSearchOutsideTouchObserver: UIGestureRecognizer {
+    var isOutside: ((UITouch) -> Bool)?
+    var onOutsideTouch: (() -> Void)?
+    private var start: CGPoint?
+
+    override func canPrevent(_ preventedGestureRecognizer: UIGestureRecognizer) -> Bool {
+        false
+    }
+
+    override func canBePrevented(by preventingGestureRecognizer: UIGestureRecognizer) -> Bool {
+        false
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesBegan(touches, with: event)
+        guard start == nil else { return }
+        guard let touch = touches.first, isOutside?(touch) == true else {
+            state = .failed
+            return
+        }
+        start = touch.location(in: view)
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesMoved(touches, with: event)
+        guard let start, let touch = touches.first else { return }
+        let point = touch.location(in: view)
+        let dx = point.x - start.x
+        let dy = point.y - start.y
+        if dx * dx + dy * dy > 100 {
+            report()
+        }
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesEnded(touches, with: event)
+        report()
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesCancelled(touches, with: event)
+        report()
+    }
+
+    override func reset() {
+        super.reset()
+        start = nil
+    }
+
+    private func report() {
+        guard start != nil else { return }
+        start = nil
+        state = .failed
+        onOutsideTouch?()
     }
 }
 
