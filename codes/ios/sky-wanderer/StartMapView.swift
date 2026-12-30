@@ -190,6 +190,7 @@ struct StartMapView: View {
         .tint(SkyTheme.Color.primary)
         .task(id: isActive && path.isEmpty) {
             guard isActive, path.isEmpty, app.isLoggedIn, !SkyAuthConfig.usesLocalDirectory else { return }
+            // Silent: solo training does not need the account service.
             while !Task.isCancelled {
                 if await app.refreshInbox() {
                     adoptCurrentRoom()
@@ -636,10 +637,10 @@ struct StartMapView: View {
             }
             joiningInvite = nil
         } catch let error as SkyAPIError {
-            app.banner = SkyAPIError.localMessage(for: error.code)
+            SkyTip.show(SkyAPIError.socialMessage(for: error.code))
         } catch {
             if SkyRequestFailure.isCancellation(error) { return }
-            app.banner = "没有加入这场同训"
+            SkyTip.show("没有加入这场同训")
         }
     }
 
@@ -786,7 +787,7 @@ struct StartMapView: View {
     private func start() {
         guard !launching else { return }
         if app.isClosingHealthSession {
-            app.banner = "上一趟还在写入健康，请稍等再开始"
+            SkyTip.show("上一趟还在写入健康，请稍等再开始")
             return
         }
         closeSportRoulette(animated: false)
@@ -1068,8 +1069,8 @@ struct TeamPickerView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openCommunity) private var openCommunity
     @Environment(\.presentLogin) private var presentLogin
+    @Environment(\.skyTabVisible) private var tabVisible
     @State private var sending = false
-    @State private var failure = ""
 
     var body: some View {
         ScrollView {
@@ -1127,11 +1128,6 @@ struct TeamPickerView: View {
                         .buttonStyle(.plain)
                     }
                 }
-                if !failure.isEmpty {
-                    Text(failure)
-                        .font(SkyTheme.Font.subheadline)
-                        .foregroundStyle(SkyTheme.Color.danger)
-                }
                 Button {
                     Task { await finish() }
                 } label: {
@@ -1157,7 +1153,11 @@ struct TeamPickerView: View {
                 let mine = app.account?.id.uuidString.lowercased()
                 draft.memberIDs = invitedLiveMemberIDs(in: room, mine: mine)
             }
-            await app.refreshFriends()
+        }
+        // 「去社区添加」 leaves this page on the hidden tab; coming back is a new visit.
+        .task(id: tabVisible) {
+            guard tabVisible else { return }
+            await app.openSocial(.team)
         }
     }
 
@@ -1197,11 +1197,10 @@ struct TeamPickerView: View {
             return
         }
         guard app.isLoggedIn, !SkyAuthConfig.usesLocalDirectory else {
-            failure = app.isLoggedIn ? "好友需要连接账号服务。" : "请先登录"
+            SkyTip.show(app.isLoggedIn ? "好友需要连接账号服务。" : "请先登录")
             return
         }
         sending = true
-        failure = ""
         let planned = draft.plannedRoute(saved: app.savedRoutes, workouts: app.workouts)
         let routeName = planned.id == PlannedRoute.free.id ? "" : planned.name
         if let id = draft.liveSessionID {
@@ -1228,11 +1227,11 @@ struct TeamPickerView: View {
             } catch let error as SkyAPIError where error.code == "session_closed" || error.code == "not_found" {
                 draft.liveSessionID = nil
             } catch let error as SkyAPIError {
-                failure = SkyAPIError.localMessage(for: error.code)
+                SkyTip.show(SkyAPIError.socialMessage(for: error.code))
                 sending = false
                 return
             } catch {
-                failure = "邀请没有发出"
+                SkyTip.show("邀请没有发出")
                 sending = false
                 return
             }
@@ -1248,9 +1247,9 @@ struct TeamPickerView: View {
             draft.routeChanged = false
             dismiss()
         } catch let error as SkyAPIError {
-            failure = SkyAPIError.localMessage(for: error.code)
+            SkyTip.show(SkyAPIError.socialMessage(for: error.code))
         } catch {
-            failure = "邀请没有发出"
+            SkyTip.show("邀请没有发出")
         }
         sending = false
     }

@@ -33,7 +33,6 @@ struct WorkoutDetailView: View {
     @State private var showCustomEditor = false
     @ObservedObject private var basemap = SkyBasemapCenter.shared
     @State private var exporting = false
-    @State private var saveMessage: String?
     @State private var showSaveRouteConfirm = false
     @State private var viewport = CGSize.zero
     @State private var topInset: CGFloat = 0
@@ -214,17 +213,14 @@ struct WorkoutDetailView: View {
         .fullScreenCover(isPresented: $showCustomEditor) {
             customShareEditor
         }
-        .alert(saveMessage ?? "", isPresented: saveAlertPresented) {
-            Button("好", role: .cancel) {}
-        }
         .alert("记录成路线", isPresented: $showSaveRouteConfirm) {
             Button("取消", role: .cancel) {}
             Button("确定") {
                 guard let workout else { return }
                 if app.saveWorkoutTrackAsRoute(workout) {
-                    saveMessage = "已保存为路线"
+                    SkyTip.show("已保存为路线")
                 } else {
-                    saveMessage = "没有可用的轨迹"
+                    SkyTip.show("没有可用的轨迹")
                 }
             }
         } message: {
@@ -265,13 +261,6 @@ struct WorkoutDetailView: View {
                 .frame(width: 0, height: 0)
                 .allowsHitTesting(false)
         }
-    }
-
-    private var saveAlertPresented: Binding<Bool> {
-        Binding(
-            get: { saveMessage != nil },
-            set: { if !$0 { saveMessage = nil } }
-        )
     }
 
     @ViewBuilder
@@ -1256,11 +1245,11 @@ struct WorkoutDetailView: View {
             ? await DetailShareImage.render(charts(workout), width: width, backdrop: UIColor(SkyTheme.Color.grouped))
             : nil
         guard let summary else {
-            saveMessage = "图片没有生成"
+            SkyTip.show("图片没有生成")
             return
         }
         if kind == .full, chartImage == nil {
-            saveMessage = "图片没有生成"
+            SkyTip.show("图片没有生成")
             return
         }
         guard let map = await DetailShareImage.mapImage(
@@ -1268,7 +1257,7 @@ struct WorkoutDetailView: View {
             size: CGSize(width: width, height: mapHeight),
             overlap: mapOverlap
         ) else {
-            saveMessage = "图片没有生成"
+            SkyTip.show("图片没有生成")
             return
         }
         let image = DetailShareImage.assemble(
@@ -1332,13 +1321,13 @@ struct WorkoutDetailView: View {
             guard let data = try await item.loadTransferable(type: Data.self),
                   let photo = UIImage(data: data)
             else {
-                saveMessage = "没有读到这张照片"
+                SkyTip.show("没有读到这张照片")
                 return
             }
             customEditorPhoto = photo
             showCustomEditor = true
         } catch {
-            saveMessage = "没有读到这张照片"
+            SkyTip.show("没有读到这张照片")
         }
     }
 
@@ -1346,11 +1335,11 @@ struct WorkoutDetailView: View {
     private func finishShareSave(_ image: UIImage) async {
         switch await DetailPhotoLibrary.save(image) {
         case .saved:
-            saveMessage = "已保存到相册"
+            SkyTip.show("已保存到相册")
         case .denied:
-            saveMessage = "没有相册权限"
+            SkyTip.show("没有相册权限")
         case .failed:
-            saveMessage = "图片没有保存"
+            SkyTip.show("图片没有保存")
         }
     }
 

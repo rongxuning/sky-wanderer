@@ -364,15 +364,6 @@ struct RecordFeedView: View {
         }
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                if !app.banner.isEmpty {
-                    Text(app.banner)
-                        .font(SkyTheme.Font.footnote)
-                        .foregroundStyle(SkyTheme.Color.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, SkyTheme.Spacing.screenInset)
-                        .padding(.top, SkyTheme.Spacing.related)
-                        .padding(.bottom, SkyTheme.Spacing.related)
-                }
                 if workouts.isEmpty, let sportFilter {
                     Text("没有\(sportFilter.title)记录")
                         .font(SkyTheme.Font.footnote)
@@ -407,7 +398,7 @@ struct RecordFeedView: View {
         // On the scroll view itself. The month title is the sibling above it, and the
         // top edge effect is applied after this, so neither sits between the list and the refresh task.
         .refreshable {
-            await app.importFromApple()
+            await app.importFromApple(userInitiated: true)
         }
         .coordinateSpace(.named(RecordListSpace.viewport))
         .scrollEdgeEffectStyle(.hard, for: .top)
@@ -442,12 +433,6 @@ struct RecordFeedView: View {
                 .font(SkyTheme.Font.footnote)
                 .foregroundStyle(SkyTheme.Color.secondary)
                 .multilineTextAlignment(.center)
-            if !app.banner.isEmpty {
-                Text(app.banner)
-                    .font(SkyTheme.Font.footnote)
-                    .foregroundStyle(SkyTheme.Color.secondary)
-                    .multilineTextAlignment(.center)
-            }
         }
         .padding(.horizontal, 32)
         .frame(maxWidth: .infinity, maxHeight: .infinity)

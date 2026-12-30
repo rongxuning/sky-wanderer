@@ -12,12 +12,16 @@ enum LocalDemoCode {
 struct AuthFailure: Error, Identifiable {
     var id: String { message }
     var message: String
+    /// The typed value is wrong. Forms keep these beside the fields; the rest go to `SkyTip`.
+    var isInputError = false
 }
 
 @MainActor
 final class PhoneAppState: ObservableObject {
     @Published private(set) var database: Database
-    @Published var banner = ""
+    /// Shared friend / inbox reads and the failures they recorded.
+    let socialReads = SocialReads()
+    private var healthImportFailure = SkyFailureLatch()
     /// Last successful friend list. Memory only; not written to phone.json.
     @Published var friendBook = FriendBook.empty
     /// Invites and the room the signed-in account still belongs to.
@@ -495,18 +499,18 @@ final class PhoneAppState: ObservableObject {
         let accountName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let mail = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !accountName.isEmpty, !password.isEmpty, !mail.isEmpty else {
-            throw AuthFailure(message: "请填写账号、密码和邮箱")
+            throw AuthFailure(message: "请填写账号、密码和邮箱", isInputError: true)
         }
         guard mail.contains("@") else {
-            throw AuthFailure(message: "请填写邮箱")
+            throw AuthFailure(message: "请填写邮箱", isInputError: true)
         }
         if database.accounts.contains(where: {
             $0.retiredAt == nil && $0.name.compare(accountName, options: .caseInsensitive) == .orderedSame
         }) {
-            throw AuthFailure(message: "这个账号已经注册")
+            throw AuthFailure(message: "这个账号已经注册", isInputError: true)
         }
         if database.accounts.contains(where: { $0.retiredAt == nil && $0.email.lowercased() == mail }) {
-            throw AuthFailure(message: "这个邮箱已经注册")
+            throw AuthFailure(message: "这个邮箱已经注册", isInputError: true)
         }
         let created = Account(id: UUID(), name: accountName, email: mail, passwordHash: Self.hash(password), createdAt: Date(), uid: Account.makeUID())
         let identity = AuthIdentity(
@@ -532,7 +536,7 @@ final class PhoneAppState: ObservableObject {
         let accountName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let mail = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !accountName.isEmpty, !password.isEmpty, !mail.isEmpty else {
-            throw AuthFailure(message: "请填写账号、密码和邮箱")
+            throw AuthFailure(message: "请填写账号、密码和邮箱", isInputError: true)
         }
         if SkyAuthConfig.usesLocalDirectory {
             try register(name: accountName, password: password, email: mail)
@@ -554,7 +558,7 @@ final class PhoneAppState: ObservableObject {
     func signInEmail(email: String, password: String) async throws -> IdentityAuthResult {
         let mail = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !mail.isEmpty, !password.isEmpty else {
-            throw AuthFailure(message: "请填写邮箱和密码")
+            throw AuthFailure(message: "请填写邮箱和密码", isInputError: true)
         }
         if SkyAuthConfig.usesLocalDirectory {
             try loginByEmail(mail, password: password)
@@ -570,7 +574,7 @@ final class PhoneAppState: ObservableObject {
     func login(name: String, password: String) throws {
         let accountName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !accountName.isEmpty, !password.isEmpty else {
-            throw AuthFailure(message: "请填写账号和密码")
+            throw AuthFailure(message: "请填写账号和密码", isInputError: true)
         }
         let digest = Self.hash(password)
         guard let match = database.accounts.first(where: {
@@ -579,19 +583,18 @@ final class PhoneAppState: ObservableObject {
                 && $0.name.compare(accountName, options: .caseInsensitive) == .orderedSame
                 && $0.passwordHash == digest
         }) else {
-            throw AuthFailure(message: "账号或密码不正确")
+            throw AuthFailure(message: "账号或密码不正确", isInputError: true)
         }
         mutate { database in
             Self.issueSession(on: &database, accountID: match.id)
         }
-        banner = ""
     }
 
     /// Ask the account service for an SMS code. The on-device demo returns `IdentityDemoCode` and does not send one.
     func requestPhoneCode(phone: String) async throws -> PhoneCodeTicket {
         if SkyAuthConfig.usesLocalDirectory {
             let trimmed = phone.trimmingCharacters(in: .whitespacesAndNewlines)
-            if trimmed.isEmpty { throw AuthFailure(message: "请填写手机号") }
+            if trimmed.isEmpty { throw AuthFailure(message: "请填写手机号", isInputError: true) }
             return PhoneCodeTicket(phone: trimmed, expiresInSeconds: 0, demoCode: IdentityDemoCode.token)
         }
         return try await catching {
@@ -741,7 +744,7 @@ final class PhoneAppState: ObservableObject {
         let name: String
         switch MeProfileRules.normalizedName(raw) {
         case .failure(let error):
-            throw AuthFailure(message: error.message)
+            throw AuthFailure(message: error.message, isInputError: true)
         case .success(let value):
             name = value
         }
@@ -751,7 +754,7 @@ final class PhoneAppState: ObservableObject {
                     && $0.retiredAt == nil
                     && $0.name.compare(name, options: .caseInsensitive) == .orderedSame
             }) {
-                throw AuthFailure(message: "这个用户名已经有人使用")
+                throw AuthFailure(message: "这个用户名已经有人使用", isInputError: true)
             }
         } else {
             let token = try requireToken()
@@ -787,13 +790,13 @@ final class PhoneAppState: ObservableObject {
             hasExistingPassword: hasPassword
         ) {
         case .failure(let error):
-            throw AuthFailure(message: error.message)
+            throw AuthFailure(message: error.message, isInputError: true)
         case .success(let value):
             password = value
         }
         if SkyAuthConfig.usesLocalDirectory {
             if hasPassword, Self.hash(current) != account.passwordHash {
-                throw AuthFailure(message: "当前密码不正确")
+                throw AuthFailure(message: "当前密码不正确", isInputError: true)
             }
             mutate { database in
                 guard let index = database.accounts.firstIndex(where: { $0.id == account.id && $0.retiredAt == nil }) else { return }
@@ -1090,7 +1093,7 @@ final class PhoneAppState: ObservableObject {
     func prepareReset(email: String) throws {
         let mail = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard database.accounts.contains(where: { $0.retiredAt == nil && $0.email.lowercased() == mail }) else {
-            throw AuthFailure(message: "这个邮箱还没有绑定账号")
+            throw AuthFailure(message: "这个邮箱还没有绑定账号", isInputError: true)
         }
         pendingResetEmail = mail
         verifiedResetEmail = nil
@@ -1102,7 +1105,7 @@ final class PhoneAppState: ObservableObject {
             throw AuthFailure(message: "请先获取验证码")
         }
         guard code.trimmingCharacters(in: .whitespacesAndNewlines) == LocalDemoCode.token else {
-            throw AuthFailure(message: "验证码不正确")
+            throw AuthFailure(message: "验证码不正确", isInputError: true)
         }
         verifiedResetEmail = mail
     }
@@ -1113,20 +1116,20 @@ final class PhoneAppState: ObservableObject {
             throw AuthFailure(message: "请先完成验证")
         }
         guard !password.isEmpty, !confirm.isEmpty else {
-            throw AuthFailure(message: "请填写新密码和确认密码")
+            throw AuthFailure(message: "请填写新密码和确认密码", isInputError: true)
         }
         guard password == confirm else {
-            throw AuthFailure(message: "两次输入的密码不一致")
+            throw AuthFailure(message: "两次输入的密码不一致", isInputError: true)
         }
         guard let index = database.accounts.firstIndex(where: { $0.retiredAt == nil && $0.email.lowercased() == mail }) else {
-            throw AuthFailure(message: "这个邮箱还没有绑定账号")
+            throw AuthFailure(message: "这个邮箱还没有绑定账号", isInputError: true)
         }
         mutate { database in
             database.accounts[index].passwordHash = Self.hash(password)
         }
         pendingResetEmail = nil
         verifiedResetEmail = nil
-        banner = "密码已更新，请登录"
+        SkyTip.show("密码已更新，请登录")
     }
 
     func setMetricOrder(_ order: [LiveBlock]) {
@@ -1144,7 +1147,7 @@ final class PhoneAppState: ObservableObject {
             return activeSession
         }
         if let healthFinishSession {
-            banner = "上一趟还在写入健康，请稍等再开始"
+            SkyTip.show("上一趟还在写入健康，请稍等再开始")
             return healthFinishSession
         }
         let sync: TeammateSync?
@@ -1237,11 +1240,11 @@ final class PhoneAppState: ObservableObject {
 
     private func noteHealthFold(session: LiveSession, fold: AppleHealth.FoldParallelOutcome) {
         if let warning = session.routeSaveWarning, !warning.isEmpty {
-            banner = warning
+            SkyTip.show(warning)
         } else if !fold.foreignHealthUUIDs.isEmpty {
-            banner = "健身里若还有系统自动记录，请在健康 App 里删掉那一条，只留 Sky。"
+            SkyTip.show("健身里若有系统自动记录，请在健康 App 删掉，只留 Sky")
         } else if !fold.undeletedOwnedUUIDs.isEmpty {
-            banner = "健身里若还有多余的 Sky 记录，请在健康 App 里删掉重复的那一条。"
+            SkyTip.show("健身里若有多余的 Sky 记录，请在健康 App 删掉")
         }
     }
 
@@ -1493,24 +1496,24 @@ final class PhoneAppState: ObservableObject {
     @discardableResult
     func mergeWorkouts(ids: [UUID], sport: SportKind, forceLongGap: Bool) -> UUID? {
         guard !isMerging else {
-            banner = "没有合并"
+            SkyTip.show("没有合并")
             return nil
         }
         let sources = ids.compactMap { id in database.workouts.first { $0.id == id } }
         guard sources.count == ids.count, sources.count >= 2 else {
-            banner = "没有合并"
+            SkyTip.show("没有合并")
             return nil
         }
         isMerging = true
         defer { isMerging = false }
         let built = WorkoutMerge.build(records: sources, sport: sport, forceLongGap: forceLongGap)
         guard var merged = built.record else {
-            banner = built.blockedReason ?? "没有合并"
+            SkyTip.show(built.blockedReason ?? "没有合并")
             return nil
         }
         if !built.track.isEmpty {
             guard let filename = WorkoutTrackStore.save(built.track, workoutID: merged.id) else {
-                banner = "没有合并"
+                SkyTip.show("没有合并")
                 return nil
             }
             merged.routeTrackFilename = filename
@@ -1521,7 +1524,7 @@ final class PhoneAppState: ObservableObject {
         let removed = copy.replaceWorkouts(removing: sources.map(\.id), with: merged)
         guard !removed.isEmpty, copy.workouts.contains(where: { $0.id == merged.id }) else {
             WorkoutTrackStore.delete(workoutID: merged.id)
-            banner = "没有合并"
+            SkyTip.show("没有合并")
             return nil
         }
         pendingTrackSidecarDeletes.append(
@@ -1534,7 +1537,7 @@ final class PhoneAppState: ObservableObject {
             RecordMapThumbnails.shared.forget(id: row.id)
         }
         schedulePersist(copy, generation: generation)
-        banner = "已合并为 1 条记录"
+        SkyTip.show("已合并为 1 条记录")
         return merged.id
     }
 
@@ -1564,8 +1567,10 @@ final class PhoneAppState: ObservableObject {
         analysisRecovery = snapshot
     }
 
-    func importFromApple() async {
+    /// `userInitiated` reports every failure. Automatic imports report once until one succeeds.
+    func importFromApple(userInitiated: Bool = false) async {
         if isMerging { return }
+        if userInitiated { healthImportFailure.reset() }
         let task: Task<RecordsRefresh.Outcome, Never>
         if let healthImport {
             task = healthImport.task
@@ -1583,11 +1588,24 @@ final class PhoneAppState: ObservableObject {
                 }
             }
         }
+        if userInitiated {
+            // A joined import may have failed before the reset above.
+            Task { @MainActor in
+                if await task.value.failed {
+                    self.noteHealthImportFailure()
+                }
+            }
+        }
         // Cancellation ends this wait so the spinner stops. The detached import
         // still merges, which is what puts a workout newer than the saved list on screen.
         _ = await RecordsRefresh.waitFor {
             await task.value
         }
+    }
+
+    private func noteHealthImportFailure() {
+        guard healthImportFailure.take() else { return }
+        SkyTip.show("暂时读不到 Apple 健康里的锻炼")
     }
 
     /// Authorization stays on the main actor so the system sheet can appear.
@@ -1597,7 +1615,7 @@ final class PhoneAppState: ObservableObject {
         do {
             try await source.prepare()
         } catch {
-            banner = "暂时读不到 Apple 健康里的锻炼"
+            noteHealthImportFailure()
             return .failure
         }
         // Each pass builds a bounded batch. A full batch of unseen workouts means more history may remain.
@@ -1615,12 +1633,13 @@ final class PhoneAppState: ObservableObject {
                 try await source.importWorkouts(known: known, denied: denied, prioritize: prioritize)
             }
             if outcome.failed {
-                banner = "暂时读不到 Apple 健康里的锻炼"
+                noteHealthImportFailure()
                 return outcome
             }
             if outcome.cancelled {
                 return outcome
             }
+            healthImportFailure.reset()
             let unseen = outcome.records.filter {
                 guard let id = WorkoutDenylist.healthIdentity($0.healthKitUUID) else { return false }
                 return !known.contains(id)
@@ -1712,6 +1731,7 @@ final class PhoneAppState: ObservableObject {
         }
         friendBook = .empty
         liveInbox = .empty
+        socialReads.reset()
         // Only revoke remotely after phone.json and Keychain both committed the logout.
         guard saved,
               remote,
@@ -1809,7 +1829,7 @@ final class PhoneAppState: ObservableObject {
             $0.retiredAt == nil && $0.email.lowercased() == mail
         }
         guard known else {
-            throw AuthFailure(message: "这个邮箱还没有注册")
+            throw AuthFailure(message: "这个邮箱还没有注册", isInputError: true)
         }
         guard let match = database.accounts.first(where: {
             $0.retiredAt == nil
@@ -1817,12 +1837,11 @@ final class PhoneAppState: ObservableObject {
                 && !$0.passwordHash.isEmpty
                 && $0.passwordHash == digest
         }) else {
-            throw AuthFailure(message: "密码不正确")
+            throw AuthFailure(message: "密码不正确", isInputError: true)
         }
         mutate { database in
             Self.issueSession(on: &database, accountID: match.id)
         }
-        banner = ""
     }
 
     private func currentIdentityResult(created: Bool) throws -> IdentityAuthResult {
@@ -1838,12 +1857,13 @@ final class PhoneAppState: ObservableObject {
         do {
             return try await work()
         } catch let error as SkyAPIError {
-            throw AuthFailure(message: SkyAPIError.localMessage(for: error.code))
+            throw AuthFailure(message: SkyAPIError.localMessage(for: error.code), isInputError: SkyAPIError.isInputError(error.code))
         } catch let error as AuthFailure {
             throw error
         } catch {
             if SkyRequestFailure.isCancellation(error) { throw error }
-            throw AuthFailure(message: "暂时连不上账号服务")
+            // Transport failures arrive as `SkyAPIError` "unreachable".
+            throw AuthFailure(message: "操作没有完成，请稍后再试")
         }
     }
 
@@ -1899,7 +1919,6 @@ final class PhoneAppState: ObservableObject {
             database.sessionToken = session.token
             database.sessionAccountID = userId
         }
-        banner = ""
         Task { @MainActor in
             await refreshRemoteAvatar()
             await refreshNotificationConfig()
@@ -2011,7 +2030,12 @@ final class PhoneAppState: ObservableObject {
         do {
             result = try work(&directory)
         } catch let error as IdentityAuthError {
-            throw AuthFailure(message: error.message)
+            let isInput: Bool
+            switch error {
+            case .invalidDemoCode, .invalidPhone: isInput = true
+            default: isInput = false
+            }
+            throw AuthFailure(message: error.message, isInputError: isInput)
         }
         mutate { database in
             database.accounts = directory.accounts
@@ -2021,7 +2045,6 @@ final class PhoneAppState: ObservableObject {
             database.sessionAccountID = directory.currentAccountID
             database.sessionToken = directory.currentToken
         }
-        banner = ""
         return result
     }
 

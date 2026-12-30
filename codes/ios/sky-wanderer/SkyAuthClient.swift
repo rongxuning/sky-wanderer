@@ -102,6 +102,25 @@ struct SkyAPIError: Error {
             return "登录没有完成"
         }
     }
+
+    /// Friend and live-room calls. Codes without their own copy are not login failures.
+    static func socialMessage(for code: String) -> String {
+        let message = localMessage(for: code)
+        return message == "登录没有完成" ? "操作没有完成，请稍后再试" : message
+    }
+
+    /// The typed value is wrong. Forms keep these beside the fields.
+    static func isInputError(_ code: String) -> Bool {
+        switch code {
+        case "invalid_demo_code", "invalid_sms_code", "invalid_phone", "invalid_email",
+             "email_taken", "email_not_found", "invalid_password", "password_too_short",
+             "password_too_long", "current_password_required", "invalid_display_name",
+             "user_not_found", "self_request", "already_friends", "incoming_pending":
+            return true
+        default:
+            return false
+        }
+    }
 }
 
 struct RemoteUser: Decodable {
@@ -358,7 +377,11 @@ enum SkyAuthClient {
     }
 
     static func finishLiveSession(id: String, token: String) async {
-        _ = try? await send(path: "v1/live-sessions/\(id)/finish", method: "POST", json: [:], token: token)
+        try? await endLiveSession(id: id, token: token)
+    }
+
+    static func endLiveSession(id: String, token: String) async throws {
+        _ = try await send(path: "v1/live-sessions/\(id)/finish", method: "POST", json: [:], token: token)
     }
 
     static func publishPresence(
@@ -452,6 +475,8 @@ enum SkyRequestFailure {
     static func isCancellation(_ error: Error) -> Bool {
         if error is CancellationError { return true }
         if let urlError = error as? URLError, urlError.code == .cancelled { return true }
+        let bridged = error as NSError
+        if bridged.domain == NSURLErrorDomain, bridged.code == NSURLErrorCancelled { return true }
         return false
     }
 }

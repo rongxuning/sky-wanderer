@@ -78,9 +78,14 @@ struct CommunityView: View {
         .toolbar(.hidden, for: .navigationBar)
         .navigationBarHidden(true)
         .tint(SkyTheme.Color.primary)
+        // Every home tab is mounted at launch. Only the visible one reports a failure.
         .task {
-            guard app.isLoggedIn else { return }
+            guard app.isLoggedIn, !isActive else { return }
             await app.refreshFriends()
+        }
+        .task(id: isActive) {
+            guard isActive, app.isLoggedIn else { return }
+            await app.openSocial(.community)
         }
         .onChange(of: searchFocused) { _, _ in
             withAnimation(.easeOut(duration: Double(StartMapChrome.rouletteOpenCompanionFade))) {
@@ -418,9 +423,13 @@ struct CommunityView: View {
             try await app.requestFriend(uid: trimmed)
             closeAdd()
         } catch let error as SkyAPIError {
-            failure = SkyAPIError.localMessage(for: error.code)
+            if SkyAPIError.isInputError(error.code) {
+                failure = SkyAPIError.socialMessage(for: error.code)
+            } else {
+                SkyTip.show(SkyAPIError.socialMessage(for: error.code))
+            }
         } catch {
-            failure = "没有发出申请"
+            SkyTip.show("没有发出申请")
         }
         sending = false
     }

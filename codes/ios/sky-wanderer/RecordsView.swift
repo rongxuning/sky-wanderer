@@ -12,11 +12,6 @@ struct RecordsView: View {
                 .padding(.bottom, 8)
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    if !app.banner.isEmpty {
-                        Text(app.banner)
-                            .font(.system(size: 13, weight: .semibold, design: .rounded))
-                            .foregroundStyle(Color.omniMuted)
-                    }
                     if app.workouts.isEmpty {
                         Text("还没有训练记录")
                             .font(.system(size: 15, weight: .semibold, design: .rounded))

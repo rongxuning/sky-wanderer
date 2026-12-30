@@ -412,7 +412,7 @@ struct RouteFactEditSheet: View {
                 name: name,
                 cutoff: cutoffValue
             ) else {
-                error = "这条路线没有轨迹点，无法创建检查点。"
+                SkyTip.show("这条路线没有轨迹点，无法创建检查点。")
                 return
             }
             RouteFacts.applyWaypoint(

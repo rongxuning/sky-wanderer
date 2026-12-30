@@ -34,7 +34,7 @@ struct LiveWorkoutView: View {
         .task {
             guard !started else { return }
             guard !app.isClosingHealthSession else {
-                app.banner = "上一趟还在写入健康，请稍等再开始"
+                SkyTip.show("上一趟还在写入健康，请稍等再开始")
                 return
             }
             started = true
@@ -157,6 +157,10 @@ private struct LiveBody: View {
     @State private var followUser = true
     @State private var userMovedCamera = false
     @State private var locateToken = 0
+    /// The watch upgrade loop can repeat one failure every 15 seconds.
+    @State private var shownStatus: Set<String> = []
+    @State private var lastSyncTip: Date?
+    @Environment(\.skyTabVisible) private var tabVisible
     @ObservedObject private var basemap = SkyBasemapCenter.shared
 
     var body: some View {
@@ -280,6 +284,23 @@ private struct LiveBody: View {
         }
         .ignoresSafeArea()
         .background(SkyTheme.Color.grouped)
+        .onChange(of: tabVisible ? session.statusText : "", initial: true) { _, status in
+            // After the finish, `routeSaveWarning` is reported by `PhoneAppState`.
+            guard !status.isEmpty, session.phase == .running,
+                  shownStatus.insert(status).inserted else { return }
+            SkyTip.show(status)
+        }
+        .task(id: tabVisible && session.sensorSource == .watch && session.watchSyncStale) {
+            guard tabVisible, session.sensorSource == .watch, session.watchSyncStale else { return }
+            // Reachability flickers; speak only when it stays down.
+            try? await Task.sleep(for: .seconds(5))
+            guard !Task.isCancelled, session.phase == .running,
+                  session.sensorSource == .watch, session.watchSyncStale else { return }
+            let now = Date()
+            if let lastSyncTip, now.timeIntervalSince(lastSyncTip) < 120 { return }
+            lastSyncTip = now
+            SkyTip.show("手表暂时无法同步")
+        }
     }
 
     private func mapToolColumn(in geo: GeometryProxy) -> some View {
@@ -347,29 +368,20 @@ private struct LiveSummarySheet: View {
             }
     }
 
+    private var sourceLabel: String {
+        session.simulating ? "本地模拟" : session.sensorSource.displayLabel
+    }
+
     private var sheetHeader: some View {
         VStack(spacing: LiveSheetMetrics.blockGap) {
             primaryMetrics
                 .padding(.top, 12)
             HStack(spacing: 8) {
-                Text(session.sensorSource.displayLabel)
+                Text(sourceLabel)
                     .font(SkyTheme.Font.caption)
                     .fontWeight(.semibold)
                     .foregroundStyle(SkyTheme.Color.primary)
-                    .accessibilityLabel("数据源 \(session.sensorSource.displayLabel)")
-                if session.sensorSource == .watch, session.watchSyncStale {
-                    Text("暂时无法同步")
-                        .font(SkyTheme.Font.footnote)
-                        .foregroundStyle(SkyTheme.Color.onRecordTrackMuted)
-                }
-            }
-            if !session.statusText.isEmpty {
-                Text(session.statusText)
-                    .font(SkyTheme.Font.footnote)
-                    .foregroundStyle(SkyTheme.Color.onRecordTrackMuted)
-                    .multilineTextAlignment(.center)
-                    .lineLimit(2)
-                    .frame(maxWidth: .infinity)
+                    .accessibilityLabel("数据源 \(sourceLabel)")
             }
             Rectangle()
                 .fill(Color.white.opacity(0.92))
