@@ -362,6 +362,8 @@ enum GeoFit {
 
 final class LocationPermission: NSObject, ObservableObject, CLLocationManagerDelegate {
     private let manager = CLLocationManager()
+    /// Where the marker is drawn. With `showsCachedFix`, this may briefly be a recent
+    /// cached fix until a fresh one lands.
     @Published var coordinate: CLLocationCoordinate2D?
     /// Degrees clockwise from true north. `nil` until the compass has a fix.
     @Published var headingDegrees: Double?
@@ -369,8 +371,16 @@ final class LocationPermission: NSObject, ObservableObject, CLLocationManagerDel
     @Published var horizontalAccuracyMeters: Double?
     /// Latest fix that was taken just now. A cached location must not arm GO or anchor the workout.
     private(set) var latestFix: CLLocation?
+    private var shownTimestamp: Date?
+    private var wantsUpdates = false
+    private var askedPrecise = false
+    private var retryGeneration = 0
+    private var updatesPaused = false
+    /// Off for maps that treat the first coordinate as the live fix.
+    private let showsCachedFix: Bool
 
-    override init() {
+    init(showsCachedFix: Bool = false) {
+        self.showsCachedFix = showsCachedFix
         super.init()
         manager.delegate = self
         manager.desiredAccuracy = kCLLocationAccuracyBest
@@ -378,29 +388,133 @@ final class LocationPermission: NSObject, ObservableObject, CLLocationManagerDel
     }
 
     func request() {
+        begin(asksPreciseAgain: true, restarts: false)
+    }
+
+    /// The training map opened or locate was tapped. Gets a current fix even when
+    /// Core Location paused updates or went quiet since the last request.
+    func refresh() {
+        begin(asksPreciseAgain: false, restarts: true)
+    }
+
+    /// Manual locate. Same restart as `refresh()`, and may ask for precise location again.
+    func locate() {
+        begin(asksPreciseAgain: true, restarts: true)
+    }
+
+    private var isAuthorized: Bool {
+        let status = manager.authorizationStatus
+        return status == .authorizedWhenInUse || status == .authorizedAlways
+    }
+
+    private var hasFreshFix: Bool {
+        guard let latestFix else { return false }
+        return TrackNoise.isFreshFix(timestamp: latestFix.timestamp)
+    }
+
+    private func begin(asksPreciseAgain: Bool, restarts: Bool) {
+        wantsUpdates = true
         manager.requestWhenInUseAuthorization()
         #if os(iOS)
-        if manager.authorizationStatus == .authorizedWhenInUse
-            || manager.authorizationStatus == .authorizedAlways,
-           manager.accuracyAuthorization != .fullAccuracy {
+        if isAuthorized,
+           manager.accuracyAuthorization != .fullAccuracy,
+           asksPreciseAgain || !askedPrecise {
+            askedPrecise = true
             manager.requestTemporaryFullAccuracyAuthorization(
                 withPurposeKey: "FullAccuracy"
             ) { _ in }
         }
         #endif
-        manager.startUpdatingLocation()
-        if CLLocationManager.headingAvailable() {
-            manager.startUpdatingHeading()
+        if restarts, isAuthorized, needsRestart {
+            // Calling start again on a running manager sends no new event. Stopping first does.
+            manager.stopUpdatingLocation()
+        }
+        startUpdates()
+        if restarts {
+            scheduleRetry(attempt: 0)
         }
     }
 
+    private var needsRestart: Bool {
+        StartMapLocate.shouldRestartUpdates(hasFreshFix: hasFreshFix, paused: updatesPaused)
+    }
+
+    private func startUpdates() {
+        manager.startUpdatingLocation()
+        if isAuthorized {
+            updatesPaused = false
+        }
+        if CLLocationManager.headingAvailable() {
+            manager.startUpdatingHeading()
+        }
+        seedFromCache()
+    }
+
+    private func seedFromCache() {
+        guard showsCachedFix, isAuthorized, let cached = manager.location else { return }
+        accept([cached])
+    }
+
+    private func scheduleRetry(attempt: Int) {
+        retryGeneration += 1
+        guard needsRestart, let delay = StartMapLocate.retryDelay(attempt: attempt) else { return }
+        let generation = retryGeneration
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self, generation == self.retryGeneration, self.needsRestart else { return }
+            if self.isAuthorized {
+                self.manager.stopUpdatingLocation()
+                self.startUpdates()
+            }
+            self.scheduleRetry(attempt: attempt + 1)
+        }
+    }
+
+    func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        guard wantsUpdates, isAuthorized else { return }
+        startUpdates()
+    }
+
+    #if os(iOS)
+    func locationManagerDidPauseLocationUpdates(_ manager: CLLocationManager) {
+        updatesPaused = true
+    }
+
+    func locationManagerDidResumeLocationUpdates(_ manager: CLLocationManager) {
+        updatesPaused = false
+    }
+    #endif
+
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        accept(locations)
+    }
+
+    private func accept(_ locations: [CLLocation]) {
         guard let location = locations.last(where: {
             $0.horizontalAccuracy >= 0 && TrackNoise.isFreshFix(timestamp: $0.timestamp)
-        }) else { return }
+        }) else {
+            showCached(locations)
+            return
+        }
+        retryGeneration += 1
         latestFix = location
+        shownTimestamp = location.timestamp
         coordinate = location.coordinate
         horizontalAccuracyMeters = location.horizontalAccuracy
+    }
+
+    /// Marker only. `latestFix` and `horizontalAccuracyMeters` keep waiting for a fresh fix.
+    private func showCached(_ locations: [CLLocation]) {
+        guard showsCachedFix,
+              let cached = locations.last(where: { $0.horizontalAccuracy >= 0 }),
+              CLLocationCoordinate2DIsValid(cached.coordinate),
+              StartMapLocate.acceptsDisplaySeed(
+                  timestamp: cached.timestamp,
+                  accuracyMeters: cached.horizontalAccuracy,
+                  shownTimestamp: shownTimestamp,
+                  approximate: manager.accuracyAuthorization == .reducedAccuracy
+              ) else { return }
+        shownTimestamp = cached.timestamp
+        coordinate = cached.coordinate
     }
 
     func locationManager(_ manager: CLLocationManager, didUpdateHeading newHeading: CLHeading) {

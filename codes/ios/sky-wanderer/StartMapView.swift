@@ -52,7 +52,7 @@ struct StartMapView: View {
     var isActive = true
     /// Home glass tab bar follows companion tools / 开始. Binding — PreferenceKey does not leave NavigationStack.
     var peripheralChromeVisible: Binding<Bool> = .constant(true)
-    @StateObject private var location = LocationPermission()
+    @StateObject private var location = LocationPermission(showsCachedFix: true)
     @StateObject private var gps = StartGPSController()
     @ObservedObject private var basemap = SkyBasemapCenter.shared
     @State private var showSportRoulette = false
@@ -79,7 +79,12 @@ struct StartMapView: View {
     @GestureState private var startFingerDown = false
     /// Locate pins the camera on the user until a pan/pinch or a new route selection.
     @State private var followUser = false
+    /// Opening the page shows the user until a pan or pinch. A selected course is framed with the user.
+    @State private var autoLocate = true
     @State private var locateToken = 0
+    @State private var animatesLocate = false
+    @State private var foregroundReturn = StartMapLocate.ForegroundReturn()
+    @Environment(\.scenePhase) private var scenePhase
     @State private var joiningInvite: LiveInvite?
     /// Global minY of the glass pill. `.unmeasured` until HomeView reads the bar.
     @Environment(\.skyTabBarAnchor) private var tabBarAnchor
@@ -90,6 +95,11 @@ struct StartMapView: View {
         GeometryReader { geo in
             ZStack {
                 let course = startCourse
+                let following = StartMapLocate.followsUser(
+                    manual: followUser,
+                    automatic: autoLocate,
+                    coursePointCount: course.points.count
+                )
                 SkyTrackMap(
                     route: course.points,
                     checkpoints: course.checkpoints,
@@ -105,12 +115,17 @@ struct StartMapView: View {
                     paintsElevation: course.paintsElevation,
                     basemapMode: basemap.mode,
                     creditPlacement: .topCenter,
-                    refitsOnChange: !followUser,
+                    refitsOnChange: !following,
                     suspendRefitAfterGesture: true,
-                    followsUser: followUser,
+                    followsUser: following,
                     locateToken: locateToken,
                     resetsSpanOnLocate: true,
-                    onUserCameraChange: { followUser = false }
+                    keepsUserVisible: true,
+                    animatesLocate: animatesLocate,
+                    onUserCameraChange: {
+                        followUser = false
+                        autoLocate = false
+                    }
                 )
                 .ignoresSafeArea()
             }
@@ -163,6 +178,7 @@ struct StartMapView: View {
         .navigationBarHidden(true)
         .navigationBarBackButtonHidden(true)
         .background {
+            locateOnReturn
             // Tab-root training map stays under the live screen. Re-enabling pop
             // there would undo LivePopLock and let an active workout swipe away.
             if showsBackButton {
@@ -186,7 +202,12 @@ struct StartMapView: View {
             joinSheet(invite)
         }
         .onAppear {
-            location.request()
+            if isActive {
+                locateOnOpen()
+            } else {
+                // Mounted under another tab at launch. Warm up so the first open has a fix.
+                location.request()
+            }
             launching = false
             if !isActive { cancelArming() }
             publishPeripheralChrome()
@@ -195,7 +216,10 @@ struct StartMapView: View {
             publishPeripheralChrome()
         }
         .onChange(of: isActive) { _, active in
-            if !active {
+            if active {
+                // Tabs stay mounted, so switching here does not run onAppear.
+                locateOnOpen()
+            } else {
                 cancelArming()
                 closeSportRoulette(animated: false)
             }
@@ -229,7 +253,7 @@ struct StartMapView: View {
         }
         .onChange(of: draft.routeID) { _, _ in
             cancelArming()
-            followUser = false
+            showUserAutomatically()
             draft.routeChanged = true
         }
         .onChange(of: app.liveInbox) { _, _ in
@@ -680,12 +704,38 @@ struct StartMapView: View {
             path.append(TrainRoute.team)
         case "定位":
             closeSportRoulette(animated: false)
-            location.request()
+            location.locate()
             followUser = true
+            animatesLocate = true
             locateToken += 1
         default:
             break
         }
+    }
+
+    /// Locates again when the app comes back from the background onto this page.
+    private var locateOnReturn: some View {
+        Color.clear
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .onChange(of: scenePhase) { _, phase in
+                guard foregroundReturn.returned(active: phase == .active, background: phase == .background),
+                      isActive else { return }
+                locateOnOpen()
+            }
+    }
+
+    /// What the 定位 tool does, without the tap.
+    private func locateOnOpen() {
+        location.refresh()
+        showUserAutomatically()
+    }
+
+    private func showUserAutomatically() {
+        followUser = false
+        autoLocate = true
+        animatesLocate = false
+        locateToken += 1
     }
 
     private func openSportRoulette() {

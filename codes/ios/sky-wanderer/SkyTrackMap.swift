@@ -82,6 +82,11 @@ struct SkyTrackMap: UIViewRepresentable {
     var locateToken: Int = 0
     /// Start map. Locate always restores the street-level span instead of keeping a pinch zoom.
     var resetsSpanOnLocate: Bool = false
+    /// Start map. A locate waits for a fix and a laid-out map. Without `followsUser`
+    /// it frames the course with the user, and refits if the user drifts out of view.
+    var keepsUserVisible: Bool = false
+    /// False jumps straight to the user, for a locate that runs as the page opens.
+    var animatesLocate: Bool = true
     var onUserCameraChange: (() -> Void)? = nil
     var onTap: ((CLLocationCoordinate2D) -> Void)? = nil
     var onVertexDrag: ((Int, CLLocationCoordinate2D) -> Void)? = nil
@@ -150,6 +155,8 @@ struct SkyTrackMap: UIViewRepresentable {
         coordinator.followsUser = followsUser
         coordinator.locateToken = locateToken
         coordinator.resetsSpanOnLocate = resetsSpanOnLocate
+        coordinator.keepsUserVisible = keepsUserVisible
+        coordinator.animatesLocate = animatesLocate
         coordinator.onUserCameraChange = onUserCameraChange
         coordinator.bottomInset = bottomInset
         container.placement = creditPlacement
@@ -266,6 +273,8 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
     var followsUser = false
     var locateToken = 0
     var resetsSpanOnLocate = false
+    var keepsUserVisible = false
+    var animatesLocate = true
     var onUserCameraChange: (() -> Void)?
     var bottomInset: CGFloat = 0
     var tap: UITapGestureRecognizer?
@@ -324,6 +333,10 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
     private var adjustingCamera = false
     private var lastCentered: CLLocationCoordinate2D?
     private var lastCenteredInset: CGFloat = -1
+    /// `keepsUserVisible`: a locate that still owes the camera a move.
+    private var pendingLocate = false
+    /// User position included in the last course fit.
+    private var lastFittedUser: CLLocationCoordinate2D?
 
     func noteLayout(_ container: SkyMapContainer) {
         let size = container.map.bounds.size
@@ -332,6 +345,9 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
         lastSize = size
         guard sizeChanged else { return }
         defer { refreshKilometers(on: container.map) }
+        if applyPendingLocate(on: container.map) {
+            return
+        }
         if frameFirstUserIfNeeded(on: container.map) {
             return
         }
@@ -450,6 +466,12 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
         if locateJumped {
             lastLocateToken = locateToken
             holdCamera = false
+            if keepsUserVisible, locateToken > 0 {
+                pendingLocate = true
+            }
+        }
+        if applyPendingLocate(on: map) {
+            return
         }
         // First GPS fix: street-level frame before any holdCamera / follow branch.
         // Do not mark framed until bounds are ready and centerUser actually runs.
@@ -457,11 +479,13 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
             return
         }
         if followsUser && !holdCamera {
-            if locateJumped || lastCentered == nil || userMoved() || insetMoved() {
+            // A basemap switch can move the marker into another datum.
+            let datumMoved = keepsUserVisible && modeChanged
+            if locateJumped || lastCentered == nil || userMoved() || insetMoved() || datumMoved {
                 centerUser(
                     on: map,
-                    animated: locateJumped && locateToken > 0,
-                    forceDefaultSpan: locateJumped && resetsSpanOnLocate
+                    animated: locateJumped && locateToken > 0 && animatesLocate,
+                    forceDefaultSpan: (locateJumped || (keepsUserVisible && lastCentered == nil)) && resetsSpanOnLocate
                 )
             }
             return
@@ -471,13 +495,55 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
         if modeChanged || tokenChanged || followContent || !didFit {
             // Animate only when the user taps locate / 回到轨迹 (fitToken > 0).
             fit(on: map, animated: tokenChanged && fitToken > 0)
+        } else if userDriftedOutOfFit(on: map) {
+            fit(on: map)
         }
+    }
+
+    /// Runs a waiting locate once the map has a size and, when following, a fix.
+    private func applyPendingLocate(on map: MKMapView) -> Bool {
+        guard keepsUserVisible, pendingLocate, !holdCamera else { return false }
+        guard map.bounds.width > 40, map.bounds.height > 40 else { return false }
+        if followsUser {
+            guard userCoordinate != nil else { return false }
+            pendingLocate = false
+            let animated = animatesLocate && framedUser
+            framedUser = true
+            centerUser(on: map, animated: animated, forceDefaultSpan: resetsSpanOnLocate)
+            return true
+        }
+        pendingLocate = false
+        if userCoordinate != nil {
+            framedUser = true
+        }
+        fit(on: map)
+        return true
+    }
+
+    private func userDriftedOutOfFit(on map: MKMapView) -> Bool {
+        guard keepsUserVisible, showsUser, hasFramableLine, let stored = userCoordinate else { return false }
+        guard map.bounds.width > 40, map.bounds.height > 40 else { return false }
+        guard let fitted = lastFittedUser else { return true }
+        // About 20 m, so a fit MapKit cannot satisfy is not retried on every update.
+        let latitude = stored.latitude - fitted.latitude
+        let longitude = stored.longitude - fitted.longitude
+        guard latitude * latitude + longitude * longitude > 0.00000004 else { return false }
+        let point = map.convert(displayed(stored), toPointTo: map)
+        return StartMapLocate.userLeftFrame(
+            x: Double(point.x),
+            y: Double(point.y),
+            width: Double(map.bounds.width),
+            height: Double(map.bounds.height)
+        )
     }
 
     func mapView(_ mapView: MKMapView, regionWillChangeAnimated animated: Bool) {
         guard suspendRefitAfterGesture, !adjustingCamera, !holdCamera else { return }
         guard userIsGesturing(on: mapView) else { return }
+        // Dragging an empty map while the first fix loads must not hide that fix.
+        if keepsUserVisible, userCoordinate == nil, !hasFramableLine { return }
         holdCamera = true
+        pendingLocate = false
         if mapView.userTrackingMode != .none {
             mapView.setUserTrackingMode(.none, animated: false)
         }
@@ -1019,6 +1085,11 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
         }
         guard let region = camera(on: map) else { return }
         didFit = true
+        lastFittedUser = userCoordinate
+        if keepsUserVisible {
+            // The camera left the user, so resuming follow has to center again.
+            lastCentered = nil
+        }
         if regionClose(map.region, to: region) { return }
         adjustingCamera = true
         map.setRegion(region, animated: animated)
@@ -1100,6 +1171,7 @@ final class SkyTrackMapCoordinator: NSObject, MKMapViewDelegate {
         let region = MKCoordinateRegion(center: center, span: span)
         lastCentered = stored
         lastCenteredInset = cover
+        lastFittedUser = nil
         didFit = true
         if regionClose(map.region, to: region) { return }
         adjustingCamera = true
