@@ -97,6 +97,7 @@ struct SkyHome: View {
                     )
                 }
             }
+            .environment(\.skyTabVisible, tab == .training)
             .opacity(tab == .training ? 1 : 0)
             .zIndex(tab == .training ? 1 : 0)
             .allowsHitTesting(tab == .training)
@@ -182,7 +183,13 @@ struct SkyHome: View {
             guard phase == .active else { return }
             // Keep the sheet in sync after Settings; do not re-pop after「稍后再说」.
             permissionGate.refresh(presentIfNeeded: permissionGate.showsPrompt)
-            Task { await app.refreshSocial() }
+            Task {
+                await app.refreshSocial {
+                    if tab == .community, communityPath.isEmpty {
+                        app.announceSocialFailure(on: .community)
+                    }
+                }
+            }
         }
         .onChange(of: workoutRunning) { _, _ in
             presentLiveWorkoutIfNeeded()
@@ -200,7 +207,13 @@ struct SkyHome: View {
         .onChange(of: app.isLoggedIn) { _, loggedIn in
             showLogin = false
             if loggedIn {
-                Task { await app.refreshSocial() }
+                Task {
+                    await app.refreshSocial {
+                        if tab == .community, communityPath.isEmpty {
+                            app.announceSocialFailure(on: .community)
+                        }
+                    }
+                }
                 return
             }
             returnToRecords()

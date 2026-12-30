@@ -69,7 +69,7 @@ final class WatchLink: NSObject, WCSessionDelegate, PhoneWatchLiveSink {
     private var finishWaitGeneration = 0
     private var finishTimeout: Task<Void, Never>?
 
-    /// Lightweight WC reachability for LiveSession stale banner. Unreachable ≠ workout failure.
+    /// Lightweight WC reachability for LiveSession stale-sync tip. Unreachable ≠ workout failure.
     @MainActor
     var isWatchReachable: Bool {
         guard WCSession.isSupported() else { return false }

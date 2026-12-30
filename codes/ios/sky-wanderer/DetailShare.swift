@@ -1046,7 +1046,6 @@ struct DetailCustomShareEditor: View {
     @State private var verticalGuide: CGFloat?
     @State private var horizontalGuide: CGFloat?
     @State private var saving = false
-    @State private var errorMessage: String?
     @State private var showMap = false
     @State private var showTrack = false
     @State private var mapCenter = CGPoint(
@@ -1149,15 +1148,6 @@ struct DetailCustomShareEditor: View {
                     .disabled(saving)
                     .fontWeight(.semibold)
                 }
-            }
-            .alert(
-                errorMessage ?? "",
-                isPresented: Binding(
-                    get: { errorMessage != nil },
-                    set: { if !$0 { errorMessage = nil } }
-                )
-            ) {
-                Button("好", role: .cancel) {}
             }
         }
     }
@@ -1822,7 +1812,7 @@ struct DetailCustomShareEditor: View {
             let renderSide = DetailCustomShareSticker.mapRenderSide(canvas: exportCanvas)
             guard let image = await DetailShareImage.customMapImage(route: route, side: renderSide) else {
                 saving = false
-                errorMessage = "图片没有生成"
+                SkyTip.show("图片没有生成")
                 return
             }
             stickers.append(
@@ -1842,7 +1832,7 @@ struct DetailCustomShareEditor: View {
                 color: UIColor(saveColor)
             ) else {
                 saving = false
-                errorMessage = "图片没有生成"
+                SkyTip.show("图片没有生成")
                 return
             }
             stickers.append(
@@ -1860,7 +1850,7 @@ struct DetailCustomShareEditor: View {
             stickers: stickers
         ) else {
             saving = false
-            errorMessage = "图片没有生成"
+            SkyTip.show("图片没有生成")
             return
         }
         onSave(image)

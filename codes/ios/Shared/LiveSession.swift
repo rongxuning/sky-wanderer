@@ -1125,7 +1125,7 @@ final class LiveSession: ObservableObject {
                 // Phone-sourced HealthKit failure → local simulation fallback.
                 // Skip intentional discards (promote timeout / takeover) where usedApple was cleared first.
                 guard self.usedApple || self.recorder.isSessionOpen else { return }
-                self.beginSimulation("锻炼中断（\(message)），已改用本地模拟")
+                self.beginSimulation("锻炼中断，已改用本地模拟（\(message)）")
             }
         }
         recorder.onEnded = { [weak self] in

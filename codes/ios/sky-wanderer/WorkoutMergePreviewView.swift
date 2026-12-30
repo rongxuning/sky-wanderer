@@ -10,7 +10,6 @@ struct WorkoutMergePreviewView: View {
     @EnvironmentObject private var app: PhoneAppState
     @State private var sport: SportKind = .outdoorRunning
     @State private var preview: WorkoutMerge.Preview?
-    @State private var failure: String?
 
     private var ordered: [WorkoutRecord] {
         records.sorted { $0.start < $1.start }
@@ -131,11 +130,6 @@ struct WorkoutMergePreviewView: View {
                     .font(SkyTheme.Font.footnote)
                     .foregroundStyle(SkyTheme.Color.secondary)
             }
-            if let failure {
-                Text(failure)
-                    .font(SkyTheme.Font.footnote)
-                    .foregroundStyle(SkyTheme.Color.danger)
-            }
             if hasOverlap {
                 Text("有时间重叠，将按规则裁剪")
                     .font(SkyTheme.Font.footnote)
@@ -166,8 +160,6 @@ struct WorkoutMergePreviewView: View {
     private func confirm() {
         if app.mergeWorkouts(ids: records.map(\.id), sport: sport, forceLongGap: false) != nil {
             onMerged()
-        } else {
-            failure = app.banner.isEmpty ? "没有合并" : app.banner
         }
     }
 }

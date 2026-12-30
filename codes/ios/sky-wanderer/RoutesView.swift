@@ -19,7 +19,6 @@ struct RoutesLibraryView: View {
     @EnvironmentObject private var app: PhoneAppState
     @EnvironmentObject private var draft: WorkoutDraft
     @State private var importing = false
-    @State private var importError: String?
     @State private var revealedRouteID: String?
     @State private var searchQuery = ""
     /// Drives the UIKit search field’s first responder.
@@ -71,14 +70,6 @@ struct RoutesLibraryView: View {
         .modifier(RoutesLibraryPushChrome(embeddedInHome: embeddedInHome))
         .fileImporter(isPresented: $importing, allowedContentTypes: GPXFile.types) { result in
             importFile(result)
-        }
-        .alert("导入路线", isPresented: Binding(
-            get: { importError != nil },
-            set: { if !$0 { importError = nil } }
-        )) {
-            Button("好", role: .cancel) {}
-        } message: {
-            Text(importError ?? "")
         }
         .onChange(of: app.importedRoutes.map(\.id)) { _, ids in
             if let revealedRouteID, !ids.contains(revealedRouteID) {
@@ -287,22 +278,22 @@ struct RoutesLibraryView: View {
     private func importFile(_ result: Result<URL, Error>) {
         switch result {
         case .failure:
-            importError = "没有打开文件。"
+            SkyTip.show("没有打开文件。")
         case .success(let url):
             let accessed = url.startAccessingSecurityScopedResource()
             defer { if accessed { url.stopAccessingSecurityScopedResource() } }
             guard let data = try? Data(contentsOf: url) else {
-                importError = "这个文件里没有路线点。"
+                SkyTip.show("这个文件里没有路线点。")
                 return
             }
             let parsed = GPXFile.parse(data)
             guard !parsed.isEmpty else {
-                importError = "这个文件里没有路线点。"
+                SkyTip.show("这个文件里没有路线点。")
                 return
             }
             let identifiers = app.addGPXRoutes(parsed, source: data)
             if identifiers.isEmpty {
-                importError = "这个文件里没有路线点。"
+                SkyTip.show("这个文件里没有路线点。")
             }
         }
     }

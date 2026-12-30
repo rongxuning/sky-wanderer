@@ -13,23 +13,17 @@ private struct PickedPhoto: Transferable {
     }
 }
 
-private enum MeNotice: Equatable {
-    case failure(String)
-    case success(String)
-
-    var text: String {
-        switch self {
-        case .failure(let text), .success(let text):
-            return text
-        }
+/// Form submit failures: input errors come back for the inline line, the rest go to `SkyTip`.
+private func meInlineError(_ error: Error, fallback: String) -> String? {
+    if let failure = error as? AuthFailure {
+        if failure.isInputError { return failure.message }
+        SkyTip.show(failure.message)
+    } else if let api = error as? SkyAPIError {
+        SkyTip.show(SkyAPIError.localMessage(for: api.code))
+    } else if !SkyRequestFailure.isCancellation(error) {
+        SkyTip.show(fallback)
     }
-
-    var color: Color {
-        switch self {
-        case .failure: return SkyTheme.Color.danger
-        case .success: return SkyTheme.Color.success
-        }
-    }
+    return nil
 }
 
 struct MePushScreen<Content: View>: View {
@@ -55,7 +49,6 @@ struct MeAvatarScreen: View {
     @State private var pickerItem: PhotosPickerItem?
     @State private var cropDraft: MeAvatarCropDraft?
     @State private var busy = false
-    @State private var notice: MeNotice?
 
     var body: some View {
         MePushScreen(title: "头像") {
@@ -86,12 +79,6 @@ struct MeAvatarScreen: View {
                         .foregroundStyle(SkyTheme.Color.secondary)
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
-                    if let notice {
-                        Text(notice.text)
-                            .font(SkyTheme.Font.footnote)
-                            .foregroundStyle(notice.color)
-                            .multilineTextAlignment(.center)
-                    }
                 }
                 .padding(.horizontal, SkyTheme.Spacing.screenInset)
                 .padding(.bottom, SkyTheme.Spacing.section)
@@ -130,14 +117,13 @@ struct MeAvatarScreen: View {
         do {
             guard let photo = try await item.loadTransferable(type: PickedPhoto.self),
                   let image = UIImage(data: photo.data) else {
-                notice = .failure("没有读到这张照片")
+                SkyTip.show("没有读到这张照片")
                 pickerItem = nil
                 return
             }
-            notice = nil
             cropDraft = MeAvatarCropDraft(image: AvatarCropRender.normalized(image))
         } catch {
-            notice = .failure("没有读到这张照片")
+            SkyTip.show("没有读到这张照片")
             pickerItem = nil
         }
     }
@@ -147,13 +133,13 @@ struct MeAvatarScreen: View {
         defer { busy = false }
         do {
             try await app.setAvatarImage(data)
-            notice = .success(SkyAuthConfig.usesLocalDirectory ? "已保存在这台手机" : "已同步到账号服务")
+            SkyTip.show(SkyAuthConfig.usesLocalDirectory ? "已保存在这台手机" : "已同步到账号服务")
         } catch let error as AuthFailure {
-            notice = .failure(error.message)
+            SkyTip.show(error.message)
         } catch let error as SkyAPIError {
-            notice = .failure(SkyAPIError.localMessage(for: error.code))
+            SkyTip.show(SkyAPIError.localMessage(for: error.code))
         } catch {
-            notice = .failure("这张照片没法保存")
+            SkyTip.show("这张照片没法保存")
         }
     }
 
@@ -161,11 +147,11 @@ struct MeAvatarScreen: View {
         Task {
             do {
                 try await app.clearAvatar()
-                notice = .success("已改回文字头像")
+                SkyTip.show("已改回文字头像")
             } catch let error as AuthFailure {
-                notice = .failure(error.message)
+                SkyTip.show(error.message)
             } catch {
-                notice = .failure("头像没有清除")
+                SkyTip.show("头像没有清除")
             }
         }
     }
@@ -176,7 +162,7 @@ struct MeUsernameScreen: View {
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
     @State private var loaded = false
-    @State private var notice: MeNotice?
+    @State private var notice: String?
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -205,9 +191,9 @@ struct MeUsernameScreen: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.top, SkyTheme.Spacing.related)
                     if let notice {
-                        Text(notice.text)
+                        Text(notice)
                             .font(SkyTheme.Font.footnote)
-                            .foregroundStyle(notice.color)
+                            .foregroundStyle(SkyTheme.Color.danger)
                             .padding(.top, SkyTheme.Spacing.related)
                     }
                     MeCapsuleButton(title: "保存", action: save)
@@ -228,16 +214,13 @@ struct MeUsernameScreen: View {
 
     private func save() {
         focused = false
+        notice = nil
         Task {
             do {
                 try await app.updateDisplayName(name)
                 dismiss()
-            } catch let error as AuthFailure {
-                notice = .failure(error.message)
-            } catch let error as SkyAPIError {
-                notice = .failure(SkyAPIError.localMessage(for: error.code))
             } catch {
-                notice = .failure("用户名没有保存")
+                notice = meInlineError(error, fallback: "用户名没有保存")
             }
         }
     }
@@ -249,7 +232,7 @@ struct MePasswordScreen: View {
     @State private var current = ""
     @State private var newPassword = ""
     @State private var confirm = ""
-    @State private var notice: MeNotice?
+    @State private var notice: String?
     @State private var busy = false
     @FocusState private var field: Field?
 
@@ -279,9 +262,9 @@ struct MePasswordScreen: View {
                             .padding(.top, SkyTheme.Spacing.related)
                     }
                     if let notice {
-                        Text(notice.text)
+                        Text(notice)
                             .font(SkyTheme.Font.footnote)
-                            .foregroundStyle(notice.color)
+                            .foregroundStyle(SkyTheme.Color.danger)
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.top, SkyTheme.Spacing.related)
                     }
@@ -336,12 +319,8 @@ struct MePasswordScreen: View {
 
     private func save() {
         field = nil
-        guard mode.canSave, !busy else {
-            if !mode.canSave {
-                notice = .failure(mode.screenNote)
-            }
-            return
-        }
+        // `mode.screenNote` already explains why saving is unavailable.
+        guard mode.canSave, !busy else { return }
         busy = true
         notice = nil
         Task {
@@ -349,12 +328,8 @@ struct MePasswordScreen: View {
             do {
                 try await app.changePassword(current: current, newPassword: newPassword, confirm: confirm)
                 dismiss()
-            } catch let error as AuthFailure {
-                notice = .failure(error.message)
-            } catch let error as SkyAPIError {
-                notice = .failure(SkyAPIError.localMessage(for: error.code))
             } catch {
-                notice = .failure("密码没有保存")
+                notice = meInlineError(error, fallback: "密码没有保存")
             }
         }
     }
@@ -463,7 +438,6 @@ struct MeHealthScreen: View {
 struct MeTrainingAuthorizationScreen: View {
     @State private var status = MeTrainingShareState.notDetermined
     @State private var busy = false
-    @State private var notice: MeNotice?
 
     var body: some View {
         MePushScreen(title: "训练授权") {
@@ -480,12 +454,6 @@ struct MeTrainingAuthorizationScreen: View {
                     MeCapsuleButton(title: busy ? "请求中" : "请求授权", action: request)
                         .disabled(busy || status == .unavailable)
                         .opacity(busy || status == .unavailable ? 0.72 : 1)
-                    if let notice {
-                        Text(notice.text)
-                            .font(SkyTheme.Font.footnote)
-                            .foregroundStyle(notice.color)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
                 }
                 .padding(.horizontal, SkyTheme.Spacing.screenInset)
                 .padding(.bottom, SkyTheme.Spacing.section)
@@ -499,14 +467,13 @@ struct MeTrainingAuthorizationScreen: View {
     private func request() {
         guard !busy else { return }
         busy = true
-        notice = nil
         Task {
             defer { busy = false }
             do {
                 try await AppleHealth.authorize()
-                notice = .success("已向系统请求授权。")
+                SkyTip.show("已向系统请求授权。")
             } catch {
-                notice = .failure("这台设备没有健康数据，授权请求没有发出。")
+                SkyTip.show("这台设备没有健康数据，授权请求没有发出。")
             }
             status = AppleHealth.workoutShareAuthorization()
         }
@@ -643,7 +610,6 @@ struct MeHeartRateZonesScreen: View {
     @EnvironmentObject private var app: PhoneAppState
     @State private var profile: HeartRateZoneProfile
     @State private var recalculating = false
-    @State private var notice: String?
 
     init() {
         _profile = State(initialValue: HeartRateZoneStore.persisted())
@@ -819,13 +785,6 @@ struct MeHeartRateZonesScreen: View {
                 .opacity(recalculating ? 0.72 : 1)
                 .padding(.horizontal, SkyTheme.Spacing.cardPadding)
                 .padding(.top, SkyTheme.Spacing.related)
-            if let notice {
-                Text(notice)
-                    .font(SkyTheme.Font.footnote)
-                    .foregroundStyle(SkyTheme.Color.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, SkyTheme.Spacing.cardPadding)
-            }
         }
         .meModule()
     }
@@ -869,7 +828,6 @@ struct MeHeartRateZonesScreen: View {
     private func recalculate() {
         guard !recalculating else { return }
         recalculating = true
-        notice = nil
         let baseline = profile
         Task {
             let saved = await app.recalculateHeartRateZones(keeping: baseline)
@@ -879,7 +837,7 @@ struct MeHeartRateZonesScreen: View {
                 || saved.max.computed != nil
                 || saved.lactateThreshold.computed != nil
                 || saved.thresholdPace.computed != nil
-            notice = any ? "已写入自动计算结果。" : "没有算出可用的锚点。说明里写了原因。"
+            SkyTip.show(any ? "已写入自动计算结果。" : "没有算出可用的锚点。说明里写了原因。")
         }
     }
 }

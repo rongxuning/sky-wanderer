@@ -38,17 +38,15 @@ private enum LoginField: Hashable {
     case confirmPassword
 }
 
-private enum LoginNotice: Equatable {
-    case failure(String)
-    case hint(String)
-    case success(String)
-
-    var text: String {
-        switch self {
-        case .failure(let text), .hint(let text), .success(let text):
-            return text
-        }
+/// Input errors come back for the inline line. Everything else goes to `SkyTip`.
+private func loginInlineError(_ error: Error) -> String? {
+    if let failure = error as? AuthFailure {
+        if failure.isInputError { return failure.message }
+        SkyTip.show(failure.message)
+    } else if !SkyRequestFailure.isCancellation(error) {
+        SkyTip.show("登录没有完成")
     }
+    return nil
 }
 
 struct LoginView: View {
@@ -60,7 +58,7 @@ struct LoginView: View {
     @State private var displayName = ""
     @State private var password = ""
     @State private var confirmPassword = ""
-    @State private var notice: LoginNotice?
+    @State private var notice: String?
     @State private var showNote = false
     @State private var busy = false
     @FocusState private var focusedField: LoginField?
@@ -191,24 +189,15 @@ struct LoginView: View {
                     .padding(.top, SkyTheme.Spacing.section)
                     .animation(.easeInOut(duration: 0.2), value: mode)
                 if let notice {
-                    Text(notice.text)
+                    Text(notice)
                         .font(SkyTheme.Font.footnote)
                         .fontWeight(.semibold)
-                        .foregroundStyle(noticeColor(notice))
+                        .foregroundStyle(SkyTheme.Color.danger)
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity)
                         .padding(.top, SkyTheme.Spacing.related)
                         .transition(.opacity)
-                } else if !app.banner.isEmpty {
-                    Text(app.banner)
-                        .font(SkyTheme.Font.footnote)
-                        .fontWeight(.semibold)
-                        .foregroundStyle(SkyTheme.Color.secondary)
-                        .multilineTextAlignment(.center)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, SkyTheme.Spacing.related)
                 }
                 LoginPrimaryButton(mode == .login ? "登录" : "创建账号", action: submitAccount)
                     .disabled(busy)
@@ -346,9 +335,7 @@ struct LoginView: View {
 
     private func forgotPassword() {
         focusedField = nil
-        withAnimation(.easeInOut(duration: 0.2)) {
-            notice = .hint("暂不支持在线重置密码")
-        }
+        SkyTip.show("暂不支持在线重置密码")
     }
 
     /// Typing clears a notice. Direct state writes (mode switch, fake register) do not.
@@ -370,17 +357,6 @@ struct LoginView: View {
             return field == .password
         case .register:
             return field == .confirmPassword
-        }
-    }
-
-    private func noticeColor(_ notice: LoginNotice) -> Color {
-        switch notice {
-        case .failure:
-            return SkyTheme.Color.danger
-        case .hint:
-            return SkyTheme.Color.secondary
-        case .success:
-            return SkyTheme.Color.success
         }
     }
 
@@ -408,28 +384,29 @@ struct LoginView: View {
         let normalizedEmail = email.trimmingCharacters(in: .whitespacesAndNewlines)
         let normalizedName = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !normalizedEmail.isEmpty else {
-            notice = .failure("请输入邮箱")
+            notice = "请输入邮箱"
             return
         }
         guard emailLooksValid(normalizedEmail) else {
-            notice = .failure("请填写有效邮箱")
+            notice = "请填写有效邮箱"
             return
         }
         guard password.count >= 8 else {
-            notice = .failure("密码至少 8 位")
+            notice = "密码至少 8 位"
             return
         }
         if mode == .register {
             guard !normalizedName.isEmpty else {
-                notice = .failure("请输入显示名称")
+                notice = "请输入显示名称"
                 return
             }
             guard password == confirmPassword else {
-                notice = .failure("两次输入的密码不一致")
+                notice = "两次输入的密码不一致"
                 return
             }
         }
         busy = true
+        notice = nil
         let secret = password
         let registering = mode == .register
         Task {
@@ -484,11 +461,8 @@ struct LoginView: View {
         do {
             try await body()
             notice = nil
-        } catch let failure as AuthFailure {
-            notice = .failure(failure.message)
         } catch {
-            if SkyRequestFailure.isCancellation(error) { return }
-            notice = .failure("登录没有完成")
+            notice = loginInlineError(error)
         }
     }
 }
@@ -600,14 +574,10 @@ struct PhoneVerifyView: View {
                 preparedPhone = ticket.phone
                 codeHint = ticket.demoCode
                 error = ""
-            } catch let failure as AuthFailure {
-                preparedPhone = nil
-                codeHint = nil
-                error = failure.message
             } catch {
                 preparedPhone = nil
                 codeHint = nil
-                self.error = "登录没有完成"
+                self.error = loginInlineError(error) ?? ""
             }
         }
     }
@@ -624,10 +594,8 @@ struct PhoneVerifyView: View {
             do {
                 try await app.signInPhone(phone: preparedPhone, demoCode: code)
                 error = ""
-            } catch let failure as AuthFailure {
-                error = failure.message
             } catch {
-                self.error = "登录没有完成"
+                self.error = loginInlineError(error) ?? ""
             }
         }
     }
