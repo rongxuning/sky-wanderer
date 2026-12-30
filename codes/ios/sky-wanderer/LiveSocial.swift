@@ -42,7 +42,7 @@ extension PhoneAppState {
     @discardableResult
     func openSocial(_ surface: SocialSurface) async -> Bool {
         socialReads.failures.beginVisit(surface)
-        let loaded = await readSocial(SocialFailureState.source(for: surface))
+        let loaded = await readSocial(.friends)
         if !loaded, !Task.isCancelled {
             announceSocialFailure(on: surface)
         }
@@ -113,11 +113,18 @@ extension PhoneAppState {
         }
     }
 
-    /// Reload after an action the user took on `surface`.
-    private func reloadSocial(on surface: SocialSurface) async {
-        if !(await readSocial(SocialFailureState.source(for: surface), fresh: true)) {
-            announceSocialFailure(on: surface)
+    /// Reload after a friend action the user took in community.
+    private func reloadFriends() async {
+        if !(await readSocial(.friends, fresh: true)) {
+            announceSocialFailure(on: .community)
         }
+    }
+
+    /// Reload after a live-room action the user took on the training map.
+    private func reloadInbox(token: String) async {
+        guard !(await readSocial(.inbox, fresh: true)), socialToken == token,
+              let message = socialReads.failures.message(for: .inbox) else { return }
+        SkyTip.show(message)
     }
 
     /// Drops results from a signed-out session or from a read a newer one replaced.
@@ -148,14 +155,14 @@ extension PhoneAppState {
     func requestFriend(uid: String) async throws {
         guard let token = socialToken else { throw SkyAPIError(code: "not_authenticated", status: 401) }
         _ = try await SkyAuthClient.requestFriend(uid: uid, token: token)
-        await reloadSocial(on: .community)
+        await reloadFriends()
     }
 
     func acceptFriend(_ requestID: String) async {
         guard let token = socialToken else { return }
         do {
             try await SkyAuthClient.acceptFriend(requestID: requestID, token: token)
-            await reloadSocial(on: .community)
+            await reloadFriends()
         } catch {
             noteSocial(error, token: token)
         }
@@ -165,7 +172,7 @@ extension PhoneAppState {
         guard let token = socialToken else { return }
         do {
             try await SkyAuthClient.declineFriend(requestID: requestID, token: token)
-            await reloadSocial(on: .community)
+            await reloadFriends()
         } catch {
             noteSocial(error, token: token)
         }
@@ -175,7 +182,7 @@ extension PhoneAppState {
         guard let token = socialToken else { return }
         do {
             try await SkyAuthClient.deleteFriend(userID: userID, token: token)
-            await reloadSocial(on: .community)
+            await reloadFriends()
         } catch {
             noteSocial(error, token: token)
         }
@@ -225,9 +232,16 @@ extension PhoneAppState {
         return room
     }
 
+    /// Leaving still clears the local room. The user is told when
+    /// the service could not be reached; a room already gone is not a failure.
     func finishLiveSession(id: String) async {
         guard let token = socialToken else { return }
-        await SkyAuthClient.finishLiveSession(id: id, token: token)
+        do {
+            try await SkyAuthClient.endLiveSession(id: id, token: token)
+        } catch let error as SkyAPIError
+            where TeamSyncFailureGate.counts(code: error.code, status: error.status) {
+            noteSocial(error, token: token)
+        } catch {}
         await readSocial(.inbox, fresh: true)
     }
 
@@ -235,7 +249,7 @@ extension PhoneAppState {
         guard let token = socialToken else { return }
         do {
             try await SkyAuthClient.declineLiveSession(id: id, token: token)
-            await reloadSocial(on: .training)
+            await reloadInbox(token: token)
         } catch {
             noteSocial(error, token: token)
         }

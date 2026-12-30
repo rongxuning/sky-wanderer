@@ -377,7 +377,11 @@ enum SkyAuthClient {
     }
 
     static func finishLiveSession(id: String, token: String) async {
-        _ = try? await send(path: "v1/live-sessions/\(id)/finish", method: "POST", json: [:], token: token)
+        try? await endLiveSession(id: id, token: token)
+    }
+
+    static func endLiveSession(id: String, token: String) async throws {
+        _ = try await send(path: "v1/live-sessions/\(id)/finish", method: "POST", json: [:], token: token)
     }
 
     static func publishPresence(

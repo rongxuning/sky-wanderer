@@ -172,21 +172,12 @@ struct StartMapView: View {
             }
         }
         .tint(SkyTheme.Color.primary)
-        .task(id: isActive && path.isEmpty && app.isLoggedIn) {
+        .task(id: isActive && path.isEmpty) {
             guard isActive, path.isEmpty, app.isLoggedIn, !SkyAuthConfig.usesLocalDirectory else { return }
-            var opening = true
+            // Silent: solo training does not need the account service.
             while !Task.isCancelled {
-                let loaded: Bool
-                if opening {
-                    loaded = await app.openSocial(.training)
-                    opening = false
-                } else {
-                    loaded = await app.refreshInbox()
-                }
-                if loaded {
+                if await app.refreshInbox() {
                     adoptCurrentRoom()
-                } else if !Task.isCancelled {
-                    app.announceSocialFailure(on: .training)
                 }
                 try? await Task.sleep(nanoseconds: 30_000_000_000)
             }

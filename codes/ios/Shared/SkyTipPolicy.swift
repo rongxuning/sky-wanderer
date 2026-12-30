@@ -98,11 +98,11 @@ struct TeamSyncFailureGate: Equatable {
     }
 }
 
-/// Pages that read friends or live rooms from the account service.
+/// Pages built around the friend list. The training map is not one of them:
+/// it speaks only when the user acts on friends or a live room.
 enum SocialSurface: Hashable {
     case community
     case team
-    case training
 }
 
 /// Failed friend / inbox reads. Background reads only record here; a page that
@@ -124,30 +124,28 @@ struct SocialFailureState: Equatable {
         unreachable && attempt == 0 && elapsed < retryWindowSeconds
     }
 
-    static func source(for surface: SocialSurface) -> Source {
-        surface == .training ? .inbox : .friends
-    }
-
     mutating func recordFailure(_ source: Source, message: String) {
         failures[source] = message
     }
 
     mutating func recordSuccess(_ source: Source) {
         failures[source] = nil
-        for surface in [SocialSurface.community, .team, .training] where Self.source(for: surface) == source {
-            latches[surface] = nil
+        if source == .friends {
+            latches = [:]
         }
     }
 
-    /// Community and team speak once per visit. Training works without the
-    /// service, so it speaks once per outage.
+    /// Each visit speaks once.
     mutating func beginVisit(_ surface: SocialSurface) {
-        guard surface != .training else { return }
         latches[surface] = nil
     }
 
+    func message(for source: Source) -> String? {
+        failures[source]
+    }
+
     mutating func takeMessage(for surface: SocialSurface) -> String? {
-        guard let message = failures[Self.source(for: surface)] else { return nil }
+        guard let message = failures[.friends] else { return nil }
         var latch = latches[surface] ?? SkyFailureLatch()
         guard latch.take() else { return nil }
         latches[surface] = latch
