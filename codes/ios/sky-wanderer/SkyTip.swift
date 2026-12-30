@@ -119,7 +119,7 @@ private final class SkyTipPresenter {
         let host = SkyTipHostController(rootView: SkyTipLayer(model: model))
         host.safeAreaRegions = []
         host.view.backgroundColor = .clear
-        let created = UIWindow(windowScene: scene)
+        let created = SkyTipWindow(windowScene: scene)
         created.windowLevel = UIWindow.Level(rawValue: UIWindow.Level.alert.rawValue + 1)
         created.backgroundColor = .clear
         created.isOpaque = false
@@ -135,6 +135,11 @@ private final class SkyTipPresenter {
             .compactMap { $0 as? UIWindowScene }
             .first { $0.activationState == .foregroundActive }
     }
+}
+
+/// Never takes key status, so a focused search field keeps its keyboard.
+private final class SkyTipWindow: UIWindow {
+    override var canBecomeKey: Bool { false }
 }
 
 /// The app is light-only; keep the status bar dark while this window is up.

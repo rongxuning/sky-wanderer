@@ -92,6 +92,7 @@ check(tip.contains("SkyTheme.Color.card"), "tip fill is white")
 check(tip.contains(".lineLimit(SkyTipPolicy.maxLines)"), "tip text is capped")
 check(tip.contains("UIWindow.Level.alert"), "tip sits above sheets and covers")
 check(tip.contains("isUserInteractionEnabled = false"), "tip lets touches through")
+check(tip.contains("canBecomeKey: Bool { false }"), "tip never takes the keyboard")
 
 let feed = source("RecordFeedView")
 check(!feed.isEmpty && !feed.contains("app.banner"), "records list has no standing banner")
