@@ -66,6 +66,52 @@ let parsed = PhoneWatchGPSWarmup.parseStatus(status)
 check(parsed?.ready == true, "status ready flag")
 near(parsed?.accuracy ?? -1, 18, 0.001, "status accuracy")
 
+// Opening the training map.
+check(StartMapLocate.followsUser(manual: false, automatic: true, coursePointCount: 0), "opening a free run follows the user")
+check(StartMapLocate.followsUser(manual: false, automatic: true, coursePointCount: 1), "a single point is not a course")
+check(!StartMapLocate.followsUser(manual: false, automatic: true, coursePointCount: 20), "opening with a course frames course and user")
+check(StartMapLocate.followsUser(manual: true, automatic: false, coursePointCount: 20), "manual locate still centers over a course")
+check(!StartMapLocate.followsUser(manual: false, automatic: false, coursePointCount: 0), "a pan releases the camera")
+
+var foreground = StartMapLocate.ForegroundReturn()
+check(!foreground.returned(active: false, background: false), "a system prompt is not a return")
+check(!foreground.returned(active: true, background: false), "closing a system prompt keeps the camera")
+check(!foreground.returned(active: false, background: true), "going to background waits")
+check(!foreground.returned(active: false, background: false), "inactive on the way back waits")
+check(foreground.returned(active: true, background: false), "coming back from background locates again")
+check(!foreground.returned(active: true, background: false), "one return locates once")
+
+let now = Date(timeIntervalSince1970: 1_800_000_000)
+func seed(_ age: TimeInterval, accuracy: Double = 30, shownAge: TimeInterval? = nil, approximate: Bool = false) -> Bool {
+    StartMapLocate.acceptsDisplaySeed(
+        timestamp: now.addingTimeInterval(-age),
+        accuracyMeters: accuracy,
+        shownTimestamp: shownAge.map { now.addingTimeInterval(-$0) },
+        approximate: approximate,
+        now: now
+    )
+}
+check(seed(60), "a recent cached fix can fill an empty map")
+check(!seed(StartMapLocate.displaySeedMaxAge + 1), "an old cached fix stays off the map")
+check(!seed(60, accuracy: -1), "an invalid cached fix stays off the map")
+check(!seed(60, accuracy: .nan), "a non-finite accuracy stays off the map")
+check(!seed(-60), "a fix from the future stays off the map")
+check(seed(60, shownAge: 3600), "a newer cached fix replaces an older marker")
+check(!seed(120, shownAge: 60), "an older cached fix never replaces a newer marker")
+check(!seed(60, shownAge: 60), "the same fix is not applied twice")
+check(seed(20 * 60, accuracy: 3000, approximate: true), "approximate location accepts its slower updates")
+
+check(StartMapLocate.retryDelay(attempt: 0) != nil, "a missing fix is retried")
+check(StartMapLocate.retryDelay(attempt: StartMapLocate.retryDelays.count) == nil, "retries stop")
+check(StartMapLocate.retryDelay(attempt: -1) == nil, "negative attempt does not retry")
+
+check(!StartMapLocate.userLeftFrame(x: 200, y: 400, width: 400, height: 800), "centered user stays framed")
+check(StartMapLocate.userLeftFrame(x: 450, y: 400, width: 400, height: 800), "user past the right edge needs a refit")
+check(StartMapLocate.userLeftFrame(x: 200, y: 790, width: 400, height: 800), "user at the bottom edge needs a refit")
+check(!StartMapLocate.userLeftFrame(x: 0, y: 0, width: 0, height: 0), "an unlaid map does not refit")
+// GeoFit pads 1.6x, so a fitted edge sits (1 - 1/1.6) / 2 = 18.75% inside.
+check(!StartMapLocate.userLeftFrame(x: 75, y: 150, width: 400, height: 800), "a freshly fitted user stays framed")
+
 if failures.isEmpty {
     print("start-gps-check: ok")
 } else {

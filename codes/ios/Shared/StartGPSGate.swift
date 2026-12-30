@@ -119,3 +119,65 @@ enum LiveSensorSource: String, Equatable {
         }
     }
 }
+
+/// Showing the current position whenever the training map opens.
+enum StartMapLocate {
+    /// A cached fix this recent may place the marker while a fresh one is on its way.
+    /// It only draws the marker. GO and the workout anchor still need a fresh fix.
+    static let displaySeedMaxAge: TimeInterval = 10 * 60
+    /// Approximate Location refreshes far less often.
+    static let approximateSeedMaxAge: TimeInterval = 30 * 60
+    /// Waits before restarting updates when no fresh fix has arrived since opening.
+    static let retryDelays: [TimeInterval] = [8, 15]
+    /// Share of the map on each edge where a drifting marker triggers a refit.
+    static let frameEdgeFraction = 0.08
+
+    /// Manual locate always centers the user. Opening the map does the same for a
+    /// free run; with a course selected the map frames the course and the user together.
+    static func followsUser(manual: Bool, automatic: Bool, coursePointCount: Int) -> Bool {
+        manual || (automatic && coursePointCount < 2)
+    }
+
+    static func acceptsDisplaySeed(
+        timestamp: Date,
+        accuracyMeters: Double,
+        shownTimestamp: Date?,
+        approximate: Bool,
+        now: Date = Date()
+    ) -> Bool {
+        guard accuracyMeters.isFinite, accuracyMeters >= 0 else { return false }
+        let age = now.timeIntervalSince(timestamp)
+        let limit = approximate ? approximateSeedMaxAge : displaySeedMaxAge
+        guard age.isFinite, age >= -2, age <= limit else { return false }
+        if let shownTimestamp, timestamp <= shownTimestamp { return false }
+        return true
+    }
+
+    static func retryDelay(attempt: Int) -> TimeInterval? {
+        retryDelays.indices.contains(attempt) ? retryDelays[attempt] : nil
+    }
+
+    /// True when the marker, in map points, is at or past the edge of the view.
+    static func userLeftFrame(x: Double, y: Double, width: Double, height: Double) -> Bool {
+        guard width > 0, height > 0, x.isFinite, y.isFinite else { return false }
+        let insetX = width * frameEdgeFraction
+        let insetY = height * frameEdgeFraction
+        return x < insetX || x > width - insetX || y < insetY || y > height - insetY
+    }
+
+    /// Reports one return per trip to the background. Permission prompts only make
+    /// the scene inactive, so closing one leaves the camera alone.
+    struct ForegroundReturn {
+        private var wasInBackground = false
+
+        mutating func returned(active: Bool, background: Bool) -> Bool {
+            if background {
+                wasInBackground = true
+                return false
+            }
+            guard active, wasInBackground else { return false }
+            wasInBackground = false
+            return true
+        }
+    }
+}
