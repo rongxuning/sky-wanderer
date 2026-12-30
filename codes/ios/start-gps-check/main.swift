@@ -101,6 +101,10 @@ check(!seed(120, shownAge: 60), "an older cached fix never replaces a newer mark
 check(!seed(60, shownAge: 60), "the same fix is not applied twice")
 check(seed(20 * 60, accuracy: 3000, approximate: true), "approximate location accepts its slower updates")
 
+check(StartMapLocate.shouldRestartUpdates(hasFreshFix: false, paused: false), "a stale fix restarts updates")
+check(StartMapLocate.shouldRestartUpdates(hasFreshFix: true, paused: true), "paused updates restart even with a fresh fix")
+check(!StartMapLocate.shouldRestartUpdates(hasFreshFix: true, paused: false), "running updates with a fresh fix keep going")
+
 check(StartMapLocate.retryDelay(attempt: 0) != nil, "a missing fix is retried")
 check(StartMapLocate.retryDelay(attempt: StartMapLocate.retryDelays.count) == nil, "retries stop")
 check(StartMapLocate.retryDelay(attempt: -1) == nil, "negative attempt does not retry")

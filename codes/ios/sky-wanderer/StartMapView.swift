@@ -52,7 +52,7 @@ struct StartMapView: View {
     var isActive = true
     /// Home glass tab bar follows companion tools / 开始. Binding — PreferenceKey does not leave NavigationStack.
     var peripheralChromeVisible: Binding<Bool> = .constant(true)
-    @StateObject private var location = LocationPermission()
+    @StateObject private var location = LocationPermission(showsCachedFix: true)
     @StateObject private var gps = StartGPSController()
     @ObservedObject private var basemap = SkyBasemapCenter.shared
     @State private var showSportRoulette = false

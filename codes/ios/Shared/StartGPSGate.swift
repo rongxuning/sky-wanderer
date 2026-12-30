@@ -153,6 +153,11 @@ enum StartMapLocate {
         return true
     }
 
+    /// Stop before starting again when delivery was paused or the last fix is stale.
+    static func shouldRestartUpdates(hasFreshFix: Bool, paused: Bool) -> Bool {
+        paused || !hasFreshFix
+    }
+
     static func retryDelay(attempt: Int) -> TimeInterval? {
         retryDelays.indices.contains(attempt) ? retryDelays[attempt] : nil
     }
