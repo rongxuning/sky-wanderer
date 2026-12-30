@@ -1588,6 +1588,14 @@ final class PhoneAppState: ObservableObject {
                 }
             }
         }
+        if userInitiated {
+            // A joined import may have failed before the reset above.
+            Task { @MainActor in
+                if await task.value.failed {
+                    self.noteHealthImportFailure()
+                }
+            }
+        }
         // Cancellation ends this wait so the spinner stops. The detached import
         // still merges, which is what puts a workout newer than the saved list on screen.
         _ = await RecordsRefresh.waitFor {
